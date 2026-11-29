@@ -325,6 +325,10 @@ test('workspace opens XLSM, writes cell edits and saves XLSM copies with the ori
 test(`workspace opens TSV${workbookImportWasi?' and legacy workbooks':''} uploads as editable XLSX copies`,{skip:!built,timeout:workbookImportWasi?240000:120000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+9
  const origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
+ const started=performance.now(),trace=[]
+ const record=(phase,detail)=>{if(trace.length<120)trace.push({ms:Math.round(performance.now()-started),phase,...detail})}
+ let completed=false
+ t.after(()=>{if(!completed&&trace.length)t.diagnostic('Workbook batch trace: '+JSON.stringify(trace))})
  await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:false})
  const gateway=fileURLToPath(new URL('../../dist-sheets-server/',import.meta.url))
  const sheets=await configuredSheetsRuntime({DYOFFICE_AUTH_MODE:'local',DYOFFICE_SANDBOX_MODE:'subprocess',DYOFFICE_DEPLOYMENT_ID:f.deploymentId,
@@ -332,9 +336,30 @@ test(`workspace opens TSV${workbookImportWasi?' and legacy workbooks':''} upload
   DYOFFICE_XLSX_WASI_REFRESH_RUNNER:workbookImportWasi,
  },{enabled:true})
  f.cleanup.unshift(()=>sheets.close())
+ const convertXls=sheets.sheetsNative.convertLegacyXls
+ if(convertXls)sheets.sheetsNative.convertLegacyXls=async(bytes,signal)=>{
+  record('xls converter entered',{bytes:bytes.length})
+  try {
+   const output=await convertXls(bytes,signal)
+   record('xls converter returned',{bytes:output.length})
+   return output
+  } catch(error) {
+   const code=typeof error?.code==='string'&&/^[A-Z_]{1,40}$/.test(error.code)?error.code:undefined
+   record('xls converter rejected',{code,status:error?.statusCode})
+   throw error
+  }
+ }
  const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,
   origin,csrfKey:f.csrfKey,objectStore:f.objects,localShellDirectory:officeBrowserAsset('local-shell'),...sheets})
  f.cleanup.unshift(()=>app.close())
+ let nextRequest=0
+ app.server.prependListener('request',(request,response)=>{
+  const path=request.url?.split('?')[0]
+  if(!path?.startsWith('/api/v1/')||!/\/convert-(?:xls|tsv)$|\/(?:content|finish|sheets\/(?:inspect|range))$/.test(path))return
+  const id=++nextRequest,route=path.replace(/\/[0-9a-f-]{36}(?=\/)/gi,'/:id')
+  record('HTTP received',{id,method:request.method,route})
+  response.once('finish',()=>record('HTTP completed',{id,status:response.statusCode,retryAfter:response.getHeader('retry-after')}))
+ })
  await app.listen({port,host:'127.0.0.1'})
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const page=await browser.newPage()
@@ -366,7 +391,12 @@ test(`workspace opens TSV${workbookImportWasi?' and legacy workbooks':''} upload
  assert.deepEqual(files.map(file=>file.name).sort(),['Blank.xlsx','Quarter.xlsx',...(legacySource?['Styled.xlsx']:[])])
  const [quarter,blank]=['Quarter.xlsx','Blank.xlsx'].map(name=>files.find(file=>file.name===name))
  const frame=file=>page.frameLocator(`iframe[data-document-id="${file.id}"]`)
- await expect(frame(blank).locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ try {
+  await expect(frame(blank).locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ } catch(error) {
+  record('blank editor',{state:await frame(blank).locator('html').getAttribute('data-document-loading',{timeout:1000}).catch(()=>null)})
+  throw error
+ }
  const tab=page.getByRole('tab',{name:'Quarter.xlsx',exact:true})
  await tab.click()
  const workbook=frame(quarter).locator('html')
@@ -456,6 +486,7 @@ test(`workspace opens TSV${workbookImportWasi?' and legacy workbooks':''} upload
  }
  await page.reload()
  await expect.poll(values,{timeout:30000}).toEqual(['Name','A, B, C, D, E',51,'=1+2'])
+ completed=true
 })
 
 for(const family of ['OpenDocument','legacy Office','Hancom'])test(`workspace converts ${family} files into editable copies`,{skip:!built,timeout:180000},async t=>{
