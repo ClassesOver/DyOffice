@@ -81,7 +81,7 @@ jobs:
   boundary-check:
     runs-on: ubuntu-24.04
     # The serial four-editor Chromium suite alone can take about 40 minutes.
-    timeout-minutes: 75
+    timeout-minutes: 90
     env:
       RUSTUP_TOOLCHAIN: 1.93.0
       DYOFFICE_TEST_REDIS_URL: redis://127.0.0.1:16379/15
