@@ -262,11 +262,14 @@ test('native Word follows workspace autosave changes while its document stays op
   const settings=shell.getByRole('dialog',{name:'个人设置',exact:true})
   await settingsTab(settings,'通用偏好')
   const pref=settings.getByRole('switch',{name:'自动保存',exact:true})
+  await expect(pref).toBeEnabled()
   if(await pref.isChecked()!==on)await settings.locator('label').filter({hasText:/^自动保存$/}).click()
   const [saved]=await Promise.all([shell.waitForResponse(r=>r.url().endsWith('/preferences')&&r.request().method()==='PUT'),
    settings.getByRole('button',{name:'保存个人偏好',exact:true}).click()])
   assert.equal(saved.status(),200)
+  await expect(settings.getByRole('tabpanel',{name:'通用偏好',exact:true}).locator('.personal-page-save-state')).toHaveText('个人偏好已保存')
   await settings.getByRole('button',{name:'关闭个人设置',exact:true}).click()
+  await expect(settings).toBeHidden()
  }
  await updateDefault(false)
  await expect(toggle).not.toBeChecked()
