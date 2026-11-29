@@ -89,8 +89,9 @@ export function registerFileRoutes(app: FastifyInstance, files: FileService, ses
         const interactiveDownload = request.method==='GET' && request.routeOptions.url==='/api/v1/files/:id/content' &&
           (request.query as {download?:string}).download==='1'
         const initialDocumentRead=request.method==='POST'&&request.routeOptions.url==='/api/v1/files/:id/docx/import-unlock'
+        const finishingUpload=request.method==='POST'&&path==='/api/v1/uploads/:id/finish'
         await admission.admit(request, reply,
-          request.method==='PUT' ? {waitMs:2_000} : interactiveDownload||initialDocumentRead ? {waitMs:10_000} : undefined)
+          request.method==='PUT'||finishingUpload ? {waitMs:2_000} : interactiveDownload||initialDocumentRead ? {waitMs:10_000} : undefined)
       }
     })
     api.addHook('onResponse', async request => admission.close(request))

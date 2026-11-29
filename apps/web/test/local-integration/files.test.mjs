@@ -532,6 +532,44 @@ test('a staged upload and a user download wait for concurrent document reads', {
   phase='done'
 })
 
+test('a staged upload can finish while concurrent document reads temporarily hold both slots', {timeout:20000}, async t => {
+  const reading=deferred(),release=deferred(),attempted=deferred()
+  let count=0
+  const f=await fileFixture(t,{wrapObjects:base=>({...base,async readVerified(...args){
+    if(++count===2)reading.resolve()
+    await release.promise
+    return base.readVerified(...args)
+  }})})
+  const bytes=await docxBytes()
+  const source=(await importFile(f,f.bob.token,bytes,'source.docx')).file
+  const upload=await f.files.stageUpload(f.alice.token,{name:'converted.docx',size:bytes.length})
+  await f.files.receiveUpload(f.alice.token,upload.uploadId,bytes)
+  const admission=objectTransferAdmission(f.app),admit=admission.admit
+  t.mock.method(admission,'admit',(request,...args)=>{
+    try{return admit(request,...args)}
+    finally{if(request.routeOptions.url==='/api/v1/uploads/:id/finish')attempted.resolve()}
+  })
+  const url=`/api/v1/files/${source.fileId}/content?revision=${source.revision}`
+  const reads=[1,2].map(()=>f.app.inject({method:'GET',url,headers:signedHeaders(f,f.bob.token)}).then(reply=>reply))
+  let finish
+  try {
+    await Promise.race([reading.promise,...reads.map(read=>read.then(reply=>assert.fail(`Read completed before barrier: ${reply.statusCode}`)))])
+    finish=f.app.inject({method:'POST',url:`/api/v1/uploads/${upload.uploadId}/finish`,headers:signedHeaders(f)}).then(reply=>reply)
+    await attempted.promise
+    const pending=Symbol('waiting for admission')
+    assert.equal(await Promise.race([finish.then(reply=>reply.statusCode),new Promise(resolve=>setTimeout(resolve,50,pending))]),pending)
+    release.resolve()
+    const result=await finish
+    assert.equal(result.statusCode,200)
+    assert.deepEqual((await f.files.listFiles(f.alice.token)).files.map(file=>file.id),[upload.fileId])
+    assert.deepEqual(await f.files.readFile(f.alice.token,upload.fileId,result.json().file.revision),bytes)
+  } finally {
+    release.resolve()
+    await Promise.allSettled([...reads,...(finish?[finish]:[])])
+  }
+  assert.deepEqual((await Promise.all(reads)).map(reply=>reply.statusCode),[200,200])
+})
+
 test('duplicate receives have one winner and concurrent finish retries return one initial revision', async t => {
   const f = await fileFixture(t), bytes = await docxBytes()
   const upload = await f.files.stageUpload(f.alice.token,{ name: 'once.docx', size: bytes.length })
