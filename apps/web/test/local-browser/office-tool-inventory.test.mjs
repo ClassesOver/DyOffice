@@ -472,7 +472,12 @@ for(const mode of ['creation','no-word','all'])test(mode==='no-word'
   await directWorkbook.locator('textarea').fill('Standalone Excel CSV probe')
   const [csv]=await Promise.all([page.waitForEvent('download',{timeout:30000}),directWorkbook.getByRole('button',{name:'发送',exact:true}).click()])
   assert.equal(csv.suggestedFilename(),'Office CSV probe.csv')
-  assert.match(await readFile(await csv.path(),'utf8'),/^Revenue,Formula,Date,Percent,Mass,Named formula/)
+  const csvBytes=await readFile(await csv.path())
+  assert.deepEqual(csvBytes.subarray(0,3),Buffer.from([0xef,0xbb,0xbf]))
+  assert.equal(csvBytes.subarray(3).toString('utf8'),
+    'Revenue,Formula,Date,Percent,Mass,Named formula\r\n'+
+    '12.5,25,1/1/2024,12.50%,1234.57\u00a0kg,20\r\n'+
+    '7.5,,,,,\r\n')
   await expect(directWorkbook.getByText('Standalone worksheet downloaded',{exact:true})).toBeVisible({timeout:30000})
   recordVerifiedOfficeEffect('xlsx','create_document')
   if(!noWord){

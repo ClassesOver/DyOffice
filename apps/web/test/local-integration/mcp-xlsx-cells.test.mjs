@@ -160,10 +160,34 @@ test('MCP approved XLSX cells produce a native saved workbook and one durable re
     assert.equal(toolResult(await write(app, unsafeGrant.token, unsafeArgs)).isError, true, filename)
     assert.equal((await f.files.openFile(f.alice.token, file.fileId)).file.revision, file.revision)
   }
-  const ambiguous = await JSZip.loadAsync(original)
-  const sourceXml = await ambiguous.file(worksheet).async('string')
-  ambiguous.file(worksheet, sourceXml.replace('<sheetData>', '<sheetData><!-- <row r="2"><c r="A2"><v>1</v></c></row> -->'))
-  await rejectsWorkbook(ambiguous, 'ambiguous.xlsx')
+  // A legal worksheet comment is not a second row. Commit only the approved
+  // edit and keep the comment byte-for-byte instead of treating it as markup.
+  const commented = await JSZip.loadAsync(original)
+  const comment = '<!-- <row r="2"><c r="A2"><v>1</v></c></row> -->'
+  const sourceXml = await commented.file(worksheet).async('string')
+  commented.file(worksheet, sourceXml.replace('<sheetData>', '<sheetData>' + comment))
+  const commentedBytes = await commented.generateAsync({ type: 'nodebuffer' })
+  const { file: commentedFile } = await importFile(f, f.alice.token, commentedBytes, 'commented.xlsx')
+  const commentedArgs = { fileId: commentedFile.fileId, revision: commentedFile.revision, cells }
+  const commentedGrant = (await issue(f.alice.token, commentedArgs)).json()
+  assert.ok(commentedGrant.token)
+  const commentedResult = toolResult(await write(app, commentedGrant.token, commentedArgs))
+  assert.ok(commentedResult.structuredContent, JSON.stringify(commentedResult.content))
+  const commentedRevision = commentedResult.structuredContent.revision
+  assert.notEqual(commentedRevision, commentedFile.revision)
+  assert.equal((await f.files.openFile(f.alice.token, commentedFile.fileId)).file.revision, commentedRevision)
+  assert.deepEqual(await f.files.readFile(f.alice.token, commentedFile.fileId, commentedFile.revision), commentedBytes)
+  const commentedOutput = await JSZip.loadAsync(await f.files.readFile(f.alice.token, commentedFile.fileId, commentedRevision))
+  const commentedXml = await commentedOutput.file(worksheet).async('string')
+  assert.equal(commentedXml.split(comment).length, 2)
+  const uncommentedXml = commentedXml.replace(comment, '')
+  assert.match(uncommentedXml, /<c r="A2"[^>]*><v>21\.25<\/v><\/c>/)
+  assert.match(uncommentedXml, /<c r="H3"[^>]*t="inlineStr"><is><t[^>]*>=SUM\(A1:A2\)<\/t>/)
+  assert.match(uncommentedXml, /<c r="H4"[^>]*t="b"><v>1<\/v><\/c>/)
+  assert.doesNotMatch(uncommentedXml, /<c r="D2"[^>]*><v>0\.125<\/v>/)
+  const commentedHistory = await f.transactions.withPrincipalTransaction({ kind: 'session', token: f.alice.token }, connection =>
+    connection.query('SELECT id FROM file_revisions WHERE file_id=$1', [commentedFile.fileId]))
+  assert.equal(commentedHistory.rowCount, 2)
 
   const aliased = await JSZip.loadAsync(original)
   const relsPath = 'xl/_rels/workbook.xml.rels'

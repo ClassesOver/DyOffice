@@ -149,7 +149,7 @@ renderer call sites resolved by symbol, including shared workspace packages.
 | `desktop.writeMergeOutput` | request | invoke `docs:merge-output` | 1 | `browser-native` | `download-outputs` |
 | `desktop.fontMetrics` | request | invoke `docs:font-metrics` | 1 | `browser-native` | `font-metrics` |
 | `desktop.fontAliases` | request | invoke `docs:font-aliases` | 1 | `browser-native` | `font-metrics` |
-| `desktop.print` | request | invoke `docs:print` | 1 | `browser-native` | `print` |
+| `desktop.print` | request | invoke `docs:print` | 2 | `browser-native` | `print` |
 | `desktop.listPrinters` | request | invoke `docs:printers` | 1 | `unsupported` | `printer-enumeration` |
 | `desktop.exportPdf` | request | invoke `docs:export-pdf` | 1 | `isolated-worker` | `pdf-export-chromium` |
 | `desktop.exportHtml` | request | invoke `docs:export-html` | 1 | `browser-native` | `download-outputs` |
@@ -178,7 +178,7 @@ renderer call sites resolved by symbol, including shared workspace packages.
 | `desktop.imageSearch` | request | invoke `ai:image-search` | 1 | `server-api` | `ai-media-search` |
 | `desktop.analyzeMedia` | request | invoke `docs:analyze-media` | 1 | `server-api` | `ai-media-search` |
 | `desktop.fetchImage` | request | invoke `ai:fetch-image` | 4 | `server-api` | `ai-media-search` |
-| `desktop.fetchClipboardImage` | local | — | 1 | `browser-native` | `docs-clipboard-image` |
+| `desktop.fetchClipboardImage` | local | — | 2 | `browser-native` | `docs-clipboard-image` |
 | `desktop.aiGenerateImage` | request | invoke `docs:ai-generate-image` | 1 | `server-api` | `ai-media-search` |
 | `desktop.pickAttachments` | request | invoke `files:pick` | 2 | `server-api` | `attachments` |
 | `desktop.addAttachmentPaths` | request | invoke `files:add` | 5 | `server-api` | `attachments` |
@@ -272,7 +272,7 @@ renderer call sites resolved by symbol, including shared workspace packages.
 | `desktopApi.writeWorkbookRecovery` | request | invoke `$IPC_CHANNELS.writeWorkbookRecovery` | 1 | `browser-native` | `dirty-and-drafts` |
 | `desktopApi.autoRenameWorkbook` | request | invoke `$IPC_CHANNELS.autoRenameWorkbook` | 1 | `server-api` | `file-lifecycle` |
 | `desktopApi.exportPdf` | request | invoke `$IPC_CHANNELS.exportPdf` | 2 | `isolated-worker` | `pdf-export-chromium` |
-| `desktopApi.printWorkbook` | request | invoke `$IPC_CHANNELS.printWorkbook` | 2 | `browser-native` | `print` |
+| `desktopApi.printWorkbook` | request | invoke `$IPC_CHANNELS.printWorkbook` | 3 | `browser-native` | `print` |
 | `desktopApi.listPrinters` | request | invoke `$IPC_CHANNELS.listPrinters` | 1 | `unsupported` | `printer-enumeration` |
 | `desktopApi.exportCsv` | request | invoke `$IPC_CHANNELS.exportCsv` | 1 | `browser-native` | `download-outputs` |
 | `desktopApi.confirmCsvSave` | request | invoke `$IPC_CHANNELS.csvSaveConfirm` | 1 | `desktop-only` | `save-dialog-targets` |

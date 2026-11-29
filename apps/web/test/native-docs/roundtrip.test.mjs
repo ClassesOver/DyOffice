@@ -1275,7 +1275,11 @@ test('native DyOffice DOCX renders, edits, commits, refreshes and preserves unre
   assert.equal((await f.app.inject({ url: filePath,headers: cookie(f.bob.token) })).statusCode,404)
   const html = await f.app.inject({ url: filePath,headers: cookie(f.alice.token) })
   assert.equal(html.statusCode,200)
-  assert.deepEqual((await f.app.inject({ url: '/api/v1/capabilities',headers: cookie(f.alice.token) })).json(),{ docx: 'editable',xlsx: 'unsupported',pptx: 'unsupported',pdf: 'unsupported' })
+  assert.deepEqual((await f.app.inject({ url: '/api/v1/capabilities',headers: cookie(f.alice.token) })).json(),{
+    docx: 'editable',xlsx: 'unsupported',pptx: 'unsupported',pdf: 'unsupported',
+    docImport: 'editable',dotImport: 'editable',hwpImport: 'editable',
+    hwpxImport: 'editable',odtImport: 'editable',ottImport: 'editable',
+  })
   assert.equal((await f.app.inject({ url: '/api/v1/files/' + f.opened.file.fileId,headers: cookie(f.alice.token) })).json().capabilities.docx,'editable')
   assert.equal(html.headers['cache-control'],'private, no-store')
   const asset = html.body.match(/src="([^"]+\.js)"/)[1]
