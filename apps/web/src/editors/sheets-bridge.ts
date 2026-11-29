@@ -136,7 +136,8 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
     if (disposed) throw hostError('UNAVAILABLE','disposed')
     const controller = new AbortController(); controllers.add(controller)
     try {
-      for (let attempt=0;attempt<2;attempt++) {
+      let refreshed = false, retriedOpening = false
+      for (;;) {
         if (!csrf) {
           const response = await fetchImpl('/api/v1/auth/csrf',{credentials:'same-origin',cache:'no-store',signal:controller.signal})
           if (!response.ok) throw hostError('UNAUTHORIZED','session')
@@ -147,7 +148,26 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
         const proof=csrf
         const grant=method!=='unlock'?unlockGrant?.id:undefined
         const response = await fetchImpl(`/api/v1/files/${fileId}/sheets/${method}`,{method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal,headers:{'content-type':'application/json','x-csrf-token':proof!,...(grant?{'x-dyoffice-workbook-unlock':grant}:{})},body:JSON.stringify({revision,...input})})
-        if(response.status===403 && attempt===0){if(csrf===proof)csrf=undefined;continue}
+        if(response.status===403 && !refreshed){refreshed=true;if(csrf===proof)csrf=undefined;continue}
+        // Only the initial read-only viewport may retry explicit transfer
+        // backpressure. Never replay writes or keep retrying a busy service.
+        if(!retriedOpening && method==='inspect' && 'openingViewport' in input && input.openingViewport===true &&
+          response.status===503 && response.headers.get('retry-after')==='1'){
+          retriedOpening=true
+          void response.body?.cancel().catch(()=>{})
+          const signal=controller.signal
+          signal.throwIfAborted()
+          await new Promise<void>((resolve,reject)=>{
+            const done=()=>{signal.removeEventListener('abort',abort);resolve()}
+            const abort=()=>{clearTimeout(timer);reject(signal.reason)}
+            const timer=setTimeout(done,1_000)
+            signal.addEventListener('abort',abort,{once:true})
+          })
+          signal.throwIfAborted()
+          if(host.getState(fileId).revision.revision!==revision || unlockGrant?.id!==grant)
+            throw hostError('CONFLICT','workbook opening revision')
+          continue
+        }
         if(response.status===422&&method==='unlock')throw Error(prefs.language==='en'?'The workbook password is incorrect.':'工作簿密码错误。')
         if (!response.ok) throw Object.assign(hostError(response.status === 401 || response.status === 403 ? 'UNAUTHORIZED' : response.status === 409 ? 'CONFLICT' : 'UNAVAILABLE','workbook read'),{status:response.status})
         if (!response.headers.get('content-type')?.includes('application/json')) throw hostError('INVALID_RESPONSE','workbook read')

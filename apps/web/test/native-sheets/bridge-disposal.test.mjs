@@ -128,3 +128,46 @@ for(const phase of ['receipt','metadata']) {
   assert.equal(f.host.getState(f.fileId).status,'idle','a confirmed host receipt remains committed')
  })
 }
+
+const busyInspection=(retryAfter='1')=>new Response('{}',{status:503,headers:{'content-type':'application/json',...(retryAfter?{'retry-after':retryAfter}:{})}})
+
+test('opening viewport retries one explicitly backpressured inspection using the same revision',async t=>{
+ const calls=[]
+ const f=await fixture(t,(path,init)=>{
+  if(!path.endsWith('/sheets/inspect'))return
+  calls.push({body:JSON.parse(init.body),at:performance.now()})
+  if(calls.length===1)return busyInspection()
+ })
+ const file=await f.bridge.api.selectWorkbook()
+ assert.equal(file.name,'test.xlsx')
+ assert.deepEqual(calls.map(call=>call.body),Array(2).fill({revision:f.initial.revision,openingViewport:true}))
+ assert.ok(calls[1].at-calls[0].at>=900,'honors the one second retry signal')
+ assert.deepEqual(f.counts(),{preparations:0,commits:0})
+})
+
+for(const [label,retryAfter,expected] of [['repeated backpressure','1',2],['unclassified service error',null,1]]){
+ test('opening viewport stops on '+label,async t=>{
+  let inspections=0
+  const f=await fixture(t,path=>path.endsWith('/sheets/inspect')?(inspections++,busyInspection(retryAfter)):undefined)
+  await assert.rejects(f.bridge.api.selectWorkbook(),{status:503})
+  assert.equal(inspections,expected)
+ })
+}
+
+test('disposing a backpressured opening prevents a second inspection',async t=>{
+ let inspections=0
+ const f=await fixture(t,(path,init)=>{
+  if(!path.endsWith('/sheets/inspect'))return
+  inspections++
+  const response=busyInspection()
+  const get=response.headers.get.bind(response.headers)
+  response.headers.get=name=>{
+   const value=get(name)
+   if(name.toLowerCase()==='retry-after')queueMicrotask(()=>f.bridge.dispose())
+   return value
+  }
+  return response
+ })
+ await assert.rejects(f.bridge.api.selectWorkbook(),{name:'AbortError'})
+ assert.equal(inspections,1)
+})

@@ -30,6 +30,22 @@ import {renderPdfPages} from '../../server/src/pdf/raster.mjs'
 
 const directory=process.env.DYOFFICE_TEST_NATIVE_PDF_DIST
 const liveImageConfig=process.env.DYOFFICE_LIVE_PDF_IMAGE_CONFIG
+
+async function expectPdfMockReply(t,assistant,label,mockTurns){
+ try {
+  await expect(assistant.getByText(label,{exact:true})).toBeVisible({timeout:15000})
+ } catch(error) {
+  const state=await assistant.evaluate(panel=>({
+   userMessages:panel.querySelectorAll('.ai-msg-user').length,
+   toolGroups:panel.querySelectorAll('.ai-work-group').length,
+   runningTools:panel.querySelectorAll('.ai-work-group.running').length,
+   hasAlert:!!panel.querySelector('[role="alert"]'),
+   thinking:!!panel.querySelector('.ai-msg-assistant [role="status"]'),
+  })).catch(()=>null)
+  t.diagnostic('PDF mock continuation: '+JSON.stringify({expected:label,turns:mockTurns(),state}))
+  throw error
+ }
+}
 test('workspace PDF zoom follows personal settings and keeps the last zoom within the account',{skip:!directory,timeout:90000},async t=>{
  let app
  const server=createServer((request,response)=>app.routing(request,response))
@@ -1285,12 +1301,14 @@ test('native PDF form marks and editable static fills follow an unsaved reorder'
   ['add_form_mark',{page:2,kind:'cross',x:205,y:155}],
  ]
  let modelTurns=0
- const results=[]
+ const results=[],mockTurns=[]
  await page.route('**/api/v1/ai/turns',route=>{
   if(isHomeHeroRequest(route.request()))return route.fallback()
   const callIndex=Math.floor(modelTurns/2)
   const works=modelTurns++%2===0
-  if(!works)results.push(route.request().postDataJSON().request.messages.at(-1).results[0])
+  const last=route.request().postDataJSON().request.messages.at(-1)
+  mockTurns.push({phase:works?'tool':'continuation',step:callIndex,resultCount:Array.isArray(last?.results)?last.results.length:0})
+  if(!works)results.push(last.results[0])
   const body=works?'event: tool_call\ndata: '+JSON.stringify({id:'form-'+callIndex,name:calls[callIndex][0],input:calls[callIndex][1]})
    :'event: delta\ndata: '+JSON.stringify({text:'Form step '+callIndex})
   return route.fulfill({contentType:'text/event-stream',body:body+'\n\nevent: done\ndata: {}\n\n'})
@@ -1309,7 +1327,7 @@ test('native PDF form marks and editable static fills follow an unsaved reorder'
  for(const step of calls.keys()){
   await assistant.getByRole('textbox',{name:'消息'}).fill('Apply form step '+step)
   await assistant.getByRole('button',{name:'发送',exact:true}).click()
-  await expect(assistant.getByText('Form step '+step,{exact:true})).toBeVisible({timeout:15000})
+  await expectPdfMockReply(t,assistant,'Form step '+step,()=>mockTurns)
   if(step<2)await expect(page.locator('.pdf-thumb').nth(step)).toHaveClass(/pdf-thumb-active/)
  }
  for(const result of results)assert.ok(!result.isError,result.output)
@@ -1489,7 +1507,10 @@ test('native PDF model receives visible page and selection context, and cites na
  const send=async(instruction,reply)=>{
   await composer.fill(instruction)
   await assistant.getByRole('button',{name:'发送',exact:true}).click()
-  await expect(assistant.getByText('Model reply '+reply,{exact:true})).toBeVisible({timeout:15000})
+  await expectPdfMockReply(t,assistant,'Model reply '+reply,()=>requests.map(({messages})=>{
+   const last=messages.at(-1)
+   return {phase:last?.role==='tool'?'continuation':'prompt',resultCount:Array.isArray(last?.results)?last.results.length:0}
+  }))
   return requests.at(-1).messages.findLast(message=>message.role==='user').text
  }
  await send('Reverse the two pages',2)
