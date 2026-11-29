@@ -81,7 +81,9 @@ test('workspace Sheets imports text into a selection with undo and save',{skip:!
  await activate('B2')
  const cells=['B2','B3','C3','D3','B4']
  const formula=()=>html.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('B2').getFormula())
- const before=await values(cells)
+ // The editor can be ready before the formula engine replaces the stale cached value.
+ const before=[25,null,null,null,null]
+ await expect.poll(()=>values(cells)).toEqual(before)
  assert.equal(await formula(),'=A2*2')
  await importText('too-many-cells.csv',Array(501).fill(Array(101).fill('text').join(',')).join('\n'))
  await expect(editor.locator('.workbook-status')).toContainText('over 50,000 cells')
