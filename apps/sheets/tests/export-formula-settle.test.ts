@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { IRenderManagerService } from '@univerjs/engine-render'
+import { SheetSkeletonManagerService } from '@univerjs/sheets-ui'
 
 import { createAiDocument } from '../src/renderer/ai/create-document'
 import { handleExportCsv } from '../src/renderer/csv-export'
@@ -42,6 +44,7 @@ function harness(pendingFormula = true, appliedBarrier = true) {
     getMaxRows: () => 10,
     getMaxColumns: () => 10,
     isSheetHidden: () => false,
+    getSelection: () => null,
     getSheet: () => ({
       getRowVisible: () => true,
       getColVisible: () => true,
@@ -60,16 +63,43 @@ function harness(pendingFormula = true, appliedBarrier = true) {
         resolveApplied = resolve
       }),
   )
+  const otherSheet = {
+    ...worksheet,
+    getSheetId: () => 'sheet-2',
+    getSheetName: () => 'Other sheet',
+    getRange: () => ({
+      ...worksheet.getRange(),
+      getRawValues: () => [[99]],
+      getDisplayValues: () => [['99']],
+    }),
+    getLastColumn: () => 0,
+  }
+  let activeSheet = worksheet
   const workbook = {
-    getActiveSheet: () => worksheet,
+    getId: () => 'book',
+    getActiveSheet: () => activeSheet,
     getActiveRange: () => null,
-    getSheets: () => [worksheet],
-    getSheetBySheetId: () => worksheet,
+    getSheets: () => [worksheet, otherSheet],
+    getSheetBySheetId: (id: string) => id === worksheet.getSheetId() ? worksheet : otherSheet,
     getSnapshot: () => ({
       sheets: { 'sheet-1': { cellData: { 0: Object.fromEntries(cells.entries()) } } },
     }),
   }
+  let renderedSheetId: string | undefined
   const runtime = {
+    univer: {
+      __getInjector: () => ({
+        get: (token: unknown) => {
+          if (token !== IRenderManagerService) throw new Error('unregistered')
+          return { getRenderById: () => ({
+            with: (service: unknown) => {
+              if (service !== SheetSkeletonManagerService) throw new Error('unregistered')
+              return { getCurrentParam: () => renderedSheetId ? { sheetId: renderedSheetId } : undefined }
+            },
+          }) }
+        },
+      }),
+    },
     univerAPI: {
       getActiveWorkbook: () => workbook,
       getFormula: () => ({
@@ -91,6 +121,7 @@ function harness(pendingFormula = true, appliedBarrier = true) {
     },
     flags: { preloadComplete: true, preloadRunning: false },
     editJournal: createEditJournal(),
+    hyperlinkTargets: new Map(),
     sheetFilePageSetups: new Map(),
     sheetPageBreaks: new Map(),
     sheetProtections: new Map(),
@@ -103,6 +134,8 @@ function harness(pendingFormula = true, appliedBarrier = true) {
     setMessage: () => undefined,
   }
   return {
+    switchActiveSheet: () => { activeSheet = otherSheet },
+    showSecondSheet: () => { renderedSheetId = otherSheet.getSheetId() },
     csvContext: { ...refs, requestSaveAs: () => undefined },
     pageLayoutContext: {
       ...refs,
@@ -174,6 +207,31 @@ describe('exports right after the load wait for the formula results', () => {
     h.applyCalculationResult(63.75)
     await exported
     expect(exportCsv.mock.calls[0]?.[0].content).toBe('21.25,3,63.75\r\n')
+  })
+
+  it('CSV exports the worksheet selected when requested even if focus changes during calculation', async () => {
+    const h = harness()
+    const exported = handleExportCsv(h.csvContext)
+    await tick()
+    expect(h.calculate).toHaveBeenCalledTimes(1)
+
+    h.switchActiveSheet()
+    h.finishCalculation()
+    await exported
+    expect(exportCsv).toHaveBeenCalledWith(expect.objectContaining({
+      activeSheetName: 'Sheet1', content: '2,3,6\r\n',
+    }))
+  })
+
+  it('CSV exports the rendered worksheet when the model still points to the previous tab', async () => {
+    const h = harness()
+    h.showSecondSheet()
+    const exported = handleExportCsv(h.csvContext)
+    h.finishCalculation()
+    await exported
+    expect(exportCsv).toHaveBeenCalledWith(expect.objectContaining({
+      activeSheetName: 'Other sheet', content: '99\r\n',
+    }))
   })
 
   it('CSV export of a workbook replaced during the pass is dropped', async () => {

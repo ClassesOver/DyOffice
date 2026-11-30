@@ -3510,6 +3510,7 @@ async function loadRange(
           sheetId,
           result.autoFilter,
           result.autoFilterColumns,
+          result.preserveDateAutoFilter,
         )
         applyDataValidations(runtime, state, sheetId, result.dataValidations)
         state.decorationsPendingSheets.delete(sheetId)
@@ -6151,6 +6152,7 @@ async function preloadEntireWorkbookInner(
             sheetId,
             result.autoFilter,
             result.autoFilterColumns,
+            result.preserveDateAutoFilter,
           )
           applyDataValidations(runtime, state, sheetId, result.dataValidations)
           state.decorationsPendingSheets.delete(sheetId)
@@ -6266,6 +6268,7 @@ function applySheetFilter(
   sheetId: string,
   autoFilter: WorkbookRangeResult['autoFilter'],
   autoFilterColumns: WorkbookRangeResult['autoFilterColumns'],
+  preserveDateAutoFilter?: true,
 ): void {
   if (state.appliedFilterSheets.has(sheetId)) return
   const sheet = state.file.sheets.find((candidate) => candidate.id === sheetId)
@@ -6283,7 +6286,10 @@ function applySheetFilter(
   state.filterOrigins.set(sheetId, {
     origin: autoFilter ? 'worksheet' : 'table',
     range,
+    ...(autoFilter && preserveDateAutoFilter ? { preserveOnly: true } : {}),
   })
+  // Do not claim or unhide cached rows on behalf of an incomplete predicate.
+  if (autoFilter && preserveDateAutoFilter) return
   // Installing the file's own filter must not mark the sheet filter-dirty.
   journalSuppression.active = true
   try {
@@ -6713,6 +6719,7 @@ export function collectFilterStates(
     const worksheet = workbook.getSheetBySheetId(sheetId)
     if (!worksheet) continue
     const origin = state.filterOrigins.get(sheetId)
+    if (origin?.preserveOnly) continue
     const filter = worksheet.getFilter()
     if (!filter) {
       // The user removed the filter; unhide what it was hiding.
@@ -8016,6 +8023,21 @@ export function a1RowRangeRef(
   return `'${name}'!$${columnLetter(fromColumn)}$${row + 1}:$${columnLetter(toColumn)}$${row + 1}`
 }
 
+/** Read the canvas' current worksheet without changing the workbook selection. */
+export function readRenderedSheetId(runtime: UniverRuntime, workbookId: string): string | undefined {
+  try {
+    return runtime.univer
+      .__getInjector()
+      .get(IRenderManagerService)
+      .getRenderById(workbookId)
+      ?.with(SheetSkeletonManagerService)
+      .getCurrentParam()?.sheetId
+  } catch {
+    // The render modules may not be registered yet.
+    return undefined
+  }
+}
+
 /// The sheet the float installs should target, resolved at timer-fire time —
 /// and from the RENDERED sheet (the skeleton the canvas shows), not the
 /// workbook model. A tab click during load can leave the model pointing at
@@ -8027,20 +8049,7 @@ export function a1RowRangeRef(
 export function resolveRenderedSheetId(runtime: UniverRuntime): string | undefined {
   const workbook = runtime.univerAPI.getActiveWorkbook()
   if (!workbook) return undefined
-  const renderSheetId = (() => {
-    try {
-      return runtime.univer
-        .__getInjector()
-        .get(IRenderManagerService)
-        .getRenderById(workbook.getId())
-        ?.with(SheetSkeletonManagerService)
-        .getCurrentParam()?.sheetId
-    } catch {
-      // Render modules not registered yet (redi throws): model fallback.
-      return undefined
-    }
-  })()
-  const sheetId = renderSheetId ?? workbook.getActiveSheet()?.getSheetId()
+  const sheetId = readRenderedSheetId(runtime, workbook.getId()) ?? workbook.getActiveSheet()?.getSheetId()
   if (!sheetId) return undefined
   if (workbook.getActiveSheet()?.getSheetId() !== sheetId) {
     const rendered = workbook.getSheetBySheetId(sheetId)
