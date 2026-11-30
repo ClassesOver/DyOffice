@@ -819,9 +819,7 @@ export function App({
       saveAsCopy: () => menuActionRef.current('save-as'),
       nameWithAi,
       openPrintPreview: () => menuActionRef.current('print'),
-      exportCsv: async () => {
-        if (await prepareCsvExport()) await handleExportCsvImpl(csvExportContext())
-      },
+      exportCsv: () => handleExportCsvImpl({ ...csvExportContext(), prepare: prepareCsvExport }),
       reload: () => saveGateRef.current.run(async () => {
         if (editorIsDirty()) return false
         const selected = await window.desktopApi.selectWorkbook()

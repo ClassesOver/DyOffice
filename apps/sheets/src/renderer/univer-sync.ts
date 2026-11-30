@@ -8023,6 +8023,21 @@ export function a1RowRangeRef(
   return `'${name}'!$${columnLetter(fromColumn)}$${row + 1}:$${columnLetter(toColumn)}$${row + 1}`
 }
 
+/** Read the canvas' current worksheet without changing the workbook selection. */
+export function readRenderedSheetId(runtime: UniverRuntime, workbookId: string): string | undefined {
+  try {
+    return runtime.univer
+      .__getInjector()
+      .get(IRenderManagerService)
+      .getRenderById(workbookId)
+      ?.with(SheetSkeletonManagerService)
+      .getCurrentParam()?.sheetId
+  } catch {
+    // The render modules may not be registered yet.
+    return undefined
+  }
+}
+
 /// The sheet the float installs should target, resolved at timer-fire time —
 /// and from the RENDERED sheet (the skeleton the canvas shows), not the
 /// workbook model. A tab click during load can leave the model pointing at
@@ -8034,20 +8049,7 @@ export function a1RowRangeRef(
 export function resolveRenderedSheetId(runtime: UniverRuntime): string | undefined {
   const workbook = runtime.univerAPI.getActiveWorkbook()
   if (!workbook) return undefined
-  const renderSheetId = (() => {
-    try {
-      return runtime.univer
-        .__getInjector()
-        .get(IRenderManagerService)
-        .getRenderById(workbook.getId())
-        ?.with(SheetSkeletonManagerService)
-        .getCurrentParam()?.sheetId
-    } catch {
-      // Render modules not registered yet (redi throws): model fallback.
-      return undefined
-    }
-  })()
-  const sheetId = renderSheetId ?? workbook.getActiveSheet()?.getSheetId()
+  const sheetId = readRenderedSheetId(runtime, workbook.getId()) ?? workbook.getActiveSheet()?.getSheetId()
   if (!sheetId) return undefined
   if (workbook.getActiveSheet()?.getSheetId() !== sheetId) {
     const rendered = workbook.getSheetBySheetId(sheetId)

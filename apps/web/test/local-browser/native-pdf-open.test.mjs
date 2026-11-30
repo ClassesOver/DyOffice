@@ -1625,9 +1625,8 @@ for (const theme of ['light','dark']) test(`native PDF saves and reopens an assi
  await expect(page.locator('html')).toHaveAttribute('data-theme',theme)
  await page.getByRole('button',{name:'AI 助手',exact:true}).click()
  const assistant=page.locator('.shared-editor-assistant')
- await assistant.getByRole('textbox',{name:'消息'}).fill('Check the printed Consent box.')
- await assistant.getByRole('button',{name:'发送',exact:true}).click()
  try{
+  await submitPdfAssistantPrompt(page,assistant,'Check the printed Consent box.')
   await expect(assistant.getByText('Printed mark queued',{exact:true})).toBeVisible({timeout:15000})
  }catch(error){
   t.diagnostic(JSON.stringify({theme,turns:turn,toolResult:result?.summary??null,toolError:result?.isError??null,

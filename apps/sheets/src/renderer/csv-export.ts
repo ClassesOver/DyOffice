@@ -16,6 +16,7 @@ import { t } from './i18n/locale'
 import { DATE_1904_OFFSET, isCalendarDatePattern, patternType } from './numfmt-fix'
 import { showToast } from './toast-bus'
 import type { LazyWorkbookState, UniverRuntime } from './univer-state'
+import { readRenderedSheetId } from './univer-sync'
 
 /// Rows fetched per getDisplayValues call, bounding the facade's allocation.
 const EXPORT_ROW_BLOCK = 4096
@@ -25,6 +26,7 @@ export interface CsvExportContext {
   univerRef: { readonly current: UniverRuntime | null }
   lazyWorkbookRef: { readonly current: LazyWorkbookState | null }
   setMessage: (message: string) => void
+  prepare?: () => Promise<boolean>
   /// Routes into the regular Save As flow when the user picks "Save as .xlsx"
   /// in the formula-loss warning.
   requestSaveAs: () => void
@@ -235,17 +237,27 @@ export async function captureActiveSheetCsv(
   ctx: Omit<CsvExportContext, 'requestSaveAs'>,
 ): Promise<WorkbookExportCsvRequest | null> {
   const runtime = ctx.univerRef.current
-  if (!runtime || !activeCsvSheet(runtime)) return null
+  const workbook = runtime?.univerAPI.getActiveWorkbook()
+  if (!runtime || !workbook) return null
+  const workbookId = workbook.getId()
+  // Capture the visible tab at the request, before preload or formula work can
+  // change focus. The canvas and the model can briefly disagree during import.
+  const sheetId = readRenderedSheetId(runtime, workbookId) ?? workbook.getActiveSheet()?.getSheetId()
+  if (!sheetId) return null
   const state = ctx.lazyWorkbookRef.current
+  const sameWorkbook = () => ctx.univerRef.current === runtime &&
+    ctx.lazyWorkbookRef.current === state && runtime.univerAPI.getActiveWorkbook()?.getId() === workbookId
+  if (ctx.prepare && (!(await ctx.prepare()) || !sameWorkbook())) return null
   if (state && !state.flags.preloadComplete) {
     ctx.setMessage(t('appCsvExportNeedsFullLoad'))
     return null
   }
   await settleFormulas(runtime)
-  // The formula pass awaited: take the sheet again, it may have changed meanwhile.
-  const active = activeCsvSheet(runtime)
-  if (!active || ctx.univerRef.current !== runtime || ctx.lazyWorkbookRef.current !== state) return null
-  const { sheet, sheetCount } = active
+  if (!sameWorkbook()) return null
+  const current = runtime.univerAPI.getActiveWorkbook()
+  const sheet = current?.getSheetBySheetId(sheetId) as CsvWorksheet | null | undefined
+  if (!current || !sheet) return null
+  const sheetCount = current.getSheets().length
   const content = serializeActiveSheetCsv(
     sheet,
     state,
