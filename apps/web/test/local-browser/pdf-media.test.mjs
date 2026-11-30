@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url'
 import {PDFDocument,rgb} from 'pdf-lib'
 import {PNG} from 'pngjs'
 import {expect} from '@playwright/test'
+import {submitPdfAssistantPrompt} from '../helpers/pdf-assistant-submit.mjs'
 import {isHomeHeroRequest,stubHomeHero} from '../helpers/home-hero.mjs'
 import {launchTestBrowser,recordVerifiedOfficeEffect} from '../helpers/browser.mjs'
 import {fileFixture,importFile} from '../helpers/files.mjs'
@@ -67,7 +68,14 @@ for(const generatedFormat of ['png','gif','webp','animated-gif','animated-webp']
  await expect.poll(()=>publicSettings.some(settings=>settings.catalog.some(entry=>entry.id==='image-gen'&&entry.ready)&&settings.catalog.some(entry=>entry.id==='image-search'&&entry.ready))).toBe(true)
  const assistant=tab.locator('.shared-editor-assistant')
  for(let index=0;index<14;index++){
-  await assistant.getByRole('textbox',{name:'消息',exact:true}).fill('Run media step '+index);await assistant.getByRole('button',{name:'发送',exact:true}).click();await expect(assistant.getByText('Media result '+index,{exact:true})).toBeVisible({timeout:30000})
+  await submitPdfAssistantPrompt(tab,assistant,'Run media step '+index)
+  try{
+   await expect(assistant.getByText('Media result '+index,{exact:true})).toBeVisible({timeout:30000})
+  }catch(error){
+   t.diagnostic('PDF media continuation: '+JSON.stringify({format:generatedFormat,step:index,upstreamRequests:network.writes,mediaRequests:apiCalls.length,
+    hasAlert:await assistant.getByRole('alert').count().then(count=>count>0).catch(()=>null)}))
+   throw error
+  }
   const result=JSON.parse(JSON.parse(network.wire.toString()).messages.filter(message=>message.role==='tool').at(-1).content);assert.ok(!result.isError,result.output)
   if(index===0){
    assert.match(result.output,/Office icon[^\n]*\n\s+https:\/\/images\.example\/icon\.gif/)

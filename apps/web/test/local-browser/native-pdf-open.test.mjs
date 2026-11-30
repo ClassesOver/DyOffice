@@ -8,6 +8,7 @@ import {deflateSync} from 'node:zlib'
 import JSZip from 'jszip'
 import {PDFArray,PDFDict,PDFDocument,PDFHexString,PDFName,PDFRawStream,PDFString,concatTransformationMatrix,degrees,drawObject,popGraphicsState,pushGraphicsState,rgb} from 'pdf-lib'
 import {expect} from '@playwright/test'
+import {submitPdfAssistantPrompt} from '../helpers/pdf-assistant-submit.mjs'
 import {docxBytes,fileFixture,importFile} from '../helpers/files.mjs'
 import {createWorkspaceService} from '../../server/src/modules/workspace/service.ts'
 import {launchTestBrowser,recordVerifiedOfficeEffect} from '../helpers/browser.mjs'
@@ -1325,8 +1326,7 @@ test('native PDF form marks and editable static fills follow an unsaved reorder'
  await page.getByRole('button',{name:'AI 助手',exact:true}).click()
  const assistant=page.locator('.shared-editor-assistant')
  for(const step of calls.keys()){
-  await assistant.getByRole('textbox',{name:'消息'}).fill('Apply form step '+step)
-  await assistant.getByRole('button',{name:'发送',exact:true}).click()
+  await submitPdfAssistantPrompt(page,assistant,'Apply form step '+step)
   await expectPdfMockReply(t,assistant,'Form step '+step,()=>mockTurns)
   if(step<2)await expect(page.locator('.pdf-thumb').nth(step)).toHaveClass(/pdf-thumb-active/)
  }
@@ -1503,10 +1503,9 @@ test('native PDF model receives visible page and selection context, and cites na
  await page.goto(origin+'/native-pdf/?fileId='+file.fileId)
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
  await page.getByRole('button',{name:'AI 助手',exact:true}).click()
- const assistant=page.locator('.shared-editor-assistant'),composer=assistant.getByRole('textbox',{name:'消息'})
+ const assistant=page.locator('.shared-editor-assistant')
  const send=async(instruction,reply)=>{
-  await composer.fill(instruction)
-  await assistant.getByRole('button',{name:'发送',exact:true}).click()
+  await submitPdfAssistantPrompt(page,assistant,instruction)
   await expectPdfMockReply(t,assistant,'Model reply '+reply,()=>requests.map(({messages})=>{
    const last=messages.at(-1)
    return {phase:last?.role==='tool'?'continuation':'prompt',resultCount:Array.isArray(last?.results)?last.results.length:0}
