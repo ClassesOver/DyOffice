@@ -13,7 +13,7 @@ import {createAiDocCreationQueue,type AiDocCreationResult} from './ai-doc-creati
 import {isRevisionRef,type OpenFileResult,type RevisionRef} from '../../../../packages/web-contracts/src/api'
 import {AssistantChannelsPage} from './AssistantChannelsPage'
 import {BackgroundTasksPage} from './BackgroundTasksPage'
-import React,{useEffect,useState,useCallback,useMemo,useRef} from 'react'
+import React,{useEffect,useLayoutEffect,useState,useCallback,useMemo,useRef} from 'react'
 import {createRoot} from 'react-dom/client'
 import {WorkspaceSettings} from './WorkspaceSettings'
 import {NativeSettingsDialog} from './NativeSettingsDialog'
@@ -655,7 +655,8 @@ function Shell({recovery=false}:{recovery?:boolean}){
   event.stopPropagation()
   if(!event.repeat)openWorkspaceFile()
  },[workspaceShortcutsActive,openWorkspaceFile])
- useEffect(()=>{
+ // Keep the shortcut in sync with the visible workspace at commit, including the first Home render.
+ useLayoutEffect(()=>{
   window.addEventListener('keydown',openShortcut)
   return()=>window.removeEventListener('keydown',openShortcut)
  },[openShortcut])

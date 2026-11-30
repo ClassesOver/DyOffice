@@ -322,6 +322,33 @@ test('workspace opens XLSM, writes cell edits and saves XLSM copies with the ori
  await verify(copy.id,copy.revision)
 })
 
+test('workspace accepts Ctrl+O as soon as Home mounts after sign-in',{skip:!built,timeout:30000},async t=>{
+ const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+14
+ const origin='http://localhost:'+port
+ const f=await fileFixture(t,{origin,localShellDirectory:officeBrowserAsset('local-shell')})
+ await f.app.listen({port,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage()
+ await stubHomeHero(page)
+ await page.goto(origin)
+ await page.getByLabel('用户名',{exact:true}).fill('alice')
+ await page.getByLabel('密码',{exact:true}).fill(password)
+ // Dispatch when Home first enters the DOM, without waiting for another paint
+ // or passive React effects as a Playwright visibility assertion can do.
+ await page.evaluate(()=>{
+  const observer=new MutationObserver(()=>{
+   if(!document.querySelector('.home'))return
+   observer.disconnect()
+   document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{
+    key:'o',ctrlKey:true,bubbles:true,cancelable:true,
+   }))
+  })
+  observer.observe(document.getElementById('app'),{childList:true,subtree:true})
+ })
+ await page.getByRole('button',{name:'登录',exact:true}).click()
+ await expect(page.getByRole('dialog',{name:'上传文件',exact:true})).toBeVisible()
+})
+
 test(`workspace opens TSV${workbookImportWasi?' and legacy workbooks':''} uploads as editable XLSX copies`,{skip:!built,timeout:workbookImportWasi?240000:120000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+9
  const origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
