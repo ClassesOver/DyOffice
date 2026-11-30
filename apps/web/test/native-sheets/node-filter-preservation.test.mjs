@@ -217,7 +217,7 @@ test('Web XLSX filter saves preserve unsupported criteria on untouched columns',
     },
   )
 
-  await t.test('reads basic values alongside a date group and preserves the group on a different column edit', async () => {
+  await t.test('does not expose partial mixed date criteria and preserves their XML', async () => {
     const mixed = "<filterColumn colId='0'><filters blank='1'><filter val='Open &amp; ready'/><dateGroupItem year='2026' month='2' dateTimeGrouping='month'/></filters></filterColumn>"
     const oversized = '<filterColumn colId="2"><filters><filter val="Open"/><filter val="' +
       'a'.repeat(32_768) + '"/><dateGroupItem year="2026" dateTimeGrouping="year"/></filters></filterColumn>'
@@ -226,13 +226,14 @@ test('Web XLSX filter saves preserve unsupported criteria on untouched columns',
     zip.file(part, original.replace('</sheetData>', '</sheetData><autoFilter ref="A1:C3">' + mixed +
       '<filterColumn colId="1"><filters><filter val="25"/></filters></filterColumn>' + oversized + '</autoFilter>'))
     const bytes = await zip.generateAsync({ type: 'nodebuffer' })
-    const { autoFilterColumns } = await native.readRange(bytes, 'Acceptance', span)
+    const { autoFilterColumns, preserveDateAutoFilter } = await native.readRange(bytes, 'Acceptance', span)
+    assert.equal(preserveDateAutoFilter, true)
     assert.deepEqual(autoFilterColumns, [
-      { colId: 0, values: ['Open & ready'], blank: true }, { colId: 1, values: ['25'] },
+      { colId: 1, values: ['25'] },
     ])
     const ordinary = await save(bytes, sheetsSaveRequest('sheet-1', [{ row: 1, column: 2, value: 19, writeValue: true }]))
     assert.ok((await (await JSZip.loadAsync(ordinary)).file(part).async('string')).includes(mixed))
-    const edited = await save(bytes, filterChange([autoFilterColumns[0], { colId: 1, values: ['15'] }]))
+    const edited = await save(bytes, filterChange([{ colId: 1, values: ['15'] }]))
     const editedXml = await (await JSZip.loadAsync(edited)).file(part).async('string')
     assert.ok(editedXml.includes(mixed))
     assert.ok(editedXml.includes(oversized))

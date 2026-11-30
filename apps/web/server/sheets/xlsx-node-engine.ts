@@ -53,7 +53,7 @@ interface ParsedCell {
 }
 
 type SheetViewMetadata=Pick<WorkbookFile['sheets'][number],'tabColor'|'showGridLines'|'showFormulas'|'showRowColHeaders'|'rightToLeft'|'zoomScale'|'outlineLevelRow'|'outlineLevelCol'|'outlineSummaryBelow'|'outlineSummaryRight'>
-type SheetMetadata=Pick<WorkbookRangeResult,'sheetProtection'|'protectedRanges'|'autoFilter'|'autoFilterColumns'|'rows'|'merges'|'conditionalRules'|'hyperlinks'|'dataValidations'|'rowBreaks'|'colBreaks'|'pageSetup'>
+type SheetMetadata=Pick<WorkbookRangeResult,'sheetProtection'|'protectedRanges'|'autoFilter'|'autoFilterColumns'|'preserveDateAutoFilter'|'rows'|'merges'|'conditionalRules'|'hyperlinks'|'dataValidations'|'rowBreaks'|'colBreaks'|'pageSetup'>
   & Pick<WorkbookFile['sheets'][number],'chartSheet'|'columnWidths'|'defaultRowHeight'|'defaultColumnWidth'|'defaultRowHeightFixed'|'baseColumnWidth'|'freeze'|'comments'|'tables'|'sparklines'>
   & { view: SheetViewMetadata; dimension?: Bounds; rowExtent: number }
 type FilterColumn=WorkbookRangeResult['autoFilterColumns'][number]
@@ -557,10 +557,11 @@ function positiveStyle(raw:string|undefined){
   return Number.isSafeInteger(n)&&n>0?n:undefined
 }
 
-function readAutoFilter(element:ScopedElement|undefined):Pick<SheetMetadata,'autoFilter'|'autoFilterColumns'> {
+function readAutoFilter(element:ScopedElement|undefined):Pick<SheetMetadata,'autoFilter'|'autoFilterColumns'|'preserveDateAutoFilter'> {
   const autoFilter=sheetArea(element?.attributes.get('ref'))
   const autoFilterColumns:FilterColumn[]=[]
   if(!element||!autoFilter)return {autoFilter,autoFilterColumns}
+  let preserveDateAutoFilter=false
   for(const column of scopedChildren(element)){
     if(!isElement(column,'filterColumn',element.namespace))continue
     const id=column.attributes.get('colId')
@@ -568,19 +569,22 @@ function readAutoFilter(element:ScopedElement|undefined):Pick<SheetMetadata,'aut
     const colId=Number(id)
     if(colId>autoFilter.endColumn-autoFilter.startColumn)continue
     const criteria=scopedChildren(column).filter(child=>child.namespace===column.namespace)
-    if(criteria.some(({local})=>['top10','dynamicFilter','colorFilter','iconFilter','extLst'].includes(local)))continue
     const filters=criteria.find(child=>child.local==='filters')
     const custom=criteria.find(child=>child.local==='customFilters')
     const items=filters ? scopedChildren(filters).filter(child=>child.namespace===filters.namespace) : []
+    // A date group is ORed with literal values and blanks. Never publish
+    // that partial predicate; the editor must keep the file's row mask.
+    if(items.some(child=>child.local==='dateGroupItem')){
+      preserveDateAutoFilter=true
+      continue
+    }
+    if(autoFilterColumns.length>=1_000 || criteria.some(({local})=>['top10','dynamicFilter','colorFilter','iconFilter','extLst'].includes(local)))continue
     const valueItems=items.filter(child=>child.local==='filter')
     const values=valueItems.flatMap(filter=>{
       const val=filter.attributes.get('val')
       return val!==undefined&&val.length<=32_767?[val]:[]
     }).slice(0,10_000)
     const blank=enabled(filters?.attributes.get('blank'))
-    // Keep a mixed date filter opaque if the editor cannot round-trip its value list.
-    if(items.some(child=>child.local==='dateGroupItem')&&((!values.length&&!blank)
-      ||values.length!==valueItems.length))continue
     const comparisonInputs=custom ? scopedChildren(custom).flatMap(filter=>{
       if(!isElement(filter,'customFilter',custom.namespace))return []
       const val=filter.attributes.get('val')
@@ -593,9 +597,8 @@ function readAutoFilter(element:ScopedElement|undefined):Pick<SheetMetadata,'aut
     if(filters===undefined&&!validComparisons)continue
     autoFilterColumns.push({colId,...(filters!==undefined?{values,...(blank?{blank:true}:{})}:{}),
       ...(validComparisons?{customs:{filters:validComparisons,...(enabled(custom?.attributes.get('and'))?{and:true}:{})}}:{})})
-    if(autoFilterColumns.length===1_000)break
   }
-  return {autoFilter,autoFilterColumns}
+  return {autoFilter,autoFilterColumns,...(preserveDateAutoFilter?{preserveDateAutoFilter:true}:{})}
 }
 
 /** Inflates each part at most once per command; the readers below share workbook.xml and its rels. */
@@ -938,6 +941,7 @@ function readRange(sheet: ParsedSheet,r: Bounds) {
     conditionalRules: sheet.conditionalRules,
     autoFilter: sheet.autoFilter,
     autoFilterColumns: sheet.autoFilterColumns,
+    ...(sheet.preserveDateAutoFilter?{preserveDateAutoFilter:true as const}:{}),
     dataValidations: sheet.dataValidations,
     sheetProtection: sheet.sheetProtection,
     rowBreaks: sheet.rowBreaks,

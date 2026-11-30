@@ -1941,3 +1941,77 @@ test('PPTX presenter opens a private synced audience window',{skip:!built,timeou
  await expect(page.getByRole('tab',{name:'presenter.pptx',exact:true})).toHaveAttribute('aria-selected','true')
  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
 })
+
+test('streamed Sheets preserves saved mixed date filter visibility through edit and reopen',{skip:!built,timeout:120000},async t=>{
+ const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+23
+ const origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
+ await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:false})
+ const gateway=fileURLToPath(new URL('../../dist-sheets-server/',import.meta.url))
+ const sheets=await configuredSheetsRuntime({DYOFFICE_AUTH_MODE:'local',DYOFFICE_SANDBOX_MODE:'subprocess',DYOFFICE_DEPLOYMENT_ID:f.deploymentId,
+  DYOFFICE_XLSX_NODE_ENGINE:join(gateway,'xlsx-node-engine.mjs'),DYOFFICE_XLSX_GATEWAY_RUNNER:join(gateway,'gateway-process.mjs'),DYOFFICE_NATIVE_XLSX_DIRECTORY:officeBrowserAsset('sheets'),
+ },{enabled:true})
+ f.cleanup.unshift(()=>sheets.close())
+ const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,
+  origin,csrfKey:f.csrfKey,objectStore:f.objects,localShellDirectory:officeBrowserAsset('local-shell'),...sheets})
+ f.cleanup.unshift(()=>app.close())
+ await app.listen({port,host:'127.0.0.1'})
+ const zip=await JSZip.loadAsync(await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url)))
+ const part='xl/worksheets/sheet1.xml'
+ const filter='<autoFilter ref="A1:B5"><filterColumn colId="0"><filters blank="1"><filter val="Open &amp; ready"/><dateGroupItem year="2026" month="2" dateTimeGrouping="month"/></filters></filterColumn></autoFilter>'
+ const text=(cell,value)=>'<c r="'+cell+'" t="inlineStr"><is><t>'+value+'</t></is></c>'
+ const rows='<row r="1">'+text('A1','Value')+text('B1','ID')+'</row>'+
+  '<row r="2"><c r="A2" s="1"><v>46068</v></c>'+text('B2','date')+'</row>'+
+  '<row r="3">'+text('A3','Open &amp; ready')+text('B3','literal')+'</row>'+
+  '<row r="4">'+text('B4','blank')+'</row>'+
+  '<row r="5" hidden="1">'+text('A5','Closed')+text('B5','excluded')+'</row>'+
+  '<row r="20000">'+text('ZZ20000','force-streamed')+'</row>'
+ const xml=await zip.file(part).async('string')
+ zip.file(part,xml.replace('<dimension ref="A1:F3"/>','<dimension ref="A1:ZZ20000"/>')
+  .replace(/<sheetData>[\s\S]*?<\/sheetData>/,'<sheetData>'+rows+'</sheetData>'+filter))
+ const {file}=await importFile(f,f.alice.token,await zip.generateAsync({type:'nodebuffer'}),'mixed-date.xlsx')
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage()
+ await page.addInitScript(()=>{window.__genofficeDebugHooks=true})
+ await stubHomeHero(page)
+ await page.goto(origin)
+ await page.getByLabel('用户名',{exact:true}).fill('alice')
+ await page.getByLabel('密码',{exact:true}).fill(password)
+ await page.getByRole('button',{name:'登录',exact:true}).click()
+ await expect(page.locator('.home')).toBeVisible()
+ const open=()=>page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
+ await open()
+ const editor=page.frameLocator(`iframe[data-document-id="${file.fileId}"]`),html=editor.locator('html')
+ await expect(html).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ const visible=()=>html.evaluate(()=>{
+  const sheet=window.__genofficeDebug?.univerAPI.getActiveWorkbook()?.getActiveSheet()
+  return sheet&&[1,2,3,4].filter(row=>sheet.getSheet().getRowVisible(row)).map(row=>sheet.getRange(row,1,1,1).getValue())
+ })
+ await expect.poll(visible).toEqual(['date','literal','blank'])
+ assert.equal(await html.evaluate(async()=>{
+  const api=window.__genofficeDebug.univerAPI
+  const workbook=api.getActiveWorkbook()
+  const sheet=workbook.getActiveSheet()
+  sheet.getRange('A1:B5').activate()
+  return api.executeCommand('sheet.command.smart-toggle-filter',{unitId:sheet.getSheet().getUnitId(),subUnitId:sheet.getSheetId()})
+ }),false)
+ assert.equal(await html.evaluate(()=>{
+  const api=window.__genofficeDebug.univerAPI,sheet=api.getActiveWorkbook().getActiveSheet()
+  return api.executeCommand('sheet.operation.open-filter-panel',{unitId:sheet.getSheet().getUnitId(),subUnitId:sheet.getSheetId(),col:0})
+ }),false)
+ await expect(editor.locator('.workbook-status')).toContainText('Excel date filter is preserved')
+ assert.deepEqual(await visible(),['date','literal','blank'])
+ await html.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('C2').setValue(51))
+ const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ const tab=page.getByRole('tab',{name:'mixed-date.xlsx',exact:true})
+ await tab.focus()
+ await page.keyboard.press('ControlOrMeta+s')
+ await expect.poll(head,{timeout:30000}).not.toBe(file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await head()))
+ const savedXml=await saved.file(part).async('string')
+ assert.ok(savedXml.includes(filter))
+ assert.match(savedXml,/<row\b[^>]*\br="5"[^>]*\bhidden="1"/)
+ assert.match(savedXml,/<c\b[^>]*\br="C2"[^>]*>\s*<v>51<\/v>/)
+ await page.reload()
+ await expect(html).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ await expect.poll(visible).toEqual(['date','literal','blank'])
+})

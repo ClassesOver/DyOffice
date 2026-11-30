@@ -2154,7 +2154,8 @@ function parseRangeResult(input: unknown): WorkbookRangeResult {
     input.dataValidations.length > 20_000 ||
     (input.autoFilter !== null && !isRecord(input.autoFilter)) ||
     !Array.isArray(input.autoFilterColumns) ||
-    input.autoFilterColumns.length > 1_000
+    input.autoFilterColumns.length > 1_000 ||
+    (input.preserveDateAutoFilter !== undefined && input.preserveDateAutoFilter !== true)
   ) {
     throw new Error('Invalid workbook range response.')
   }
@@ -2246,6 +2247,7 @@ function parseRangeResult(input: unknown): WorkbookRangeResult {
     conditionalRules,
     autoFilter: input.autoFilter === null ? null : parseCellArea(input.autoFilter),
     autoFilterColumns,
+    ...(input.preserveDateAutoFilter === true ? { preserveDateAutoFilter: true } : {}),
     dataValidations,
     sheetProtection,
     rowBreaks: parseBreaks(input.rowBreaks, 'row breaks'),

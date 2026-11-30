@@ -3510,6 +3510,7 @@ async function loadRange(
           sheetId,
           result.autoFilter,
           result.autoFilterColumns,
+          result.preserveDateAutoFilter,
         )
         applyDataValidations(runtime, state, sheetId, result.dataValidations)
         state.decorationsPendingSheets.delete(sheetId)
@@ -6151,6 +6152,7 @@ async function preloadEntireWorkbookInner(
             sheetId,
             result.autoFilter,
             result.autoFilterColumns,
+            result.preserveDateAutoFilter,
           )
           applyDataValidations(runtime, state, sheetId, result.dataValidations)
           state.decorationsPendingSheets.delete(sheetId)
@@ -6266,6 +6268,7 @@ function applySheetFilter(
   sheetId: string,
   autoFilter: WorkbookRangeResult['autoFilter'],
   autoFilterColumns: WorkbookRangeResult['autoFilterColumns'],
+  preserveDateAutoFilter?: true,
 ): void {
   if (state.appliedFilterSheets.has(sheetId)) return
   const sheet = state.file.sheets.find((candidate) => candidate.id === sheetId)
@@ -6283,7 +6286,10 @@ function applySheetFilter(
   state.filterOrigins.set(sheetId, {
     origin: autoFilter ? 'worksheet' : 'table',
     range,
+    ...(autoFilter && preserveDateAutoFilter ? { preserveOnly: true } : {}),
   })
+  // Do not claim or unhide cached rows on behalf of an incomplete predicate.
+  if (autoFilter && preserveDateAutoFilter) return
   // Installing the file's own filter must not mark the sheet filter-dirty.
   journalSuppression.active = true
   try {
@@ -6713,6 +6719,7 @@ export function collectFilterStates(
     const worksheet = workbook.getSheetBySheetId(sheetId)
     if (!worksheet) continue
     const origin = state.filterOrigins.get(sheetId)
+    if (origin?.preserveOnly) continue
     const filter = worksheet.getFilter()
     if (!filter) {
       // The user removed the filter; unhide what it was hiding.
