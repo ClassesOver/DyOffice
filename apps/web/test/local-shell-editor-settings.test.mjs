@@ -12,17 +12,18 @@ import {workspaceFileImports} from '../src/shell/workspace-file-formats.ts'
 const source=await readFile(new URL('../src/shell/local-main.tsx',import.meta.url),'utf8')
 const {code}=await transform(source.slice(source.indexOf('function Shell('),source.indexOf('function Login(')),{loader:'tsx',target:'es2022',jsxFactory:'jsx'})
 function fixture({roles=['personal','config_admin'],recovery=false,openInitial=true,initialHash,resolveOpenDocument=async()=>{throw Error('Unexpected document navigation')}}={}){
- const values=[],refs=[],effects=[],installed=[],listeners=new Set(),caller={location:{origin:'http://localhost'}};let stateIndex=0,refIndex=0,effectIndex=0
+ const values=[],refs=[],effects=[],layoutEffects=[],installed=[],listeners=new Set(),caller={location:{origin:'http://localhost'}};let stateIndex=0,refIndex=0,effectIndex=0
  const documentTabs=createDocumentTabs(),id='10000000-0000-0000-0000-000000000001'
  if(openInitial)documentTabs.open({id,format:'docx',name:'example.docx',src:`/native-docs/?id=${id}`})
  const location={hash:initialHash??entryHash(id),search:''}
  const events=new Map()
  const stage={location:{origin:'http://localhost'},setInterval:()=>1,clearInterval(){},addEventListener:(kind,fn)=>events.set(kind,fn),removeEventListener:kind=>events.delete(kind)}
+ const scheduleEffect=queue=>(fn,deps)=>{const i=effectIndex++,old=installed[i];if(!old||!deps||deps.some((value,index)=>!Object.is(value,old.deps[index])))queue.push(()=>{old?.cleanup?.();installed[i]={deps,cleanup:fn()}})}
  const context={
   jsx:(type,props,...children)=>({type,props:{...props,children}}),
   useState:initial=>{const i=stateIndex++;if(!(i in values))values[i]=typeof initial==='function'?initial():initial;return[values[i],value=>{values[i]=typeof value==='function'?value(values[i]):value}]},
   useRef:initial=>{const i=refIndex++;return refs[i]??(refs[i]={current:initial})},useCallback:fn=>fn,useMemo:fn=>fn(),
-  useEffect:(fn,deps)=>{const i=effectIndex++,old=installed[i];if(!old||!deps||deps.some((value,index)=>!Object.is(value,old.deps[index])))effects.push(()=>{old?.cleanup?.();installed[i]={deps,cleanup:fn()}})},
+  useEffect:scheduleEffect(effects),useLayoutEffect:scheduleEffect(layoutEffects),
   client:{onSessionEnded:fn=>{listeners.add(fn);return()=>listeners.delete(fn)}},documentTabs,entryRecoveryNotice:'',entryRecovery:undefined,sourceWorkspace:undefined,
   createEntryNavigator,entryHash,parseEntryHash,localNewFormats,workspaceFileImports,resolveOpenDocument,
   URL,URLSearchParams,navigator:{deviceMemory:16},location,history:{replaceState(_data,_title,hash){location.hash=hash},pushState(_data,_title,hash){location.hash=hash}},window:stage,
@@ -33,7 +34,7 @@ function fixture({roles=['personal','config_admin'],recovery=false,openInitial=t
   AppFrame:'frame',Account:'account',DocumentFrame:'document-frame',NativeSettingsDialog:'dialog',WorkspacePageContent:'content',WorkspaceUploadDialog:'upload',Dropdown:'dropdown',workspacePages:{settings:'个人设置',global:'全局配置'},React:{Fragment:'fragment'},
  }
  const renderShell=runInNewContext(code+'\nShell',context)
- function render(){stateIndex=refIndex=effectIndex=0;effects.length=0;const tree=renderShell({recovery});for(const effect of effects)effect();return tree}
+ function render(){stateIndex=refIndex=effectIndex=0;effects.length=layoutEffects.length=0;const tree=renderShell({recovery});for(const effect of [...layoutEffects,...effects])effect();return tree}
  render()
  const app=()=>render().props.children.find(node=>node?.type==='frame')
  const dialog=()=>render().props.children.find(node=>node?.type==='dialog');const content=()=>dialog()?.props.children[0]
