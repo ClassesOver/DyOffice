@@ -5,7 +5,7 @@ import { assistantHoldsKeyboard } from '@genoffice/ui'
  * ribbon font group (execCommand on the selection). On exit, walk the DOM to extract the
  * paragraph/run structure (each run's format preserved independently) and go through IPC editText.
  */
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useImperativeHandle, useRef } from 'react'
 import type { EditCaret } from './action-context'
 import { formatAutoNum, DEFAULT_INSETS_EMU, emuToPx, isWideChar } from '@genoffice/pptx-render'
 import type { GlyphRun, ShapeRenderNode, TextLine } from '@genoffice/pptx-render'
@@ -20,12 +20,16 @@ import {
 } from '@genoffice/pptx-ops/font-size'
 import { bulletRunText } from './bullet-presets'
 
+type CommitResult = void | boolean | Promise<void | boolean>
+export type FlushCanvasEdit = () => CommitResult
+
 interface Props {
   node: ShapeRenderNode
   /** Viewport scale (RenderSlide.scale) — editing renders in viewport px; divided back out when committing to pt */
   scale: number
-  onCommit: (paragraphs: EditParagraph[]) => void
-  onCancel: () => void
+  onCommit: (paragraphs: EditParagraph[]) => CommitResult
+  onCancel: () => CommitResult
+  flushRef?: { current: FlushCanvasEdit | null }
   /** Tab/Shift+Tab (for table cell editing): commit current content and jump to the next/previous cell.
    * paragraphs=null means content unchanged (the host may skip committing and only jump). */
   onTabNav?: (paragraphs: EditParagraph[] | null, dir: 1 | -1) => void
@@ -643,6 +647,7 @@ export function TextEditOverlay({
   scale,
   onCommit,
   onCancel,
+  flushRef,
   onTabNav,
   onNextPlaceholder,
   caretPoint,
@@ -772,13 +777,24 @@ export function TextEditOverlay({
     }
   }, [node, norm, caretPoint, replaceWith, selectAll])
 
-  const commit = () => {
+  const pendingCommit = useRef<{ id: string; snapshot: string; receipt: Promise<void | boolean> } | null>(null)
+  const commit = (): CommitResult => {
     savedSel = null
     const div = ref.current
     if (!div) return onCancel()
     const paras = extractParagraphs(div, norm)
-    if (JSON.stringify(paras) === initialRef.current) return onCancel()
-    onCommit(paras)
+    const snapshot = JSON.stringify(paras)
+    const pending = pendingCommit.current
+    if (pending && pending.id === node.id && pending.snapshot === snapshot) return pending.receipt
+    const receipt = snapshot === initialRef.current ? onCancel() : onCommit(paras)
+    if (receipt instanceof Promise) {
+      pendingCommit.current = { id: node.id, snapshot, receipt }
+      const clear = () => {
+        if (pendingCommit.current?.receipt === receipt) pendingCommit.current = null
+      }
+      void receipt.then(clear, clear)
+    }
+    return receipt
   }
 
   /** Current content for a navigate-away hand-off; null when unchanged so the host can skip the commit */
@@ -811,6 +827,12 @@ export function TextEditOverlay({
   // onBlur can't fire again — a press anywhere else must still commit instead of silently dropping the edit
   const commitRef = useRef(commit)
   commitRef.current = commit
+  useImperativeHandle(flushRef, () => () => {
+    // Blur and the print command can reach the same draft during one gesture.
+    const receipt = commitRef.current()
+    if (receipt instanceof Promise && ref.current === document.activeElement) ref.current?.blur()
+    return receipt
+  }, [])
   useEffect(() => {
     const onDown = (ev: MouseEvent) => {
       const div = ref.current

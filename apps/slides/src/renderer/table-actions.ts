@@ -90,8 +90,8 @@ export async function onTableRowResize(
   if (updated) ctx.applySlide(ctx.current, updated)
 }
 
-export async function commitCellEdit(ctx: ActionCtx, paragraphs: EditParagraph[]): Promise<void> {
-  if (!ctx.editingCell) return
+export async function commitCellEdit(ctx: ActionCtx, paragraphs: EditParagraph[]): Promise<boolean> {
+  if (!ctx.editingCell) return false
   const updated = await window.slidesApi.editTableCell({
     slideIndex: ctx.current,
     sourceId: ctx.editingCell.sourceId,
@@ -99,9 +99,10 @@ export async function commitCellEdit(ctx: ActionCtx, paragraphs: EditParagraph[]
     col: ctx.editingCell.col,
     paragraphs,
   })
-  if (!updated) return
+  if (!updated) return false
   ctx.applySlide(ctx.current, updated)
   ctx.setEditingCell(null)
+  return true
 }
 
 /** Cell Tab/Shift+Tab: commit the current cell (if content changed) and jump to the next/previous cell;

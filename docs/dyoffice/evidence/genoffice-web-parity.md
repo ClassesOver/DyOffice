@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+Chromium 在 PowerPoint 文本框和表格单元格中输入新文字后直接按 Ctrl+P。延迟写入时，工作区和文件菜单的打印命令均等到编辑成功才打开预览，同一次修改只写入一次。逐像素核对了预览、实际打印图像和重开预览的结果。文本写入返回 503 时草稿保留，重试后可打印；工作区原修订字节保持一致。[画布编辑与打印回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
+
 Chromium 验证了整页幻灯片和讲义打印：备注服务返回 503 时仍可预览两张幻灯片并按每页两张生成讲义，备注读取尚未完成时也可切回讲义。重新选择备注页后可读取恢复的备注。在正在编辑的备注框内按 Ctrl+P，即使备注写入尚未完成，当前页的预览和实际打印内容均包含草稿文字；工作区原修订字节保持一致。[PowerPoint 打印布局与草稿回归](../../../apps/web/test/native-slides/image-export.test.mjs)
 
 Chromium 在备注的粗体超链接中间按 Enter，保存并重开，再用 Backspace 合并两段。两个修订中的文字片段均指向原链接，PPTX 的链接关系部件逐字节一致，原修订和拆段修订可独立读回。拆段或并段后继续输入、再一次性保存时，也核对了新文字的粗体、链接目标及历史修订。引擎另验证了同时拆分并修改多个备注段落时的段落对齐、日期字段和原有软换行。[备注键盘与保存回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [备注 XML 回归](../../../packages/pptx-engine/tests/speaker-notes.test.ts)

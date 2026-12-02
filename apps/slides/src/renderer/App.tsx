@@ -47,6 +47,7 @@ import { useVisibleThumbs } from './use-visible-thumbs'
 import { MasterView } from './MasterView'
 import {
   TextEditOverlay,
+  type FlushCanvasEdit,
   firstFontFamily,
   liveAlign,
   liveBulletChar,
@@ -1466,6 +1467,22 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   }, [])
 
   const [printDlgOpen, setPrintDlgOpen] = useState(false)
+  const flushCanvasEdit = useRef<FlushCanvasEdit | null>(null)
+  const openPrint = useCallback(async () => {
+    try {
+      if (await flushCanvasEdit.current?.() === false) {
+        const message = t('appEditCommitPending')
+        setStatus(message)
+        showToast(message, 'error')
+        return
+      }
+      setPrintDlgOpen(true)
+    } catch (error) {
+      const message = t('appPrintFailed', { error: String(error) })
+      setStatus(message)
+      showToast(message, 'error')
+    }
+  }, [])
   const readPrintNotes = useCallback(async (index: number, page: RenderSlide) => {
     const draft = notesDraftsRef.current.get(page.partPath ?? index)
     return draft ? draft.text : window.slidesApi.getNotes(index)
@@ -2835,7 +2852,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       else if (cmd === 'export-images') void exportImages('png')
       else if (cmd === 'export-images-jpg') void exportImages('jpg')
       else if (cmd === 'export-video') setVideoDlgOpen(true)
-      else if (cmd === 'print') setPrintDlgOpen(true)
+      else if (cmd === 'print') void openPrint()
       // Through the preview path so the zoom pivots on the viewport center, not the scroll origin
       else if (cmd === 'zoom-in') previewZoom(nextPreset)
       else if (cmd === 'zoom-out') previewZoom(prevPreset)
@@ -2851,6 +2868,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     nameWithAi,
     exportPdf,
     exportImages,
+    openPrint,
     undo,
     redo,
     runClipboard,
@@ -3002,20 +3020,21 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
   // PowerPoint drops a click-to-type text box the user leaves without typing
   const discardEmptyTextBox = useCallback(async () => {
-    if (!editing) return
+    if (!editing) return false
     const updated = await window.slidesApi.deleteElement({
       slideIndex: current,
       sourceId: editing.sourceId,
     })
-    if (!updated) return
+    if (!updated) return false
     applySlide(current, updated)
     setEditing(null)
     setSelectedIds([])
+    return true
   }, [editing, current, applySlide])
 
   const commitEdit = useCallback(
     async (paragraphs: EditParagraph[]) => {
-      if (!editing) return
+      if (!editing) return false
       if (editing.discardIfEmpty && paragraphsBlank(paragraphs)) return discardEmptyTextBox()
       const updated = await window.slidesApi.editText({
         slideIndex: current,
@@ -3025,11 +3044,12 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       })
       // A null receipt is a rejected edit, not a completed commit. Keep the
       // overlay (and its draft) alive so save cannot flush stale slide data.
-      if (!updated) return
+      if (!updated) return false
       setSlides((s) => s.map((sl, i) => (i === current ? updated : sl)))
       setDirty(true)
       setEditing(null)
       setSelectedIds([editing.sourceId]) // Back to shape-selected state after committing
+      return true
     },
     [editing, current, discardEmptyTextBox],
   )
@@ -3646,7 +3666,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     setChartDataDialogInit,
     setChartDataDialogOpen,
     setFindOpen,
-    setPrintDlgOpen,
+    openPrint,
     openAskPopover,
     zoom,
     setZoom,
@@ -3780,7 +3800,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
         printAvailable={!host?.inPlaceSave || window.slidesApi.browserPrintDialog === true}
         onExportPdf={() => void exportPdf()}
         searchablePdf={host?.searchablePdf ? {label:host.searchablePdf.label,run:() => void exportPdf(true)} : undefined}
-        onPrint={() => setPrintDlgOpen(true)}
+        onPrint={openPrint}
         onExportImages={() => void exportImages('png')}
         onExportImagesJpg={() => void exportImages('jpg')}
         onExportVideo={() => setVideoDlgOpen(true)}
@@ -4731,10 +4751,11 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
                                 caretPoint={editing.caret}
                                 replaceWith={editing.replaceWith}
                                 selectAll={editing.selectAll}
+                                flushRef={flushCanvasEdit}
                                 onCommit={commitEdit}
                                 onCancel={() => {
-                                  if (editing.discardIfEmpty) void discardEmptyTextBox()
-                                  else setEditing(null)
+                                  if (editing.discardIfEmpty) return discardEmptyTextBox()
+                                  setEditing(null)
                                 }}
                                 onNextPlaceholder={
                                   isMac
@@ -4756,6 +4777,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
                               <TextEditOverlay
                                 node={cellEditNode}
                                 scale={slide.scale}
+                                flushRef={flushCanvasEdit}
                                 onCommit={commitCellEdit}
                                 onCancel={() => setEditingCell(null)}
                                 onTabNav={(paragraphs, dir) => void navigateCell(paragraphs, dir)}

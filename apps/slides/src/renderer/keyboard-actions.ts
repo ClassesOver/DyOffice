@@ -164,9 +164,10 @@ export function handleGlobalKeydown(
   }
   // ⌘P print
   if (mod && !e.altKey && !e.shiftKey && (e.key === 'p' || e.key === 'P')) {
-    if (editing || (inField && !document.activeElement?.matches('.notes-pane textarea'))) return
+    const canvasText = (editing || ctx.editingCell) && inEditorOverlay()
+    if (e.defaultPrevented || (inField && !canvasText && !document.activeElement?.matches('.notes-pane textarea'))) return
     e.preventDefault()
-    ctx.setPrintDlgOpen(true)
+    void ctx.openPrint()
     return
   }
   // PowerPoint text formatting: ⌘L/E/R/J align, ⌘]/⌘[ ±1 pt, ⇧⌘>/⇧⌘< grow/shrink

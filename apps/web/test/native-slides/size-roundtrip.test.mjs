@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {mkdtemp,readFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -1081,6 +1082,96 @@ test('PowerPoint Home clipboard distinguishes a table cell from the selected tab
  await page.reload()
  await expect(page.locator('.stage-rel')).toBeVisible()
  await expect.poll(tables).toEqual([['West','South']])
+})
+
+test('PowerPoint prints the committed canvas text or table cell while preserving the saved revision',{timeout:120_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS(),slide=deck.addSlide()
+ slide.addText('Old title',{x:1,y:1,w:6,h:1,fontSize:32,align:'center',valign:'middle'})
+ slide.addTable([['Old cell','East']],{x:1,y:3,w:6,h:1,fontSize:24})
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer',compression:true}))
+ const dialog=page.getByRole('dialog',{name:'Print',exact:true}),editor=page.locator('.slide-text-editor')
+ await expect(page.locator('.stage-rel')).toBeVisible()
+ await page.evaluate(()=>{
+  const append=document.body.append
+  document.body.append=function(...children){
+   for(const frame of children){
+    if(!(frame instanceof HTMLIFrameElement)||!frame.sandbox.contains('allow-modals'))continue
+    frame.addEventListener('load',()=>{
+     frame.contentWindow.print=()=>{window.printedCanvasImage=frame.contentDocument.querySelector('img').src}
+    },{capture:true,once:true})
+   }
+   return append.apply(this,children)
+  }
+ })
+ const pixelHash=data=>createHash('sha256').update(PNG.sync.read(Buffer.from(data.split(',')[1],'base64')).data).digest('hex')
+ const preview=async()=>{
+  const img=dialog.frameLocator('iframe').locator('.page img')
+  await expect(img).toBeVisible()
+  const data=await img.evaluate(async el=>{
+   await el.decode()
+   const canvas=document.createElement('canvas')
+   canvas.width=el.naturalWidth
+   canvas.height=el.naturalHeight
+   canvas.getContext('2d').drawImage(el,0,0)
+   return canvas.toDataURL()
+  })
+  return pixelHash(data)
+ }
+ await page.keyboard.press('Control+p')
+ let before=await preview()
+ await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
+ for(const cell of [false,true]){
+  const current=await page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0])
+  const node=current.nodes.find(n=>cell?n.type==='table':!n.decoration&&n.type!=='table'&&n.text?.lines.length)
+  const {point}=await shapeCanvas(page,current,node.box)
+  const center=cell?point((node.cells[0].x+node.cells[0].w/2)/node.box.w,(node.cells[0].y+node.cells[0].h/2)/node.box.h):point(.5,.5)
+  await page.mouse.dblclick(center.x,center.y)
+  await expect(editor).toBeFocused()
+  await editor.press('Control+a')
+  const marker=cell?'New table value':'New presentation heading'
+  await page.keyboard.insertText(marker)
+  if(!cell){
+   await page.route('**/slides/apply',route=>route.fulfill({status:503,body:''}),{times:1})
+   await editor.press('Control+p')
+   await expect(page.locator('.status-msg')).toContainText('Print failed')
+   await expect(dialog).toHaveCount(0)
+   await expect(editor).toHaveText(marker)
+  }
+  let release,writes=0
+  const pending=new Promise(resolve=>{release=resolve})
+  const hold=async route=>{writes++;await pending;await route.continue()}
+  await page.route('**/slides/apply',hold)
+  try{
+   await editor.press('Control+p')
+   await expect.poll(()=>writes).toBe(1)
+   // Other print entry points must use the same pending edit.
+   if(cell){
+    await page.locator('.ribbon-tab-file').click()
+    await page.getByRole('button',{name:/^Print…/}).click()
+   }else{
+    await page.evaluate(()=>window.dispatchEvent(new Event('dyoffice-print-document',{cancelable:true})))
+   }
+   await expect(dialog).toHaveCount(0)
+  }finally{release()}
+  const edited=await preview()
+  await page.unroute('**/slides/apply',hold)
+  assert.notEqual(edited,before)
+  assert.equal(writes,1)
+  const text=await page.evaluate(async cell=>{
+   const [slide]=await window.slidesApi.getRenderSlides()
+   return (cell?slide.nodes.find(n=>n.type==='table').cells:slide.nodes).flatMap(n=>n.text?.lines.flatMap(l=>l.runs.map(r=>r.text))??[]).join('')
+  },cell)
+  assert.ok(text.includes(marker))
+  await dialog.getByRole('button',{name:'Print',exact:true}).click()
+  await expect(dialog).toHaveCount(0)
+  assert.equal(pixelHash(await page.evaluate(()=>window.printedCanvasImage)),edited)
+  await page.keyboard.press('Control+p')
+  assert.equal(await preview(),edited)
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
+  before=edited
+ }
+ assert.equal((await f.files.openFile(f.alice.token,id)).file.revision,file.file.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
 })
 
 test('editing formatted speaker notes retains run styles and soft breaks after save and reopen',{timeout:90_000},async t=>{
