@@ -132,5 +132,23 @@ test('whole presentation timing batches may cover all 200 slides without raising
  const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
  const timing=Array.from({length:200},(_,slide)=>({op:'setAdvanceTime',target:{slide},ms:900}))
  assert.doesNotThrow(()=>assertApplySize(timing))
+ assert.throws(()=>assertApplySize([...timing,timing[0]]),{statusCode:400})
  assert.throws(()=>assertApplySize([...timing.slice(0,100),{op:'setNotes',target:{slide:0},text:'Note'}]),{statusCode:400})
+})
+
+test('large text selections share one format, slide and group; unrelated edits keep the normal batch limit',async()=>{
+ const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
+ const ops=Array.from({length:205},(_,i)=>({op:'setFont',target:{slide:0,el:'shape-'+i},group:'group-A',font:{bold:true}}))
+ assert.doesNotThrow(()=>assertApplySize(ops,'per_op'))
+ assert.throws(()=>assertApplySize(ops,'atomic'),{statusCode:400})
+ for(const last of [
+  {...ops.at(-1),target:{slide:1,el:'extra'}},
+  {...ops.at(-1),group:'group-B'},
+  {...ops.at(-1),font:{bold:false}},
+  {...ops[0]},
+  {op:'setNotes',target:{slide:0},text:'notes'},
+ ])assert.throws(()=>assertApplySize([...ops.slice(0,-1),last],'per_op'),{statusCode:400})
+ const font={fontFamily:'x'.repeat(256)}
+ const oversized=Array.from({length:1000},(_,i)=>({...ops[0],font,target:{slide:0,el:'shape-'+i}}))
+ assert.throws(()=>assertApplySize(oversized,'per_op'),{statusCode:413})
 })

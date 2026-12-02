@@ -363,14 +363,21 @@ test('actual Ribbon size plus mounted link, run link, animation and chart APIs s
 test('PowerPoint ribbon formats every selected text element and undoes each command in one step',{timeout:120_000},async t=>{
  const source=await JSZip.loadAsync(await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)))
  const part='ppt/slides/slide1.xml'
- source.file(part,(await source.file(part).async('string')).replace('<a:t></a:t>','<a:t>Selection detail</a:t>'))
+ const textCount=205
+ const xml=await source.file(part).async('string')
+ const shape=xml.match(/<p:sp>.*?<\/p:sp>/gs)[1]
+ const copies=Array.from({length:textCount-1},(_,i)=>shape
+  .replace(/<a:extLst>.*?<\/a:extLst>/s,'')
+  .replace('id="3" name="Shape 3"','id="'+(i+3)+'" name="Shape '+(i+3)+'"')
+  .replace('<a:t></a:t>','<a:t>Detail '+(i+1)+'</a:t>'))
+ source.file(part,xml.replace(shape,copies.join('')))
  const {page,f,id,file,original}=await openPresentation(t,await source.generateAsync({type:'nodebuffer'}))
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
  const boldState=()=>page.evaluate(async()=>{
   const [slide]=await window.slidesApi.getRenderSlides()
   return slide.nodes.filter(n=>n.text).map(n=>n.text.lines.flatMap(l=>l.runs).filter(r=>r.text).every(r=>r.bold))
  })
- await expect.poll(boldState).toEqual([false,false])
+ await expect.poll(boldState).toEqual(Array(textCount).fill(false))
  await page.getByRole('button',{name:'Insert',exact:true}).click()
  const picker=page.waitForEvent('filechooser')
  await page.getByRole('button',{name:'Pictures',exact:true}).click()
@@ -382,11 +389,11 @@ test('PowerPoint ribbon formats every selected text element and undoes each comm
  await page.getByRole('button',{name:'Home',exact:true}).click()
  await page.keyboard.press('Control+a')
  await page.getByRole('button',{name:'Bold',exact:true}).click()
- await expect.poll(boldState).toEqual([true,true])
+ await expect.poll(boldState).toEqual(Array(textCount).fill(true))
  await page.getByRole('button',{name:'Undo',exact:true}).click()
- await expect.poll(boldState).toEqual([false,false])
+ await expect.poll(boldState).toEqual(Array(textCount).fill(false))
  await page.getByRole('button',{name:'Redo',exact:true}).click()
- await expect.poll(boldState).toEqual([true,true])
+ await expect.poll(boldState).toEqual(Array(textCount).fill(true))
 
  await page.keyboard.press('Control+a')
  const textOffsets=()=>page.evaluate(async()=>{
@@ -408,7 +415,7 @@ test('PowerPoint ribbon formats every selected text element and undoes each comm
  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
  const slideXml=await saved.file(part).async('string')
  const shapes=slideXml.match(/<p:sp>.*?<\/p:sp>/gs)
- assert.equal(shapes.length,2)
+ assert.equal(shapes.length,textCount)
  for(const shape of shapes){
   assert.match(shape,/<a:rPr\b[^>]*\bb="1"/)
   assert.match(shape,/<a:pPr\b[^>]*\balgn="r"/)
@@ -417,7 +424,7 @@ test('PowerPoint ribbon formats every selected text element and undoes each comm
  assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
  await page.reload()
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
- await expect.poll(boldState).toEqual([true,true])
+ await expect.poll(boldState).toEqual(Array(textCount).fill(true))
 })
 
 test('PowerPoint reports actual substitutions for Replace and Replace All and saves the displayed result',{timeout:120_000},async t=>{

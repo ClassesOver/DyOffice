@@ -1,3 +1,4 @@
+import {PPTX_OPERATION_BYTES, withinPptxBatchLimit} from '../../../shared/pptx-operation-batch.ts'
 import {isSelfContainedGlb} from '../../../../slides/src/shared/model3d-glb'
 import {decodeInkPayload,encodeInkPayload,INK_NAME_PREFIX,MAX_INK_PAYLOAD_BYTES} from '../../../../slides/src/shared/ink-payload'
 import {WEB_NOTES_TEXT_LIMIT} from '../../../../slides/src/shared/notes-draft'
@@ -94,7 +95,7 @@ export interface PptxSession extends Pick<PptxChildSession, 'copyClipboard'|'med
 }
 const DECK_LINK_PROTOCOLS=['http:','https:','mailto:'] as const
 const MAX_INPUT = 32 * 1024 * 1024
-const MAX_PAYLOAD = 256 * 1024
+const MAX_PAYLOAD = PPTX_OPERATION_BYTES
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const MAX_IMAGE_DATA_URL = 'data:image/jpeg;base64,'.length + Math.ceil(MAX_IMAGE_BYTES / 3) * 4
 const MAX_ANALYSIS_PICTURE_PIXELS = 8 * 1024 * 1024
@@ -462,15 +463,15 @@ function checkLayoutRef(value: unknown) {
 }
 /** Copy the batch and validate its fields before scheduling a mutation. One inline
  * PNG or JPEG can share the transaction with its provenance text box. */
-function captureOps(input: unknown, allowAnalysisPicture=false): Op[] {
-  if (!Array.isArray(input) || input.length === 0 || input.length > 200 ||
-    (input.length>100&&!input.every(value=>record(value)&&(value.op==='setTransition'||value.op==='setAdvanceTime')))) {
-    throw new Error('OPS_LIMIT')
-  }
+function captureOps(input: unknown, isolation?: 'atomic' | 'per_op'): Op[] {
+  if (!Array.isArray(input) || input.length === 0) throw new Error('OPS_LIMIT')
+  const allowAnalysisPicture = isolation === 'atomic'
   let json: string
   try { json=JSON.stringify(input) } catch { throw new Error('INVALID_OPS') }
   const payloadBytes = Buffer.byteLength(json)
   if (payloadBytes > MAX_PAYLOAD + MAX_IMAGE_DATA_URL) throw new Error('PAYLOAD_LIMIT')
+  if (input.length > 2 && payloadBytes > MAX_PAYLOAD) throw new Error('PAYLOAD_LIMIT')
+  if (!withinPptxBatchLimit(input,isolation)) throw new Error('OPS_LIMIT')
   const captured: unknown[]=JSON.parse(json)
   let pictureBytes = 0
   for (const value of captured) {
@@ -1024,7 +1025,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
       })
     },
     async apply(expected, ops, signal, options = {}) {
-      const captured=captureOps(ops,options.isolation!=='per_op')
+      const captured=captureOps(ops,options.isolation ?? 'atomic')
       return enqueueWrite(expected,signal,state=>{
         // Preserve target's canonical/parse-time alias collision fence for every
         // element-addressed operation before the atomic batch can mutate anything.
