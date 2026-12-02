@@ -693,7 +693,7 @@ export interface SheetsEditorHost {
   inPlaceSave?: boolean
   saveCsvContent?: SaveContext['saveCsvContent']
   workspaceLinks?: {
-    pickSource(signal: AbortSignal): Promise<{id:string;revision:string}|null>
+    pickSource?(signal: AbortSignal): Promise<{id:string;revision:string}|null>
     sourceTarget(id: string, revision: string): string
     revealSource?(sessionId: string, index: number): Promise<void>
     refresh(sessionId: string): Promise<{links:ExternalLinkRow[];cells:import('../shared/desktop-api').ExternalLinksUpdateResult['cells']}>
@@ -1143,7 +1143,7 @@ export function App({
   const [linkStatuses, setLinkStatuses] = useState<ExternalLinkRow[]>([])
   const [linksBusy, setLinksBusy] = useState(false)
   const [linksNotice, setLinksNotice] = useState<'unsaved' | 'unavailable' | null>(null)
-  const [workspaceLinksAvailable,setWorkspaceLinksAvailable]=useState(false)
+  const [workspaceRefreshAvailable,setWorkspaceRefreshAvailable]=useState(false)
   const workspacePickerRequest=useRef<AbortController|null>(null)
   useEffect(()=>()=>workspacePickerRequest.current?.abort(),[])
   // Load the workbook's links when the panel opens: the listing carries
@@ -1165,13 +1165,13 @@ export function App({
         const result = await window.desktopApi.listExternalLinks({ sessionId: file.sessionId })
         if (!cancelled) {
           setLinkStatuses(result.links)
-          setWorkspaceLinksAvailable(result.workspaceSources===true)
+          setWorkspaceRefreshAvailable(result.workspaceSources===true)
         }
       } catch {
         if (!cancelled) {
           setLinkStatuses([])
           setLinksNotice('unavailable')
-          setWorkspaceLinksAvailable(false)
+          setWorkspaceRefreshAvailable(false)
         }
       }
     })()
@@ -1195,13 +1195,13 @@ export function App({
       if (isCurrent()) {
         setLinksNotice(null)
         setLinkStatuses(fresh.links)
-        setWorkspaceLinksAvailable(fresh.workspaceSources===true)
+        setWorkspaceRefreshAvailable(fresh.workspaceSources===true)
       }
     } catch {
       if (isCurrent()) {
         setLinkStatuses([])
         setLinksNotice('unavailable')
-        setWorkspaceLinksAvailable(false)
+        setWorkspaceRefreshAvailable(false)
       }
     }
   }
@@ -7053,7 +7053,8 @@ export function App({
           links={linkStatuses}
           busy={linksBusy}
           sourceActions={!host?.inPlaceSave}
-          workspaceActions={Boolean(host?.workspaceLinks&&workspaceLinksAvailable&&!host.readOnly)}
+          canRefreshWorkspaceLinks={Boolean(host?.workspaceLinks && workspaceRefreshAvailable && !host.readOnly)}
+          canChangeWorkspaceSource={Boolean(host?.workspaceLinks?.pickSource && !host.readOnly)}
           canRevealWorkspaceSource={!!host?.workspaceLinks?.revealSource}
           canBreak={!host?.readOnly}
           notice={linksNotice}
@@ -7165,7 +7166,7 @@ export function App({
               if (sessionId === null || linksBusy) return
               const workspace=hostRef.current?.workspaceLinks
               if(workspace){
-                if(!workspaceLinksAvailable||hostRef.current?.readOnly||workspacePickerRequest.current)return
+                if(!workspace.pickSource||hostRef.current?.readOnly||workspacePickerRequest.current)return
                 const attempt=new AbortController()
                 workspacePickerRequest.current=attempt
                 setLinksBusy(true)

@@ -93,6 +93,18 @@ describe('external links panel', () => {
     expect(host.querySelector('button')?.classList.contains('watch-close')).toBe(true)
   })
 
+  it('allows changing a workspace source when refreshing values is unavailable', async () => {
+    const onChangeSource = vi.fn()
+    const host = await mount(panel(LISTED, {
+      sourceActions: false, canChangeWorkspaceSource: true, onChangeSource,
+    }))
+    expect(host.querySelector('button.watch-add')).toBeNull()
+    const buttons = host.querySelectorAll('button[aria-label="更改源"]')
+    expect(buttons).toHaveLength(2)
+    click(buttons[0]!)
+    expect(onChangeSource).toHaveBeenCalledWith(1)
+  })
+
   it('shows the reachability the update answered', async () => {
     const host = await mount(panel(UPDATED))
     expect(host.textContent).toContain('\u53ef\u7528')
