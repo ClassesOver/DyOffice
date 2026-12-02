@@ -457,7 +457,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
       const { entry } = await pinned(token, fileId, input.revision, signal)
       if (!entry) throw authError(409)
       fence(entry, input.generation)
-      const view = await entry.handle.apply(input.generation, input.ops, signal, {isolation:input.isolation,dryRun:input.dryRun}).catch(mapSessionError)
+      const view = await entry.handle.apply(input.generation, input.ops, signal, {isolation:input.isolation,dryRun:input.dryRun,requireRenderableDeck:true}).catch(mapSessionError)
       return applyResponse(entry, view)
     },
     async editChart(token:string,fileId:string,input:SlidesChartEditInput,signal?:AbortSignal){

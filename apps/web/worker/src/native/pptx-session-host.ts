@@ -31,6 +31,12 @@ export interface SlidesStepView { generation: number; stateGeneration: number; c
  * outline (durable slide ids and part paths) that drives changed/order reporting. Records
  * carry the original op object (`op.op` is the op name) per the executor journal. */
 export interface SlidesCreatedEntryView { slide: number; index: number; id: string }
+export interface SlidesApplyOptions {
+  isolation?: 'atomic' | 'per_op'
+  dryRun?: boolean
+  /** Interactive Web sessions need to render the whole deck after an edit. */
+  requireRenderableDeck?: boolean
+}
 export interface SlidesApplyView {
   generation: number; stateGeneration: number; canUndo: boolean; canRedo: boolean
   records: Array<{ op: { op: string }; slideId?: string; created?: string[]; after?: unknown }>
@@ -73,7 +79,7 @@ export type SlidesPasteView<Slide=SlidesRenderSlideLike> = Omit<SlidesStepView,'
 export interface SlidesOutlineView { count: number; size: { cx: number; cy: number }; slideIds: string[]; paths: string[]; sections: SectionInfo[]; defaultFont?: string; writeProtected?: true }
 export type SlidesUnlockResult = 'unlocked' | 'incorrect' | 'unsupported' | 'retry'
 export interface PptxChildSession {
-  apply(expectedGeneration: number, ops: unknown, signal?: AbortSignal, options?: { isolation?: 'atomic' | 'per_op'; dryRun?: boolean }): Promise<SlidesApplyView>
+  apply(expectedGeneration: number, ops: unknown, signal?: AbortSignal, options?: SlidesApplyOptions): Promise<SlidesApplyView>
   editChart(expectedGeneration:number,slide:number,sourceId:string,patch:Record<string,unknown>,signal?:AbortSignal):Promise<{generation:number;stateGeneration:number;canUndo:boolean;canRedo:boolean;slide:SlidesRenderSlideLike;sourceId:string}>
   generatePage(expectedGeneration:number,specJson:string,images:Array<{url:string;bytes:Uint8Array;ext:string}>,signal?:AbortSignal):Promise<{marker:string;imageFailures:string[];imageWarnings:string[]}>
   landGeneratedPages(expectedGeneration:number,markers:string[],mode:'replace'|'append'|'replace_at'|'insert_at',atIndex?:number,signal?:AbortSignal):Promise<SlidesApplyView>
@@ -111,7 +117,7 @@ export interface PptxChildSession {
   exportBytes(expectedGeneration: number, signal?: AbortSignal): Promise<{ generation: number; bytes: Uint8Array }>
   close(): void
 }
-interface ChildMessage { password?:string;  model?:SlidesModel3dCommand; media?:SlidesMediaInsert; recording?:SlidesRecordingCommand; copy?:SlidesCopyCommand; paste?:SlidesPasteCommand; snapshotId?:number; id: number; m: string; expected?: number; ops?: unknown; image?:SlidesImageCommand; isolation?: 'atomic' | 'per_op'; dryRun?: boolean; slide?: number; width?: number; sourceId?:string;patch?:Record<string,unknown>;specJson?:string;images?:Array<{url:string;bytes:Uint8Array;ext:string}>;markers?:string[];mode?:'replace'|'append'|'replace_at'|'insert_at';atIndex?:number; bytes?: Uint8Array; binding?: PptxChildBinding; partPath?:string; operation?:unknown }
+interface ChildMessage extends SlidesApplyOptions { password?:string;  model?:SlidesModel3dCommand; media?:SlidesMediaInsert; recording?:SlidesRecordingCommand; copy?:SlidesCopyCommand; paste?:SlidesPasteCommand; snapshotId?:number; id: number; m: string; expected?: number; ops?: unknown; image?:SlidesImageCommand; slide?: number; width?: number; sourceId?:string;patch?:Record<string,unknown>;specJson?:string;images?:Array<{url:string;bytes:Uint8Array;ext:string}>;markers?:string[];mode?:'replace'|'append'|'replace_at'|'insert_at';atIndex?:number; bytes?: Uint8Array; binding?: PptxChildBinding; partPath?:string; operation?:unknown }
 export interface IsolatedPptxSessionOptions { unsafeTestOnly?: boolean; experimental?: boolean; timeoutMs?: number; childModule?: URL; tsxModule?: URL; mdHooks?: URL; signal?: AbortSignal }
 /** Mirrors the in-process session gate: no oversized package is ever handed to a child. */
 const MAX_INPUT_BYTES = 32 * 1024 * 1024
@@ -188,7 +194,7 @@ export async function openIsolatedPptxSession(input: {fileId: string; revision: 
       if (signal?.aborted) return Promise.reject(new Error('ABORTED'))
       // Once sent, the atomic transaction lands in the child; later aborts must not
       // desynchronize the caller's generation, so the promise always settles.
-      return call({m:'apply',expected,ops,isolation:options.isolation,dryRun:options.dryRun})
+      return call({m:'apply',expected,ops,isolation:options.isolation,dryRun:options.dryRun,requireRenderableDeck:options.requireRenderableDeck})
     },
     copyClipboard(expected,copy,signal){
       if(signal?.aborted)return Promise.reject(new Error('ABORTED'))

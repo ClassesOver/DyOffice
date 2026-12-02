@@ -24,7 +24,7 @@ import { PNG } from 'pngjs'
 import { JpegImage } from 'pdfjs-dist/image_decoders/pdf.image_decoders.mjs'
 import { randomUUID } from 'node:crypto'
 import { inflateSync } from 'node:zlib'
-import { MAX_SLIDES_CLIPBOARD_BYTES, type PptxChildSession, type SlidesPasteView, type SlidesCopyCommand, type SlidesPasteCommand, type SlidesImageCommand, type SlidesModel3dCommand, type SlidesImagePayload, type SlidesApplyView } from './pptx-session-host.ts'
+import { MAX_SLIDES_CLIPBOARD_BYTES, type PptxChildSession, type SlidesPasteView, type SlidesCopyCommand, type SlidesPasteCommand, type SlidesImageCommand, type SlidesModel3dCommand, type SlidesImagePayload, type SlidesApplyView, type SlidesApplyOptions } from './pptx-session-host.ts'
 import { copySlide, copyElementData, hasSlideNumberField, planSlidePastes, type SlideBundle } from '@genoffice/pptx-engine'
 import {embeddedMediaData, mediaInsertOp, recordingOps} from './pptx-media'
 import {readEmbeddedTypefaces} from './pptx-fonts'
@@ -65,7 +65,7 @@ export interface PptxSelection {
 export interface PptxSession extends Pick<PptxChildSession, 'copyClipboard'|'mediaData'|'applyRecording'|'insertMedia'|'model3dData'|'editModel3d'|'fontFaces'|'fontData'|'unlockEditing'> {
   pasteClipboard(expectedGeneration:number,input:SlidesPasteCommand,signal?:AbortSignal):Promise<SlidesPasteView<RenderSlide>|null>
   selection(expectedGeneration: number, slide: number, elementId?: string, signal?: AbortSignal): Promise<PptxSelection>
-  apply(expectedGeneration: number, ops: unknown, signal?: AbortSignal, options?: { isolation?: 'atomic' | 'per_op'; dryRun?: boolean }): Promise<SlidesApplyResult>
+  apply(expectedGeneration: number, ops: unknown, signal?: AbortSignal, options?: SlidesApplyOptions): Promise<SlidesApplyResult>
   editChart(expectedGeneration:number,slide:number,sourceId:string,patch:Record<string,unknown>,signal?:AbortSignal):Promise<{generation:number;stateGeneration:number;canUndo:boolean;canRedo:boolean;slide:RenderSlide;sourceId:string}>
   generatePage(expectedGeneration:number,specJson:string,images:Array<{url:string;bytes:Uint8Array;ext:string}>,signal?:AbortSignal):Promise<{marker:string;imageFailures:string[];imageWarnings:string[]}>
   landGeneratedPages(expectedGeneration:number,markers:string[],mode:'replace'|'append'|'replace_at'|'insert_at',atIndex?:number,signal?:AbortSignal):Promise<SlidesApplyResult>
@@ -1038,7 +1038,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
         try {
           result=runTxn(state,{isolation: options.isolation ?? 'atomic', dryRun: options.dryRun, ops:captured})
           if (!options.dryRun && result.applied) {
-            if (state.deck.slides.length > MAX_RENDER_SLIDES) throw new Error('RENDER_LIMIT')
+            if (options.requireRenderableDeck && state.deck.slides.length > MAX_RENDER_SLIDES) throw new Error('RENDER_LIMIT')
             historyCost(state)
           }
         } catch (error) { restore(state,before); throw error }
@@ -1445,7 +1445,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
 // ── child-process IPC loop: one untrusted deck per isolated Node child ──
 
 export interface PptxChildBinding { fileId: string; revision: string }
-interface ChildMessage { password?:string;  model?:SlidesModel3dCommand; media?:import('./pptx-session-host').SlidesMediaInsert; copy?:SlidesCopyCommand; recording?: import('./pptx-session-host').SlidesRecordingCommand; paste?:SlidesPasteCommand; snapshotId?:number; id: number; m: string; expected?: number; ops?: unknown; isolation?: 'atomic' | 'per_op'; dryRun?: boolean; slide?: number; width?: number; sourceId?:string;patch?:Record<string,unknown>;specJson?:string;images?:Array<{url:string;bytes:Uint8Array;ext:string}>;image?:SlidesImageCommand;markers?:string[];mode?:'replace'|'append'|'replace_at'|'insert_at';atIndex?:number; bytes?: Uint8Array; binding?: PptxChildBinding; partPath?:string; operation?:unknown }
+interface ChildMessage extends SlidesApplyOptions { password?:string;  model?:SlidesModel3dCommand; media?:import('./pptx-session-host').SlidesMediaInsert; copy?:SlidesCopyCommand; recording?: import('./pptx-session-host').SlidesRecordingCommand; paste?:SlidesPasteCommand; snapshotId?:number; id: number; m: string; expected?: number; ops?: unknown; slide?: number; width?: number; sourceId?:string;patch?:Record<string,unknown>;specJson?:string;images?:Array<{url:string;bytes:Uint8Array;ext:string}>;image?:SlidesImageCommand;markers?:string[];mode?:'replace'|'append'|'replace_at'|'insert_at';atIndex?:number; bytes?: Uint8Array; binding?: PptxChildBinding; partPath?:string; operation?:unknown }
 /** Child entry body: serves exactly one bound session over IPC, then exits. Exported for the
  * dedicated child entry module; never starts from an imported module by accident. */
 export function runPptxSessionChild(): void {
@@ -1468,7 +1468,7 @@ export function runPptxSessionChild(): void {
         if (!session || !binding) throw new Error('SESSION_CLOSED')
         if (raw.binding && (raw.binding.fileId!==binding.fileId || raw.binding.revision!==binding.revision)) throw new Error('BINDING_CONFLICT')
         switch (m) {
-          case 'apply': reply(id,{id,ok:true,result:await session.apply(raw.expected!,raw.ops,undefined,{isolation:raw.isolation,dryRun:raw.dryRun})}); return
+          case 'apply': reply(id,{id,ok:true,result:await session.apply(raw.expected!,raw.ops,undefined,{isolation:raw.isolation,dryRun:raw.dryRun,requireRenderableDeck:raw.requireRenderableDeck})}); return
           case 'editChart': reply(id,{id,ok:true,result:await session.editChart(raw.expected!,raw.slide!,raw.sourceId!,raw.patch!)}); return
           case 'generatePage': reply(id,{id,ok:true,result:await session.generatePage(raw.expected!,raw.specJson!,raw.images!)}); return
           case 'landGeneratedPages': reply(id,{id,ok:true,result:await session.landGeneratedPages(raw.expected!,raw.markers!,raw.mode!,raw.atIndex)}); return
