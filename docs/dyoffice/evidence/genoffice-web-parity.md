@@ -95,6 +95,8 @@ Web Word 知识库把文件名保留为来源标签，模型收到的引用路�
 
 使用 `4f0ad52c` 的四种原生编辑器和同一真实模型复验写回。首轮 PDF、PPTX 和 XLSX 通过，Word 在委派执行阶段报 `ENOENT` 并失败。同一产品构建单独重跑 Word 通过，首次错误的具体缺失路径未记录。Excel 保存重开后 H2 为 441，Word 重跑后正文为 441，PDF 原文和现有便笺均为 42，PPTX 第二页重做后第一页 XML 字节一致。[Word 与 Excel 写回](../../../apps/web/test/local-browser/native-word-sheets-codex.test.mjs) [PowerPoint 写回](../../../apps/web/test/local-browser/native-slides-generate.test.mjs) [PDF 写回](../../../apps/web/test/local-browser/native-pdf-harness.test.mjs)
 
+Web 按工作区文件 ID 保存生成演示文稿时使用的主题和样式说明。Chromium 使用模拟模型生成两页，保存并刷新后再将样式另存为模板，核对主题、样式说明和封面底色 `#FFF8E7`，随后用该模板追加第三页。PostgreSQL 集成用例验证文件改名、移入回收站和恢复后样式仍可读取，更新样式不会增加 PPTX 修订号，其他用户和已失去租约的编辑器均无法覆盖样式。[浏览器生成与复用](../../../apps/web/test/local-browser/native-slides-generate.test.mjs) [文件归属与租约](../../../apps/web/test/local-integration/user-skills.test.mjs)
+
 在 `64e72d80` 的原生 PPTX 构建上，`gpt-6-sol` 发起两道问卷并接收选择，调用 `plan_deck` 返回两页规划，随后生成两页可编辑幻灯片。保存的 OOXML 中，第一页包含所选受众 `Field reviewers` 和周一收件，第二页包含所选交付物 `Release checklist` 和周五发布。保存重开后只重做第二页为 `Cobalt Review`，再次保存时第一页 XML 与前一修订字节一致。跟踪记录显示问卷、规划、生成和单页重做均返回成功。`14bb60ab` 的 GitHub 脚本化问卷偶发等待选项超时，本机复跑通过。现有测试在再次失败时记录 AI HTTP 状态、模拟网关请求数和面板错误。[原生 PPTX 浏览器用例](../../../apps/web/test/local-browser/native-slides-generate.test.mjs) [问卷失败记录](https://github.com/ClassesOver/DyOffice/actions/runs/45029115717)
 
 `a4d293fb` 的完整 Web 门禁通过。Chromium 95 项中 88 项通过、0 项失败、7 项按配置跳过。Word 跨格式引用回归通过，日志记录了 DOCX 42、XLSX 19、PPTX 20、PDF 48 个工具的成功执行，以及 PDF 旋转兼容映射和 9 个共享工具。[Web CI](https://github.com/ClassesOver/DyOffice/actions/runs/45032255128)

@@ -191,6 +191,7 @@ export interface DeckAccess {
    * fail-open: failure doesn't block the main path.
    */
   saveSidecar?(data: { topic: string; styleSkill: string; createdAt: string }): Promise<void>
+  readSidecar?(): Promise<{ topic: string; styleSkill: string } | null>
   /**
    * Save styleSkill into userData/style-templates/<name>.json for later reuse.
    * `layout` is the deck's extracted chrome skeleton (title/brand-image slots,
@@ -2565,8 +2566,9 @@ async function executeTool(
           t('aiFailSaveTemplate'),
           'The current environment does not support template saving',
         )
-      const styleSkillToSave = state?.lastStyleSkill ?? ''
-      const topicToSave = state?.lastTopic ?? ''
+      const stored = state?.lastStyleSkill ? null : await access.readSidecar?.()
+      const styleSkillToSave = state?.lastStyleSkill || stored?.styleSkill || ''
+      const topicToSave = state?.lastStyleSkill ? state.lastTopic ?? '' : stored?.topic ?? ''
       if (!styleSkillToSave)
         return fail(
           t('aiFailSaveTemplate'),

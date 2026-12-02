@@ -1890,6 +1890,7 @@ export interface SlidesApi {
     styleSkill: string
     createdAt: string
   }) => Promise<{ ok: boolean }>
+  readStyleSidecar?: () => Promise<{topic:string; styleSkill:string; createdAt:string} | null>
   /** Store styleSkill in userData/style-templates/<name>.json */
   saveStyleTemplate: (
     name: string,

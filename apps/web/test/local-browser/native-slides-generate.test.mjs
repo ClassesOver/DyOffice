@@ -422,6 +422,8 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
  const generatedSlides=await savedSlides(generated)
  assert.deepEqual(generatedSlides.map(slide=>slide.text),contents)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+ await page.reload()
+ await requireReady()
  await send(saveStyle)
  await expect(panel.getByText(styleSaved,{exact:true})).toBeVisible({timeout:15000})
  const persistedTemplate=await createStyleTemplateService(f.transactions).load(f.alice.token,template)

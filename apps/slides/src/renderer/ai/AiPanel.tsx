@@ -1283,6 +1283,7 @@ export function AiPanel({
           /* fail-open */
         }
       },
+      readSidecar: async () => (await window.slidesApi.readStyleSidecar?.()) ?? null,
       saveStyleTemplate: async (name, data) => {
         try {
           return await window.slidesApi.saveStyleTemplate(name, data)

@@ -1718,7 +1718,20 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       const previewUrl = await generatedPreview(result.url)
       return previewUrl ? {...result,previewUrl} : {error: 'The generated image is no longer available.'}
     },
-    saveStyleSidecar: unavailable,
+    async saveStyleSidecar(data){
+      const current=session,authority=current?.authority
+      if(!current||!authority||current.writeProtected||opening||recovery)return {ok:false}
+      try{
+        return await requestPath('/api/v1/files/'+fileId+'/slides/style-sidecar','PUT',{...data,...authority}) as {ok:boolean}
+      }catch{return {ok:false}}
+    },
+    async readStyleSidecar(){
+      if(!session||opening||recovery)return null
+      const {style}=await requestPath('/api/v1/files/'+fileId+'/slides/style-sidecar','GET') as {
+        style:Awaited<ReturnType<NonNullable<SlidesApi['readStyleSidecar']>>>
+      }
+      return style
+    },
     async saveStyleTemplate(name,data){try{return await requestPath('/api/v1/ai/style-templates','PUT',{name,...data}) as {ok:boolean;error?:string}}catch{return {ok:false,error:'Style template save failed.'}}},
     async listStyleTemplates(){try{return await requestPath('/api/v1/ai/style-templates','GET') as Array<{name:string;topic:string;createdAt:string}>}catch{return []}},
     async loadStyleTemplate(name){try{return await requestPath('/api/v1/ai/style-templates/load?name='+encodeURIComponent(name),'GET') as Awaited<ReturnType<SlidesApi['loadStyleTemplate']>>}catch{return {ok:false,error:'Style template unavailable.'}}},
