@@ -39,6 +39,14 @@ describe('buildExportImagePaths', () => {
     expect(paths[99]).toBe(join('/tmp/out', 'deck-100.png'))
   })
 
+  it('reserves space for the largest page number without splitting Unicode characters', () => {
+    const stem = '报'.repeat(80) + '🧾aa'
+    const paths = buildExportImagePaths('/tmp/out', stem + '表', 1000, 'jpg')
+    expect(paths[0]).toBe(join('/tmp/out', stem + '-001.jpg'))
+    expect(paths[999]).toBe(join('/tmp/out', stem + '-1000.jpg'))
+    expect(Buffer.byteLength(stem + '-1000.jpg')).toBe(255)
+  })
+
   it('carries the chosen extension (png and jpg)', () => {
     expect(buildExportImagePaths('/tmp/out', 'deck', 1, 'png')).toEqual([
       join('/tmp/out', 'deck-01.png'),

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp,readFile,rm} from 'node:fs/promises'
+import {mkdtemp,readdir,readFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {execFileSync} from 'node:child_process'
@@ -376,6 +376,34 @@ test('PPTX exports the same visible-slide PNG and JPEG images in both UI themes 
   }
   assert.equal((await f.files.openFile(f.alice.token,initial.fileId)).file.revision,initial.revision)
   assert.deepEqual(await f.files.readFile(f.alice.token,initial.fileId,initial.revision),original)
+})
+
+test('PPTX image ZIPs from a 255-byte presentation name extract to disk', {timeout:90000}, async t => {
+  const f = await fixture(t), {page} = f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const stem = '报'.repeat(81)+'🧾'
+  const sourceName = stem+'表.pptx'
+  assert.equal(Buffer.byteLength(sourceName),255)
+  const {file} = await importFile(f,f.alice.token,await readFile(deckFixture),sourceName)
+  await openDeck(f,file.fileId,'light')
+  for (const format of ['png','jpg']) {
+    const directory = await mkdtemp(join(tmpdir(),'dyoffice-extracted-slides-'))
+    t.after(()=>rm(directory,{recursive:true,force:true}))
+    await page.locator('.ribbon-tab-file').click()
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button',{name:new RegExp('^Export as '+format.toUpperCase())}).click(),
+    ])
+    execFileSync('python3',['-m','zipfile','-e',await download.path(),directory])
+    const names = await readdir(directory)
+    assert.deepEqual(names.sort(),[stem+'-01.'+format,stem+'-02.'+format])
+    for (const name of names) {
+      const image = await readFile(join(directory,name))
+      assert.equal(image[0],format==='png'?0x89:0xff)
+    }
+    assert.equal(download.suggestedFilename(),stem+'-'+format+'.zip')
+  }
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
 })
 
 test('PPTX export waits for visible pictures, reports a decode failure and retries the unchanged deck', {timeout:90000}, async t => {

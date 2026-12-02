@@ -1,9 +1,9 @@
 import JSZip from 'jszip'
-import {exportImageNames} from '../../../slides/src/shared/export-image-names'
+import {exportImageArchiveName, exportImageNames} from '../../../slides/src/shared/export-image-names'
 
 export async function downloadSlidesImages(baseName: string, format: 'png' | 'jpg', pages: string[], signal: AbortSignal): Promise<string> {
   signal.throwIfAborted()
-  const safeName = baseName.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').slice(0, 180).replace(/^[.\s]+|[.\s]+$/g, '') || 'slides'
+  const safeName = baseName.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\p{Cs}]/gu, '_').replace(/^[.\s]+|[.\s]+$/g, '') || 'slides'
   const archive = new JSZip()
   const header = format === 'png' ? 'iVBORw0KGgo' : '/9j/'
   const names = exportImageNames(safeName, pages.length, format)
@@ -14,7 +14,7 @@ export async function downloadSlidesImages(baseName: string, format: 'png' | 'jp
   }
   const blob = await archive.generateAsync({type:'blob',compression:'STORE'})
   signal.throwIfAborted()
-  const name = `${safeName}-${format}.zip`
+  const name = exportImageArchiveName(safeName, format)
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
