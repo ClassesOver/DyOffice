@@ -190,3 +190,16 @@ test('large slide deletions require a descending atomic selection that can leave
  }
  assert.throws(()=>assertApplySize([...selection.slice(0,-1),drop(-1)]),{statusCode:400})
 })
+
+test('large thumbnail reorders accept the ordered atomic move steps for a 200-page deck',async()=>{
+ const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
+ const move=(slide,to)=>({op:'moveSlide',target:{slide},to})
+ const steps=Array.from({length:199},(_,to)=>move(to+1,to))
+ assert.doesNotThrow(()=>assertApplySize(steps))
+ assert.throws(()=>assertApplySize(steps,'per_op'),{statusCode:400})
+ assert.throws(()=>assertApplySize([...steps,move(200,199)]),{statusCode:400})
+ for(const last of [move(199,197),move(198,198),move(200,198),move(199,198.5),
+  {...move(199,198),target:{slide:199,el:'shape'}},{op:'deleteSlide',target:{slide:199}}]){
+  assert.throws(()=>assertApplySize([...steps.slice(0,-1),last]),{statusCode:400})
+ }
+})

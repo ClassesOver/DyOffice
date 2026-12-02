@@ -15,6 +15,19 @@ export function withinPptxBatchLimit(ops: readonly unknown[], isolation?: 'atomi
   if (ops.length <= MAX_RENDER_SLIDES && ops.every(op => record(op) && (op.op === 'setTransition' || op.op === 'setAdvanceTime'))) return true
 
   const first = ops[0]
+  // The desktop reorder plan fills successive positions using pages later in the deck.
+  if (ops.length < MAX_RENDER_SLIDES && isolation !== 'per_op' && record(first) && first.op === 'moveSlide') {
+    let previousTo = -1
+    return ops.every(step => {
+      if (!record(step) || !record(step.target)) return false
+      const from = step.target.slide
+      const to = step.to
+      if (typeof from !== 'number' || !Number.isSafeInteger(from) || from >= MAX_RENDER_SLIDES) return false
+      if (typeof to !== 'number' || !Number.isSafeInteger(to) || to <= previousTo || to >= from) return false
+      previousTo = to
+      return isDeepStrictEqual(step, {op:'moveSlide', target:{slide:from}, to})
+    })
+  }
   if (ops.length < MAX_RENDER_SLIDES && isolation !== 'per_op' && record(first) && first.op === 'deleteSlide') {
     let previous = MAX_RENDER_SLIDES
     return ops.every(step => {

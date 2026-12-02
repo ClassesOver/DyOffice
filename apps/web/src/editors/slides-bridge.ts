@@ -1615,9 +1615,11 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     async moveSlides(input) {
       const current = requireSession()
+      const generation = current.generation
       const indexes = [...new Set(input.slideIndexes)].sort((a, b) => a - b)
       if (!indexes.length || !Number.isSafeInteger(input.insertAt)) return null
-      const count = (await fetchDeck()).slides.length
+      const count = (await fetchPresentationInfo()).length
+      if (changing || session !== current || current.generation !== generation) return null
       if (indexes.some(index => !Number.isSafeInteger(index) || index < 0 || index >= count)) return null
       if (input.insertAt < 0 || input.insertAt > count) return null
       const steps = planSlideMoves(count, indexes, input.insertAt)

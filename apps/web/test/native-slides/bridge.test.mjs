@@ -401,6 +401,17 @@ test('slides bridge moves a multi-selection as a block through one server transa
   assert.equal(result.slides.length, 4)
 })
 
+test('a pending deletion cancels a drag based on the old thumbnail indexes',async t=>{
+ const server=createSlidesMockServer({slideCount:5})
+ const {bridge}=await openBridge(await bundleBridge(t),server,t)
+ await bridge.api.openPptx(1280)
+ const deletion=bridge.api.deleteSlide(0)
+ const drag=bridge.api.moveSlides({slideIndexes:[1],insertAt:4})
+ assert.equal((await deletion).order.length,4)
+ assert.equal(await drag,null)
+ assert.deepEqual(server.appliedOps(),[{op:'deleteSlide',target:{slide:0}}])
+})
+
 test('slides bridge applies themes through the fenced server session and refreshes the full deck', {timeout: 30000}, async t => {
   const createSlidesBridge = await bundleBridge(t)
   const server = createSlidesMockServer({slideCount: 2})

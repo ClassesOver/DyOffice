@@ -638,3 +638,59 @@ test('PowerPoint deletes a large thumbnail selection in one undo step and keeps 
  assert.equal(removed.order.length,2)
  await expect.poll(readTitles).toEqual([titles[0],titles[199]])
 })
+
+test('PowerPoint drags a large scattered thumbnail selection in one undo step',{timeout:180_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+ const deck=new PptxGenJS(),titles=Array.from({length:200},(_,i)=>'Slide '+(i+1))
+ for(const name of ['First topic','Second topic'])deck.addSection({title:name})
+ titles.forEach((title,i)=>deck.addSlide({sectionTitle:i<100?'First topic':'Second topic'}).addText(title,{x:0.5,y:0.5,w:4,h:1}))
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer',compression:true}))
+ const thumbs=page.locator('.thumb')
+ const readTitles=()=>page.evaluate(async()=>(await window.slidesApi.getRenderSlides()).map(slide=>
+  slide.nodes.flatMap(node=>node.text?.lines.flatMap(line=>line.runs.map(run=>run.text))??[]).join('')))
+ await expect(thumbs).toHaveCount(200,{timeout:30_000})
+ const sections=()=>page.evaluate(async()=>(await window.slidesApi.getSections()).map(({name,slideIndices})=>[name,slideIndices]))
+ const sectionSplit=firstCount=>[
+  ['First topic',Array.from({length:firstCount},(_,i)=>i)],
+  ['Second topic',Array.from({length:200-firstCount},(_,i)=>i+firstCount)],
+ ]
+ await expect.poll(sections).toEqual(sectionSplit(100))
+ await thumbs.last().click()
+ await thumbs.nth(1).click({modifiers:['Shift']})
+ await thumbs.nth(100).click({modifiers:['Control']})
+ await expect(page.locator('.thumb[aria-selected="true"]')).toHaveCount(198)
+ await thumbs.first().scrollIntoViewIfNeeded()
+ const apply=page.waitForResponse(response=>response.url().endsWith('/slides/apply'))
+ await thumbs.nth(1).dragTo(thumbs.first(),{targetPosition:{x:10,y:4}})
+ const response=await apply
+ assert.equal(response.status(),200)
+ assert.equal(response.request().postDataJSON().ops.length,198)
+ const ordered=[...titles.slice(1,100),...titles.slice(101),titles[0],titles[100]]
+ await expect.poll(readTitles).toEqual(ordered)
+ await expect.poll(sections).toEqual(sectionSplit(199))
+ await expect(page.locator('.thumb.active .thumb-num')).toHaveText('198')
+ await expect(page.locator('.thumb[aria-selected="true"] .thumb-num')).toHaveText(
+  Array.from({length:198},(_,i)=>String(i+1)))
+ await page.getByRole('button',{name:'Undo',exact:true}).click()
+ await expect.poll(readTitles).toEqual(titles)
+ await expect.poll(sections).toEqual(sectionSplit(100))
+ await page.getByRole('button',{name:'Redo',exact:true}).click()
+ await expect.poll(readTitles).toEqual(ordered)
+ await expect.poll(sections).toEqual(sectionSplit(199))
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const savedRevision=await revision()
+ const saved=await openIsolatedPptxSession({fileId:id,revision:savedRevision,
+  bytes:await f.files.readFile(f.alice.token,id,savedRevision)},{unsafeTestOnly:true})
+ try{
+  const outline=await saved.outline(0)
+  assert.deepEqual(outline.paths,ordered.map(title=>'ppt/slides/slide'+title.slice('Slide '.length)+'.xml'))
+  assert.deepEqual(outline.sections.map(({name,slideIndices})=>[name,slideIndices]),sectionSplit(199))
+ }finally{saved.close()}
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+ await page.reload()
+ await expect(thumbs).toHaveCount(200,{timeout:30_000})
+ await expect.poll(readTitles).toEqual(ordered)
+ await expect.poll(sections).toEqual(sectionSplit(199))
+})
