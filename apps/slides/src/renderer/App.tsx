@@ -5126,7 +5126,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
       {videoDlgOpen && (
         <ExportVideoDialog
-          slideCount={slides.length}
+          slides={slides}
           run={(opts, onProgress, signal) =>
             fileActions.exportVideoFile(ctxRef.current, opts, onProgress, signal, host?.inPlaceSave === true)
           }

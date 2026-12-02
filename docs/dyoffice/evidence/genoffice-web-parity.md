@@ -24,6 +24,8 @@ Word 的“文件”和“转换”菜单均可从当前分页预览逐页导出
 
 PowerPoint 导出 PNG、JPEG、PDF 和 MP4 时会等待可见页的图片。Chromium 验证了两页各有不同背景图片、第二页隐藏的 PPTX。可见页图片解码失败时，PNG、普通 PDF 和可搜索 PDF 的文件菜单均显示失败。等待图片期间可取消 MP4。重试后从下载的 PNG 和普通 PDF 中读取到第一页的原始背景色。打印预览默认跳过隐藏页，选中“打印隐藏幻灯片”后会等待第二页图片，切换回可见页则可立即打印。两页预览准备好后，第二页像素与源图一致。原 PPTX 的修订和字节均已核对。[PowerPoint 导出与打印回归](../../../apps/web/test/native-slides/image-export.test.mjs) [图片加载回归](../../../apps/slides/tests/image-loader.test.ts)
 
+PowerPoint 导出 MP4 会保留可见页的排练计时。Chromium 从同一份未保存的 4:3 草稿播放下载的 960 × 720 视频，先核对默认单页时长 1 秒，再把可见页计时设为 1.8 秒、隐藏页设为 9 秒。第一次读取计时返回 503 后，旧版只导出 1 秒；修复后编码前重新读取，视频时长与 1.8 秒相差小于 0.08 秒。持续返回 503 时显示导出失败且没有下载。仅隐藏页保留计时时，录制计时选项禁用。操作结束后核对了源 PPTX 修订和原件字节。[MP4 成品播放与失败重试](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 PowerPoint 直接下载 PDF 和保存 PDF 到工作区共用桌面 SVG 页面。Chromium 从两份成品中都提取到原生标题文字。从剪贴板粘贴的新文本也能直接导出并搜索，原演示文稿保持原修订。下载版和浏览器打印版的样本标题宽度及基线坐标相差均小于 2 磅。另一个双页样本中，旋转 30° 的中文标题可搜索，矩形保留矢量路径。第二页的阴影形状使用局部位图，标题仍可选择。嵌入字体样本的 PDF 包含源文稿的 Liberation Mono 字体子集。GIF 背景的像素由 PDFium 独立渲染核对。工作区用例验证了指定文件夹、保存回执重试、PDF 重开和原 PPTX 修订。[直接下载成品](../../../apps/web/test/native-slides/image-export.test.mjs) [工作区保存与重开](../../../apps/web/test/local-browser/workspace-print.test.mjs)
 
 同一份 PPTX 的 Times New Roman 粗斜体、Courier New 斜体和 Arial 粗体分别直接导出和打印为 PDF。直接下载版的三段文字均可选择，分别嵌入 Liberation Serif 粗斜体、Liberation Mono 斜体和 Liberation Sans 粗体。与 Chromium 打印版逐段对照，文字宽度和基线起点的差值均小于 2 磅。[下载与打印成品对照](../../../apps/web/test/native-slides/image-export.test.mjs)

@@ -2132,7 +2132,8 @@ test('PPTX exports a playable MP4 from the visible slides of the current Web dra
   const archive=await JSZip.loadAsync(await readFile(deckFixture))
   const hidden='ppt/slides/slide2.xml'
   archive.file(hidden,(await archive.file(hidden).async('string')).replace(/<p:sld(?=\s)/,'<p:sld show="0"'))
-  const {file}=await importFile(f,f.alice.token,await archive.generateAsync({type:'nodebuffer'}),'Quarterly review.pptx')
+  const original=await archive.generateAsync({type:'nodebuffer'})
+  const {file}=await importFile(f,f.alice.token,original,'Quarterly review.pptx')
   await openDeck(f,file.fileId,'light')
   await page.getByRole('button',{name:'Design',exact:true}).click()
   await page.getByRole('button',{name:'Slide Size',exact:true}).click()
@@ -2152,7 +2153,7 @@ test('PPTX exports a playable MP4 from the visible slides of the current Web dra
   assert.equal(download.suggestedFilename(),'Quarterly review.mp4')
   const encoded=await readFile(await download.path())
   assert.equal(encoded.toString('ascii',4,8),'ftyp')
-  const metadata=await page.evaluate(base64=>new Promise((resolve,reject)=>{
+  const readVideo=bytes=>page.evaluate(base64=>new Promise((resolve,reject)=>{
     const video=document.createElement('video')
     const data=Uint8Array.from(atob(base64),c=>c.charCodeAt(0))
     const url=URL.createObjectURL(new Blob([data],{type:'video/mp4'}))
@@ -2163,12 +2164,54 @@ test('PPTX exports a playable MP4 from the visible slides of the current Web dra
     video.onerror=()=>{URL.revokeObjectURL(url);reject(Error(video.error?.message||'MP4 playback failed'))}
     video.preload='auto'
     video.src=url
-  }),encoded.toString('base64'))
+  }),bytes.toString('base64'))
+  const metadata=await readVideo(encoded)
   assert.equal(metadata.width,960)
   assert.equal(metadata.height,720)
   assert.ok(metadata.duration>=0.95&&metadata.duration<1.2,JSON.stringify(metadata))
   assert.equal(await page.evaluate(()=>window.slidesApi.isDirty()),true)
   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+
+  // The options dialog and the encoder both read the current rehearsal settings.
+  assert.ok(await page.evaluate(()=>window.slidesApi.setAdvanceTimes({times:[{slideIndex:0,ms:1800},{slideIndex:1,ms:9000}]})))
+  let rejectedTimingReads=0
+  await page.route('**/slides/slide-info',route=>{
+    rejectedTimingReads++
+    return route.fulfill({status:503,body:''})
+  },{times:1})
+  await page.locator('.ribbon-tab-file').click()
+  await exportVideo.click()
+  await dialog.getByLabel('Resolution').selectOption('720')
+  await dialog.getByLabel('Seconds spent on each slide').fill('1')
+  const [timed]=await Promise.all([
+    page.waitForEvent('download',{timeout:45000}),
+    dialog.getByRole('button',{name:'Create Video',exact:true}).click(),
+  ])
+  assert.equal(rejectedTimingReads,1)
+  const timedVideo=await readVideo(await readFile(await timed.path()))
+  assert.ok(Math.abs(timedVideo.duration-1.8)<0.08,'recorded 1.8 s, exported '+timedVideo.duration+' s')
+
+  assert.ok(await page.evaluate(()=>window.slidesApi.setAdvanceTimes({times:[{slideIndex:0,ms:null}]})))
+  const failedDownloads=[]
+  const onDownload=file=>failedDownloads.push(file)
+  page.on('download',onDownload)
+  let unavailableReads=0
+  const failTiming=route=>{unavailableReads++;return route.fulfill({status:503,body:''})}
+  await page.route('**/slides/slide-info',failTiming)
+  await page.locator('.ribbon-tab-file').click()
+  await exportVideo.click()
+  await dialog.getByRole('button',{name:'Create Video',exact:true}).click()
+  await expect(page.locator('.status-msg')).toContainText('Video export failed')
+  assert.ok(unavailableReads>=2,'export must recheck the unavailable timing')
+  assert.deepEqual(failedDownloads,[])
+  page.off('download',onDownload)
+  await page.unroute('**/slides/slide-info',failTiming)
+
+  await page.locator('.ribbon-tab-file').click()
+  await exportVideo.click()
+  await expect(dialog.getByRole('button',{name:'Create Video',exact:true})).toBeEnabled()
+  await expect(dialog.getByRole('checkbox',{name:/Use recorded timings/})).toBeDisabled()
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
 
   const wav=Buffer.alloc(44+1600)
   wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8)
@@ -2194,6 +2237,8 @@ test('PPTX exports a playable MP4 from the visible slides of the current Web dra
     await expect(dialog).toHaveCount(0)
     assert.equal(stray.length,0)
   }
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
 test('Web inserts and turns a real GLB model and preserves it after saving',{timeout:90000},async t=>{
