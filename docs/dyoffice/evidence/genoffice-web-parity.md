@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+在 Web PowerPoint 中选中第 2、5、7 页并复制，副本按原顺序落在第 8–10 页，三页均被选中，第 8 页成为当前页。Chromium 还验证了一次复制全部 100 页，超过 200 页上限的下一次复制被拒绝后，仍可一步撤销、重做上一次复制。保存重开后逐页核对了全部 200 个标题，历史修订的原件字节保持一致。[多页复制浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
+
 在 200 页的 Web PowerPoint 中，Chromium 用缩略图菜单隐藏第 1、3 页，撤销并重做，然后一次隐藏前 199 页，再取消隐藏第 1、3 页。保存后逐页核对 PPTX 的隐藏属性与标题，重开核对缩略图及页序；历史修订的原件字节保持一致。[多页隐藏浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
 
 PowerPoint 的查找替换面板使用原生引擎返回的替换次数和受影响页码。Chromium 在两页上区分大小写替换三处，撤销后只替换当前匹配，再关闭大小写匹配替换剩余三处。用例核对了面板计数、单次替换的目标页、保存后的两页 XML、重开后的文字及历史修订原件。[查找替换浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)

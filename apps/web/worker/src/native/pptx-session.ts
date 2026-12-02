@@ -1037,7 +1037,10 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
         let result: ReturnType<typeof runTxn>
         try {
           result=runTxn(state,{isolation: options.isolation ?? 'atomic', dryRun: options.dryRun, ops:captured})
-          if (!options.dryRun && result.applied) historyCost(state) // Every accepted state must remain snapshot-able for undo.
+          if (!options.dryRun && result.applied) {
+            if (state.deck.slides.length > MAX_RENDER_SLIDES) throw new Error('RENDER_LIMIT')
+            historyCost(state)
+          }
         } catch (error) { restore(state,before); throw error }
         if (!options.dryRun && result.applied) {
           redoStack.length=0; redoBytes=0

@@ -164,3 +164,16 @@ test('whole-deck visibility batches address up to 200 distinct slides with one v
  ])assert.throws(()=>assertApplySize([...hide.slice(0,-1),last]),{statusCode:400})
  assert.throws(()=>assertApplySize([...hide,{op:'setHidden',target:{slide:200},hidden:true}]),{statusCode:400})
 })
+
+test('large duplicate selections accept the atomic desktop copy order up to 100 sources',async()=>{
+ const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
+ const copy=slide=>({op:'duplicateSlide',target:{slide}})
+ const move=(from,to)=>({op:'moveSlide',target:{slide:from},to})
+ const batch=count=>[copy(count-1),...Array.from({length:count-1},(_,i)=>[copy(i),move(i+1,count+i)]).flat()]
+ const ops=batch(100)
+ assert.doesNotThrow(()=>assertApplySize(ops))
+ assert.throws(()=>assertApplySize(ops,'per_op'),{statusCode:400})
+ assert.throws(()=>assertApplySize(batch(101)),{statusCode:400})
+ assert.throws(()=>assertApplySize([...ops.slice(0,-1),move(99,0)]),{statusCode:400})
+ assert.throws(()=>assertApplySize([...ops.slice(0,-1),{op:'deleteSlide',target:{slide:0}}]),{statusCode:400})
+})

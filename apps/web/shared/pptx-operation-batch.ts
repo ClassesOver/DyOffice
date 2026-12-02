@@ -1,4 +1,5 @@
 import {isDeepStrictEqual} from 'node:util'
+import {duplicateSlideOps} from '../../slides/src/shared/slide-selection.ts'
 
 export const MAX_RENDER_SLIDES = 200
 export const PPTX_OPERATION_BYTES = 256 * 1024
@@ -14,6 +15,18 @@ export function withinPptxBatchLimit(ops: readonly unknown[], isolation?: 'atomi
   if (ops.length <= MAX_RENDER_SLIDES && ops.every(op => record(op) && (op.op === 'setTransition' || op.op === 'setAdvanceTime'))) return true
 
   const first = ops[0]
+  // Copying n slides as one block takes 2n - 1 steps and produces at least 2n slides.
+  if (ops.length < MAX_RENDER_SLIDES && isolation !== 'per_op' && record(first) && first.op === 'duplicateSlide') {
+    const sources: number[] = []
+    for (const step of ops) {
+      if (!record(step)) return false
+      if (step.op !== 'duplicateSlide') continue
+      const index = record(step.target) ? step.target.slide : undefined
+      if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || index >= MAX_RENDER_SLIDES) return false
+      sources.push(index)
+    }
+    return isDeepStrictEqual(ops, duplicateSlideOps(sources))
+  }
   if (ops.length <= MAX_RENDER_SLIDES && record(first) && first.op === 'setHidden' && typeof first.hidden === 'boolean') {
     const slides = new Set<number>()
     return ops.every(op => {

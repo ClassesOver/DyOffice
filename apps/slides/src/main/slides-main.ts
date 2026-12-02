@@ -267,7 +267,7 @@ import type {
   SetEffectsPatch,
 } from '../shared/ipc'
 import { DECK_LINK_PROTOCOLS } from '../shared/run-link'
-import { planSlideDuplicates, planSlideMoves } from '../shared/slide-selection'
+import { duplicateSlideOps, planSlideMoves } from '../shared/slide-selection'
 import { buildPrintDocumentHtml, printPageSizeIn } from '../shared/print-html'
 
 import { tm } from './i18n-main'
@@ -3190,16 +3190,10 @@ export function registerSlidesIpc(): void {
   ipcMain.handle('slides:duplicate-slides', (e, op: DuplicateSlidesOp) => {
     const session = sessions.get(e.sender.id)
     if (!session) return null
-    const steps = planSlideDuplicates(op.slideIndexes)
-    if (!steps.length) return null
+    const ops = duplicateSlideOps(op.slideIndexes)
+    if (!ops.length) return null
     const before = session.opened.deck.slides.map((s) => s.path)
-    const r = sessionTxn(session, {
-      ops: steps.map((st) =>
-        'duplicate' in st
-          ? { op: 'duplicateSlide' as const, target: { slide: st.duplicate } }
-          : { op: 'moveSlide' as const, target: { slide: st.from }, to: st.to },
-      ),
-    })
+    const r = sessionTxn(session, { ops })
     if (!r) return null
     session.fitWidthPx = op.fitWidthPx
     // Not just for multi-slide plans: a single duplicate is parsed fresh too and

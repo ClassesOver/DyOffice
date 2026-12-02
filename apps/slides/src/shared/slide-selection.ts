@@ -113,3 +113,11 @@ export function planSlideDuplicates(selected: number[]): DuplicateStep[] {
   })
   return steps
 }
+
+export function duplicateSlideOps(selected: number[]) {
+  return planSlideDuplicates(selected).map(step =>
+    'duplicate' in step
+      ? { op: 'duplicateSlide' as const, target: { slide: step.duplicate } }
+      : { op: 'moveSlide' as const, target: { slide: step.from }, to: step.to },
+  )
+}
