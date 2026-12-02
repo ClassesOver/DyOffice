@@ -292,6 +292,89 @@ async function checkEmbeddedFont(t,style,family) {
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
 }
 
+test('PPTX save keeps shared embedded font data for the unedited slide and exported PDF',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const zip=await JSZip.loadAsync(await readFile(deckFixture))
+  const font=await readFile(new URL('../../../docs/src/renderer/fonts/LiberationMono-Regular.ttf',import.meta.url))
+  const families=['Title Face','Body Face'], marker='iiiiiiiiiiii'
+  const boldPart='ppt/fonts/body-bold.fntdata'
+  const boldFont=await readFile(new URL('../../../docs/src/renderer/fonts/LiberationSerif-Bold.ttf',import.meta.url))
+  for(const [i,family] of families.entries()){
+    const slide='ppt/slides/slide'+(i+1)+'.xml'
+    zip.file(slide,(await zip.file(slide).async('string')).replace('<a:rPr/><a:t>Acceptance title</a:t>',
+      `<a:rPr><a:latin typeface="${family}"/></a:rPr><a:t>${marker}</a:t>`))
+  }
+  await embedTypeface(zip,families[0],'regular',font)
+  const pres='ppt/presentation.xml',rels='ppt/_rels/presentation.xml.rels',part='ppt/fonts/acceptance.fntdata'
+  zip.file(pres,(await zip.file(pres).async('string')).replace('</p:embeddedFontLst>',
+    '<p:embeddedFont><p:font typeface="Body Face"/><p:regular r:id="rId901"/><p:bold r:id="rId902"/></p:embeddedFont></p:embeddedFontLst>'))
+  zip.file(rels,(await zip.file(rels).async('string')).replace('</Relationships>',
+    '<Relationship Id="rId901" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/acceptance.fntdata"/>'+
+    '<Relationship Id="rId902" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/body-bold.fntdata"/></Relationships>'))
+  zip.file(boldPart,boldFont)
+  const source=await zip.generateAsync({type:'nodebuffer'})
+  const {file}=await importFile(f,f.alice.token,source,'Shared font data.pptx')
+  await openDeck(f,file.fileId,'light')
+  const bodyWidth=()=>page.evaluate(async marker=>{
+    const [,slide]=await window.slidesApi.getRenderSlides()
+    return slide.nodes.flatMap(n=>n.text?.lines.flatMap(l=>l.runs)??[]).find(r=>r.text===marker)?.widthPx
+  },marker)
+  const width=await bodyWidth()
+  assert.ok(width>0)
+  const result=await page.evaluate(async marker=>{
+    const [slide]=await window.slidesApi.getRenderSlides()
+    const node=slide.nodes.find(n=>n.text?.lines.some(l=>l.runs.some(r=>r.text===marker)))
+    await window.slidesApi.editText({slideIndex:0,sourceId:node.sourceId,paragraphs:[{runs:[{text:'🦔',fontFamily:'Title Face'}]}]})
+    return window.slidesApi.save()
+  },marker)
+  assert.equal(result.ok,true)
+  const {revision}=(await f.files.openFile(f.alice.token,file.fileId)).file
+  assert.notEqual(revision,file.revision)
+  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,revision))
+  assert.doesNotMatch(await saved.file(pres).async('string'),/typeface="Title Face"/)
+  assert.match(await saved.file(pres).async('string'),/typeface="Body Face"/)
+  assert.doesNotMatch(await saved.file(rels).async('string'),/Id="rId900"/)
+  assert.match(await saved.file(rels).async('string'),/Id="rId901"/)
+  assert.ok(saved.file(part),'the second slide still needs the shared font part')
+  assert.deepEqual(await saved.file(part).async('nodebuffer'),font)
+  await openDeck(f,file.fileId,'light')
+  assert.equal(await bodyWidth(),width)
+  // U+2016 is covered by the bold part only. The absent bold-italic part falls back to it.
+  const secondSave=await page.evaluate(async marker=>{
+    const [,slide]=await window.slidesApi.getRenderSlides()
+    const node=slide.nodes.find(n=>n.text?.lines.some(l=>l.runs.some(r=>r.text===marker)))
+    await window.slidesApi.editText({slideIndex:1,sourceId:node.sourceId,paragraphs:[
+      {runs:[{text:marker,fontFamily:'Body Face'}]},
+      {runs:[{text:'‖',fontFamily:'Body Face',bold:true,italic:true}]},
+    ]})
+    return window.slidesApi.save()
+  },marker)
+  assert.equal(secondSave.ok,true)
+  const secondRevision=(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  assert.notEqual(secondRevision,revision)
+  const edited=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,secondRevision))
+  assert.deepEqual(await edited.file(boldPart).async('nodebuffer'),boldFont)
+  assert.deepEqual(await edited.file(part).async('nodebuffer'),font)
+  await openDeck(f,file.fileId,'light')
+  await page.locator('.ribbon-tab-file').click()
+  const [download]=await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const task=getDocument({data:new Uint8Array(await readFile(await download.path())),fontExtraProperties:true})
+  try{
+    const second=await (await task.promise).getPage(2)
+    await second.getOperatorList()
+    const {items}=await second.getTextContent()
+    const item=items.find(item=>item.str===marker),symbol=items.find(item=>item.str==='‖')
+    assert.ok(item)
+    assert.match(second.commonObjs.get(item.fontName).name,/LiberationMono/)
+    assert.ok(symbol)
+    assert.match(second.commonObjs.get(symbol.fontName).name,/LiberationSerif-Bold/)
+  }finally{await task.destroy()}
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
 test('Web speaker notes warn on reload and save with Ctrl+S while focused',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light'})

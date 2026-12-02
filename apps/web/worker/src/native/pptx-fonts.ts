@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { listEmbeddedFonts, type EmbeddedFontStyle, type OpenedPptx } from '@genoffice/pptx-engine'
+import {
+  embeddedFontStyle,
+  listEmbeddedFonts,
+  matchingEmbeddedFaces,
+  type EmbeddedFontStyle,
+  type OpenedPptx,
+} from '@genoffice/pptx-engine'
 import {
   OpentypeMetrics,
   parseEmbeddedFontMetrics,
@@ -11,10 +17,6 @@ import {
   WEB_EMBEDDED_FONT_LIMITS,
   type SlidesEmbeddedTypeface,
 } from '../../../../slides/src/shared/embedded-font-limits'
-import {
-  embeddedFontStyle,
-  matchingEmbeddedFaces,
-} from '../../../../slides/src/shared/embedded-font-style'
 import { prepareFaceMetrics, wrapSafeAdvance } from '../../../../slides/src/shared/opentype-metrics'
 
 const carlitoFamilies = new Set(['calibri', 'calibri light', 'carlito', 'carlito go'])

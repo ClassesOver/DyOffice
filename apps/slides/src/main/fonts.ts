@@ -29,7 +29,12 @@ import { join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import * as opentype from 'opentype.js'
-import type { EmbeddedFontFace, EmbeddedFontStyle } from '@genoffice/pptx-engine'
+import {
+  embeddedFontStyle,
+  matchingEmbeddedFaces,
+  type EmbeddedFontFace,
+  type EmbeddedFontStyle,
+} from '@genoffice/pptx-engine'
 import {
   OpentypeMetrics,
   HeuristicMetrics,
@@ -37,7 +42,6 @@ import {
   type OpentypeFontLike,
   type RunStyle,
 } from '@genoffice/pptx-render'
-import { embeddedFontStyle, matchingEmbeddedFaces } from '../shared/embedded-font-style'
 import { prepareFaceMetrics, type OpentypeRuntimeFont } from '../shared/opentype-metrics'
 import { classifyCjkScript, classifyCjkScriptByNameScript } from '../shared/cjk-script'
 import { scanFontDirs, type ScanTask } from './font-scan'

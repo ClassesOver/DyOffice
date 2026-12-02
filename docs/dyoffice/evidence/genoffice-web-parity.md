@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+两页 PPTX 共用同一份内嵌字体时，Chromium 在第一页输入字体缺少的字符并保存。第二页仍能用原字体排版，重开后的文字宽度一致。随后在第二页输入粗斜体符号 `‖`，该符号只有内嵌粗体字形支持。再次保存、重开后，两份字体数据均逐字节保留。下载的 PDF 中，正文使用 Liberation Mono，符号使用 Liberation Serif Bold，历史 PPTX 原件逐字节一致。[浏览器与 PDF 回归](../../../apps/web/test/native-slides/image-export.test.mjs) [关系及字体子集回归](../../../packages/pptx-engine/tests/embedded-fonts.test.ts)
+
 PPTX 内嵌 Liberation Sans 时，18 磅文字 `AVATAR To Wa` 启用字距调整后，桌面版和 Web 的测量宽度均为 162.26 像素，关闭后均为 173.37 像素。Chromium 在 167 像素宽的文本框中分别显示一行和两行，直接下载的 PDF 保留可提取文字及对应换行。修改备注、保存并重开后，换行和内嵌字体字节均保留，历史原件逐字节一致。[桌面度量对照](../../../apps/slides/tests/system-fonts.test.ts) [浏览器与 PDF 回归](../../../apps/web/test/native-slides/image-export.test.mjs)
 
 Chromium 在纯 Node 部署中将 XLSX 外链改为工作区内同名 XLSM 文件的指定修订。取消选择时没有新增修订，确认换源后 G3 的外部公式与缓存值 84 均保留。混合部署中，输入密码打开工作簿后可将 G3 刷新为 37。解密新修订后核对了公式与缓存，再次输入密码重开仍显示 37，原修订的密文逐字节一致。服务测试另验证了刷新期间重新锁定工作簿会拒绝返回计算结果。[浏览器保存与重开](../../../apps/web/test/local-browser/sheets-external-links.test.mjs) [解锁与权限回归](../../../apps/web/test/native-sheets/service.test.mjs)

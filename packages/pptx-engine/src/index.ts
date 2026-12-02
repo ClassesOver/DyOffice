@@ -143,6 +143,8 @@ export {
 export { PackageArchive, PPTX_ZIP_LIMITS, assertZipWithinLimits } from './zip'
 export {
   listEmbeddedFonts,
+  embeddedFontStyle,
+  matchingEmbeddedFaces,
   eotToSfnt,
   type EmbeddedFontFace,
   type EmbeddedFontStyle,

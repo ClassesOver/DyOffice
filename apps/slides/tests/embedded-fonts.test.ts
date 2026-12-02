@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { RunStyle } from '@genoffice/pptx-render'
-import { matchingEmbeddedFaces } from '../src/shared/embedded-font-style'
+import { matchingEmbeddedFaces } from '@genoffice/pptx-engine'
 
 vi.mock('../src/main/shaped-metrics', () => ({
   initShapedMetrics: () => {},

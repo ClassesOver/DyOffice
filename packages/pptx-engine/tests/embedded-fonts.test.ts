@@ -277,6 +277,35 @@ describe('stripEmbeddedFonts', () => {
     expect(archive.has('ppt/fonts/font3.fntdata')).toBe(false)
   })
 
+  it.each([true, false])('preserves a retained face sharing font data (same relationship: %s)', async sameId => {
+    const archive = await archiveWithFonts()
+    const pres = 'ppt/presentation.xml', rels = 'ppt/_rels/presentation.xml.rels'
+    if (sameId) {
+      archive.entries.set(pres, Buffer.from(archive.readText(pres)!.replace('p:regular r:id="rId7"', 'p:regular r:id="rId9"')))
+    } else {
+      archive.entries.set(rels, Buffer.from(archive.readText(rels)!.replace('fonts/font1.fntdata', './fonts/font3.fntdata')))
+    }
+    const part = 'ppt/fonts/font3.fntdata', original = archive.readBytes(part)
+    expect(stripEmbeddedFonts(archive, new Set(['MiSans']))).toBe(true)
+    expect(archive.readRels(pres).has('rId9')).toBe(true)
+    expect(archive.readBytes(part)).toEqual(original)
+    expect(archive.readText('[Content_Types].xml')).toContain('/' + part)
+    expect(listEmbeddedFonts(archive).map(face => face.typeface)).toEqual(['Montserrat'])
+  })
+
+  it('preserves a font part still referenced by another package part when the last family is removed', async () => {
+    const archive = await archiveWithFonts()
+    const slide = 'ppt/slides/slide1.xml', part = 'ppt/fonts/font3.fntdata'
+    archive.entries.set(slide, Buffer.from('<p:sld/>'))
+    archive.entries.set('ppt/slides/_rels/slide1.xml.rels', Buffer.from(
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${FONT_REL}" Target="../fonts/font3.fntdata"/></Relationships>`))
+    const original = archive.readBytes(part)
+    expect(stripEmbeddedFonts(archive)).toBe(true)
+    expect(archive.readBytes(part)).toEqual(original)
+    expect(archive.readText('[Content_Types].xml')).toContain('Extension="fntdata"')
+    expect(archive.readText('[Content_Types].xml')).toContain('/' + part)
+  })
+
   it('strips a package whose rels and content types use single quotes', async () => {
     const archive = await archiveWithFonts()
     for (const path of ['ppt/_rels/presentation.xml.rels', '[Content_Types].xml']) {
@@ -343,6 +372,9 @@ describe('stripEmbeddedFonts', () => {
     expect(staleEmbeddedTypefaces(archive, demand('misans|bold', 'Bold'))).toEqual([])
     expect(staleEmbeddedTypefaces(archive, demand('misans|regular', 'Hello'))).toEqual([])
     expect(staleEmbeddedTypefaces(archive, demand('misans|bold', 'Hello'))).toEqual(['MiSans'])
+    // A bold-italic run with no dedicated face draws from the bold subset.
+    expect(staleEmbeddedTypefaces(archive, demand('misans|boldItalic', 'Bold'))).toEqual([])
+    expect(staleEmbeddedTypefaces(archive, demand('misans|boldItalic', 'Hello'))).toEqual(['MiSans'])
     // No italic part: italic runs render from the regular subset.
     expect(staleEmbeddedTypefaces(archive, demand('misans|italic', 'Hello'))).toEqual([])
     expect(staleEmbeddedTypefaces(archive, demand('misans|italic', 'Bold'))).toEqual(['MiSans'])
