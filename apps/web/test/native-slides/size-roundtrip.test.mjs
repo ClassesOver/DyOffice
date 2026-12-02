@@ -17,7 +17,7 @@ import {password} from '../helpers/identity.mjs'
 import {buildLocalApp} from '../../server/src/app.ts'
 import {openIsolatedPptxSession} from '../../worker/src/native/pptx-session-host.ts'
 
-test('actual Ribbon size plus mounted link, run link, animation and chart APIs survive download and reopen',{timeout:120_000},async t=>{
+async function openPresentation(t,original){
  const directory=await mkdtemp(join(tmpdir(),'dyoffice-slides-size-'))
  let app,server,browser
  t.after(async()=>{await browser?.close();if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}await app?.close();await rm(directory,{recursive:true,force:true})})
@@ -27,7 +27,8 @@ test('actual Ribbon size plus mounted link, run link, animation and chart APIs s
  const origin=`https://127.0.0.1:${server.address().port}`
  const f=await fileFixture(t,{origin,buildApp:false})
  await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:true})
- const original=await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)),file=await importFile(f,f.alice.token,original,'size-roundtrip.pptx'),id=file.file.fileId
+ original??=await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url))
+ const file=await importFile(f,f.alice.token,original,'size-roundtrip.pptx'),id=file.file.fileId
  // Real native parser in a child process; unsafeTestOnly does not certify OS sandboxing.
  const slidesHost={openSession(input){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}}
  app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,slidesHost,nativeSlidesDirectory:process.env.DYOFFICE_TEST_SLIDES_DIST??fileURLToPath(new URL('../../dist-slides/',import.meta.url))})
@@ -41,6 +42,11 @@ test('actual Ribbon size plus mounted link, run link, animation and chart APIs s
  await page.route('**/api/v1/ai/catalog',route=>route.fulfill({json:{entries:[]}}))
  await page.goto(`${origin}/native-pptx/?fileId=${id}`)
  await expect(page.locator('.app-main')).toBeVisible({timeout:45_000})
+ return {page,f,id,file,original,errors,responses}
+}
+
+test('actual Ribbon size plus mounted link, run link, animation and chart APIs survive download and reopen',{timeout:120_000},async t=>{
+ const {page,f,id,file,original,errors,responses}=await openPresentation(t)
  await page.getByRole('button',{name:'File',exact:true}).click()
  await page.getByRole('group',{name:'File',exact:true}).getByRole('button',{name:/^Print/}).click()
  const printDialog=page.getByRole('dialog',{name:'Print',exact:true})
@@ -352,4 +358,64 @@ test('actual Ribbon size plus mounted link, run link, animation and chart APIs s
   assert.ok(request.messages[0].text.includes('Overview'))
  }
  assert.deepEqual(errors,[],JSON.stringify(responses.filter(([status])=>status>=400)))
+})
+
+test('PowerPoint ribbon formats every selected text element and undoes each command in one step',{timeout:120_000},async t=>{
+ const source=await JSZip.loadAsync(await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)))
+ const part='ppt/slides/slide1.xml'
+ source.file(part,(await source.file(part).async('string')).replace('<a:t></a:t>','<a:t>Selection detail</a:t>'))
+ const {page,f,id,file,original}=await openPresentation(t,await source.generateAsync({type:'nodebuffer'}))
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
+ const boldState=()=>page.evaluate(async()=>{
+  const [slide]=await window.slidesApi.getRenderSlides()
+  return slide.nodes.filter(n=>n.text).map(n=>n.text.lines.flatMap(l=>l.runs).filter(r=>r.text).every(r=>r.bold))
+ })
+ await expect.poll(boldState).toEqual([false,false])
+ await page.getByRole('button',{name:'Insert',exact:true}).click()
+ const picker=page.waitForEvent('filechooser')
+ await page.getByRole('button',{name:'Pictures',exact:true}).click()
+ const png=PNG.sync.write(new PNG({width:16,height:16}))
+ const upload=page.waitForResponse(r=>r.ok()&&r.url().endsWith('/slides/media'))
+ await (await picker).setFiles({name:'selection.png',mimeType:'image/png',buffer:png})
+ await (await upload).finished()
+ await expect(page.locator('.ribbon-tab-context.active')).toBeVisible()
+ await page.getByRole('button',{name:'Home',exact:true}).click()
+ await page.keyboard.press('Control+a')
+ await page.getByRole('button',{name:'Bold',exact:true}).click()
+ await expect.poll(boldState).toEqual([true,true])
+ await page.getByRole('button',{name:'Undo',exact:true}).click()
+ await expect.poll(boldState).toEqual([false,false])
+ await page.getByRole('button',{name:'Redo',exact:true}).click()
+ await expect.poll(boldState).toEqual([true,true])
+
+ await page.keyboard.press('Control+a')
+ const textOffsets=()=>page.evaluate(async()=>{
+  const [slide]=await window.slidesApi.getRenderSlides()
+  return slide.nodes.filter(n=>n.text).map(n=>n.text.lines[0].runs[0].x)
+ })
+ const originalOffsets=await textOffsets()
+ await page.getByRole('button',{name:'Paragraph',exact:true}).click()
+ await page.getByRole('button',{name:'Align Right',exact:true}).click()
+ await expect.poll(async()=>(await textOffsets()).every((x,i)=>x>originalOffsets[i])).toBe(true)
+ const alignedOffsets=await textOffsets()
+ await page.getByRole('button',{name:'Undo',exact:true}).click()
+ await expect.poll(textOffsets).toEqual(originalOffsets)
+ await page.getByRole('button',{name:'Redo',exact:true}).click()
+ await expect.poll(textOffsets).toEqual(alignedOffsets)
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ const slideXml=await saved.file(part).async('string')
+ const shapes=slideXml.match(/<p:sp>.*?<\/p:sp>/gs)
+ assert.equal(shapes.length,2)
+ for(const shape of shapes){
+  assert.match(shape,/<a:rPr\b[^>]*\bb="1"/)
+  assert.match(shape,/<a:pPr\b[^>]*\balgn="r"/)
+ }
+ assert.equal(await saved.file('ppt/slides/slide2.xml').async('string'),await source.file('ppt/slides/slide2.xml').async('string'))
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+ await page.reload()
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
+ await expect.poll(boldState).toEqual([true,true])
 })

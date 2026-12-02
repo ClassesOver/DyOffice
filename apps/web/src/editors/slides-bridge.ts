@@ -745,6 +745,13 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   const slideUpdateFrom = (order: string[], deck: {slides: OpenResult['slides']}) => ({order, slides: deck.slides})
   const op = (name: string, fields: Record<string, unknown>) => ({op: name, ...fields})
 
+  async function formatSelection(slideIndex: number, sourceIds: string[], groupId: string | undefined, change: ReturnType<typeof op>) {
+    if (!sourceIds.length) return null
+    const ops = sourceIds.map(el => ({...change, target: {slide: slideIndex, el}, ...(groupId ? {group: groupId} : {})}))
+    const raw = await applyOps(ops, {isolation: 'per_op'})
+    return raw?.changed?.length ? fetchSlide(slideIndex) : null
+  }
+
   const deckHandlers = new Set<Parameters<SlidesApi['onDeckChanged']>[0]>()
   async function refreshSavedFontSet(current:Session){
     if(!current.fontIds)return
@@ -1108,21 +1115,13 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       if (!raw?.changed?.length) return null
       return await fetchSlide(raw.changed[0]!)
     },
-    async setElementFont(input: SetElementFontOp) {
-      const font = {...(input.fontFamily !== undefined ? {fontFamily: input.fontFamily} : {}), ...(input.fontSizePt !== undefined ? {fontSizePt: input.fontSizePt} : {}), ...(input.fontSizeStep !== undefined ? {fontSizeStep: input.fontSizeStep} : {}), ...(input.bold !== undefined ? {bold: input.bold} : {}), ...(input.italic !== undefined ? {italic: input.italic} : {}), ...(input.underline !== undefined ? {underline: input.underline} : {}), ...(input.strike !== undefined ? {strike: input.strike} : {}), ...(input.color !== undefined ? {color: input.color} : {})}
-      const raw = await applyOps([op('setFont', {target: {slide: input.slideIndex, el: input.sourceIds[0] ?? ''}, font, ...(input.groupId ? {group: input.groupId} : {})})])
-      if (!raw?.changed?.length) return null
-      return await fetchSlide(raw.changed[0]!)
+    setElementFont(input: SetElementFontOp) {
+      const {slideIndex,sourceIds,groupId,...font} = input
+      return formatSelection(slideIndex,sourceIds,groupId,op('setFont',{font}))
     },
-    async setElementParagraphFormat(input: SetElementParagraphFormatOp) {
-      const format: Record<string, unknown> = {}
-      for (const [key, value] of Object.entries(input) as [keyof SetElementParagraphFormatOp, unknown][]) {
-        if (['slideIndex', 'sourceIds', 'groupId'].includes(key)) continue
-        if (value !== undefined) format[key] = value
-      }
-      const raw = await applyOps([op('setParagraphFormat', {target: {slide: input.slideIndex, el: input.sourceIds[0] ?? ''}, format, ...(input.groupId ? {group: input.groupId} : {})})])
-      if (!raw?.changed?.length) return null
-      return await fetchSlide(raw.changed[0]!)
+    setElementParagraphFormat(input: SetElementParagraphFormatOp) {
+      const {slideIndex,sourceIds,groupId,...format} = input
+      return formatSelection(slideIndex,sourceIds,groupId,op('setParagraphFormat',{format}))
     },
     async findReplace(input: FindReplaceOp) {
       const raw = await applyOps([op('findReplace', {find: input.find, replace: input.replace, ...(input.matchCase !== undefined ? {matchCase: input.matchCase} : {}), ...(input.firstOnly !== undefined ? {firstOnly: input.firstOnly} : {}), ...(input.slideIndex !== undefined ? {slideIndex: input.slideIndex} : {}), ...(input.elementId !== undefined ? {elementId: input.elementId} : {})})])
