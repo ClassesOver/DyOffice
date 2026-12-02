@@ -306,16 +306,16 @@
       "size": 1446
     },
     "apps/web/package-lock.json": {
-      "sha256": "1a6d0905f7e38d70a7c539bf32f7f01976543203da6691e0f725c765e73f94a3",
-      "size": 292845
+      "sha256": "e1bbf504b12dca1716f28f7245cb6c7ae1d65aa4f5ae6d5a58feae8fd647fbb3",
+      "size": 293168
     },
     "apps/web/package.json": {
-      "sha256": "54bcc6109a4a5c93a262431382b07c641d61a60341b339aea5d30763219d71fd",
-      "size": 3794
+      "sha256": "abc0b9faa63cba8d273226fda1bf84e0dab1a659810e204d6a6cb572248be117",
+      "size": 3820
     },
     "package-lock.json": {
-      "sha256": "15638ea02a973649fb65c5a0cfbca559e333854ace4ff3d5dce2f4b599da9114",
-      "size": 576892
+      "sha256": "2469b420f23d06a8b37f2948bb93426f5d0349b006a9470a531e038cfaa67361",
+      "size": 576952
     },
     "package.json": {
       "sha256": "007f667adb65cb7419e8d76c396d6c5418334e59e23e74a56b76f9dfee3020c7",

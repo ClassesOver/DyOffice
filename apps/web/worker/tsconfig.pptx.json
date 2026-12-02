@@ -75,6 +75,9 @@
       "jszip": [
         "./node_modules/jszip"
       ],
+      "fast-diff": [
+        "./node_modules/fast-diff"
+      ],
       "fast-xml-parser": [
         "./node_modules/fast-xml-parser"
       ],
