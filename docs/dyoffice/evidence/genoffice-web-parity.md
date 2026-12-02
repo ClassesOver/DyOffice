@@ -26,6 +26,8 @@ PowerPoint 导出 PNG、JPEG、PDF 和 MP4 时会等待可见页的图片。Chro
 
 PowerPoint 直接下载 PDF 和保存 PDF 到工作区共用桌面 SVG 页面。Chromium 从两份成品中都提取到原生标题文字。从剪贴板粘贴的新文本也能直接导出并搜索，原演示文稿保持原修订。下载版和浏览器打印版的样本标题宽度及基线坐标相差均小于 2 磅。另一个双页样本中，旋转 30° 的中文标题可搜索，矩形保留矢量路径。第二页的阴影形状使用局部位图，标题仍可选择。嵌入字体样本的 PDF 包含源文稿的 Liberation Mono 字体子集。GIF 背景的像素由 PDFium 独立渲染核对。工作区用例验证了指定文件夹、保存回执重试、PDF 重开和原 PPTX 修订。[直接下载成品](../../../apps/web/test/native-slides/image-export.test.mjs) [工作区保存与重开](../../../apps/web/test/local-browser/workspace-print.test.mjs)
 
+同一份 PPTX 的 Times New Roman 粗斜体、Courier New 斜体和 Arial 粗体分别直接导出和打印为 PDF。直接下载版的三段文字均可选择，分别嵌入 Liberation Serif 粗斜体、Liberation Mono 斜体和 Liberation Sans 粗体。与 Chromium 打印版逐段对照，文字宽度和基线起点的差值均小于 2 磅。[下载与打印成品对照](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 直接导出时，如果找不到可嵌入的字形，Web 会用编辑器画布绘制该对象，并在同一位置保留可选择、可搜索的文字层。Chromium 阻断中文替代字体后，同页另一个文本框和矢量矩形仍保留。与有字体的 PDF 相比，中文标题仍旋转 30°，文字起点和宽度的差值都小于 1 磅。PDFium 渲染的标题笔画像素与编辑器导出的 PNG 重合超过 90%。带阴影和倒影的形状只提取出一份原文，其中的希伯来文字方向和 👩‍⚕️ 的完整 Unicode 序列均已核对。工作区保存后重开的 PDF 同样能提取缺字体的“审阅意见”。整页 SVG 无法转换时，仍使用整页图片回退。[缺字与效果成品](../../../apps/web/test/native-slides/image-export.test.mjs) [工作区 PDF 重开](../../../apps/web/test/local-browser/workspace-print.test.mjs)
 
 PDF 涂黑副本沿用桌面“另存为”的操作，在 Web 中可选择工作区文件夹和文件名。Chromium 分别从敏感信息候选和手动画框发起涂黑，取消保存位置后保留勾选状态和手动画框。253 字节的中文源文件名在建议副本名中保留完整的“-涂黑副本.pdf”后缀。重新保存后，在指定文件夹核对了两份命名副本。两个入口分别模拟保存回执丢失，重试均打开同一份副本。原 PDF 的修订及字节保持一致，成品中已删除选定邮箱，未选邮箱和正文仍可提取。PostgreSQL 集成用例验证指定其他账号的文件夹返回 404。[浏览器成品回归](../../../apps/web/test/local-browser/pdf-redactions.test.mjs) [工作区权限与修订校验](../../../apps/web/test/local-integration/pdf-redactions.test.mjs)

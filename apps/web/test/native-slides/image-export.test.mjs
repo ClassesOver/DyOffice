@@ -1003,8 +1003,15 @@ test('PPTX downloads a PDF and pastes system clipboard text in the Web editor',{
   const archive=await JSZip.loadAsync(await readFile(deckFixture))
   const link='https://例子.example/报价?q=季度#页'
   const first='ppt/slides/slide1.xml',rels='ppt/slides/_rels/slide1.xml.rels'
+  const styles=[
+    {text:'SerifProof',family:'Times New Roman',attrs:'b="1" i="1"',face:'LiberationSerif-BoldItalic'},
+    {text:'CodeWidth',family:'Courier New',attrs:'i="1"',face:'LiberationMono-Italic'},
+    {text:'SansWeight',family:'Arial',attrs:'b="1"',face:'LiberationSans-Bold'},
+  ]
+  const paragraphs=styles.map(({text,family,attrs})=>
+    `<a:p><a:r><a:rPr sz="1400" ${attrs}><a:latin typeface="${family}"/></a:rPr><a:t>${text}</a:t></a:r></a:p>`).join('')
   archive.file(first,(await archive.file(first).async('string')).replace('<p:cNvPr id="3" name="Shape 3">',
-    '<p:cNvPr id="3" name="Shape 3"><a:hlinkClick r:id="rId99"/>'))
+    '<p:cNvPr id="3" name="Shape 3"><a:hlinkClick r:id="rId99"/>').replace('<a:p><a:r><a:rPr/><a:t></a:t></a:r></a:p>',paragraphs))
   archive.file(rels,(await archive.file(rels).async('string')).replace('</Relationships>',
     `<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${link}" TargetMode="External"/></Relationships>`))
   const second='ppt/slides/slide2.xml'
@@ -1021,10 +1028,21 @@ test('PPTX downloads a PDF and pastes system clipboard text in the Web editor',{
   const {PDFDict,PDFDocument,PDFHexString,PDFName}=await import('pdf-lib')
   const downloaded=await readFile(await file.path())
   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
-  const direct=getDocument({data:new Uint8Array(downloaded)})
+  async function styledRuns(pdfPage){
+    await pdfPage.getOperatorList()
+    const {items}=await pdfPage.getTextContent()
+    return styles.map(({text})=>{
+      const item=items.find(item=>item.str===text)
+      assert.ok(item,text+' should be selectable')
+      return {name:pdfPage.commonObjs.get(item.fontName).name,width:item.width,origin:item.transform.slice(4)}
+    })
+  }
+  const direct=getDocument({data:new Uint8Array(downloaded),fontExtraProperties:true})
+  let directStyles
   let directTitle
   try {
     const page=await (await direct.promise).getPage(1)
+    directStyles=await styledRuns(page)
     directTitle=(await page.getTextContent()).items.find(item=>item.str==='Acceptance title')
     assert.ok(directTitle,'direct PDF must contain selectable title text')
   } finally { await direct.destroy() }
@@ -1064,13 +1082,20 @@ test('PPTX downloads a PDF and pastes system clipboard text in the Web editor',{
   try{
     await pdfPage.setContent(printed.html)
     const bytes=await pdfPage.pdf({preferCSSPageSize:true,printBackground:true})
-    const task=getDocument({data:Uint8Array.from(bytes)})
+    const task=getDocument({data:Uint8Array.from(bytes),fontExtraProperties:true})
     try{
       const vector=await task.promise
       assert.equal(vector.numPages,1)
       const first=await vector.getPage(1)
       assert.ok(Math.abs(first.view[2]-13.333*72)<2)
       assert.ok(Math.abs(first.view[3]-7.5*72)<2)
+      const printedStyles=await styledRuns(first)
+      for(const [i,{text,face}] of styles.entries()){
+        const actual=directStyles[i],reference=printedStyles[i]
+        assert.ok(actual.name.endsWith(face),text+' embedded as '+actual.name+' (print: '+reference.name+')')
+        assert.ok(Math.abs(actual.width-reference.width)<2,text+' widths: '+[actual.width,reference.width])
+        assert.ok(actual.origin.every((n,axis)=>Math.abs(n-reference.origin[axis])<2),text+' origins: '+[actual.origin,reference.origin])
+      }
       const printedTitle=(await first.getTextContent()).items.find(item=>item.str==='Acceptance title')
       assert.ok(printedTitle)
       assert.ok(Math.abs(directTitle.width-printedTitle.width)<2,'title widths: '+[directTitle.width,printedTitle.width])

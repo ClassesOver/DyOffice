@@ -34,17 +34,25 @@ function readFaces(css: string): Face[] {
   })
 }
 
-const substitutes = {
-  sans: new URL('../../../docs/src/renderer/fonts/LiberationSans-Regular.ttf', import.meta.url)
-    .href,
-  serif: new URL('../../../docs/src/renderer/fonts/LiberationSerif-Regular.ttf', import.meta.url)
-    .href,
-  mono: new URL('../../../docs/src/renderer/fonts/LiberationMono-Regular.ttf', import.meta.url)
-    .href,
-  cjk: new URL(
-    '../../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2',
+const cjkFallback = new URL(
+  '../../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2',
+  import.meta.url,
+).href
+
+function latinSubstitute(families: string[], bold: boolean, italic: boolean): Face {
+  let family = 'Sans'
+  for (const name of families) {
+    if (/^(times new roman|times|liberation serif|serif)$/.test(name)) family = 'Serif'
+    else if (/^(courier new|courier|liberation mono|monospace)$/.test(name)) family = 'Mono'
+    else if (!/^(arial|helvetica|liberation sans|sans-serif|system-ui)$/.test(name)) continue
+    break
+  }
+  const style = (bold ? 'Bold' : '') + (italic ? 'Italic' : '') || 'Regular'
+  const source = new URL(
+    `../../../docs/src/renderer/fonts/Liberation${family}-${style}.ttf`,
     import.meta.url,
-  ).href,
+  ).href
+  return { family, source, bold, italic }
 }
 
 function covers(doc: PdfWriter, text: string): boolean {
@@ -103,13 +111,12 @@ export function createSlideVectorWriter(css: string, signal: AbortSignal) {
               Number(a.italic === italic),
           ),
       )
-      const fallback = families.includes('monospace')
-        ? substitutes.mono
-        : families.includes('serif')
-          ? substitutes.serif
-          : substitutes.sans
-      for (const source of [fallback, substitutes.cjk])
-        candidates.push({ family: '', source, bold: false, italic: false })
+      candidates.push(latinSubstitute(families, bold, italic), {
+        family: '',
+        source: cjkFallback,
+        bold: false,
+        italic: false,
+      })
       for (const face of candidates) {
         let id = registered.get(face.source)
         if (!id) {
