@@ -728,6 +728,13 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
     return documentXml(await f.files.readFile(f.alice.token,copy.fileId,copy.revision))
   }
   const finishes=[]
+  async function rejectSecondUpload(){
+    let uploads=0
+    await page.route('**/api/v1/uploads/*/content',route=>++uploads===2
+      ?route.fulfill({status:503,body:'Upload interrupted'})
+      :route.continue(),{times:2})
+  }
+  await rejectSecondUpload()
   await page.route(url=>/^\/api\/v1\/uploads\/[^/]+\/finish$/.test(url.pathname),async route=>{
     finishes.push(route.request().url())
     if(finishes.length===1){
@@ -743,7 +750,20 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   await expect(panel.getByText(/Confirm the original mail merge save/)).toBeVisible({timeout:20000})
   await panel.getByRole('button',{name:'Close',exact:true}).click()
   const confirm=page.getByRole('button',{name:'Confirm mail merge save',exact:true})
+  const resume=page.getByRole('button',{name:'Resume mail merge',exact:true})
+  const stopRemaining=page.getByRole('button',{name:'Stop remaining documents',exact:true})
+  await expect(stopRemaining).toHaveCount(0)
   await confirm.click()
+  await expect(resume).toBeVisible()
+  await expect(page.getByText('Saved 1 of 2 merged documents.',{exact:true})).toBeVisible()
+  assert.deepEqual((await listCopies()).map(item=>item.name).sort(),['Lee-2.docx','lEe.docx'])
+  const laterEdit='Template edited after the interrupted upload'
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText(laterEdit)
+  await expect(editor).toContainText(laterEdit)
+  await resume.click()
   await expect(page.getByText('Saved 2 merged documents.',{exact:true})).toBeVisible({timeout:20000})
   await expect(confirm).toHaveCount(0)
   assert.deepEqual((await listCopies()).map(item=>item.name).sort(),['Lee-2.docx','Lee-3.docx','lEe.docx'])
@@ -756,8 +776,23 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
     const xml=await verifyCopy(name)
     assert.match(xml,/<w:t[^>]*>[^<]*Lee/)
     assert.ok(xml.includes(code))
+    assert.ok(!xml.includes(laterEdit))
     expectPaper(xml,13680,5940)
   }
+  await page.getByRole('button',{name:'Start Mail Merge',exact:true}).click()
+  await panel.getByRole('radio',{name:'One document per record'}).check()
+  await rejectSecondUpload()
+  await chooseOutput()
+  await outputFolder.selectOption(archive.id)
+  await output.getByRole('button',{name:'Save copies',exact:true}).click()
+  await expect(panel.getByText(/Saved 1 of 2 merged documents/)).toBeVisible()
+  await panel.getByRole('button',{name:'Close',exact:true}).click()
+  await stopRemaining.click()
+  await expect(resume).toHaveCount(0)
+  assert.deepEqual((await listCopies()).map(item=>item.name).sort(),['Lee-2.docx','Lee-3.docx','Lee-4.docx','lEe.docx'])
+  const kept=await verifyCopy('Lee-4.docx')
+  assert.ok(kept.includes('West-007'))
+  assert.ok(kept.includes(laterEdit))
   await page.getByRole('button',{name:'Start Mail Merge',exact:true}).click()
   await panel.getByRole('radio',{name:'Label sheet',exact:true}).check()
   await chooseOutput()
@@ -775,7 +810,7 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   assert.deepEqual(await f.files.readFile(f.alice.token,recipient.fileId,recipient.revision),xlsx)
   assert.equal((await f.files.openFile(f.alice.token,csvSource.fileId)).file.revision,csvSource.revision)
   assert.deepEqual(await f.files.readFile(f.alice.token,csvSource.fileId,csvSource.revision),savedCsv)
-  assert.equal((await f.files.listFiles(f.alice.token)).files.length,8)
+  assert.equal((await f.files.listFiles(f.alice.token)).files.length,9)
 })
 
 test('Web Word compares an unsaved draft with a local DOCX without changing either file',{timeout:120000},async t=>{

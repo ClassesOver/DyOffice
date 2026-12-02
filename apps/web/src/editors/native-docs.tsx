@@ -248,10 +248,16 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
       mailMergeNotice={failed:false,message:en?`Saved ${result.count} merged documents.`:`已保存 ${result.count} 份合并文档。`}
       return result
     }
-    const error=mailMergeOutput?.hasPending()?confirmMergeMessage
+    const recovery=mailMergeOutput?.recovery()
+    if(recovery?.kind==='resume'){
+      const message=en?`Saved ${recovery.count} of ${recovery.total} merged documents.`:`已保存 ${recovery.count} 份合并文档，共 ${recovery.total} 份。`
+      mailMergeNotice={failed:true,message}
+      return {...result,error:message+(en?' Close the mail merge panel to resume or stop.':'关闭邮件合并面板后可继续或停止。')}
+    }
+    const message=recovery?.kind==='confirm'?confirmMergeMessage
       :en?`The mail merge stopped after saving ${result.count} documents.`:`邮件合并保存已停止，已保存 ${result.count} 份文档。`
-    mailMergeNotice={failed:true,message:error}
-    return {...result,error}
+    mailMergeNotice={failed:true,message}
+    return {...result,error:message}
   }
   async function saveMailMergeOutput(input:MergeOutputRequest):Promise<MergeOutputResponse> {
     const request=draftAuthority.request,signal=copyLifetime.signal
@@ -262,7 +268,8 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         current.lease?.editorId===lease.editorId&&current.lease.leaseEpoch===lease.leaseEpoch&&
         !['conflict','unknown','unauthorized'].includes(current.status)
     }
-    if(mailMergeOutput?.hasPending())return {ok:false,error:confirmMergeMessage}
+    const recovery=mailMergeOutput?.recovery()
+    if(recovery)return reportMailMerge({ok:false,count:recovery.count})
     if(!request||copying||!active())return {ok:false,canceled:true}
     copying=true;mailMergeNotice=undefined;changed()
     try{
@@ -286,12 +293,17 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
       return signal.aborted?{ok:false,canceled:true}:reportMailMerge({ok:false,count:0})
     }finally{copying=false;if(!disposed)changed()}
   }
-  async function confirmMailMergeSave(){
-    if(copying||disposed||closing||!mailMergeOutput?.hasPending())return
+  async function retryMailMergeSave(){
+    if(copying||disposed||closing||!mailMergeOutput?.recovery())return
     copying=true;changed()
     try{
-      if(await draftAuthority.verify())reportMailMerge(await mailMergeOutput.confirm(copyLifetime.signal))
+      if(await draftAuthority.verify())reportMailMerge(await mailMergeOutput.retry(copyLifetime.signal))
     }finally{copying=false;if(!disposed)changed()}
+  }
+  function stopRemainingMailMerge(){
+    if(copying||!mailMergeNotice||!mailMergeOutput?.stopRemaining())return
+    mailMergeNotice={...mailMergeNotice,failed:false}
+    changed()
   }
   const canSaveCopy = () => documentLoaded && !guest && canEdit() && !closing &&
     !disposed && !!draftEditor && !!draftAuthority.request && draftAuthority.current() &&
@@ -677,6 +689,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         {unlockDialog}
       </div>
     }
+    const mergeRecovery=mailMergeOutput?.recovery()
     return <div className="dyoffice-native-docs">
       <DocumentNotifications locale={locale} items={[
         ...(citationMode ? [{id:'citation',level:'info' as const,title:en?'Cited version':'引用版本',message:en?'The saved source is open in read-only mode.':'当前引用展示已保存的只读版本。'}] : []),
@@ -690,7 +703,11 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
       </>}] : []),
         ...(notice ? [{id:'version',level:'info' as const,title:locale === 'zh' ? '版本同步' : 'Version updates',message:notice}] : []),
         ...(copyNotice ? [{id:'named-copy',level:copyNotice.failed?'error' as const:'info' as const,title:locale==='zh'?'另存副本':'Save a copy',message:copyNotice.message,actions:pendingCopy&&<button type="button" onClick={()=>void saveCopy()}>{en?'Confirm copy save':'确认副本保存结果'}</button>}] : []),
-        ...(mailMergeNotice ? [{id:'mail-merge-output',level:mailMergeNotice.failed?'error' as const:'info' as const,title:en?'Mail merge':'邮件合并',message:mailMergeNotice.message,actions:mailMergeOutput?.hasPending()&&<button type="button" disabled={copying} onClick={()=>void confirmMailMergeSave()}>{en?'Confirm mail merge save':'确认邮件合并保存'}</button>}] : []),
+        ...(mailMergeNotice ? [{id:'mail-merge-output',level:mailMergeNotice.failed?'error' as const:'info' as const,title:en?'Mail merge':'邮件合并',message:mailMergeNotice.message,actions:mergeRecovery&&<>
+          <button type="button" disabled={copying} onClick={()=>void retryMailMergeSave()}>{mergeRecovery.kind==='confirm'
+            ? (en?'Confirm mail merge save':'确认邮件合并保存') : (en?'Resume mail merge':'继续邮件合并')}</button>
+          {mergeRecovery.kind==='resume'&&<button type="button" disabled={copying} onClick={stopRemainingMailMerge}>{en?'Stop remaining documents':'停止保存剩余文档'}</button>}
+        </>}] : []),
       ]} />
       {unlockDialog}
       <App host={{ embeddedDocument,fileActions,saveStatus,setImageAttachments,exportPageImages:loaded&&!failed&&state.status!=='unauthorized'?exportPageImages:undefined,desktopActionsAvailable:false,openPasswordAvailable:!guest&&canEdit()&&!!draftAuthority.proof&&!!state.lease,mailMergeMaxBytes:BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES,openWorkspaceFile,getSupportedCreateDocumentTypes:()=>bridge.supportedCreateDocumentTypes,resolveKnowledgeCitation:bridge.resolveKnowledgeCitation,saveAsCopy,canSaveAsCopy:loaded&&!failed&&!copying&&!pendingCopy&&canSaveCopy(),namedCopy:!privateView&&loaded&&!failed&&!copying&&!pendingCopy&&assistant?.available&&canSaveCopy()?nameCopy:undefined,onCollabEditor,syncBody,bodyCollaboration:bodyFollower,readOnly: !loaded || failed || !state.lease || !canEdit() || local.takingOver || !['active','unavailable'].includes(syncState),assistantAvailable:!citationMode&&!noAssistant&&(assistantAvailable||!!(job&&assistant?.available)),assistant:noAssistant?undefined:assistant,recoveryRevision:continuationRevision(),externalAssistant:noAssistant?undefined:externalAssistant,preferenceScope: fileId,onEditorReady: registerDraftEditor,onHandoffReady:registerOfficeHandoff,lifecycle: { ...bridge.lifecycle,canStartSave:()=>!copying||!host.hasDocxPasswordChange(fileId),afterSave(ok,reasons){bridge.lifecycle.afterSave(ok,reasons);if(resumeCollab)queueMicrotask(resumeWordAfterPasswordRemoval)},wordSyncActive:()=>syncState==='active',documentOpened() { bridge.lifecycle.documentOpened(); documentLoaded=true; setLoaded(true) } },onDocumentEdited: bridge.lifecycle.edited,onOpenFailed: () => {documentLoaded=false; setFailed(true); reportDocumentLoading('error')} }} />
@@ -699,7 +716,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
   reportDocumentLoading(initiallyUnlocked?'rendering':'ready')
   const root = createRoot(element)
   root.render(<LocaleProvider initial={locale}><NativeDocument /></LocaleProvider>)
-  const closeState=()=>({dirty:!host.getState(fileId).lease&&syncState==='active'&&wordSync ? wordSync.pending() : !!editorHandle?.isDirty()||bridge.getState().dirty,blocked:unlocking||downloading||copying||mailMergeOutput?.hasPending()===true||bridge.getState().takingOver||['unknown','saving'].includes(host.getState(fileId).status)||!!bridge.waitForSave()})
+  const closeState=()=>({dirty:!host.getState(fileId).lease&&syncState==='active'&&wordSync ? wordSync.pending() : !!editorHandle?.isDirty()||bridge.getState().dirty,blocked:unlocking||downloading||copying||mailMergeOutput?.recovery()?.kind==='confirm'||bridge.getState().takingOver||['unknown','saving'].includes(host.getState(fileId).status)||!!bridge.waitForSave()})
   registerDisplayedRevision(()=>{
     const state=closeState(),current=host.getState(fileId)
     const revision=current.revision.revision

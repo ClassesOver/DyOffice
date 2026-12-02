@@ -78,7 +78,13 @@ export function createMailMergeWorkspaceOutput(options: Parameters<typeof create
     written: number
   }
   let batch: Batch | undefined
+  let writing = false
+  function recovery() {
+    if (!batch || writing) return
+    return {kind: publisher.hasPending() ? 'confirm' : 'resume', count: batch.written, total: batch.files.length} as const
+  }
   async function write(current: Batch, signal: AbortSignal) {
+    writing = true
     try {
       if (publisher.hasPending()) {
         if (!await publisher.confirm(signal)) throw Error('The upload could not be confirmed')
@@ -93,20 +99,27 @@ export function createMailMergeWorkspaceOutput(options: Parameters<typeof create
       batch = undefined
       return {ok: true, count: current.written}
     } catch {
-      if (!publisher.hasPending()) batch = undefined
+      if (!publisher.hasPending() && current.written === 0) batch = undefined
       return {ok: false, count: current.written}
+    } finally {
+      writing = false
     }
   }
   return {
-    hasPending: () => !!batch && publisher.hasPending(),
+    recovery,
     async publish(files: Batch['files'], destination: Batch['destination'], active: Batch['active'], signal: AbortSignal) {
       if (batch) return {ok: false, count: batch.written}
       batch = {files, destination, active, written: 0}
       return write(batch, signal)
     },
-    async confirm(signal: AbortSignal) {
-      if (!batch || !publisher.hasPending()) return {ok: false, count: 0}
+    async retry(signal: AbortSignal) {
+      if (!batch || writing) return {ok: false, count: batch?.written ?? 0}
       return write(batch, signal)
+    },
+    stopRemaining() {
+      if (recovery()?.kind !== 'resume') return false
+      batch = undefined
+      return true
     },
   }
 }
