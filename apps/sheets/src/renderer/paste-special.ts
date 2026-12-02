@@ -40,6 +40,7 @@ import { COPY_TYPE, ISheetClipboardService } from '@univerjs/sheets-ui'
 
 import { formatAddress } from '@genoffice/xlsx-gateway/domain/cell-address'
 import { extractRichText } from './edit-journal'
+import { settleFormulas } from './formula-settle'
 import { sharedFormulaResolverFor } from './shared-formula-journal'
 import type { UniverRuntime } from './univer-state'
 
@@ -582,6 +583,19 @@ export async function applyPasteSpecial(
   const selection = fWorkbook?.getActiveRange()
   if (!fWorkbook || !fSheet || !selection) return { ok: false, reason: 'no-selection' }
   const targetSheet: Worksheet = fSheet.getSheet()
+  const arithmetic = options.operation !== 'none' && pasteTypeCarriesValues(options.type)
+  const readsSourceValue = source.kind === 'internal' && (
+    options.type === 'values' || options.type === 'values-numfmt' ||
+    (options.transpose && pasteTypeCarriesValues(options.type))
+  )
+  if (!options.link && (arithmetic || readsSourceValue)) {
+    await settleFormulas(runtime)
+    const active = runtime.univerAPI.getActiveWorkbook()
+    if (active?.getId() !== fWorkbook.getId() || active.getActiveSheet()?.getSheet() !== targetSheet) {
+      return { ok: false, reason: 'no-selection' }
+    }
+  }
+
   let grid: CellGrid<SourceGridCell> | null
   let linkSheetName: string | null = null
   if (source.kind === 'internal') {

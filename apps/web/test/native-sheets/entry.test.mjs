@@ -203,7 +203,26 @@ test('native Sheets transposes typed workbook values without copying display for
  await expect(dialog.getByRole('button',{name:'Paste Link'})).toBeEnabled()
  await dialog.getByRole('radio',{name:'Values',exact:true}).check()
  await dialog.getByRole('checkbox',{name:'Transpose'}).check()
- await dialog.getByRole('button',{name:'OK',exact:true}).click()
+ // Delay result application on the first paste and fail it once before retrying.
+ await page.evaluate(()=>{
+  const facade=Object.getPrototypeOf(window.__genofficeDebug.univerAPI.getFormula())
+  const original=facade.onCalculationResultApplied
+  const gate=new Promise((resolve,reject)=>{window.rejectPasteCalculation=()=>reject(new Error('Calculation interrupted'))})
+  facade.onCalculationResultApplied=async function(timeout){
+   facade.onCalculationResultApplied=original
+   await original.call(this,timeout)
+   document.documentElement.dataset.pasteCalculation='waiting'
+   await gate
+  }
+ })
+ const confirm=dialog.getByRole('button',{name:'OK',exact:true})
+ await confirm.click()
+ await expect(page.locator('html')).toHaveAttribute('data-paste-calculation','waiting')
+ await expect(confirm).toBeDisabled()
+ await page.evaluate(()=>window.rejectPasteCalculation())
+ await expect(dialog.getByRole('alert')).toContainText('Calculation interrupted')
+ assert.equal(await page.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('H1').getValue()),null)
+ await confirm.click()
  await expect(dialog).toBeHidden()
  const readValues=()=>page.evaluate(()=>{
   const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getSheet()

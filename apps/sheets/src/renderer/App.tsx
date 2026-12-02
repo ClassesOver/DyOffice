@@ -5187,7 +5187,12 @@ export function App({
     if (!userMutationAllowed()) return MUTATION_SAVE_MESSAGE
     const runtime = univerRef.current
     if (!runtime) return t('dlgPasteSpecialNothing')
-    const result = await runUserMutation(() => applyPasteSpecial(runtime, source, options))
+    let result: Awaited<ReturnType<typeof applyPasteSpecial>>
+    try {
+      result = await runUserMutation(() => applyPasteSpecial(runtime, source, options))
+    } catch (error) {
+      return t('appApplyFailed', { reason: error instanceof Error ? error.message : String(error) })
+    }
     if (result.ok) return null
     return t(
       result.reason === 'out-of-bounds'
