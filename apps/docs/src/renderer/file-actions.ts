@@ -116,16 +116,22 @@ import { showToast } from './components/toast-bus'
 import { buildStandaloneHtml } from './html-export'
 import { aiPanelInitiallyOpen } from '@genoffice/ui'
 
-/** An export waiting for the pagination preview to mount; resolve settles the caller's exportPdf promise. */
-export type PendingPdfExport = {
+/** A PDF or image export waiting for the pagination preview to mount. */
+export type PendingPageExport = {
   outPath?: string
-  browser?: BrowserPdfExport
+  browser?: BrowserPageExport
   resolve: (ok: boolean) => void
-  /** the export opened the preview itself and closes it once the PDF is written */
+  /** Close a preview opened by the export once the job settles. */
   closePreview: boolean
 }
 
-export type BrowserPdfExport = { active: () => boolean }
+export type BrowserImageExport = (
+  pages: HTMLElement[],
+  name: string,
+  fonts: ParsedDocFull['embeddedFonts'],
+  active: () => boolean,
+) => Promise<string>
+export type BrowserPageExport = { active: () => boolean; images?: BrowserImageExport }
 
 export type OfficeHandoffFailure = 'conflict' | 'outputLimit' | 'timedOut' | 'emptyOutput' | 'noTool' | 'failed'
 export type OfficeHandoffRunner = (input: {
@@ -164,7 +170,7 @@ export interface FileActionContext {
   dirtyRef: { current: boolean }
   saveInFlightRef: { current: boolean }
   saveIncompleteRef: { current: boolean }
-  pendingMixedExportRef: { current: PendingPdfExport | false }
+  pendingMixedExportRef: { current: PendingPageExport | false }
   /** re-arms the deferred-export effect even when the preview is already open */
   bumpPendingExportTick: () => void
   /** the print dialog auto-opened the pagination preview: closing the dialog closes it again */
@@ -1163,7 +1169,7 @@ export function save(
     )
     if (docGeneration !== generation) return false
     const exportTo =
-      target.format === 'html' ? exportHtml : target.format === 'md' ? exportMarkdown : exportPdf
+      target.format === 'html' ? exportHtml : target.format === 'md' ? exportMarkdown : exportPaginated
     await exportTo(ctx, target.path)
     return false // an exported copy: the document itself was not saved
   })
@@ -1631,7 +1637,7 @@ async function printGroupsMerged(
 }
 
 /** Park the export until the preview mounts; the App effect re-runs it and settles the promise. */
-function deferExportToPreview(ctx: FileActionContext, outPath?: string, browser?: BrowserPdfExport): Promise<boolean> {
+function deferExportToPreview(ctx: FileActionContext, outPath?: string, browser?: BrowserPageExport): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     const closePreview = !previewIsOpen()
     ctx.pendingMixedExportRef.current = { outPath, browser, resolve, closePreview }
@@ -1648,24 +1654,36 @@ function deferExportToPreview(ctx: FileActionContext, outPath?: string, browser?
 // in the meantime, and the resume call claims (clears) it before re-entering.
 let printJobActive = false
 
-/** Resolves true on a desktop write or after the browser print dialog closes. */
-export async function exportPdf(ctx: FileActionContext, outPath?: string, browser?: BrowserPdfExport): Promise<boolean> {
+/** Print or rasterize the actual paginated sheets, opening the preview when needed. */
+export async function exportPaginated(ctx: FileActionContext, outPath?: string, browser?: BrowserPageExport): Promise<boolean> {
   const { doc } = ctx
   if (!doc) return false
   await waitForFullContent()
   if (browser && !browser.active()) return false
   if (printJobActive || ctx.pendingMixedExportRef.current) {
-    ctx.setStatus(t('appExportingPdf'))
+    ctx.setStatus(t(browser?.images ? 'appExportingImages' : 'appExportingPdf'))
     return false
   }
   printJobActive = true
   try {
-    ctx.setStatus(t('appExportingPdf'))
+    ctx.setStatus(t(browser?.images ? 'appExportingImages' : 'appExportingPdf'))
     // with the pagination preview open: group by actual pv-page size. Mixed paper →
     // print group by group (other pages hidden for printing), then merge in page order
     // with pdf-lib; each page keeps its section's paper size
     const pvPages = previewPageEls()
     if (pvPages.length > 0) {
+      if (browser?.images) {
+        const count = pvPages.length
+        ctx.setStatus(t('appExportImagesProgress', { count }))
+        try {
+          const dir = await browser.images(pvPages, doc.fileName, doc.parsed.embeddedFonts, browser.active)
+          ctx.setStatus(t('appExportImagesDone', { count, dir }))
+          return true
+        } catch (error) {
+          ctx.setStatus(t('appExportImagesFailed', { error: error instanceof Error ? error.message : String(error) }))
+          return false
+        }
+      }
       if (browser) {
         const app = pvPages[0]?.closest('.app')
         const removeLinks = addBrowserPrintLinks(pvPages, pvPages, doc.parsed.blocks)
@@ -1743,7 +1761,7 @@ export async function exportPdf(ctx: FileActionContext, outPath?: string, browse
           : []
       ).map((st) => `${st.pageWidth}x${st.pageHeight}`),
     )
-    if (sizes.size > 1) ctx.setStatus(t('appMixedExportOpening'))
+    if (sizes.size > 1 && !browser?.images) ctx.setStatus(t('appMixedExportOpening'))
     return deferExportToPreview(ctx, outPath, browser)
   } finally {
     clearPrintZoom()
@@ -1783,7 +1801,7 @@ export async function exportImages(ctx: FileActionContext): Promise<boolean> {
       if (!pdfDone.some((re) => re.test(s))) ctx.setStatus(s)
     },
   }
-  if (!(await exportPdf(staged, target.pdfPath))) {
+  if (!(await exportPaginated(staged, target.pdfPath))) {
     void window.desktop.takeExportPdf(target.pdfPath)
     return false
   }

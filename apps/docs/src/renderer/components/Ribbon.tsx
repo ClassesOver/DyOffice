@@ -261,6 +261,7 @@ import {
 interface RibbonProps {
   embeddedDocument?: boolean
   fileActions?: React.ReactNode
+  imageExportAvailable?: boolean
   desktopActionsAvailable?: boolean
   mailMergeAvailable?: boolean
   compareAvailable?: boolean
@@ -729,6 +730,7 @@ function RibbonInner({
   actionsRef,
   quickActions,
   desktopActionsAvailable = true,
+  imageExportAvailable = desktopActionsAvailable,
   mailMergeAvailable = desktopActionsAvailable,
   compareAvailable = desktopActionsAvailable,
   openAvailable = desktopActionsAvailable,
@@ -2202,7 +2204,7 @@ function RibbonInner({
       ['images', 'ribbonConvertImages'],
     ] as const
   ).map(([format, key]) => {
-    const unavailable = !desktopActionsAvailable && format === 'images'
+    const unavailable = !imageExportAvailable && format === 'images'
     return (
       <button
         key={format}

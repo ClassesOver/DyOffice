@@ -294,7 +294,11 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
         return { ok: false, error: text.unavailable }
       }
     },
-    async copyImageToClipboard(src:string){try{await copyDocsImageToClipboard(src);return true}catch{throw Error('浏览器未允许图片剪贴板访问，请使用系统复制快捷键。')}},
+    async copyImageToClipboard(src: string, meta?: string) {
+      if (disposed || host.getState(fileId).status === 'unauthorized') return false
+      try { await copyDocsImageToClipboard(src, meta); return true }
+      catch { return false }
+    },
     listPrinters: async () => [],
     async print(_scale?: Parameters<DesktopApi['print']>[0], _job?: Parameters<DesktopApi['print']>[1], paper?: Parameters<DesktopApi['print']>[2], pdfName?:string) {
       const geometry = validPrintPaper(paper)

@@ -8,6 +8,7 @@ import { createServer } from 'node:https'
 import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '@playwright/test'
 import JSZip from 'jszip'
+import { PNG } from 'pngjs'
 import officeCrypto from 'officecrypto-tool'
 import { PDFDocument } from 'pdf-lib'
 import { fileFixture, docxBytes, importFile } from '../helpers/files.mjs'
@@ -965,6 +966,122 @@ test('native Word exports a named PDF with mixed paper and bookmark links inside
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
+test('native Word exports unsaved mixed-paper pages as numbered PNGs', {timeout:90000}, async t => {
+  const f = await fixture(t), {page} = f
+  const zip = await JSZip.loadAsync(f.original)
+  zip.file('word/document.xml', `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+    <w:p/><w:p><w:pPr><w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:pPr></w:p>
+    <w:p><w:r><w:rPr><w:rFonts w:ascii="Export proof mono" w:hAnsi="Export proof mono"/><w:color w:val="D02040"/><w:sz w:val="60"/></w:rPr><w:t>Landscape second sheet</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/></w:sectPr>
+    </w:body></w:document>`)
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  zip.file('word/fontTable.xml',`<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="${rel}"><w:font w:name="Export proof mono"><w:embedRegular r:id="proof"/></w:font></w:fonts>`)
+  zip.file('word/_rels/fontTable.xml.rels',`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="proof" Type="${rel}/font" Target="fonts/proof.ttf"/></Relationships>`)
+  const rels = await zip.file('word/_rels/document.xml.rels').async('string')
+  zip.file('word/_rels/document.xml.rels',rels.replace('</Relationships>',`<Relationship Id="fontTable" Type="${rel}/fontTable" Target="fontTable.xml"/></Relationships>`))
+  const contentTypes = await zip.file('[Content_Types].xml').async('string')
+  zip.file('[Content_Types].xml',contentTypes.replace('</Types>','<Default Extension="ttf" ContentType="application/x-font-ttf"/><Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/></Types>'))
+  zip.file('word/fonts/proof.ttf',await readFile(new URL('../../../docs/src/renderer/fonts/LiberationMono-Regular.ttf',import.meta.url)))
+  const mixed = await parseDocx(await zip.generateAsync({type:'nodebuffer'}))
+  assert.equal(mixed.embeddedFonts?.[0]?.family,'Export proof mono')
+  const tile = new PNG({width:3,height:2})
+  for (let i=0;i<tile.data.length;i+=4) tile.data.set([32,190,64,255],i)
+  const image = {base64:PNG.sync.write(tile).toString('base64'),mime:'image/png',widthPx:48,heightPx:24}
+  const retained = mixed.blocks.filter(b => !b.hidden && b.docxIndex !== null)
+    .map(b => ({kind:'original',docxIndex:b.docxIndex}))
+  const original = Buffer.from(await saveDocx(mixed,[...retained,{kind:'image',image}]))
+  const {file} = await importFile(f,f.alice.token,original,'Mixed sheets.docx')
+  await page.goto(f.origin+'/native-docx/?fileId='+file.fileId)
+  const editor = page.locator('.tiptap.doc-page[contenteditable="true"]').first()
+  await expect(editor).toContainText('Landscape second sheet')
+  const textWidth = await page.evaluate(async () => {
+    await document.fonts.ready
+    if (![...document.fonts].some(face => face.family==='Export proof mono' && face.status==='loaded')) throw Error('Missing embedded font')
+    const ctx = document.createElement('canvas').getContext('2d')
+    ctx.font = '80px "Export proof mono"'
+    const ink = ctx.measureText('Landscape second sheet')
+    return ink.actualBoundingBoxLeft + ink.actualBoundingBoxRight
+  })
+  await editor.focus()
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.insertText('Only in the unsaved portrait draft')
+  async function downloadImages(tab,menu) {
+    await tab.getByRole('button',{name:menu,exact:true}).click()
+    const images = tab.getByRole('button',{name:'Export as Images…',exact:true})
+    await expect(images).toBeEnabled()
+    const [download] = await Promise.all([tab.waitForEvent('download',{timeout:45000}),images.click()])
+    assert.equal(download.suggestedFilename(),'Mixed sheets-png.zip')
+    const archive = await JSZip.loadAsync(await readFile(await download.path()))
+    assert.deepEqual(Object.keys(archive.files),['Mixed sheets-01.png','Mixed sheets-02.png'])
+    return archive
+  }
+  const archive = await downloadImages(page,'Convert')
+  for (const [i,part] of Object.values(archive.files).entries()) {
+    const png = PNG.sync.read(await part.async('nodebuffer'))
+    assert.deepEqual([png.width,png.height],i === 0 ? [1632,2112] : [2112,1632])
+    let black = 0, red = 0, green = 0, footerInk = 0, left = png.width, right = 0
+    for (let offset=0;offset<png.data.length;offset+=4) {
+      const r = png.data[offset], g = png.data[offset+1], b = png.data[offset+2]
+      if (Math.max(r,g,b)<110) black++
+      if (g>160 && r<55 && b<90) green++
+      if (r>140 && g<90 && b<120) {
+        const x = (offset/4)%png.width
+        left = Math.min(left,x)
+        right = Math.max(right,x)
+        red++
+      }
+      if (offset >= (png.height-48)*png.width*4 && Math.min(r,g,b)<235) footerInk++
+    }
+    if (i===0) { assert.ok(black>500,'unsaved paragraph is visible'); assert.equal(red,0) }
+    else {
+      assert.ok(red>1000,'second section retains its red text')
+      assert.ok(Math.abs(right-left+1-textWidth)<8,`embedded font ink width: ${right-left+1}, expected ${textWidth}`)
+      assert.ok(green>=90*44 && green<=96*48,'embedded image retains its color and display size')
+    }
+    assert.equal(footerInk,0,'preview page-number badge is excluded')
+  }
+  await expect(page.locator('.pagination-preview')).toHaveCount(0)
+  await expect(editor).toContainText('Only in the unsaved portrait draft')
+  await f.preferences.update(f.alice.token,{theme:'dark',documentTheme:'dark'})
+  const reader = await f.context.newPage()
+  await reader.goto(f.origin+'/native-docx/?fileId='+file.fileId+'&sourceRevision='+file.revision)
+  await expect(reader.locator('.tiptap.doc-page').first()).toHaveAttribute('contenteditable','false')
+  await expect(reader.locator('html')).toHaveAttribute('data-theme','dark')
+  // Fail the landscape canvas after the portrait page has been encoded.
+  // An export retry must build the archive afresh.
+  await reader.evaluate(() => {
+    const canvas = HTMLCanvasElement.prototype
+    const toBlob = canvas.toBlob, toDataURL = canvas.toDataURL
+    canvas.toBlob = function(...args) {
+      if (this.width===2112 && this.height===1632) throw Error('Landscape encoding failed')
+      return toBlob.apply(this,args)
+    }
+    canvas.toDataURL = function(...args) {
+      if (this.width===2112 && this.height===1632) {
+        canvas.toBlob = toBlob
+        canvas.toDataURL = toDataURL
+        throw Error('Landscape encoding failed')
+      }
+      return toDataURL.apply(this,args)
+    }
+  })
+  const downloads = []
+  reader.on('download',file => downloads.push(file.suggestedFilename()))
+  await reader.getByRole('button',{name:'File',exact:true}).click()
+  await reader.getByRole('button',{name:'Export as Images…',exact:true}).click()
+  await expect(reader.locator('.status-msg')).toContainText('Image export failed',{timeout:30000})
+  await expect(reader.locator('.pagination-preview')).toHaveCount(0)
+  assert.deepEqual(downloads,[])
+  const saved = await downloadImages(reader,'File')
+  assert.deepEqual(downloads,['Mixed sheets-png.zip'])
+  const imageBytes = (zip,index) => Object.values(zip.files)[index].async('nodebuffer')
+  assert.deepEqual(await imageBytes(saved,1),await imageBytes(archive,1),'unchanged landscape page in both themes')
+  const savedPage = PNG.sync.read(await imageBytes(saved,0))
+  assert.ok(savedPage.data.every(value => value===255),'saved portrait page is blank')
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+})
+
 test('native Word shares live draft text only after consent and stops after saving', { timeout: 90_000 }, async t => {
   const f = await fixture(t), fileId = f.opened.file.fileId
   const opening = f.page.waitForEvent('popup')
@@ -1343,6 +1460,78 @@ test('native DyOffice DOCX renders, edits, commits, refreshes and preserves unre
   await expect(f.page.locator('.tiptap.doc-page')).toContainText(marker,{ timeout: 45_000 })
   await expect(f.page.locator('.tiptap.doc-page table')).toContainText('Native table cell')
   assert.deepEqual(errors,[])
+})
+
+test('native Word copies picture layout and original GIF across documents', {timeout:90000}, async t => {
+  const f = await fixture(t), {page} = f, destination = f.opened.file
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')
+  const layout = {imageWidthPx:144,imageHeightPx:72,imageAlign:'center',imageWrap:'square-right'}
+  const sourceBytes = Buffer.from(await saveDocx(await parseDocx(f.original), [{
+    kind:'image',image:{base64:gif.toString('base64'),mime:'image/gif',widthPx:144,heightPx:72,align:'center',wrap:'square-right'},
+  }]))
+  const {file:source} = await importFile(f,f.alice.token,sourceBytes,'picture-source.docx')
+  await f.context.grantPermissions(['clipboard-read','clipboard-write'],{origin:f.origin})
+  await page.goto(f.origin+'/native-docx/?fileId='+source.fileId)
+  const sourceImage = page.locator('.tiptap.doc-page img.doc-protected-img').first()
+  await sourceImage.click({timeout:30000})
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard,'write',{configurable:true,value:async () => {
+      delete navigator.clipboard.write
+      throw new DOMException('Clipboard write denied','NotAllowedError')
+    }})
+  })
+  await page.keyboard.press('ControlOrMeta+x')
+  await expect.poll(() => page.evaluate(() => Object.hasOwn(navigator.clipboard,'write'))).toBe(false)
+  await expect(sourceImage).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+c')
+  const types = () => page.evaluate(async () => (await navigator.clipboard.read())[0]?.types ?? [])
+  await expect.poll(types).toContain('image/png')
+  assert.ok((await types()).includes('text/html'),'formatted image available for paste')
+  const read = await page.evaluate(async () => {
+    const item = (await navigator.clipboard.read())[0]
+    const doc = new DOMParser().parseFromString(await (await item.getType('text/html')).text(),'text/html')
+    const img = doc.querySelector('img')
+    const bitmap = await createImageBitmap(await item.getType('image/png'))
+    try {
+      return {src:img?.getAttribute('src'),layout:JSON.parse(img?.getAttribute('data-image-meta') ?? 'null'),
+        width:img?.width,height:img?.height,pixels:[bitmap.width,bitmap.height]}
+    } finally { bitmap.close() }
+  })
+  assert.deepEqual(read,{src:'data:image/gif;base64,'+gif.toString('base64'),layout,width:144,height:72,pixels:[1,1]})
+  await page.goto(f.origin+'/native-docx/?fileId='+destination.fileId)
+  const editor = page.locator('.tiptap.doc-page[contenteditable="true"]').first()
+  await editor.focus({timeout:30000})
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ControlOrMeta+v')
+  const picture = editor.locator('[data-image-meta]').filter({has:page.locator('img.doc-protected-img')})
+  await expect(picture).toHaveCount(1)
+  assert.deepEqual(JSON.parse(await picture.getAttribute('data-image-meta')),layout)
+  const saved = page.waitForResponse(r => r.url().endsWith('/commits') && r.ok())
+  await page.keyboard.press('ControlOrMeta+s')
+  await saved
+  const {file} = await f.files.openFile(f.alice.token,destination.fileId)
+  assert.notEqual(file.revision,destination.revision)
+  const bytes = await f.files.readFile(f.alice.token,file.fileId,file.revision)
+  const zip = await JSZip.loadAsync(bytes)
+  const media = zip.file(/^word\/media\/.*\.gif$/i)
+  assert.equal(media.length,1)
+  assert.deepEqual(await media[0].async('nodebuffer'),gif)
+  const block = (await parseDocx(bytes)).blocks.find(b => b.type === 'image')
+  for (const [field,value] of Object.entries(layout)) assert.equal(block?.[field],value,field)
+  await page.reload()
+  await expect(picture).toBeVisible({timeout:30000})
+  assert.deepEqual(JSON.parse(await picture.getAttribute('data-image-meta')),layout)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,destination.revision),f.original)
+
+  await page.goto(f.origin+'/native-docx/?fileId='+source.fileId)
+  await sourceImage.click({timeout:30000})
+  await page.evaluate(() => navigator.clipboard.writeText('before cut'))
+  await page.keyboard.press('ControlOrMeta+x')
+  await expect(sourceImage).toHaveCount(0)
+  assert.ok((await types()).includes('text/html'))
+  assert.equal((await f.files.openFile(f.alice.token,source.fileId)).file.revision,source.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,source.fileId,source.revision),sourceBytes)
 })
 
 test('native Word saves a styled paragraph and an anchored review comment', {timeout:120_000}, async t => {
