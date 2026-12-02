@@ -11,6 +11,11 @@ it('moves mixed-case references without rewriting table headers, names or extern
   const result = applyStructuralOps(xml, [{kind:'insert-rows', index:1, count:1}], 'Data')
   expect(result).toContain('<f>sum(A3,Data!B3,[1]Data!c2,Table1[[a2],[b3]],ytd2025)</f>')
 })
+it('rejects a structural insert that would write a formula reference beyond the grid', () => {
+  const xml = '<worksheet><sheetData><row r="1"><c r="A1"><f>SUM(A2:A1048576)</f></c></row></sheetData></worksheet>'
+  expect(() => applyStructuralOps(xml, [{ kind: 'insert-rows', index: 1, count: 1 }], 'Data')).toThrow(/outside the sheet/)
+})
+
 const embedded = '<extLst><ext uri="urn:foreign"><f xmlns="urn:foreign">Data!A2</f></ext></extLst>'
 const foreign = '<outside xmlns="urn:foreign"><f>Data!A2</f></outside>'
 const worksheet =

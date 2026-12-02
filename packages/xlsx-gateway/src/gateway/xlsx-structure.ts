@@ -39,6 +39,20 @@ import {
   translateSharedFormula,
 } from '../domain/formula-references.ts'
 
+import {
+  StructuralShiftError,
+  movePosition,
+  moveRange,
+  qualifierMatches,
+  rewriteStructuralFormula,
+  shiftReferenceToken,
+  type Axis,
+  type BlockSwap,
+  type LinearShift,
+  type Shift,
+  type Span,
+} from '../domain/structural-references.ts'
+
 export { FORMULA_REFERENCE_PATTERN, formulaCodeSegments, isCellLikeDefinedName, translateSharedFormula } from '../domain/formula-references.ts'
 
 export type StructuralOp =
@@ -113,7 +127,7 @@ export interface CellArea {
 
 export type RowColumnOp = Extract<StructuralOp, { index: number }>
 
-export class StructuralShiftError extends Error {}
+export { StructuralShiftError, qualifierMatches } from '../domain/structural-references.ts'
 
 export function inferWorksheetAddresses(worksheetXml: string): string {
   // Most sheets already have canonical addresses, so avoid parsing them twice on save.
@@ -1379,31 +1393,6 @@ function assertTableRowMoveSupported(table: TablePartArea, swap: BlockSwap['swap
   }
 }
 
-type Axis = 'row' | 'column'
-
-interface Span {
-  readonly start: number
-  readonly end: number
-}
-
-interface LinearShift {
-  readonly swap?: undefined
-  /// 0-based first affected index on the op's axis.
-  readonly boundary: number
-  /// positive for insert, negative for delete
-  readonly delta: number
-  /// inclusive deleted index range in the pre-op space, or null for inserts
-  readonly deleted: { start: number; end: number } | null
-}
-
-/// A whole-row move expressed as two adjacent index blocks swapping places —
-/// a bijection over the axis, so positions never map to null.
-interface BlockSwap {
-  readonly swap: { readonly first: Span; readonly second: Span }
-}
-
-type Shift = LinearShift | BlockSwap
-
 function axisOf(op: RowColumnOp): Axis {
   return op.kind === 'insert-cols' || op.kind === 'remove-cols' ? 'column' : 'row'
 }
@@ -1664,66 +1653,6 @@ function plainFormula(formula: ScopedElement, body: string): string {
   )
   const retained = omitWorksheetTagAttributes(attributes, ['t', 'ref', 'si']).trimEnd()
   return `<${formula.name}${retained}>${body}</${formula.name}>`
-}
-
-/// Shifts a single 0-based position; null means it was deleted.
-function movePosition(position: number, shift: Shift): number | null {
-  if (shift.swap) {
-    const { first, second } = shift.swap
-    if (position >= first.start && position <= first.end) {
-      return position + (second.end - second.start + 1)
-    }
-    if (position >= second.start && position <= second.end) {
-      return position - (first.end - first.start + 1)
-    }
-    return position
-  }
-  if (shift.deleted) {
-    if (position >= shift.deleted.start && position <= shift.deleted.end) return null
-    return position > shift.deleted.end ? position + shift.delta : position
-  }
-  return position >= shift.boundary ? position + shift.delta : position
-}
-
-/// Shifts an inclusive 0-based range. Deleting part of it shrinks it (Excel
-/// semantics for merges, scoped ranges, and SUM-style range references);
-/// null only when the whole range is deleted. Inserting inside expands it.
-/// For swaps the mapping is three-way: ranges outside or containing the
-/// swapped blocks stay put, ranges inside one block move with it, and
-/// anything partially overlapping fails closed — there is no faithful
-/// single-range image of a torn range.
-function moveRange(
-  start: number,
-  end: number,
-  shift: Shift,
-): { start: number; end: number } | null {
-  if (shift.swap) {
-    const { first, second } = shift.swap
-    if (end < first.start || start > second.end) return { start, end }
-    if (start <= first.start && end >= second.end) return { start, end }
-    if (start >= first.start && end <= first.end) {
-      const delta = second.end - second.start + 1
-      return { start: start + delta, end: end + delta }
-    }
-    if (start >= second.start && end <= second.end) {
-      const delta = first.end - first.start + 1
-      return { start: start - delta, end: end - delta }
-    }
-    throw new StructuralShiftError(
-      'A range partially overlaps the moved rows — the move cannot be saved.',
-    )
-  }
-  if (shift.deleted) {
-    const { start: ds, end: de } = shift.deleted
-    if (start >= ds && end <= de) return null
-    const newStart = start > de ? start + shift.delta : start >= ds ? ds : start
-    const newEnd = end > de ? end + shift.delta : end >= ds ? ds - 1 : end
-    return newEnd < newStart ? null : { start: newStart, end: newEnd }
-  }
-  return {
-    start: start >= shift.boundary ? start + shift.delta : start,
-    end: end >= shift.boundary ? end + shift.delta : end,
-  }
 }
 
 function transformSheetRows(xml: string, sheetName: string, shift: Shift): string {
@@ -2475,99 +2404,9 @@ export function shiftFormulaText(
   axis: Axis,
   qualifiedOnly = false,
 ): string {
-  let result = ''
-  for (const { code, literal } of formulaCodeSegments(formula)) {
-    result += shiftFormulaSegment(code, sheetName, shift, axis, qualifiedOnly) + literal
-  }
-  return result
-}
-
-function shiftFormulaSegment(
-  segment: string,
-  sheetName: string,
-  shift: Shift,
-  axis: Axis,
-  qualifiedOnly: boolean,
-): string {
-  return segment.replace(
-    FORMULA_REFERENCE_PATTERN,
-    (full, lead: string, qualifier: string | undefined, token: string) => {
-      // In an unquoted external reference, [book] precedes the sheet qualifier.
-      if (lead === ']') return full
-      if (qualifier === undefined && qualifiedOnly) return full
-      if (qualifier !== undefined && !qualifierMatches(qualifier, sheetName)) return full
-      const shifted = shiftReferenceToken(token, shift, axis)
-      if (shifted === null) {
-        throw new StructuralShiftError(
-          `A formula references the deleted range (${token}) — deletion aborted.`,
-        )
-      }
-      return `${lead}${qualifier === undefined ? '' : `${qualifier}!`}${shifted}`
-    },
-  )
-}
-
-function shiftReferenceToken(
-  token: string,
-  shift: Shift,
-  axis: Axis,
-  clipToGrid = false,
-): string | null {
-  if (isCellLikeDefinedName(token)) return token
-  token = token.toUpperCase()
-  const limit = axis === 'column' ? MAX_GRID_COLUMNS : MAX_GRID_ROWS
-  const wholeColumn = /^(\$?)([A-Z]{1,3}):(\$?)([A-Z]{1,3})$/.exec(token)
-  const whole = wholeColumn ?? /^(\$?)([0-9]+):(\$?)([0-9]+)$/.exec(token)
-  if (whole?.[2] && whole[4]) {
-    const rangeAxis = wholeColumn ? 'column' : 'row'
-    if (axis !== rangeAxis) return token
-    const parse = wholeColumn ? lettersToColumn : (label: string) => Number(label) - 1
-    const format = wholeColumn ? columnToLetters : (index: number) => String(index + 1)
-    const start = parse(whole[2])
-    const end = parse(whole[4])
-    if (clipToGrid && (start < 0 || end >= limit || start > end)) return null
-    const moved = moveRange(start, end, shift)
-    if (moved === null || (clipToGrid && moved.start >= limit)) return null
-    const movedEnd = clipToGrid ? Math.min(moved.end, limit - 1) : moved.end
-    return `${whole[1]}${format(moved.start)}:${whole[3]}${format(movedEnd)}`
-  }
-  const parts = token.split(':')
-  const cells = parts.map((part) => /^(\$?)([A-Z]{1,3})(\$?)([0-9]+)$/.exec(part))
-  if (cells.some((cell) => cell === null)) return token
-  const parsed = cells.map((cell) => ({
-    colDollar: cell?.[1] ?? '',
-    column: lettersToColumn(cell?.[2] ?? 'A'),
-    rowDollar: cell?.[3] ?? '',
-    row: Number(cell?.[4]) - 1,
-  }))
-  const first = parsed[0]
-  if (!first) return token
-  if (parsed.length === 1) {
-    const moved = movePosition(axis === 'row' ? first.row : first.column, shift)
-    if (moved === null || (clipToGrid && moved >= limit)) return null
-    const row = axis === 'row' ? moved : first.row
-    const column = axis === 'column' ? moved : first.column
-    return `${first.colDollar}${columnToLetters(column)}${first.rowDollar}${row + 1}`
-  }
-  const second = parsed[1]
-  if (!second) return token
-  const rowStart = clipToGrid ? Math.min(first.row, second.row) : first.row
-  const rowEnd = clipToGrid ? Math.max(first.row, second.row) : second.row
-  const columnStart = clipToGrid ? Math.min(first.column, second.column) : first.column
-  const columnEnd = clipToGrid ? Math.max(first.column, second.column) : second.column
-  const moved = axis === 'row'
-    ? moveRange(rowStart, rowEnd, shift)
-    : moveRange(columnStart, columnEnd, shift)
-  if (moved === null || (clipToGrid && moved.start >= limit)) return null
-  const movedEnd = clipToGrid ? Math.min(moved.end, limit - 1) : moved.end
-  const startRow = axis === 'row' ? moved.start : rowStart
-  const endRow = axis === 'row' ? movedEnd : rowEnd
-  const startColumn = axis === 'column' ? moved.start : columnStart
-  const endColumn = axis === 'column' ? movedEnd : columnEnd
-  return (
-    `${first.colDollar}${columnToLetters(startColumn)}${first.rowDollar}${startRow + 1}` +
-    `:${second.colDollar}${columnToLetters(endColumn)}${second.rowDollar}${endRow + 1}`
-  )
+  return rewriteStructuralFormula(formula, sheetName, shift, axis, qualifiedOnly, (token) => {
+    throw new StructuralShiftError(`A formula reference (${token}) would fall in a deleted range or outside the sheet.`)
+  })
 }
 
 function* structuredTableReferenceTokens(formula: string) {
@@ -2622,13 +2461,6 @@ export function renameStructuredTableReferences(
     cursor = end
   }
   return result + formula.slice(cursor)
-}
-
-export function qualifierMatches(qualifier: string, sheetName: string): boolean {
-  const unquoted = qualifier.startsWith("'")
-    ? qualifier.slice(1, -1).replaceAll("''", "'")
-    : qualifier
-  return unquoted.toLowerCase() === sheetName.toLowerCase()
 }
 
 function parseA1(ref: string): { row: number; column: number } | null {
