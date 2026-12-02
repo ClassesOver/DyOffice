@@ -349,6 +349,67 @@ test('native Sheets fills formulas with a Unicode sheet reference and defined na
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
 })
 
+test('native Sheets keeps Unicode references and defined names across row and column edits', {timeout:180000}, async t => {
+ const f=await fixture(t,{nodeEngine:true}),{page}=f
+ const desktop=createXlsxNativeWorker(await sandboxFixture('native'))
+ const archive=await JSZip.loadAsync(f.original), path='xl/worksheets/sheet1.xml'
+ const wbPath='xl/workbook.xml'
+ archive.file(wbPath,(await archive.file(wbPath).async('string'))
+  .replace('</sheets>','<sheet name="汇总" sheetId="2" r:id="rId3"/></sheets>')
+  .replace('name="Revenue"','name="库存A1"').replace('Acceptance!$A$2:$A$3','汇总!$A$4'))
+ const rels='xl/_rels/workbook.xml.rels'
+ archive.file(rels,(await archive.file(rels).async('string')).replace('</Relationships>',
+  '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>'))
+ const types='[Content_Types].xml'
+ archive.file(types,(await archive.file(types).async('string')).replace('</Types>',
+  '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'))
+ const sheet=await archive.file(path).async('string')
+ const replaceRows=rows=>sheet.replace(/<sheetData>[\s\S]*?<\/sheetData>/,'<sheetData>'+rows+'</sheetData>')
+ archive.file(path,replaceRows('<row r="1"><c r="B1"><f>汇总!A3+库存A1</f><v>37</v></c></row>'))
+ archive.file('xl/worksheets/sheet2.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'+
+  '<row r="3"><c r="A3"><v>30</v></c></row><row r="4"><c r="A4"><v>7</v></c></row></sheetData></worksheet>')
+ const source=await archive.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,source,'Structural formulas.xlsx')
+ await page.goto(f.origin+'/native-xlsx/?fileId='+file.fileId)
+ const ready=()=>expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+ await ready()
+ const formula=()=>page.evaluate(()=>{
+  const cell=window.__genofficeDebug.univerAPI.getActiveWorkbook().getSheetByName('Acceptance').getRange('B1')
+  return [cell.getFormula(),cell.getValue()]
+ })
+ const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await expect.poll(formula).toEqual(['=汇总!A3+库存A1',37])
+ for(const [op,ref,named] of [['insert_rows','A4','$A$5'],['delete_rows','A3','$A$4'],['insert_cols','B3','$B$4'],['delete_cols','A3','$A$4']]){
+  const before=await revision()
+  const result=await page.evaluate(op=>{
+   const {univerAPI,applyOps}=window.__genofficeDebug
+   const book=univerAPI.getActiveWorkbook()
+   book.setActiveSheet(book.getSheetByName('Acceptance'))
+   const at=op.endsWith('rows')?{row:2}:{column:'A'}
+   return applyOps([{op,sheetId:book.getSheetByName('汇总').getSheetId(),...at,count:1}])
+  },op)
+  assert.equal(result.ok,true,JSON.stringify(result))
+  const expected='汇总!'+ref+'+库存A1'
+  await expect.poll(formula).toEqual(['='+expected,37])
+  await page.locator('.qa-btn').first().click()
+  await expect.poll(revision,{timeout:30000}).not.toBe(before)
+  if(op.startsWith('delete')){
+   const active=await page.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getSheetName())
+   assert.equal(active,'Acceptance')
+  }
+  const bytes=await f.files.readFile(f.alice.token,file.fileId,await revision())
+  const saved=await JSZip.loadAsync(bytes)
+  const range=await desktop.readRange(bytes,'Acceptance',{startRow:0,endRow:0,startColumn:1,endColumn:1})
+  assert.equal(range.cells[0]?.formula,'='+expected)
+  assert.ok((await saved.file(path).async('string')).includes('<f>'+expected+'</f>'))
+  assert.ok((await saved.file(wbPath).async('string')).includes('汇总!'+named+'</definedName>'))
+  await page.reload()
+  await ready()
+  await expect.poll(formula).toEqual(['='+expected,37])
+ }
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
 test('native Sheets pastes a website picture into the originally selected cell',{timeout:120000},async t=>{
  const f=await fixture(t,{nodeEngine:true}),{page}=f,file=f.opened.file
  const url='https://clipboard-images.example/sheet-picture.png'

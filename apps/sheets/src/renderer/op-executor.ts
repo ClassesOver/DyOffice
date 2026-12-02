@@ -107,6 +107,7 @@ import {
   applyAiTableColumnDelete,
   applyAiTableRowAdd,
   applyAiTableRowDelete,
+  deleteWorksheetSpan,
 } from './workbook-ops'
 import type { ChartEditData, ShapeEditChanges } from './WorkbookVisuals'
 
@@ -553,11 +554,11 @@ async function executeOp(op: PlannedOp, run: OpRun): Promise<void> {
   const gate = lazyGateFailure(state, op)
   if (gate) throw new Error(run.userFacing && gate.messageKey ? t(gate.messageKey) : gate.reason)
   if (op.op === 'insert_rows') sheetById(op.sheetId).insertRowsBefore(op.row - 1, op.count)
-  else if (op.op === 'delete_rows') sheetById(op.sheetId).deleteRows(op.row - 1, op.count)
+  else if (op.op === 'delete_rows') deleteWorksheetSpan(sheetById(op.sheetId), 'row', op.row - 1, op.count)
   else if (op.op === 'insert_cols')
     sheetById(op.sheetId).insertColumnsBefore(columnIndex(op.column), op.count)
   else if (op.op === 'delete_cols')
-    sheetById(op.sheetId).deleteColumns(columnIndex(op.column), op.count)
+    deleteWorksheetSpan(sheetById(op.sheetId), 'column', columnIndex(op.column), op.count)
   else if (op.op === 'add_sheet') {
     // A UI caller picks its SheetN before the queue turn; re-derive against
     // the live list so two quick clicks cannot collide.
