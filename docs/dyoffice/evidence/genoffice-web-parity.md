@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+在 200 页的 Web PowerPoint 演示文稿中，全选缩略图后按 Delete 保留第 1 页，一次撤销恢复全部 200 页。通过缩略图菜单删除非连续选中的 197 页后，原第 1、9、200 页保留，原第 200 页成为当前页。Chromium 验证了撤销、重做、保存后 PPTX 内的三个幻灯片部件、重开后的标题顺序及原修订字节。[多页删除浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
+
 在 Web PowerPoint 中选中第 2、5、7 页并复制，副本按原顺序落在第 8–10 页，三页均被选中，第 8 页成为当前页。Chromium 还验证了一次复制全部 100 页，超过 200 页上限的下一次复制被拒绝后，仍可一步撤销、重做上一次复制。保存重开后逐页核对了全部 200 个标题，历史修订的原件字节保持一致。[多页复制浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
 
 在 200 页的 Web PowerPoint 中，Chromium 用缩略图菜单隐藏第 1、3 页，撤销并重做，然后一次隐藏前 199 页，再取消隐藏第 1、3 页。保存后逐页核对 PPTX 的隐藏属性与标题，重开核对缩略图及页序；历史修订的原件字节保持一致。[多页隐藏浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)

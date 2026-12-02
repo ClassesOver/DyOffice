@@ -267,7 +267,7 @@ import type {
   SetEffectsPatch,
 } from '../shared/ipc'
 import { DECK_LINK_PROTOCOLS } from '../shared/run-link'
-import { duplicateSlideOps, planSlideMoves } from '../shared/slide-selection'
+import { deleteSlideOps, duplicateSlideOps, planSlideMoves } from '../shared/slide-selection'
 import { buildPrintDocumentHtml, printPageSizeIn } from '../shared/print-html'
 
 import { tm } from './i18n-main'
@@ -3171,17 +3171,13 @@ export function registerSlidesIpc(): void {
     return buildSlideUpdate(session, before)
   })
 
-  // Highest index first: every op is validated against the pre-transaction deck
-  // and applied in sequence, so the remaining indexes stay valid.
   ipcMain.handle('slides:delete-slides', (e, op: DeleteSlidesOp) => {
     const session = sessions.get(e.sender.id)
     if (!session) return null
     const before = session.opened.deck.slides.map((s) => s.path)
-    const indexes = [...new Set(op.slideIndexes)].sort((a, b) => b - a)
-    if (!indexes.length || indexes.length >= session.opened.deck.slides.length) return null
-    const r = sessionTxn(session, {
-      ops: indexes.map((i) => ({ op: 'deleteSlide' as const, target: { slide: i } })),
-    })
+    const ops = deleteSlideOps(op.slideIndexes)
+    if (!ops.length || ops.length >= before.length) return null
+    const r = sessionTxn(session, { ops })
     if (!r) return null
     markMetaDirty(session)
     return buildSlideUpdate(session, before)

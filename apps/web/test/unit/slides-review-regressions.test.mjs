@@ -177,3 +177,16 @@ test('large duplicate selections accept the atomic desktop copy order up to 100 
  assert.throws(()=>assertApplySize([...ops.slice(0,-1),move(99,0)]),{statusCode:400})
  assert.throws(()=>assertApplySize([...ops.slice(0,-1),{op:'deleteSlide',target:{slide:0}}]),{statusCode:400})
 })
+
+test('large slide deletions require a descending atomic selection that can leave a page',async()=>{
+ const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
+ const drop=slide=>({op:'deleteSlide',target:{slide}})
+ const selection=Array.from({length:199},(_,i)=>drop(199-i))
+ assert.doesNotThrow(()=>assertApplySize(selection))
+ assert.throws(()=>assertApplySize(selection,'per_op'),{statusCode:400})
+ assert.throws(()=>assertApplySize([...selection,drop(0)]),{statusCode:400})
+ for(const first of [drop(200),drop(198),drop(10),drop(198.5),{...drop(199),target:{slide:199,el:'shape'}},{op:'setHidden',target:{slide:199},hidden:true}]){
+  assert.throws(()=>assertApplySize([first,...selection.slice(1)]),{statusCode:400})
+ }
+ assert.throws(()=>assertApplySize([...selection.slice(0,-1),drop(-1)]),{statusCode:400})
+})

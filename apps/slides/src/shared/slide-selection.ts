@@ -96,6 +96,11 @@ export function planSlideMoves(count: number, selected: number[], insertAt: numb
   return steps
 }
 
+/** Remove each selected page once, highest first so lower indexes stay stable. */
+export function deleteSlideOps(selected: number[]) {
+  return sortUnique(selected).reverse().map(slide => ({ op: 'deleteSlide' as const, target: { slide } }))
+}
+
 export type DuplicateStep = { duplicate: number } | MoveStep
 
 /**

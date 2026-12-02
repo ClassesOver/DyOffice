@@ -7,7 +7,7 @@ import {browserAutoSaveDefault} from './browser-autosave-default'
 import {hostError} from '../../../../packages/web-contracts/src/errors.ts'
 import {mapScriptOpsForWidth} from '../../../../packages/pptx-ops/src/ops/script-map.ts'
 import {parsePageSpec} from '../../../../packages/pipelines/src/slides/page-spec-parser.ts'
-import {duplicateSlideOps, planSlideMoves} from '../../../slides/src/shared/slide-selection.ts'
+import {deleteSlideOps, duplicateSlideOps, planSlideMoves} from '../../../slides/src/shared/slide-selection.ts'
 import {AUDIO_EXTS,VIDEO_EXTS,WEB_SLIDE_MEDIA_MAX_BYTES,fileExt} from '../../../slides/src/shared/media-kinds.ts'
 import {unplayableAudioCodec} from '../../../slides/src/main/mp4-audio-sniff.ts'
 import {buildPrintDocumentHtml} from '../../../slides/src/shared/print-html.ts'
@@ -446,7 +446,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     emitHistory(raw.history)
     return raw
   }
-  async function fetchSlideInfo(index: number): Promise<SlideInfo> {
+  async function fetchPresentationInfo(): Promise<SlideInfo[]> {
     const current = requireSession()
     const {generation, revision} = current
     if (!slideInfo || slideInfo.session !== current || slideInfo.generation !== generation || slideInfo.revision !== revision) {
@@ -454,9 +454,13 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       slideInfo = info
       void info.result.catch(() => { if (slideInfo === info) slideInfo = undefined })
     }
-    const active = slideInfo
-    const info = (await active.result)[index]
-    if (disposed || current !== session || !info) throw hostError('INVALID_RESPONSE','slide presentation settings')
+    const result = await slideInfo.result
+    if (disposed || current !== session) throw hostError('INVALID_RESPONSE','slide presentation settings')
+    return result
+  }
+  async function fetchSlideInfo(index: number): Promise<SlideInfo> {
+    const info = (await fetchPresentationInfo())[index]
+    if (!info) throw hostError('INVALID_RESPONSE','slide presentation settings')
     return info
   }
   async function editRecording(input:({kind:'save'}&SaveRecordingOp)|{kind:'clear';indexes:number[]}) {
@@ -1587,7 +1591,15 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       return fetchSlideUpdate(raw.changed)
     },
     async deleteSlides(input) {
-      const ops = [...input.slideIndexes].sort((a, b) => b - a).map((slide: number) => op('deleteSlide', {target: {slide}}))
+      const ops = deleteSlideOps(input.slideIndexes)
+      if (!ops.length) return null
+      // Only a selection covering the whole prefix could remove the last remaining page.
+      if (ops[0]!.target.slide === ops.length - 1 && ops[ops.length - 1]!.target.slide === 0) {
+        const current = requireSession()
+        const generation = current.generation
+        const pages = await fetchPresentationInfo()
+        if (session !== current || current.generation !== generation || ops.length >= pages.length) return null
+      }
       const raw = await applyOps(ops)
       if (!raw?.order) return null
       const deck = await fetchDeck()

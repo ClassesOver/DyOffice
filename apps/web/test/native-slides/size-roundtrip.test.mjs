@@ -583,3 +583,58 @@ test('PowerPoint duplicates selected thumbnails as a block after the last select
  await expect(thumbs).toHaveCount(200,{timeout:30_000})
  await expect.poll(titles).toEqual(doubled)
 })
+
+test('PowerPoint deletes a large thumbnail selection in one undo step and keeps one slide when all are selected',{timeout:180_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+ const deck=new PptxGenJS(),count=200
+ const titles=Array.from({length:count},(_,i)=>'Slide '+(i+1))
+ for(const title of titles)deck.addSlide().addText(title,{x:0.5,y:0.5,w:4,h:1})
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer',compression:true}))
+ const thumbs=page.locator('.thumb')
+ const readTitles=()=>page.evaluate(async()=>(await window.slidesApi.getRenderSlides()).map(slide=>
+  slide.nodes.flatMap(node=>node.text?.lines.flatMap(line=>line.runs.map(run=>run.text))??[]).join('')))
+ const remove=async index=>{
+  await thumbs.nth(index).click({button:'right'})
+  await page.getByText('Delete Slide',{exact:true}).click()
+ }
+ await expect(thumbs).toHaveCount(count,{timeout:30_000})
+ const all=Array.from({length:count},(_,i)=>i)
+ assert.equal(await page.evaluate(slideIndexes=>window.slidesApi.deleteSlides({slideIndexes}),all),null)
+ await thumbs.first().click()
+ await thumbs.last().click({modifiers:['Shift']})
+ await page.locator('.slide-list').press('Delete')
+ await expect(thumbs).toHaveCount(1,{timeout:30_000})
+ await expect.poll(readTitles).toEqual([titles[0]])
+ await page.getByRole('button',{name:'Undo',exact:true}).click()
+ await expect(thumbs).toHaveCount(count,{timeout:30_000})
+ await expect.poll(readTitles).toEqual(titles)
+
+ await thumbs.nth(1).click()
+ await thumbs.nth(198).click({modifiers:['Shift']})
+ await thumbs.nth(8).click({modifiers:['Control']})
+ await remove(1)
+ const survivors=[titles[0],titles[8],titles[199]]
+ await expect(thumbs).toHaveCount(3,{timeout:30_000})
+ await expect.poll(readTitles).toEqual(survivors)
+ await expect(page.locator('.thumb.active .thumb-num')).toHaveText('3')
+ await expect(page.locator('.thumb[aria-selected="true"]')).toHaveCount(1)
+ await page.getByRole('button',{name:'Undo',exact:true}).click()
+ await expect.poll(readTitles).toEqual(titles)
+ await page.getByRole('button',{name:'Redo',exact:true}).click()
+ await expect.poll(readTitles).toEqual(survivors)
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ assert.deepEqual(saved.file(/^ppt\/slides\/slide\d+\.xml$/).map(entry=>entry.name).sort(),[
+  'ppt/slides/slide1.xml','ppt/slides/slide200.xml','ppt/slides/slide9.xml'])
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+ await page.reload()
+ await expect(thumbs).toHaveCount(3,{timeout:30_000})
+ await expect.poll(readTitles).toEqual(survivors)
+ assert.equal(await page.evaluate(()=>window.slidesApi.deleteSlides({slideIndexes:[0,1,2]})),null)
+ assert.equal(await page.evaluate(()=>window.slidesApi.deleteSlides({slideIndexes:[]})),null)
+ const removed=await page.evaluate(()=>window.slidesApi.deleteSlides({slideIndexes:[1,1]}))
+ assert.equal(removed.order.length,2)
+ await expect.poll(readTitles).toEqual([titles[0],titles[199]])
+})

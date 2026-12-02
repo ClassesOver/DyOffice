@@ -15,6 +15,16 @@ export function withinPptxBatchLimit(ops: readonly unknown[], isolation?: 'atomi
   if (ops.length <= MAX_RENDER_SLIDES && ops.every(op => record(op) && (op.op === 'setTransition' || op.op === 'setAdvanceTime'))) return true
 
   const first = ops[0]
+  if (ops.length < MAX_RENDER_SLIDES && isolation !== 'per_op' && record(first) && first.op === 'deleteSlide') {
+    let previous = MAX_RENDER_SLIDES
+    return ops.every(step => {
+      if (!record(step) || !record(step.target)) return false
+      const slide = step.target.slide
+      if (typeof slide !== 'number' || !Number.isSafeInteger(slide) || slide < 0 || slide >= previous) return false
+      previous = slide
+      return isDeepStrictEqual(step, {op:'deleteSlide', target:{slide}})
+    })
+  }
   // Copying n slides as one block takes 2n - 1 steps and produces at least 2n slides.
   if (ops.length < MAX_RENDER_SLIDES && isolation !== 'per_op' && record(first) && first.op === 'duplicateSlide') {
     const sources: number[] = []
