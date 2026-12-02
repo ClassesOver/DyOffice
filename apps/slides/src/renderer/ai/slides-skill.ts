@@ -1114,10 +1114,17 @@ interface SkillState {
   plannedTitles?: string[]
   /** Whether each planned page has been generated (aligned with plannedTitles) — names unfinished pages accurately even when a middle page fails */
   pageDone?: boolean[]
-  /** Style Skill produced by the most recent generate_deck (used by save_style_template) */
+  /** Style Skill produced by the most recent generate_deck */
   lastStyleSkill?: string
-  /** Topic of the most recent generate_deck (used by save_style_template) */
+  /** Topic of the most recent generate_deck */
   lastTopic?: string
+}
+
+async function currentDeckStyle(access: DeckAccess, state?: SkillState) {
+  if (state?.lastStyleSkill) {
+    return { topic: state.lastTopic ?? '', styleSkill: state.lastStyleSkill }
+  }
+  return access.readSidecar?.()
 }
 
 /**
@@ -1762,11 +1769,13 @@ async function executeTool(
       let marker: string | null = null
       let genImageFails: string[] = []
       let lastErr = ''
+      // An unavailable style should still allow a redo using the user's brief.
+      const deckStyle = await currentDeckStyle(access, state).catch(() => null)
       const regenArgs = {
         pageIndex: idx + 1,
         totalPages: slides.length,
         coreHook: '',
-        style: state?.lastStyleSkill ?? '',
+        style: deckStyle?.styleSkill ?? '',
         title: String(call.input.title ?? ''),
         brief,
         layout: String(call.input.layout ?? ''),
@@ -2566,10 +2575,8 @@ async function executeTool(
           t('aiFailSaveTemplate'),
           'The current environment does not support template saving',
         )
-      const stored = state?.lastStyleSkill ? null : await access.readSidecar?.()
-      const styleSkillToSave = state?.lastStyleSkill || stored?.styleSkill || ''
-      const topicToSave = state?.lastStyleSkill ? state.lastTopic ?? '' : stored?.topic ?? ''
-      if (!styleSkillToSave)
+      const deckStyle = await currentDeckStyle(access, state)
+      if (!deckStyle?.styleSkill)
         return fail(
           t('aiFailSaveTemplate'),
           'The current deck has no Style Skill to save (generate a presentation with generate_deck first)',
@@ -2578,8 +2585,8 @@ async function executeTool(
       // backgrounds) so pages generated from this template stay geometrically consistent
       const layout = extractLayoutSkeleton(access.getSlides()) ?? undefined
       const r = await access.saveStyleTemplate(name, {
-        topic: topicToSave,
-        styleSkill: styleSkillToSave,
+        topic: deckStyle.topic,
+        styleSkill: deckStyle.styleSkill,
         createdAt: new Date().toISOString(),
         ...(layout ? { layout } : {}),
       })

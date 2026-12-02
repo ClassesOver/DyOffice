@@ -394,6 +394,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     }
     hostProps.browserPdfExport=exportPdf
     hostProps.searchablePdf=searchablePdf
+    hostProps.readPresentationStyle = bridge.readPresentationStyle
     hostProps.readBrowserPaste = bridge.readBrowserPaste
     hostProps.notesTextLimit = WEB_NOTES_TEXT_LIMIT
     hostProps.mediaFileSizeLimit = WEB_SLIDE_MEDIA_MAX_BYTES

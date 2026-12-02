@@ -389,6 +389,7 @@ export interface SlidesAppHost {
   namedCopy?: fileActions.SlidesNamedCopy
   saveAsCopy?: fileActions.SlidesNamedCopy['save']
   canSaveAsCopy?: boolean
+  readPresentationStyle?: import('./ai/slides-skill').DeckAccess['readSidecar']
   hasGeneratedName?:()=>boolean
   analysisGeneration?:()=>number|null
   runAnalysis?:(ops:unknown[],check:()=>boolean,adopt:(slides:RenderSlide[])=>void)=>Promise<boolean>
@@ -4051,6 +4052,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
             {aiSettings ? (
               <AiPanel
                 groupByRequest={!!host}
+                readPresentationStyle={host?.readPresentationStyle}
                 transport={host?.assistant?.transport}
                 modelPicker={host?.assistant?.modelPicker}
                 assistantWorkspace={host?.assistant?.workspace}

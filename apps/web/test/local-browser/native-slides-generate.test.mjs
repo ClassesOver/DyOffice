@@ -136,6 +136,7 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
    }else delta=call('list-style','list_style_templates',{})
   }else if(pageNumber==='2'&&user.includes(revisedPage[0])){
    assert.ok(user.includes(revisedPage[1]))
+   assert.ok(user.includes(style),'The reopened presentation style should reach the page-redo model')
    phases.push('redesign page 2')
    delta={content:JSON.stringify(pageSpec(revisedPage))}
   }else if(request===revise){
@@ -470,6 +471,7 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
  assert.deepEqual(await revisions(),[file.revision,saved,updated])
  const updatedSlides=await savedSlides(await f.files.readFile(f.alice.token,file.fileId,updated))
  assert.deepEqual(updatedSlides.map(slide=>slide.text),revisedDeck)
+ assert.equal(updatedSlides[1].background?.toUpperCase(),'FFF8E7')
  assert.equal(updatedSlides[0].source,generatedSlides[0].source)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,saved),generated)
  await page.reload()

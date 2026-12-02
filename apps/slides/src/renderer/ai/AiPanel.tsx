@@ -191,6 +191,7 @@ interface AiPanelProps {
   selectedIds: string[]
   /** no slide carries real content yet — the empty-state copy offers generation instead of polish */
   deckEmpty?: boolean
+  readPresentationStyle?: DeckAccess['readSidecar']
   onGeneratedDraftReady?:()=>Promise<void>
   /** Decoded image cache from App (SlideThumb needs it) — powers AI-vision slide screenshots */
   images: Map<string, HTMLImageElement>
@@ -307,6 +308,7 @@ export function AiPanel({
   current,
   selectedIds,
   deckEmpty,
+  readPresentationStyle,
   onGeneratedDraftReady,
   images,
   applySlide,
@@ -1283,7 +1285,7 @@ export function AiPanel({
           /* fail-open */
         }
       },
-      readSidecar: async () => (await window.slidesApi.readStyleSidecar?.()) ?? null,
+      readSidecar: readPresentationStyle,
       saveStyleTemplate: async (name, data) => {
         try {
           return await window.slidesApi.saveStyleTemplate(name, data)

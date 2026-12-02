@@ -1725,13 +1725,6 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
         return await requestPath('/api/v1/files/'+fileId+'/slides/style-sidecar','PUT',{...data,...authority}) as {ok:boolean}
       }catch{return {ok:false}}
     },
-    async readStyleSidecar(){
-      if(!session||opening||recovery)return null
-      const {style}=await requestPath('/api/v1/files/'+fileId+'/slides/style-sidecar','GET') as {
-        style:Awaited<ReturnType<NonNullable<SlidesApi['readStyleSidecar']>>>
-      }
-      return style
-    },
     async saveStyleTemplate(name,data){try{return await requestPath('/api/v1/ai/style-templates','PUT',{name,...data}) as {ok:boolean;error?:string}}catch{return {ok:false,error:'Style template save failed.'}}},
     async listStyleTemplates(){try{return await requestPath('/api/v1/ai/style-templates','GET') as Array<{name:string;topic:string;createdAt:string}>}catch{return []}},
     async loadStyleTemplate(name){try{return await requestPath('/api/v1/ai/style-templates/load?name='+encodeURIComponent(name),'GET') as Awaited<ReturnType<SlidesApi['loadStyleTemplate']>>}catch{return {ok:false,error:'Style template unavailable.'}}},
@@ -1830,6 +1823,13 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   }
   return {
     api,readBrowserPaste:(transfer:DataTransfer)=>readBrowserPaste(transfer,readClipboardPicture),guardedSave,guardedApply,waitForSave,getReceipt:()=>committed,getAnalysisGeneration:()=>session?.generation??null,
+    async readPresentationStyle() {
+      if (!session || opening || recovery) return null
+      const {style} = await requestPath('/api/v1/files/'+fileId+'/slides/style-sidecar','GET') as {
+        style: {topic:string; styleSkill:string} | null
+      }
+      return style
+    },
     confirmSave,
     prepareDownload,exportDraftCopy,hasGeneratedName:()=>Boolean(session?.nameCandidate&&session.dirty&&host.getState(fileId).autoNamePending),
     takeover,unlockEditing,
