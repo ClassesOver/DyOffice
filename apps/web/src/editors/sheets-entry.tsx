@@ -69,6 +69,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   const signed=opened.officeSignatureProtected===true, passwordProtected=opened.workbookPasswordProtected===true
   const lockedToViewing=signed
   const copyAuthority=guest?undefined:await createDraftCopyAuthority(()=>draftCopyParentActive(window))
+  const request=copyAuthority?.request,proof=copyAuthority?.proof
   const assistantResult = guest||passwordProtected?{assistant:undefined,failure:undefined}:await loadEditorAssistant({fileId,editorId:host.getEditorId()!,generation:()=>1,continuationRevision},false,'xlsx',new Set([...WORKBOOK_TOOLS.map(tool=>tool.name),'read_attachment','merge_attached_workbooks']))
   const assistant = assistantResult.assistant
   const workbookImages = assistant && createWorkbookImageApi(assistant.mediaApi)
@@ -88,7 +89,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
     return new File([decodeBrowserBase64(picture.base64)],`Clipboard picture.${ext}`,{type:picture.mime})
   }:undefined
   const bridge = createSheetsBridge(host,fileId,prefs,{
-    isCsv,confirmCsvSave:()=>confirmWebCsvSave(locale,!!copyAuthority?.current() && canCopy()),
+    isCsv,confirmCsvSave:()=>confirmWebCsvSave(locale,canStartCopy()),
     getExportLayout:name=>{if(!editor)throw new Error(text.unavailable);return editor.getExportLayout(name)},
     docxCreationAvailable:opened.capabilities?.docx==='editable',onChange:()=>changed(),
     getAttachmentFile:path=>assistant?.api.getAttachmentFile(path)??Promise.resolve(null),
@@ -102,7 +103,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   const initiallyUnlocked=!passwordProtected||!!importUnlock&&await bridge.adoptWorkbookImportUnlock(revision,importUnlock)
   const documentApi=createWebWorkbookDocumentApi(bridge.api,async input=>downloadWebCsv(input),{
     language:locale,
-    workbookCopyExtension:()=>workspaceCopy && !copying && canCopy() ? copyExtension : undefined,
+    workbookCopyExtension:()=>canStartCopy() ? copyExtension : undefined,
   })
   const assistantNotice = guest||passwordProtected?'':editorAssistantNotice(assistantResult,locale)
   const assistantAvailable = Boolean(assistant?.available)
@@ -169,44 +170,49 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
     catch {if(!disposed)actionError=text.saveFailed}
     finally {confirming=false;if(!disposed)changed()}
   }
-  const canCopy = () => documentLoaded && !signed && !!copyAuthority?.current() && !disposed && !closing && !downloading && !takingOver && !confirming &&
-    host.getState(fileId).status === 'idle' && !!host.getState(fileId).lease && !bridge.needsConfirmation()
-  const request=copyAuthority?.request,proof=copyAuthority?.proof
+  function copySessionActive(): boolean {
+    if (!documentLoaded || signed || disposed || closing || downloading || takingOver || confirming || !copyAuthority?.current()) return false
+    const state = host.getState(fileId)
+    return state.status === 'idle' && !!state.lease && !bridge.needsConfirmation()
+  }
+  function canStartCopy(): boolean {
+    return !!request && !!proof && !copying && copySessionActive()
+  }
   const workspaceCopy: SheetsEditorHost['workspaceCopy'] = request && proof ? {
     ...(!passwordProtected && assistant && assistantAvailable ? {async suggest(content: string) {
       const modelId = assistant.selected()
-      if (!modelId || naming || copying || !canCopy()) return ''
+      if (!modelId || naming || !canStartCopy()) return ''
       naming = true
       try { return await suggestWebFileName(content,{modelId,proof:assistant.sessionProof,format:'xlsx',locale,signal:copyLifetime.signal}) }
       finally { naming = false }
     }} : {}),
     async save(stem,capture,captureCsv) {
-      if (copying || !canCopy()) return
+      if (!canStartCopy()) return
       const signal = copyLifetime.signal
       copying = true; changed()
       let upload: string | undefined, finishStarted = false
       const uploadBlob = async (name:string,blob:Blob,folderId?:string) => {
-        if (!canCopy()) throw Error('Draft session ended')
+        if (!copySessionActive()) throw Error('Draft session ended')
         const {uploadId} = await request<{uploadId:string}>('/api/v1/files/uploads','POST',{name,size:blob.size,folderId},signal)
         upload = '/api/v1/uploads/'+encodeURIComponent(uploadId)
-        if (!canCopy()) throw Error('Draft session ended')
+        if (!copySessionActive()) throw Error('Draft session ended')
         await request(upload+'/content','PUT',blob,signal)
       }
       const finishCopy = async () => {
-        if (!upload || !canCopy()) throw Error('Draft session ended')
+        if (!upload || !copySessionActive()) throw Error('Draft session ended')
         finishStarted = true
         await request(upload+'/finish','POST',undefined,signal)
       }
       try {
-        if (!await copyAuthority?.verify() || !canCopy()) throw Error('Draft session ended')
+        if (!await copyAuthority?.verify() || !copySessionActive()) throw Error('Draft session ended')
         const csv = !isXlsm && captureCsv && (await request<Record<string,string>>('/api/v1/capabilities','GET',undefined,signal)).csvImport==='editable'
           ? captureCsv : undefined
-        if (!canCopy()) return
+        if (!copySessionActive()) return
         const csvNotice = locale === 'en'
           ? 'CSV saves the current sheet as displayed values. Formulas, formatting, and other sheets are omitted.'+(passwordProtected?' The CSV copy is unencrypted.':'')
           : 'CSV 只保存当前工作表的显示值。公式、格式和其他工作表会丢失。'+(passwordProtected?' CSV 副本未加密。':'')
         const chosen = await confirmWorkspaceCopy(stem+copyExtension,{locale,signal,request,fileId,...(csv?{csvNotice}:{})})
-        if (!chosen || !canCopy()) return
+        if (!chosen || !copySessionActive()) return
         const csvCopy = csv && /\.csv$/i.test(chosen.name) ? csv : undefined
         const base = chosen.name.replace(csvCopy?/\.csv$/i:/\.(xlsx|xlsm)$/i,'').trim()
         if (!base) return
@@ -215,12 +221,12 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
         if (csvCopy) {
           const content = await csvCopy()
           if (content === null) return
-          if (!await copyAuthority?.verify() || !canCopy()) throw Error('Draft session ended')
+          if (!await copyAuthority?.verify() || !copySessionActive()) throw Error('Draft session ended')
           await uploadBlob(name,new Blob(['\ufeff',content]),chosen.folderId)
           await finishCopy()
         } else {
           const result = await capture(async (sessionId,phases) => {
-            if (!await copyAuthority?.verify() || !canCopy()) throw Error('Draft session ended')
+            if (!await copyAuthority?.verify() || !copySessionActive()) throw Error('Draft session ended')
             const draft = await bridge.prepareDraftCopy(sessionId,phases,name,proof,signal,chosen.folderId)
             if ('uploadId' in draft) {
               upload = '/api/v1/uploads/'+encodeURIComponent(draft.uploadId)
@@ -279,6 +285,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
     const historical = loaded && !failed && !state.lease && !dirty() && state.status !== 'unknown' && state.status !== 'unauthorized' && !bridge.needsConfirmation() && !takingOver
     const downloadDisabled=!loaded || failed || !editor || !state.lease || state.status === 'conflict' || state.status === 'unauthorized' || downloading || takingOver
     const csvDisabled=!loaded || failed || !editor || state.status === 'unauthorized' || downloading || exportingCsv || takingOver
+    const availableCopy = loaded && !readOnly && canStartCopy() ? workspaceCopy : undefined
     const fileLabel=locale==='zh'?'文件':'File'
     const fileMenu=<div ref={fileWrap} className="file-tab-wrap" onKeyDown={event=>{
       if(event.key!=='Escape'||!fileOpen)return
@@ -292,7 +299,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
           openWorkspaceFile()
         }}>{locale==='zh'?'打开…':'Open…'}</button>}
         <button type="button" disabled={downloadDisabled} title={text.saveDownloadVersionHint} onClick={()=>{setFileOpen(false);fileButton.current?.focus();void saveAndDownload()}}>{text.saveDownload}</button>
-        <button type="button" disabled={!loaded || !editor || !workspaceCopy || readOnly || copying || !canCopy()} onClick={() => {
+        <button type="button" disabled={!editor || !availableCopy} onClick={() => {
           setFileOpen(false)
           fileButton.current?.focus()
           editor?.saveAsCopy()
@@ -303,7 +310,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
           editor?.openPrintPreview()
         }}>{tFor(locale,'dlgPrintButton')}</button>
         <button type="button" disabled={csvDisabled} onClick={()=>{setFileOpen(false);fileButton.current?.focus();void exportCsv()}}>{exportCsvLabel}</button>
-        {workspaceCopy?.suggest&&<button type="button" disabled={!loaded||!canCopy()||readOnly||copying} onClick={()=>{setFileOpen(false);void editor?.nameWithAi()}}>{locale==='zh'?'用 AI 命名副本…':'Name a copy with AI…'}</button>}
+        {workspaceCopy?.suggest&&<button type="button" disabled={!editor || !availableCopy} onClick={()=>{setFileOpen(false);void editor?.nameWithAi()}}>{locale==='zh'?'用 AI 命名副本…':'Name a copy with AI…'}</button>}
         {lockedToViewing&&historical&&<a href={originalDownload} download={state.name}>{text.download}</a>}
       </div>}
     </div>
@@ -326,7 +333,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
         ...(fetchClipboardPicture?{fetchClipboardPicture}:{}),
         ...(passwordProtected?{workbookPasswordLimit:255}:{}),
         ...(passwordProtected&&bridge.needsConfirmation()?{confirmWorkbookPasswordSave:{label:text.retry,busy:confirming,...(actionError?{error:actionError}:{}),run:()=>{void confirmSave()}}}:{}),
-        getSupportedCreateDocumentTypes:()=>bridge.supportedCreateDocumentTypes,...(workbookImages?{setImageAttachments:workbookImages.setImageAttachments}:{}),supportedMergeExtensions:bridge.supportedMergeExtensions,workspaceCopy:loaded&&!copying&&canCopy()?workspaceCopy:undefined,inPlaceSave:true,...(isCsv?{saveCsvContent:bridge.saveCsv}:{}),workspaceLinks:bridge.workspaceLinks,assistantAvailable,...(assistant?{assistant}:{}),...(harnessRecovery?{harnessRecovery}:{}),onWorkbookOpened:()=>{documentLoaded=true;setLoaded(true)},onOpenFailed:()=>{documentLoaded=false;setFailed(true);reportDocumentLoading('error')},onEditorReady:handle=>{editor=handle}}} />
+        getSupportedCreateDocumentTypes:()=>bridge.supportedCreateDocumentTypes,...(workbookImages?{setImageAttachments:workbookImages.setImageAttachments}:{}),supportedMergeExtensions:bridge.supportedMergeExtensions,workspaceCopy:availableCopy,inPlaceSave:true,...(isCsv?{saveCsvContent:bridge.saveCsv}:{}),workspaceLinks:bridge.workspaceLinks,assistantAvailable,...(assistant?{assistant}:{}),...(harnessRecovery?{harnessRecovery}:{}),onWorkbookOpened:()=>{documentLoaded=true;setLoaded(true)},onOpenFailed:()=>{documentLoaded=false;setFailed(true);reportDocumentLoading('error')},onEditorReady:handle=>{editor=handle}}} />
     </div>
   }
   reportDocumentLoading(initiallyUnlocked?'rendering':'ready')

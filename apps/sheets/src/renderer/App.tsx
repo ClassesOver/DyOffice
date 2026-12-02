@@ -650,7 +650,6 @@ export interface SheetsEditorHandle {
   prepareHandoff(): Promise<void>
   nameWithAi(): Promise<void>
   saveAndWait(): Promise<boolean>
-  saveForDownload(): Promise<boolean>
   saveAsCopy(): void
   openPrintPreview(): void
   exportCsv(): Promise<void>
@@ -815,7 +814,6 @@ export function App({
       flush: () => saveGateRef.current.run(flushEditor),
       waitForSave: () => saveGateRef.current.waitForCurrent(),
       saveAndWait,
-      saveForDownload: saveAndWait,
       saveAsCopy: () => menuActionRef.current('save-as'),
       nameWithAi,
       openPrintPreview: () => menuActionRef.current('print'),
@@ -1485,6 +1483,7 @@ export function App({
       lazyWorkbookRef,
       setMessage,
       openLazyWorkbook,
+      isCellEditing,
       onMutationPhase: (phase) => {
         mutationLockedRef.current = phase !== 'open'
         setMutationPhase(phase)
@@ -6112,7 +6111,10 @@ export function App({
 
   async function saveUntilClean(): Promise<SaveOutcome> {
     for (let attempt = 0; attempt < 4; attempt++) {
-      if (!(await flushEditor())) return {ok:false}
+      const state = lazyWorkbookRef.current
+      if (!(await commitActiveEditor()) || lazyWorkbookRef.current !== state) {
+        return {ok:false}
+      }
       const saved = await handleSaveImpl(saveContext(), 'save', true)
       if (!saved.ok && saved.reason !== 'no-edits') return saved
       if (!editorIsDirty()) {

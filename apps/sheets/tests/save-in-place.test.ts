@@ -153,6 +153,17 @@ describe('T09 in-place save acknowledgment', () => {
       chartEdits: [{ chartPath: 'xl/charts/chart1.xml', series: [{ index: 0, values: [42] }] }],
     })
   })
+  it('keeps pending edits when a cell editor opens while formulas settle', async () => {
+    const { ctx, journal, openLazyWorkbook } = setup()
+    recordStructuralOp(journal, 'sheet-1', { kind: 'insert-rows', index: 0, count: 1 })
+    let editing = false
+    ctx.isCellEditing = () => editing
+    settle.mockImplementationOnce(async () => { editing = true })
+    await expect(handleSave(ctx, 'save')).resolves.toEqual({ ok: false })
+    expect(save).not.toHaveBeenCalled()
+    expect(openLazyWorkbook).not.toHaveBeenCalled()
+    expect(journalSize(journal)).toBe(2)
+  })
   it('saves undo back to the original chart title and visual anchor after acknowledgment', async () => {
     const { ctx, journal, state } = setup()
     const visual = {
