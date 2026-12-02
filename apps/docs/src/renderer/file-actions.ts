@@ -5,6 +5,8 @@
  * fresh per call (wrapped in useCallback with the original dependency lists)
  * so state never goes stale.
  */
+import type { BrowserPageExport } from './browser-page-export'
+import { GRID_STRUT_FAMILY } from './text-layout/strut-face'
 import {
   appRootEl,
   previewIsOpen,
@@ -124,14 +126,6 @@ export type PendingPageExport = {
   /** Close a preview opened by the export once the job settles. */
   closePreview: boolean
 }
-
-export type BrowserImageExport = (
-  pages: HTMLElement[],
-  name: string,
-  fonts: ParsedDocFull['embeddedFonts'],
-  active: () => boolean,
-) => Promise<string>
-export type BrowserPageExport = { active: () => boolean; images?: BrowserImageExport }
 
 export type OfficeHandoffFailure = 'conflict' | 'outputLimit' | 'timedOut' | 'emptyOutput' | 'noTool' | 'failed'
 export type OfficeHandoffRunner = (input: {
@@ -1676,7 +1670,10 @@ export async function exportPaginated(ctx: FileActionContext, outPath?: string, 
         const count = pvPages.length
         ctx.setStatus(t('appExportImagesProgress', { count }))
         try {
-          const dir = await browser.images(pvPages, doc.fileName, doc.parsed.embeddedFonts, browser.active)
+          const strutFaces = Array.from(pvPages[0]!.ownerDocument.fonts).filter(face =>
+            face.family.startsWith(GRID_STRUT_FAMILY + ' '),
+          )
+          const dir = await browser.images(pvPages, doc.fileName, doc.parsed.embeddedFonts, strutFaces, browser.active)
           ctx.setStatus(t('appExportImagesDone', { count, dir }))
           return true
         } catch (error) {

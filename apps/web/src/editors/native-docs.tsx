@@ -15,7 +15,7 @@ import {createEditorCloseLifecycle} from './editor-close-lifecycle'
 import {createAnalysisDocumentTarget} from '../../../../packages/browser-host/src/analysis-document-target.ts'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { BrowserImageExport } from '../../../docs/src/renderer/file-actions'
+import type { BrowserImageExport } from '../../../docs/src/renderer/browser-page-export'
 import { App, type DocsNamedCopy } from '../../../docs/src/renderer/App'
 import { PasswordDialog } from '../../../docs/src/renderer/components/PasswordDialog'
 import { LocaleProvider, setModuleLang } from '../../../docs/src/renderer/i18n/locale'
@@ -153,9 +153,9 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         peerSaveTimer=setTimeout(()=>{if(!disposed&&!closing&&host.getState(fileId).lease&&editorHandle?.isDirty())void editorHandle.save()},1200)
       },checkWriter)
   }
-  const exportPageImages: BrowserImageExport = async (pages, name, fonts, currentDocument) => {
+  const exportPageImages: BrowserImageExport = async (pages, name, fonts, strutFaces, currentDocument) => {
     const { downloadDocsPageImages } = await import('./docs-page-images')
-    return downloadDocsPageImages(pages, name, fonts, () =>
+    return downloadDocsPageImages(pages, name, fonts, strutFaces, () =>
       currentDocument() && documentLoaded && !disposed && !closing && host.getState(fileId).status !== 'unauthorized')
   }
   const bridge = createDocsBridge(host,fileId,prefs,() => changed(),guest ? async () => null : undefined,{

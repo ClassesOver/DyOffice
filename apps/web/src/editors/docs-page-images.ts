@@ -2,8 +2,7 @@ import JSZip from 'jszip'
 import { createContext, destroyContext, domToBlob } from 'modern-screenshot'
 import { bytesBase64 } from '../../../../packages/browser-host/src/analysis-image'
 import blankFont from '../../../docs/src/renderer/fonts/GenOfficePUABlank.woff2?inline'
-import { GRID_STRUT_FAMILY } from '../../../docs/src/renderer/text-layout/strut-face'
-import type { BrowserImageExport } from '../../../docs/src/renderer/file-actions'
+import type { BrowserImageExport } from '../../../docs/src/renderer/browser-page-export'
 import { browserFileName, downloadBrowserFile } from './browser-download'
 
 // Apply the renderer's print-only rules inside the existing sheets. The outer
@@ -22,7 +21,7 @@ function previewPrintStyle(doc: Document): HTMLStyleElement {
   return style
 }
 
-export const downloadDocsPageImages: BrowserImageExport = async (pages, name, fonts, active) => {
+export const downloadDocsPageImages: BrowserImageExport = async (pages, name, fonts, strutFaces, active) => {
   const base = browserFileName(name.replace(/\.docx$/i, ''), 'Document')
   const filename = `${base}-png.zip`
   const archive = new JSZip()
@@ -41,8 +40,7 @@ export const downloadDocsPageImages: BrowserImageExport = async (pages, name, fo
     return `@font-face {font-family:${family};font-weight:${font.bold ? 700 : 400};font-style:${font.italic ? 'italic' : 'normal'};src:url(data:font/sfnt;base64,${bytesBase64(font.data)})}`
   }).join('\n')
   // Word's per-paragraph East Asian line metrics also use programmatic faces.
-  const struts = Array.from(doc.fonts)
-    .filter(face => face.family.startsWith(GRID_STRUT_FAMILY + ' '))
+  const struts = strutFaces
     .map(face => `@font-face {font-family:${CSS.escape(face.family)};src:url("${blankFont}");ascent-override:${face.ascentOverride};descent-override:${face.descentOverride};line-gap-override:${face.lineGapOverride}}`)
     .join('\n')
   const privateFonts = embedded + struts

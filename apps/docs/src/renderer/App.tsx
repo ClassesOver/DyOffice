@@ -1,3 +1,4 @@
+import type { BrowserImageExport, BrowserPageExport } from './browser-page-export'
 import { assistantHoldsKeyboard } from '@genoffice/ui'
 import {completeCreatedDocumentBoot} from './ai/created-document-boot'
 import { PHASED_APPEND } from './editor/streaming-tail-guard'
@@ -542,8 +543,6 @@ import {
   currentDocGeneration,
   writeRecoveryCopy as writeRecoveryCopyImpl,
   buildDocBytes,
-  type BrowserImageExport,
-  type BrowserPageExport,
   type FileActionContext,
   type PendingPageExport,
 } from './file-actions'

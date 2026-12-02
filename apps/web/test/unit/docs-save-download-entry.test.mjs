@@ -22,7 +22,7 @@ before(async()=>{
   realtime:'export const mountEditorRealtime=()=>({notice:()=>null,dispose(){}})',
   analysis:'export const createAnalysisDocumentTarget=()=>({dispose(){}})',
  }
- await build({stdin:{contents:`export {mountDocsEditor} from ${JSON.stringify(entry)};export {act} from 'react'`,resolveDir:fileURLToPath(new URL('../../../../',import.meta.url)),loader:'tsx'},bundle:true,external:['react','react-dom/client','react/jsx-runtime'],platform:'node',format:'esm',outfile:join(directory,'entry.mjs'),jsx:'automatic',logLevel:'silent',plugins:[{name:'native-renderer-test-double',setup(b){
+ await build({stdin:{contents:`export {mountDocsEditor} from ${JSON.stringify(entry)};export {act} from 'react'`,resolveDir:fileURLToPath(new URL('../../../../',import.meta.url)),loader:'tsx'},bundle:true,loader:{'.woff2':'dataurl'},external:['react','react-dom/client','react/jsx-runtime'],platform:'node',format:'esm',outfile:join(directory,'entry.mjs'),jsx:'automatic',logLevel:'silent',plugins:[{name:'native-renderer-test-double',setup(b){
   b.onResolve({filter:/\.css$/},()=>({path:'css',namespace:'stub'}))
   b.onResolve({filter:/\/App$/},()=>({path:'App',namespace:'stub'}))
   b.onResolve({filter:/\/renderer\/ai\/tools$/},()=>({path:'docs-ai-tools',namespace:'stub'}))
