@@ -805,7 +805,7 @@ test('workspace converts a PDF into named editable Office copies in the selected
   await destination.getByRole('combobox',{name:'Folder',exact:true}).selectOption(folder.id)
   await destination.getByRole('button',{name:'Save copy',exact:true}).click()
   if(format==='docx'){
-   const confirm=source.getByRole('button',{name:'确认副本保存结果',exact:true})
+   const confirm=source.getByRole('button',{name:'Confirm save outcome',exact:true})
    await expect(confirm).toBeVisible({timeout:30000})
    await confirm.click()
    await expect(page).toHaveURL(origin+'/#/file/'+committed.fileId)

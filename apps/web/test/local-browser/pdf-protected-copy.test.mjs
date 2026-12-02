@@ -128,7 +128,7 @@ test('Web PDF downloads or saves an encrypted copy while leaving the original ed
  },{times:1})
  await destination.getByRole('button',{name:'Save copy',exact:true}).click()
  await expect(protect).toHaveCount(0,{timeout:30000})
- const confirmCopy=editor.getByRole('button',{name:'确认副本保存结果',exact:true})
+ const confirmCopy=editor.getByRole('button',{name:'Confirm save outcome',exact:true})
  await expect(confirmCopy).toBeVisible()
  assert.ok(committed)
  await confirmCopy.click()

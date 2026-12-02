@@ -1,3 +1,4 @@
+import {pdfWorkspaceCopyStrings} from './pdf-workspace-copy-strings'
 import type {SettingsRequest} from '../../../../packages/browser-host/src/preferences'
 import {isRevisionRef,type WorkspaceFileFormat,type RevisionRef} from '../../../../packages/web-contracts/src/api'
 import type {RedactionInput} from '../../../pdf/src/shared/ipc'
@@ -12,7 +13,8 @@ type Prepared={uploadId:string;fileId:string;sha256:string;size:number;receipt?:
 type PresentCopy=(receipt:RevisionRef,signal?:AbortSignal)=>Promise<void>
 type PendingCopies={files:Prepared[];revealBatch?:PresentCopy;delivery?:'open'|'save';format?:WorkspaceFileFormat}
 /** Recovery resumes the same ordered uploads without regenerating the PDFs. */
-export function createPdfExtraction({fileId,name,request,getRevision,onCreated,onSaved,onBatchPublished}:{fileId:string;name:string;request:SettingsRequest;getRevision:()=>string;onCreated?:PresentCopy;onSaved?:PresentCopy;onBatchPublished?:PresentCopy}){
+export function createPdfExtraction({fileId,name,language='zh',request,getRevision,onCreated,onSaved,onBatchPublished}:{language?:'en'|'zh';fileId:string;name:string;request:SettingsRequest;getRevision:()=>string;onCreated?:PresentCopy;onSaved?:PresentCopy;onBatchPublished?:PresentCopy}){
+ const text=pdfWorkspaceCopyStrings[language]
  let busy=false,stageUnknown=false,pending:PendingCopies|undefined
  let progress={created:0,total:0}
  let receipts:RevisionRef[]=[]
@@ -35,19 +37,19 @@ export function createPdfExtraction({fileId,name,request,getRevision,onCreated,o
      }
      throw error
     }
-    if(result?.format!==format||!isRevisionRef(result.file)||result.file.fileId!==current.fileId||result.file.sha256!==current.sha256||result.file.size!==current.size)throw Error('无法核对副本的保存回执，请保留页面确认结果，不要重复生成。')
+    if(result?.format!==format||!isRevisionRef(result.file)||result.file.fileId!==current.fileId||result.file.sha256!==current.sha256||result.file.size!==current.size)throw Error(text.receipt)
     current.receipt={...result.file};updateProgress()
    }
    signal?.throwIfAborted()
    const receipt=current.receipt
    const confirmed=await request<RevisionRef>(`/api/v1/files/${encodeURIComponent(receipt.fileId)}/revisions/${encodeURIComponent(receipt.revision)}`,undefined,undefined,signal)
-   if(!isRevisionRef(confirmed)||confirmed.fileId!==receipt.fileId||confirmed.revision!==receipt.revision||confirmed.sha256!==receipt.sha256||confirmed.size!==receipt.size)throw Error('无法核对副本的保存回执，请保留页面确认结果，不要重复生成。')
+   if(!isRevisionRef(confirmed)||confirmed.fileId!==receipt.fileId||confirmed.revision!==receipt.revision||confirmed.sha256!==receipt.sha256||confirmed.size!==receipt.size)throw Error(text.receipt)
    signal?.throwIfAborted()
    if(!revealBatch&&present){
     try{await present(receipt,signal)}catch{
      throw Error(delivery==='save'
-      ?'副本已保存，但文件列表刷新失败。请确认结果以重试刷新。'
-      :'副本已创建，但打开失败。请从文件列表打开，或确认结果重试打开，不要重复生成。')
+      ?text.refreshFailed
+      :text.openFailed)
     }
    }
    current.delivered=true
@@ -56,16 +58,16 @@ export function createPdfExtraction({fileId,name,request,getRevision,onCreated,o
   }
   const partial=queue.some(item=>item.expired)
   if(!partial&&revealBatch){
-   try{await revealBatch(receipts[0]!,signal)}catch{throw Error('PDF 拆分文件已保存，但无法定位文件夹。请确认结果以重试定位。')}
+   try{await revealBatch(receipts[0]!,signal)}catch{throw Error(text.revealFailed)}
   }
   pending=undefined
-  if(partial)throw Error(`仅生成 ${progress.created}/${progress.total} 份 PDF，其余上传已过期，未全部完成。`)
+  if(partial)throw Error(text.expired(progress.created,progress.total))
   return true
  }
  async function prepare(kind:'extract'|'split'|'layout'|'redact',input:readonly number[]|number|PdfPageLayout|PdfRedactedCopy,signal?:AbortSignal,destination?:PdfCopyDestination){
   signal?.throwIfAborted()
   if(busy||pending||!getRevision())return false
-  if(stageUnknown)throw Error('上次 PDF 副本准备结果未确认，尚未发布新文件。请重新加载工作区后核对，不要自动重复生成。')
+  if(stageUnknown)throw Error(text.stageUnknown)
   if(kind==='split'&&(!Number.isSafeInteger(input)||Number(input)<1))throw Error('Invalid PDF split size')
   busy=true;progress={created:0,total:0};receipts=[]
   let leaseEpoch:number|undefined,stageStarted=false,finishStarted=false

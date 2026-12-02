@@ -32,6 +32,8 @@ import {createEditorCloseLifecycle,installEditorCloseLifecycle} from './editor-c
 import {reportDocumentLoading,reportDocumentOpenError,registerDisplayedRevision,type DocumentLoadingState} from './document-loading-state'
 import {createPdfCreateDocumentSkill,createPdfDocumentCreator,type PreparedAiDocumentCreator} from '../shell/pdf-create-document-skill'
 import {createNativePdfPageCopies} from './native-pdf-page-copies'
+import {messages} from './messages'
+import {pdfWorkspaceCopyStrings} from './pdf-workspace-copy-strings'
 import type {PdfRedactionReview} from './pdf-redactions'
 import {browserFileName,decodeBrowserBase64,downloadBrowserFile} from './browser-download'
 import {confirmWorkspaceCopy} from './web-ai-naming'
@@ -66,6 +68,9 @@ async function mount(){
   grant.getPreferences().catch(()=>undefined),
   params.get('guest')==='1'?undefined:grant.accountIdentity(browserActions.signal).catch(()=>undefined),
  ])
+ const language=prefs?.language==='en'?'en':'zh'
+ const copyText=pdfWorkspaceCopyStrings[language]
+ const confirmSaveOutcome=messages[language].retry
  const appearance=await installBrowserAssistantPreferences(prefs)
  const lastZoomStorage={
   getItem:(key:string)=>account?localStorage.getItem(`${key}:${account.join(':')}`):null,
@@ -348,7 +353,7 @@ async function mount(){
     dyofficeRevealPdfCopy?:PresentWorkspaceCopy
     dyofficePdfCopySaved?:PresentWorkspaceCopy
    }
-   return open?grant.pageCopies(open,reveal,saved):undefined
+   return open?grant.pageCopies(open,reveal,saved,language):undefined
   }catch{return undefined}
  })()
  const workspaceCopies=canChooseWorkspaceFile?copies:undefined
@@ -413,18 +418,18 @@ async function mount(){
  }
  async function ribbonCopy(path:string,run?:(client:NonNullable<typeof copies>)=>Promise<boolean>){
   const fail=(error:string)=>({ok:false as const,error})
-  if(path!==grant.path||disposed||!copies||ribbonBusy||redacting)return fail('当前不能生成 PDF 副本。')
-  if(run&&(copies.hasPending()||review?.candidates.length))return fail('请先确认待保存的副本，或清除涂黑候选。')
-  if(!run&&!ribbonPending)return fail('没有待确认的 PDF 副本。')
+  if(path!==grant.path||disposed||!copies||ribbonBusy||redacting)return fail(copyText.copyUnavailable)
+  if(run&&(copies.hasPending()||review?.candidates.length))return fail(copyText.finishFirst)
+  if(!run&&!ribbonPending)return fail(copyText.nothingPending)
   ribbonBusy=true;ribbonError=''
   try{
    const ok=run?await run(copies):await copies.confirm(browserActions.signal)
-   if(!ok)return fail('当前不能生成 PDF 副本。')
+   if(!ok)return fail(copyText.copyUnavailable)
    ribbonPending=false
    if(!run)saveCopyNotice=prefs?.language==='en'?'Copy saved.':'副本已保存。'
    return {ok:true as const,savedPath:copies.getReceipts().at(-1)!.fileId}
   }catch(error){
-   ribbonError=error instanceof Error?error.message:'无法确认 PDF 副本。'
+   ribbonError=error instanceof Error?error.message:copyText.confirmationFailed
    ribbonPending=copies.hasPending()
    return fail(ribbonError)
   }finally{
@@ -565,12 +570,12 @@ async function mount(){
  }
  async function findRedactionCandidates(patterns:readonly RedactPattern[],signal?:AbortSignal){
   const canFind=()=>isClean()&&!redacting&&!!copies&&!copies.hasPending()
-  if(!canFind())throw Error('请先保存或撤销 PDF 修改，并确认待处理的副本，再查找敏感信息。')
+  if(!canFind())throw Error(copyText.saveFirst)
   const revision=grant.current(),sequence=++querySequence
-  const result=await grant.queryRedactions(patterns,signal)
+  const result=await grant.queryRedactions(patterns,signal,language)
   signal?.throwIfAborted()
   if(sequence!==querySequence)return null
-  if(grant.current()!==revision||!canFind())throw Error('PDF 状态已变化，请重新查找。')
+  if(grant.current()!==revision||!canFind())throw Error(copyText.searchAgain)
   review=result;selected=new Set(result.candidates.map(candidate=>candidate.id));confirming=false;reviewError=''
   render()
   return result
@@ -595,35 +600,36 @@ async function mount(){
   if(!recoverRedaction){
    if(!confirming||!selected.size||review.truncated||copies.hasPending())return
    if(!isClean()||review.revision!==grant.current().revision){
-    reviewError='PDF 有未保存修改或版本已变更。请保存或撤销修改后重新查找。';confirming=false;render();return
+    reviewError=copyText.changed;confirming=false;render();return
    }
   }
   redacting=true;reviewError='';render()
   try{
    const ok=recoverRedaction?await copies.confirm(browserActions.signal):await saveRedactedCopy(copies,{patterns:review.patterns,ids:[...selected]})
    if(ok===null)return
-   if(!ok)reviewError='当前无法生成副本，请稍后核对。'
+   if(!ok)reviewError=copyText.failed
    else{recoverRedaction=false;clearReview()}
   }catch(error){
    recoverRedaction=copies.hasPending()
-   reviewError=error instanceof Error?error.message:'涂黑副本保存失败。'
+   reviewError=recoverRedaction&&error instanceof TypeError?copyText.pending:error instanceof Error?error.message:copyText.failed
   }finally{
    redacting=false;confirming=false
    if(!disposed)render()
   }
  }
  async function publishManualRedaction(regions:RedactionInput[]){
-  if(!copies||redacting||disposed)throw Error('当前不能生成涂黑副本。')
-  if(!recoverManual&&(review||copies.hasPending()))throw Error('请先清除查找候选或确认待保存的副本。')
+  if(!copies||redacting||disposed)throw Error(copyText.failed)
+  if(!recoverManual&&(review||copies.hasPending()))throw Error(copyText.clearFirst)
   redacting=true
   try{
    const ok=recoverManual?await copies.confirm(browserActions.signal):await saveRedactedCopy(copies,{regions})
    if(ok===null)return false
-   if(!ok)throw Error('当前不能生成涂黑副本。')
+   if(!ok)throw Error(copyText.failed)
    recoverManual=false
    return true
   }catch(error){
    recoverManual=copies.hasPending()
+   if(recoverManual&&error instanceof TypeError)throw Error(copyText.pending)
    throw error
   }finally{
    redacting=false
@@ -1248,37 +1254,37 @@ async function mount(){
     :'为已保存的 PDF 签名并选择副本的保存位置。证书文件和密码仅在当前浏览器中处理。'):undefined}
    hostSavePrintSelection={!!workspaceCopies}
    hostFindSensitive={copies?findRedactionCandidates:undefined}
-   hostRedact={copies?publishManualRedaction:undefined} hostRedactionPending={recoverManual?'确认保存结果':undefined}
-   hostReview={ribbonPending?<section className="native-pdf-redaction-review" aria-label="页面副本保存">
+   hostRedact={copies?publishManualRedaction:undefined} hostRedactionPending={recoverManual?confirmSaveOutcome:undefined}
+   hostReview={ribbonPending?<section className="native-pdf-redaction-review" aria-label={copyText.copyReview}>
     {ribbonError&&<p role="alert">{ribbonError}</p>}
-    <button type="button" disabled={ribbonBusy} onClick={()=>{void ribbonCopy(grant.path)}}>确认副本保存结果</button>
-   </section>:review&&<section className="native-pdf-redaction-review" aria-label="涂黑候选审查">
-    <strong>涂黑候选 · 已选 {selected.size} / {review.candidates.length}</strong>
-    <p>仅检查可提取文字，未运行 OCR。{review.unsupportedPages.length>0&&`第 ${review.unsupportedPages.join('、')} 页有无法定位的文字。`}</p>
-    {review.truncated&&<p role="alert">候选超出上限，请缩小查找范围后重试。</p>}
-    {review.candidates.length===0&&<p>没有可定位的候选。</p>}
+    <button type="button" disabled={ribbonBusy} onClick={()=>{void ribbonCopy(grant.path)}}>{copyText.confirmCopy}</button>
+   </section>:review&&<section className="native-pdf-redaction-review" aria-label={copyText.review}>
+    <strong>{copyText.selection(selected.size,review.candidates.length)}</strong>
+    <p>{copyText.searchScope}{review.unsupportedPages.length>0&&' '+copyText.unlocated(review.unsupportedPages)}</p>
+    {review.truncated&&<p role="alert">{copyText.truncated}</p>}
+    {review.candidates.length===0&&<p>{copyText.empty}</p>}
     <ul>{review.candidates.map(candidate=><li key={candidate.id}>
      <label><input type="checkbox" checked={selected.has(candidate.id)} disabled={redacting||recoverRedaction} onChange={event=>{
       if(event.target.checked)selected.add(candidate.id);else selected.delete(candidate.id)
       confirming=false;render()
-     }}/> 第 {candidate.page} 页：{candidate.text}</label>
-     <button type="button" disabled={review?.revision!==grant.current().revision} onClick={()=>editor?.gotoPage(candidate.page)}>查看位置</button>
+     }}/> {copyText.page(candidate.page)}{candidate.text}</label>
+     <button type="button" disabled={review?.revision!==grant.current().revision} onClick={()=>editor?.gotoPage(candidate.page)}>{copyText.showLocation}</button>
     </li>)}</ul>
-    {confirming&&<p role="alert">将从副本永久删除所选 {selected.size} 处内容，原文件保留。</p>}
+    {confirming&&<p role="alert">{copyText.permanent(selected.size)}</p>}
     {reviewError&&<p role="alert">{reviewError}</p>}
     <div className="native-pdf-redaction-actions">
      {recoverRedaction
-      ?<button type="button" disabled={redacting} onClick={()=>{void publishRedaction()}}>确认保存结果</button>
+      ?<button type="button" disabled={redacting} onClick={()=>{void publishRedaction()}}>{confirmSaveOutcome}</button>
       :<button type="button" disabled={!selected.size||review.truncated||redacting} onClick={()=>{
        if(confirming)void publishRedaction();else{confirming=true;render()}
-      }}>{confirming?'确认永久涂黑并另存':'生成涂黑副本'}</button>}
-     <button type="button" disabled={redacting||recoverRedaction} onClick={clearReview}>清除标记</button>
+      }}>{confirming?copyText.confirm:copyText.create}</button>}
+     <button type="button" disabled={redacting||recoverRedaction} onClick={clearReview}>{copyText.clear}</button>
     </div>
    </section>}
    hostPageOverlay={(page,width,height)=>{
     if(review?.revision!==grant.current().revision)return null
     const marks=review.candidates.filter(candidate=>candidate.page===page+1&&selected.has(candidate.id))
-    return marks.length>0&&<svg className="native-pdf-redaction-overlay" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-label="待确认的涂黑标记">
+    return marks.length>0&&<svg className="native-pdf-redaction-overlay" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-label={copyText.marks}>
      {marks.map(({id,displayRect:box})=><rect key={id} x={box.left} y={box.top} width={box.width} height={box.height}/>)}
     </svg>
    }}

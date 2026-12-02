@@ -8850,7 +8850,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
                     <span className="rb-big-icon">
                       <GensparkMark size={26} />
                     </span>
-                    <span>AI 助手</span>
+                    <span>{lang.startsWith('zh') ? 'AI 助手' : t('aiOpenAssistant')}</span>
                   </button>
                   {aiPresetsAvailable && <><button
                     className="rb-big ai-entry"

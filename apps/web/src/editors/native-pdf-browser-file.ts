@@ -9,6 +9,7 @@ import type {PdfImageInfo} from './pdf-types'
 import type {PdfHostImageBake,PdfOcrLine,PdfSignatureInfo} from '../../../pdf/src/shared/ipc'
 import type {PreparedAiDocumentCreator} from '../shell/pdf-create-document-skill'
 import {createPdfExtraction} from './pdf-extraction'
+import {pdfWorkspaceCopyStrings} from './pdf-workspace-copy-strings'
 import {queryPdfRedactions} from './pdf-redactions'
 import type {PdfHostConversionDraft} from '../../../pdf/src/renderer/App'
 import type {PdfPendingSnapshot} from './pdf-pending-ops'
@@ -195,22 +196,22 @@ export async function openNativePdfBrowserFile({fileId,fetchImpl=fetch,expectedR
    if(!autoNamePending)return false
    const details=await refreshAutoName()
    return autoNamePending&&details.file.revision===current.revision
-  },pageCopies(open:PresentWorkspaceCopy,reveal?:PresentWorkspaceCopy,saved?:PresentWorkspaceCopy){
+  },pageCopies(open:PresentWorkspaceCopy,reveal?:PresentWorkspaceCopy,saved?:PresentWorkspaceCopy,language:'en'|'zh'='zh'){
    const present=(deliver:PresentWorkspaceCopy)=>async(receipt:RevisionRef,signal?:AbortSignal)=>{
     assertActive()
     await deliver(receipt,session.proof,signal)
    }
    return createPdfExtraction({
-    fileId,name,request:session.request,getRevision:()=>current.revision,
+    fileId,name,language,request:session.request,getRevision:()=>current.revision,
     onCreated:present(open),
     onSaved:saved&&present(saved),
     onBatchPublished:reveal&&present(reveal),
    })
-  },async queryRedactions(patterns:readonly string[],signal?:AbortSignal){
+  },async queryRedactions(patterns:readonly string[],signal?:AbortSignal,language:'en'|'zh'='zh'){
    const base=current
-   const result=await queryPdfRedactions(session.request,fileId,base.revision,patterns,signal)
+   const result=await queryPdfRedactions(session.request,fileId,base.revision,patterns,signal,language)
    assertActive()
-   if(current!==base)throw Error('PDF 版本已变更，请重新查找。')
+   if(current!==base)throw Error(pdfWorkspaceCopyStrings[language].searchAgain)
    return result
   },async documentCreation(prepare:(signal:AbortSignal|undefined,proof:string)=>Promise<PreparedAiDocumentCreator>){
    const capabilities=await session.request<Record<string,string>>('/api/v1/capabilities')
