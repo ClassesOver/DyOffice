@@ -761,3 +761,114 @@ test('PowerPoint previews rounded corners during a handle drag and commits only 
  await expect.poll(async()=>(await shape()).cornerRadiusPx).toBeCloseTo(h/2,0)
  await expect.poll(pixel).toEqual([255,255,255])
 })
+
+async function shapeCanvas(page,slide,box){
+ const stage=await page.locator('.stage-rel').boundingBox(),scale=stage.width/slide.widthPx
+ return {
+  point:(x,y)=>({x:Math.round(stage.x+(box.x+box.w*x)*scale),y:Math.round(stage.y+(box.y+box.h*y)*scale)}),
+  async colorAt(point){
+   const image=PNG.sync.read(await page.screenshot({clip:{...point,width:1,height:1}}))
+   return [...image.data.slice(0,3)]
+  },
+ }
+}
+
+test('PowerPoint previews Edit Points drags and saves the released freeform outline',{timeout:120_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+ const deck=new PptxGenJS()
+ deck.addSlide().addShape(deck.ShapeType.rect,{x:2,y:1.5,w:4,h:2,fill:{color:'008844'},line:{color:'008844'}})
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer',compression:true}))
+ const surface=page.locator('.stage-rel')
+ await expect(surface).toBeVisible()
+ const slide=await page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0])
+ const {box}=slide.nodes.find(n=>n.presetGeometry==='rect'&&!n.decoration)
+ const {point,colorAt}=await shapeCanvas(page,slide,box)
+ const start=point(0,0),end=point(.42,.48),center=point(.6,.6),sample=point(.12,.12)
+ const pixel=()=>colorAt(sample)
+ const green=[0,136,68],white=[255,255,255]
+ const enter=async()=>{
+  await page.mouse.click(center.x,center.y,{button:'right'})
+  await page.getByText('Edit Points',{exact:true}).click()
+ }
+ const drag=async()=>{
+  await page.mouse.move(start.x,start.y)
+  await page.mouse.down()
+  await page.mouse.move(end.x,end.y,{steps:12})
+  await expect.poll(pixel).toEqual(white)
+ }
+ const edits=[]
+ page.on('request',req=>{if(req.url().endsWith('/slides/apply'))edits.push(req.postDataJSON().ops)})
+ await expect.poll(pixel).toEqual(green)
+ await enter()
+ await drag()
+ assert.deepEqual(edits,[])
+ assert.equal(await page.evaluate(()=>window.slidesApi.isDirty()),false)
+ await page.keyboard.press('Escape')
+ await page.mouse.up()
+ await expect.poll(pixel).toEqual(green)
+ const undo=page.getByRole('button',{name:'Undo',exact:true})
+ await expect(undo).toBeDisabled()
+ assert.deepEqual(edits,[])
+ await drag()
+ await page.mouse.up()
+ await expect(undo).toBeEnabled()
+ assert.deepEqual(edits.map(ops=>ops.map(op=>op.op)),[['setShapeCustomGeometry']])
+ await undo.click()
+ await expect.poll(pixel).toEqual(green)
+ await expect(undo).toBeDisabled()
+ await page.getByRole('button',{name:'Redo',exact:true}).click()
+ await expect.poll(pixel).toEqual(white)
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ const xml=await saved.file('ppt/slides/slide1.xml').async('string')
+ const origin=edits[0][0].path.cmds[0].pts
+ assert.ok(origin.every(value=>value>0))
+ assert.ok(xml.includes('<a:moveTo><a:pt x="'+origin[0]+'" y="'+origin[1]+'"/></a:moveTo>'))
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+ await page.reload()
+ await expect(surface).toBeVisible()
+ await expect.poll(pixel).toEqual(white)
+})
+
+test('PowerPoint previews a Bezier control drag on an imported freeform without moving the vertex',{timeout:120_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.addSlide().addShape(deck.ShapeType.rect,{x:2,y:1.5,w:4,h:2,fill:{color:'008844'},line:{color:'008844'}})
+ const zip=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer'}))
+ const part='ppt/slides/slide1.xml',source=await zip.file(part).async('string')
+ const custom='<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="l" t="t" r="r" b="b"/><a:pathLst><a:path w="10000" h="10000">'+
+  '<a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:cubicBezTo><a:pt x="3300" y="0"/><a:pt x="6700" y="0"/><a:pt x="10000" y="0"/></a:cubicBezTo>'+
+  '<a:lnTo><a:pt x="10000" y="10000"/></a:lnTo><a:lnTo><a:pt x="0" y="10000"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>'
+ const xml=source.replace(/<a:prstGeom prst="rect">[\s\S]*?<\/a:prstGeom>/,custom)
+ assert.notEqual(xml,source)
+ zip.file(part,xml)
+ const {page}=await openPresentation(t,await zip.generateAsync({type:'nodebuffer'}))
+ const surface=page.locator('.stage-rel')
+ await expect(surface).toBeVisible()
+ const model=()=>page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0])
+ const slide=await model(),shape=slide.nodes.find(n=>n.pathData&&!n.decoration)
+ const {point,colorAt}=await shapeCanvas(page,slide,shape.box)
+ const center=point(.6,.6),vertex=point(0,0),control=point(.33,0),end=point(.33,.65),sample=point(.3,.1)
+ const pixel=()=>colorAt(sample)
+ await expect.poll(pixel).toEqual([0,136,68])
+ await page.mouse.click(center.x,center.y,{button:'right'})
+ await page.getByText('Edit Points',{exact:true}).click()
+ await page.mouse.click(vertex.x,vertex.y)
+ await page.mouse.move(control.x,control.y)
+ await page.mouse.down()
+ await page.mouse.move(end.x,end.y,{steps:12})
+ await expect.poll(pixel).toEqual([255,255,255])
+ assert.equal(await page.evaluate(()=>window.slidesApi.isDirty()),false)
+ await page.mouse.up()
+ const path=async()=>(await model()).nodes.find(n=>n.sourceId===shape.sourceId).pathData
+ await expect.poll(path).not.toBe(shape.pathData)
+ const next=(await path()).split(' '),before=shape.pathData.split(' ')
+ assert.equal(before[3],'C')
+ assert.ok(Number(next[5])>shape.box.h*.6)
+ assert.deepEqual(next.slice(0,4),before.slice(0,4))
+ assert.deepEqual(next.slice(6),before.slice(6))
+ await page.getByRole('button',{name:'Undo',exact:true}).click()
+ await expect.poll(path).toBe(shape.pathData)
+ await expect.poll(pixel).toEqual([0,136,68])
+})

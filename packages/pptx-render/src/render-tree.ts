@@ -307,7 +307,7 @@ export interface ShapeRenderNode extends RenderNodeBase {
   presetGeometry?: string
   /** Raw avLst adjust values (OOXML units) for the edit layer's adjust handles */
   adjust?: Record<string, number>
-  /** Inputs for reprojecting preset geometry while an adjustment handle is dragged. */
+  /** Inputs for reprojecting geometry while a shape handle is dragged. */
   adjustmentScene?: { scene: Scene3D; rotationDeg: number; solidColor?: string }
   /** Exact corner radius for roundRect-style geometry (px, computed from avLst adj; 50% of the min side = pill) */
   cornerRadiusPx?: number

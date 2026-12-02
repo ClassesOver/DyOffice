@@ -450,7 +450,7 @@ function buildShape(
   const reflection = resolveReflection(el.reflection, vp)
   if (reflection) node.reflection = reflection
   if (el.scene3d) {
-    if (el.presetGeometry && !el.customGeometry && !node.line) {
+    if (!node.line) {
       node.adjustmentScene = { scene: el.scene3d, rotationDeg: box.rotationDeg,
         ...(node.fill.kind === 'solid' ? { solidColor: node.fill.color } : {}) }
     }
@@ -489,15 +489,26 @@ function applyPresetOutline(node: ShapeRenderNode): void {
   }
 }
 
-/** A pointer preview uses the same preset outlines and lighting as the saved shape. */
-export function previewShapeAdjustment(node: ShapeRenderNode, adjust: Record<string, number>, scale: number): ShapeRenderNode {
-  const next = { ...node, adjust }
+/** Recompute an editable outline and its lighting without mutating the committed render node. */
+export function previewShapeGeometry(
+  node: ShapeRenderNode,
+  geometry: { adjust: Record<string, number> } | { pathData: string },
+  scale: number,
+): ShapeRenderNode {
+  const next = { ...node }
   delete next.cornerRadiusPx
   delete next.polygonPoints
   delete next.pathData
   delete next.fillPathData
   delete next.strokePathData
-  applyPresetOutline(next)
+  if ('pathData' in geometry) {
+    delete next.presetGeometry
+    delete next.adjust
+    next.pathData = geometry.pathData
+  } else {
+    next.adjust = geometry.adjust
+    applyPresetOutline(next)
+  }
   const projection = node.adjustmentScene
   if (projection) {
     delete next.extrusion
@@ -506,6 +517,10 @@ export function previewShapeAdjustment(node: ShapeRenderNode, adjust: Record<str
     applyScene3D(projection.scene, next, scale)
   }
   return next
+}
+
+export function previewShapeAdjustment(node: ShapeRenderNode, adjust: Record<string, number>, scale: number): ShapeRenderNode {
+  return previewShapeGeometry(node, { adjust }, scale)
 }
 
 /**

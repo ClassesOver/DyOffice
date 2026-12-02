@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { openPptx } from '@genoffice/pptx-engine'
-import { buildRenderSlide, previewShapeAdjustment, type ShapeRenderNode } from '../src/index'
+import { buildRenderSlide, previewShapeAdjustment, previewShapeGeometry, type ShapeRenderNode } from '../src/index'
 import type { TextElement } from '@genoffice/pptx-engine'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -97,6 +97,27 @@ describe('buildRenderSlide (end-to-end on real fixture)', () => {
         }
         expect(before).toEqual(saved)
       }
+    }
+  })
+
+  it('reprojects edited Bezier outlines from preset and freeform shapes with native lighting', async () => {
+    const { deck } = await openPptx(enginePptx('01_standard_business.pptx'))
+    const slide = deck.slides[0]!
+    const source = slide.elements.find(el => el.type === 'shape' || el.type === 'text') as TextElement
+    const render = (path?: string) => buildRenderSlide({ ...slide, decorations: [], elements: [{
+      ...source, fill: { type: 'solid', color: '#008844' }, noGeometry: undefined,
+      presetGeometry: path ? undefined : 'roundRect', adjust: path ? undefined : { adj: 25000 },
+      customGeometry: path ? { path } : undefined,
+      scene3d: { cameraPreset: 'isometricTopUp', extrusionEmu: 91440 },
+    }] }, deck.size, { fitWidthPx: 1280 })
+    const edited = render('M 0.2 0.1 C 0.5 0 1 0.3 1 1 L 0 1 Z').nodes[0] as ShapeRenderNode
+    for (const start of [render(), render('M 0 0 L 1 0 L 1 1 L 0 1 Z')]) {
+      const base = start.nodes[0] as ShapeRenderNode
+      const before = structuredClone(base)
+      expect(edited.extrusion).toBeDefined()
+      expect(edited.extrusion).not.toEqual(base.extrusion)
+      expect(previewShapeGeometry(base, { pathData: edited.pathData! }, start.scale)).toEqual(edited)
+      expect(base).toEqual(before)
     }
   })
 

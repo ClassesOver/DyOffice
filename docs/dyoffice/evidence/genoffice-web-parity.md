@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+在 Web PowerPoint 的“编辑顶点”模式下，Chromium 拖动绿色矩形的顶点，确认松手前轮廓已移开并露出白色背景。按 Esc 恢复原轮廓，再次拖动并松手只产生一次编辑。撤销、重做和保存重开后的像素符合预期，PPTX 中的起点坐标与松手时提交的坐标一致。导入的自由曲线也支持拖动单个贝塞尔控制点，端点和另一控制点保持原位。渲染测试还核对了三维形状在拖动时与提交后的轮廓和光照。[浏览器顶点与控制点回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [三维路径渲染回归](../../../packages/pptx-render/tests/build-slide.test.ts)
+
 在 Web PowerPoint 中拖动圆角矩形的黄色调整手柄，Chromium 在松开鼠标前取样，确认边角已经从绿色变为白色。按 Escape 后边角恢复原色，撤销与重做记录保留。松开鼠标只提交一次形状调整；撤销、重做、保存和重开后，像素及 PPTX 的圆角参数均与预期相符。渲染层还对比了圆角矩形、三角形和圆弧在平面和三维光照下的预览与成品。[浏览器手柄回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [预设几何渲染回归](../../../packages/pptx-render/tests/build-slide.test.ts)
 
 Chromium 在两节各 100 页的 PowerPoint 中，选中除第 1、101 页以外的 198 页，拖到最前面。活动页从原第 200 页移至第 198 页，选区保持连续；第一节变为 199 页，第二节保留原第 101 页。一次撤销恢复原页序和分节，重做后保存。独立原生会话和 Web 重开均核对了全部 200 页及分节归属，历史修订的原件字节保持一致。[跨分节拖动浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)

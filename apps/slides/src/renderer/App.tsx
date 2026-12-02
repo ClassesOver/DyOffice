@@ -398,7 +398,7 @@ export interface SlidesAppHost {
   readBrowserPaste?: (transfer: DataTransfer) => ReturnType<Window['slidesApi']['clipboardExternal']>
   /** Saves commit in place without dialogs (the Web workspace). */
   inPlaceSave?: boolean
-  /** Draw handle adjustments on the canvas until the host receives the release commit. */
+  /** Preview preset adjustments and freeform paths on the canvas until release. */
   localAdjustPreview?: boolean
   /** Maximum speaker notes length accepted by this host. */
   notesTextLimit?: number
@@ -3116,7 +3116,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   const sendEditPoints = useCallback((commit: EditPointsCommit, preview: boolean) => {
     editPointsPreview.current.note(commit, preview)
     const { slideIndex } = commit
-    void window.slidesApi
+    return window.slidesApi
       .setShapeGeometry({
         slideIndex,
         sourceId: commit.sourceId,
@@ -3130,6 +3130,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
           setDirty(true)
         }
       })
+      .catch(error => setStatus(error instanceof Error ? error.message : String(error)))
   }, [])
   const commitEditPoints = useCallback(
     (sourceId: string, path: { w: number; h: number; cmds: PathCmd[] }, preview: boolean) => {
@@ -3137,7 +3138,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       const now = performance.now()
       if (preview && now - editPointsLastSent.current < 80) return
       editPointsLastSent.current = now
-      sendEditPoints({ slideIndex: current, sourceId, path, fitWidthPx: renderedSlideWidth }, preview)
+      return sendEditPoints({ slideIndex: current, sourceId, path, fitWidthPx: renderedSlideWidth }, preview)
     },
     [current, renderedSlideWidth, sendEditPoints],
   )
@@ -4580,10 +4581,10 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
                                 drawKindRef.current = null
                                 setDrawKind(null)
                               }}
-                              localAdjustPreview={host?.localAdjustPreview}
+                              localShapePreview={host?.localAdjustPreview}
                               onAdjust={hostReadOnly ? undefined : onAdjust}
                               editPoints={editPointsTarget}
-                              onEditPoints={commitEditPoints}
+                              onEditPoints={hostReadOnly ? undefined : commitEditPoints}
                               onEditPointsVertex={(vertex) =>
                                 setEditPointsTarget((prev) => (prev ? { ...prev, vertex } : prev))
                               }
