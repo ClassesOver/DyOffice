@@ -1548,6 +1548,13 @@ export function hasSharedFormula(xml: string): boolean {
   return /\bt\s*=\s*(?:"shared"|'shared')/.test(xml)
 }
 
+/** SpreadsheetML identifies shared groups by an unsigned 32-bit integer. */
+export function sharedFormulaIndex(value: string | undefined): number | undefined {
+  if (value === undefined || !/^\+?\d+$/.test(value)) return undefined
+  const index = Number(value)
+  return index <= 0xffff_ffff ? index : undefined
+}
+
 export function materializeSharedFormulaGroups(
   xml: string,
   breaks: (group: SharedFormulaGroup) => boolean,
@@ -1559,7 +1566,7 @@ export function materializeSharedFormulaGroups(
     start: number
     end: number
     formula: ScopedElement
-    si: string
+    si: number
     isAnchor: boolean
   }
   const data = worksheetData(xml)
@@ -1573,7 +1580,7 @@ export function materializeSharedFormulaGroups(
       if (!isElement(cell, 'c', row.namespace)) continue
       const formula = cellFormula(cell)
       if (formula?.attributes.get('t') !== 'shared') continue
-      const si = formula.attributes.get('si')
+      const si = sharedFormulaIndex(formula.attributes.get('si'))
       const position = parseGridCellAddress(cell.attributes.get('r') ?? '')
       if (si === undefined || !position) continue
       const start = rowStart + cell.start + cell.opening.length + formula.start
@@ -1587,7 +1594,7 @@ export function materializeSharedFormulaGroups(
       })
     }
   }
-  const groups = new Map<string, { anchor: Fragment; followers: Fragment[] }>()
+  const groups = new Map<number, { anchor: Fragment; followers: Fragment[] }>()
   for (const fragment of fragments) {
     if (fragment.isAnchor && elementText(fragment.formula.inner).trim() !== '') {
       groups.set(fragment.si, { anchor: fragment, followers: [] })
@@ -1598,7 +1605,7 @@ export function materializeSharedFormulaGroups(
       groups.get(fragment.si)?.followers.push(fragment)
     }
   }
-  const broken = new Map<string, string>()
+  const broken = new Map<number, string>()
   for (const [si, { anchor, followers }] of groups) {
     const formula = elementText(anchor.formula.inner)
     if (breaks({ anchor, formula, followers })) broken.set(si, formula)

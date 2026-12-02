@@ -241,6 +241,49 @@ test('native Sheets transposes typed workbook values without copying display for
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
 })
 
+test('native Sheets keeps shared formulas editable after replacing their master and reopening',{timeout:120000},async t=>{
+ const f=await fixture(t,{nodeEngine:true}),{page}=f
+ const archive=await JSZip.loadAsync(f.original),path='xl/worksheets/sheet1.xml'
+ const sheetData=[
+  '<sheetData><row r="1"><c r="A1"><v>10</v></c><c r="B1"><f t="shared" si="007" ref="B1:B3">A1*2</f><v>20</v></c></row>',
+  '<row r="2"><c r="A2"><v>20</v></c><c r="B2"><f t="shared" si="7"/><v>40</v></c></row>',
+  '<row r="3"><c r="A3"><v>30</v></c><c r="B3"><f t="shared" si="+&#55;"/><v>60</v></c></row></sheetData>',
+ ].join('')
+ archive.file(path,(await archive.file(path).async('string')).replace(/<sheetData>[\s\S]*?<\/sheetData>/,sheetData))
+ const source=await archive.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,source,'Shared formulas.xlsx')
+ await page.goto(f.origin+'/native-xlsx/?fileId='+file.fileId)
+ const ready=()=>expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+ await ready()
+ const cells=()=>page.evaluate(()=>{
+  const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet()
+  return ['B1','B2','B3'].map(address=>{
+   const cell=sheet.getRange(address)
+   return [cell.getFormula(),cell.getValue()]
+  })
+ })
+ await expect.poll(cells).toEqual([['=A1*2',20],['=A2*2',40],['=A3*2',60]])
+ await page.evaluate(async()=>{
+  const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet()
+  await sheet.getRange('A3').setValue(42)
+  await sheet.getRange('B1').setValue(11)
+ })
+ const expected=[['',11],['=A2*2',40],['=A3*2',84]]
+ await expect.poll(cells).toEqual(expected)
+ await page.locator('.qa-btn').first().click()
+ const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await expect.poll(revision,{timeout:30000}).not.toBe(file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+ const xml=await saved.file(path).async('string')
+ assert.match(xml,/<f>A2\*2<\/f>/)
+ assert.match(xml,/<f>A3\*2<\/f>/)
+ assert.doesNotMatch(xml,/t="shared"/)
+ await page.reload()
+ await ready()
+ await expect.poll(cells).toEqual(expected)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
 test('native Sheets pastes a website picture into the originally selected cell',{timeout:120000},async t=>{
  const f=await fixture(t,{nodeEngine:true}),{page}=f,file=f.opened.file
  const url='https://clipboard-images.example/sheet-picture.png'

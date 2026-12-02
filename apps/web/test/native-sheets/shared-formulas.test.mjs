@@ -35,12 +35,12 @@ test('Node XLSX expands shared formulas and preserves their cached results acros
   const path = 'xl/worksheets/sheet1.xml'
   const original = await zip.file(path).async('string')
   const rows = `<sheetData>
-    <row r="2"><c r="A2"><v>10</v></c><c r="B2"><f t="shared" ref="B2:B4" si="0">A2*2</f><v>20</v></c>
+    <row r="2"><c r="A2"><v>10</v></c><c r="B2"><f t="shared" ref="B2:B4" si="000">A2*2</f><v>20</v></c>
       <c r="C2"><f t="shared" si="1" ref="C2:D3">IF(A2&lt;B2,$A2+A$2+$A$2,0)</f><v>30</v></c>
-      <c r="D2"><f si="1" t="shared" /><v>40</v></c></row>
+      <c r="D2"><f si="+01" t="shared" /><v>40</v></c></row>
     <row r="3"><c r="A3"><v>20</v></c><c r="B3"><f t="shared" si="0"/><v>40</v></c>
       <c r="D3"><f t="shared" si="1"/><v></v></c></row>
-    <row r="4"><c r="A4"><v>30</v></c><c r="B4"><f t="shared" si="0"></f><v>60</v></c></row>
+    <row r="4"><c r="A4"><v>30</v></c><c r="B4"><f t="shared" si="&#48;"></f><v>60</v></c></row>
   </sheetData>`
   zip.file(path, original.replace(/<sheetData>[\s\S]*?<\/sheetData>/, rows))
   const source = await zip.generateAsync({ type: 'nodebuffer' })
@@ -72,6 +72,12 @@ test('Node XLSX expands shared formulas and preserves their cached results acros
   )
   const formulaIndex = await native.readFormulaIndex(source)
   assert.deepEqual(formulaCells(formulaIndex[0].cells), expected)
+  const compact = await native.readSheet(source, 'Acceptance', 'formulas')
+  assert.deepEqual(compact.sharedGroups.map(({si})=>si), [0, 1])
+  const hits = await native.findCells(source, 'Acceptance', {
+    query: '=A4*2', matchCase: true, matchEntireCell: true, wildcards: false, lookIn: 'formulas_only', limit: 10,
+  })
+  assert.deepEqual(hits.matches.map(({row,column,formulaText})=>[row,column,formulaText]), [[3,1,'=A4*2']])
 
   const editedReference = await save(
     source,
