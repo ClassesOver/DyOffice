@@ -22,6 +22,8 @@
 
 Word 的“文件”和“转换”菜单均可从当前分页预览逐页导出 PNG。桌面端写入选定文件夹，Web 端下载一个 ZIP，沿用桌面端的图片命名和 192 dpi 输出尺寸。Chromium 混合纸张用例从一份未保存的草稿导出纵向和横向两页，核对了 1632 × 2112、2112 × 1632 像素、临时正文、内嵌字体的实际字宽、文字颜色和图片尺寸。深色界面打开同一文件的只读修订再次导出，第一页空白，第二页 PNG 与浅色界面的成品逐字节一致。模拟第二页编码失败时没有下载，重试后取得完整 ZIP。两种入口均未生成文件修订。[Word 图片导出和混合纸张 PDF 回归](../../../apps/web/test/native-docs/roundtrip.test.mjs)
 
+Word 和 PowerPoint 的逐页图片沿用同一套文件命名规则。Chromium 从文件名恰好为 255 个 UTF-8 字节的中文 DOCX 导出 PNG，实际解压到磁盘后可读回图片，压缩包和图片名称均保留完整 emoji，原修订保持一致。桌面端的落盘测试写入了两个名称各 255 字节的相邻页，模拟目标被占用后分别读回两份恢复副本，重试成功后副本清除。[Word 下载和解压回归](../../../apps/web/test/native-docs/roundtrip.test.mjs) [桌面写入与恢复回归](../../../packages/electron-utils/tests/atomic-write.test.ts)
+
 PowerPoint 逐页导出图片时，Web ZIP 内的文件和桌面端写入的图片共用命名规则，按最长页码和扩展名预留空间。Chromium 从文件名恰好为 255 个 UTF-8 字节、含中文和 emoji 的两页 PPTX 分别下载 PNG 和 JPEG 压缩包。两个 ZIP 均成功解压到磁盘，四张图片保留了完整的 emoji、页码和扩展名，源文件修订相同。桌面路径测试另覆盖第 1000 页。[浏览器下载与解压回归](../../../apps/web/test/native-slides/image-export.test.mjs) [桌面图片命名回归](../../../apps/slides/tests/export-images.test.ts)
 
 PowerPoint 导出 PNG、JPEG、PDF 和 MP4 时会等待可见页的图片。Chromium 验证了两页各有不同背景图片、第二页隐藏的 PPTX。可见页图片解码失败时，PNG、普通 PDF 和可搜索 PDF 的文件菜单均显示失败。等待图片期间可取消 MP4。重试后从下载的 PNG 和普通 PDF 中读取到第一页的原始背景色。打印预览默认跳过隐藏页，选中“打印隐藏幻灯片”后会等待第二页图片，切换回可见页则可立即打印。两页预览准备好后，第二页像素与源图一致。原 PPTX 的修订和字节均已核对。[PowerPoint 导出与打印回归](../../../apps/web/test/native-slides/image-export.test.mjs) [图片加载回归](../../../apps/slides/tests/image-loader.test.ts)

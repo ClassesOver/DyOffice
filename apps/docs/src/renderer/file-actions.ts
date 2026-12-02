@@ -5,6 +5,7 @@
  * fresh per call (wrapped in useCallback with the original dependency lists)
  * so state never goes stale.
  */
+import { exportImageNames } from '@genoffice/electron-utils/export-image-names'
 import type { BrowserPageExport } from './browser-page-export'
 import { GRID_STRUT_FAMILY } from './text-layout/strut-face'
 import {
@@ -1815,10 +1816,10 @@ export async function exportImages(ctx: FileActionContext): Promise<boolean> {
     try {
       const count = pdfDoc.numPages
       ctx.setStatus(t('appExportImagesProgress', { count }))
-      const pad = count >= 100 ? 3 : 2
+      const names = exportImageNames(baseName, count, 'png')
       const canvas = document.createElement('canvas')
-      for (let i = 1; i <= count; i++) {
-        const page = await pdfDoc.getPage(i)
+      for (const [index, name] of names.entries()) {
+        const page = await pdfDoc.getPage(index + 1)
         const viewport = page.getViewport({ scale: IMAGE_EXPORT_DPI / 72 })
         canvas.width = Math.round(viewport.width)
         canvas.height = Math.round(viewport.height)
@@ -1834,7 +1835,7 @@ export async function exportImages(ctx: FileActionContext): Promise<boolean> {
         }
         const r = await window.desktop.writeExportImage(
           target.dir,
-          `${baseName}-${String(i).padStart(pad, '0')}.png`,
+          name,
           btoa(b64),
         )
         if (!r.ok) return fail(r.error ?? '')

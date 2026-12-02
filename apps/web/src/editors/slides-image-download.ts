@@ -1,9 +1,10 @@
 import JSZip from 'jszip'
-import {exportImageArchiveName, exportImageNames} from '../../../slides/src/shared/export-image-names'
+import {browserFileNameStem, downloadBrowserFile} from './browser-download'
+import {exportImageArchiveName, exportImageNames} from '../../../../packages/electron-utils/src/export-image-names'
 
 export async function downloadSlidesImages(baseName: string, format: 'png' | 'jpg', pages: string[], signal: AbortSignal): Promise<string> {
   signal.throwIfAborted()
-  const safeName = baseName.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\p{Cs}]/gu, '_').replace(/^[.\s]+|[.\s]+$/g, '') || 'slides'
+  const safeName = browserFileNameStem(baseName, 'slides')
   const archive = new JSZip()
   const header = format === 'png' ? 'iVBORw0KGgo' : '/9j/'
   const names = exportImageNames(safeName, pages.length, format)
@@ -15,13 +16,6 @@ export async function downloadSlidesImages(baseName: string, format: 'png' | 'jp
   const blob = await archive.generateAsync({type:'blob',compression:'STORE'})
   signal.throwIfAborted()
   const name = exportImageArchiveName(safeName, format)
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = name
-  link.hidden = true
-  document.body.append(link)
-  try { link.click() }
-  finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 0) }
+  downloadBrowserFile(blob, name)
   return name
 }

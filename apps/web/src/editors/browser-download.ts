@@ -1,5 +1,9 @@
+export function browserFileNameStem(value: string, fallback: string): string {
+  return value.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\p{Cs}]/gu, '_').replace(/^[.\s]+|[.\s]+$/g, '') || fallback
+}
+
 export function browserFileName(value: string, fallback: string): string {
-  return value.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').slice(0, 180).replace(/^[.\s]+|[.\s]+$/g, '') || fallback
+  return browserFileNameStem(value.slice(0, 180), fallback)
 }
 
 export function downloadBrowserFile(blob: Blob, name: string): void {

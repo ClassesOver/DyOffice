@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -964,6 +964,33 @@ test('native Word exports a named PDF with mixed paper and bookmark links inside
   await expect(page.locator('style[data-docs-print-paper]')).toHaveCount(0)
   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+})
+
+test('native Word exports a 255-byte document name to an extractable PNG archive', {timeout:90000}, async t => {
+  const f = await fixture(t), {page} = f
+  const stem = '报'.repeat(81) + '🧾'
+  const name = stem + '表.docx'
+  assert.equal(Buffer.byteLength(name),255)
+  const zip = await JSZip.loadAsync(f.original)
+  zip.file('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Quarterly report</w:t></w:r></w:p></w:body></w:document>')
+  const original = await zip.generateAsync({type:'nodebuffer'})
+  const {file} = await importFile(f,f.alice.token,original,name)
+  await page.goto(f.origin+'/native-docx/?fileId='+file.fileId)
+  await expect(page.locator('.tiptap.doc-page').first()).toContainText('Quarterly report')
+  await page.getByRole('button',{name:'File',exact:true}).click()
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button',{name:'Export as Images…',exact:true}).click(),
+  ])
+  const dir = await mkdtemp(join(tmpdir(),'dyoffice-docx-png-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  execFileSync('python3',['-m','zipfile','-e',await download.path(),dir])
+  const pageName = stem+'-01.png'
+  assert.deepEqual(await readdir(dir),[pageName])
+  const png = PNG.sync.read(await readFile(join(dir,pageName)))
+  assert.ok(png.width > 0 && png.height > 0)
+  assert.equal(download.suggestedFilename(),stem+'-png.zip')
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
 })
 
 test('native Word exports unsaved mixed-paper pages as numbered PNGs', {timeout:90000}, async t => {

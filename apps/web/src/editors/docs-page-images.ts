@@ -1,9 +1,10 @@
 import JSZip from 'jszip'
 import { createContext, destroyContext, domToBlob } from 'modern-screenshot'
+import { exportImageArchiveName, exportImageNames } from '../../../../packages/electron-utils/src/export-image-names'
 import { bytesBase64 } from '../../../../packages/browser-host/src/analysis-image'
 import blankFont from '../../../docs/src/renderer/fonts/GenOfficePUABlank.woff2?inline'
 import type { BrowserImageExport } from '../../../docs/src/renderer/browser-page-export'
-import { browserFileName, downloadBrowserFile } from './browser-download'
+import { browserFileNameStem, downloadBrowserFile } from './browser-download'
 
 // Apply the renderer's print-only rules inside the existing sheets. The outer
 // toolbar, scroll position and editor retain their normal screen layout.
@@ -22,8 +23,9 @@ function previewPrintStyle(doc: Document): HTMLStyleElement {
 }
 
 export const downloadDocsPageImages: BrowserImageExport = async (pages, name, fonts, strutFaces, active) => {
-  const base = browserFileName(name.replace(/\.docx$/i, ''), 'Document')
-  const filename = `${base}-png.zip`
+  const base = browserFileNameStem(name.replace(/\.docx$/i, ''), 'Document')
+  const filename = exportImageArchiveName(base, 'png')
+  const names = exportImageNames(base, pages.length, 'png')
   const archive = new JSZip()
   const preview = pages[0]?.closest('.pagination-preview')
   if (!preview) throw new Error('No pages available to export.')
@@ -70,7 +72,7 @@ export const downloadDocsPageImages: BrowserImageExport = async (pages, name, fo
       try {
         const png = await domToBlob(context)
         if (failed) throw new Error(`Could not render page ${index + 1}.`)
-        archive.file(`${base}-${String(index + 1).padStart(pages.length >= 100 ? 3 : 2, '0')}.png`, await png.arrayBuffer())
+        archive.file(names[index]!, await png.arrayBuffer())
       } finally {
         destroyContext(context)
       }
