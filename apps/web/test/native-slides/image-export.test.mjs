@@ -998,6 +998,94 @@ test('PPTX prints named PDF notes for a selected hidden slide',{timeout:120000},
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
 })
 
+async function captureSlidePrint(page){
+  await page.evaluate(()=>{
+    const append=document.body.append
+    document.body.append=function(...children){
+      for(const frame of children){
+        if(!(frame instanceof HTMLIFrameElement)||!frame.sandbox.contains('allow-modals'))continue
+        frame.addEventListener('load',()=>{
+          const target=frame.contentWindow
+          const print=target.print.bind(target)
+          target.print=()=>{
+            window.printedSlides={title:target.document.title,html:frame.srcdoc,sandbox:frame.getAttribute('sandbox')}
+            print()
+          }
+        },{capture:true,once:true})
+      }
+      return append.apply(this,children)
+    }
+  })
+}
+
+test('PowerPoint PDF links follow a rotated shape and its text to the visible destination page',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const deck=await JSZip.loadAsync(await readFile(deckFixture))
+  const first='ppt/slides/slide1.xml', second='ppt/slides/slide2.xml'
+  const rels='ppt/slides/_rels/slide1.xml.rels'
+  const relType='http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+  const url='https://example.com/review', label='Open appendix'
+  const replace=async(path,from,to)=>deck.file(path,(await deck.file(path).async('string')).replace(from,to))
+  deck.file('ppt/slides/slide3.xml',(await deck.file(second).async('string')).replace('Acceptance title','Visible appendix'))
+  deck.file('ppt/slides/_rels/slide3.xml.rels',await deck.file(rels).async('string'))
+  await replace(second,/<p:sld(?=\s)/,'<p:sld show="0"')
+  await replace('ppt/presentation.xml','</p:sldIdLst>','<p:sldId id="258" r:id="rId4"/></p:sldIdLst>')
+  await replace('ppt/_rels/presentation.xml.rels','</Relationships>',`<Relationship Id="rId4" Type="${relType}slide" Target="slides/slide3.xml"/></Relationships>`)
+  await replace('[Content_Types].xml','</Types>','<Override PartName="/ppt/slides/slide3.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>')
+  await replace(first,'<p:cNvPr id="3" name="Shape 3">','<p:cNvPr id="3" name="Shape 3"><a:hlinkClick r:id="rId20"/>')
+  await replace(first,'<a:xfrm><a:off x="838200" y="2286000"/>','<a:xfrm rot="5400000" flipH="1"><a:off x="838200" y="2286000"/>')
+  await replace(first,'<a:rPr/><a:t></a:t>',`<a:rPr><a:hlinkClick r:id="rId21" action="ppaction://hlinksldjump"/></a:rPr><a:t>${label}</a:t>`)
+  await replace(rels,'</Relationships>',`<Relationship Id="rId20" Type="${relType}hyperlink" Target="${url}" TargetMode="External"/><Relationship Id="rId21" Type="${relType}slide" Target="slide3.xml"/></Relationships>`)
+  const original=await deck.generateAsync({type:'nodebuffer'})
+  const {file}=await importFile(f,f.alice.token,original,'Linked appendix.pptx')
+  await openDeck(f,file.fileId,'light',3)
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  async function verify(bytes){
+    const task=getDocument({data:Uint8Array.from(bytes)})
+    try{
+      const pdf=await task.promise
+      assert.equal(pdf.numPages,2)
+      const first=await pdf.getPage(1)
+      const items=(await first.getTextContent()).items
+      const text=items.find(item=>item.str===label)
+      assert.ok(text,'linked text must be selectable')
+      const links=await first.getAnnotations()
+      const shape=links.find(link=>link.url===url), runs=links.filter(link=>link.dest)
+      assert.ok(shape&&runs.length,'both shape and text links must survive')
+      // Authored 3 x 2 inch rectangle, rotated clockwise 90 degrees about its center.
+      const expected=[102,180,246,396]
+      assert.ok(shape.rect.every((v,i)=>Math.abs(v-expected[i])<2),'shape annotation: '+shape.rect)
+      for(const run of runs){
+        const dest=typeof run.dest==='string'?await pdf.getDestination(run.dest):run.dest
+        assert.equal(await pdf.getPageIndex(dest[0]),1)
+      }
+      // The layout can split one hyperlink into word rectangles. Test ink in both words.
+      const [,b,c,,x,y]=text.transform
+      for(const fraction of [0.15,0.75]){
+        const inkX=x+c/3, inkY=y+Math.sign(b)*text.width*fraction
+        assert.ok(runs.some(({rect:[x0,y0,x1,y1]})=>inkX>=x0-1&&inkX<=x1+1&&inkY>=y0-1&&inkY<=y1+1),
+          'linked text at '+[inkX,inkY]+' outside '+JSON.stringify(runs.map(item=>item.rect)))
+      }
+      assert.ok((await (await pdf.getPage(2)).getTextContent()).items.some(item=>item.str==='Visible appendix'))
+    }finally{await task.destroy()}
+  }
+  await page.locator('.ribbon-tab-file').click()
+  const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
+  await verify(await readFile(await download.path()))
+  await captureSlidePrint(page)
+  await page.locator('.ribbon-tab-file').click()
+  await page.getByRole('button',{name:'Save as searchable PDF…',exact:true}).click()
+  await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title)).toBe('Linked appendix')
+  const preview=await page.context().newPage()
+  try{
+    await preview.setContent(await page.evaluate(()=>window.printedSlides.html))
+    await verify(await preview.pdf({preferCSSPageSize:true,printBackground:true}))
+  }finally{await preview.close()}
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+})
+
 test('PPTX downloads a PDF and pastes system clipboard text in the Web editor',{timeout:120000},async t=>{
   const f=await fixture(t),{page,origin}=f
   const archive=await JSZip.loadAsync(await readFile(deckFixture))
@@ -1054,23 +1142,7 @@ test('PPTX downloads a PDF and pastes system clipboard text in the Web editor',{
   const action=links.lookup(0,PDFDict).lookup(PDFName.of('A'),PDFDict)
   assert.equal(action.lookup(PDFName.of('URI'),PDFHexString).decodeText(),new URL(link).href)
   assert.equal((await f.files.openFile(f.alice.token,initial.fileId)).file.revision,initial.revision)
-  await page.evaluate(()=>{
-    const append=document.body.append
-    document.body.append=function(...children){
-      for(const frame of children){
-        if(!(frame instanceof HTMLIFrameElement)||!frame.sandbox.contains('allow-modals'))continue
-        frame.addEventListener('load',()=>{
-          const target=frame.contentWindow
-          const print=target.print.bind(target)
-          target.print=()=>{
-            window.printedSlides={title:target.document.title,html:frame.srcdoc,sandbox:frame.getAttribute('sandbox')}
-            print()
-          }
-        },{capture:true,once:true})
-      }
-      return append.apply(this,children)
-    }
-  })
+  await captureSlidePrint(page)
   await page.locator('.ribbon-tab-file').click()
   const searchablePdf=page.getByRole('button',{name:'Save as searchable PDF…',exact:true})
   await expect(searchablePdf).toBeEnabled()
