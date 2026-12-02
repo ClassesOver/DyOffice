@@ -245,7 +245,7 @@ test('native Sheets keeps shared formulas editable after replacing their master 
  const f=await fixture(t,{nodeEngine:true}),{page}=f
  const archive=await JSZip.loadAsync(f.original),path='xl/worksheets/sheet1.xml'
  const sheetData=[
-  '<sheetData><row r="1"><c r="A1"><v>10</v></c><c r="B1"><f t="shared" si="007" ref="B1:B3">A1*2</f><v>20</v></c></row>',
+  '<sheetData><row r="1"><c r="A1"><v>10</v></c><c r="B1"><f t="shared" si="007" ref="B1:B3">a1*2</f><v>20</v></c></row>',
   '<row r="2"><c r="A2"><v>20</v></c><c r="B2"><f t="shared" si="7"/><v>40</v></c></row>',
   '<row r="3"><c r="A3"><v>30</v></c><c r="B3"><f t="shared" si="+&#55;"/><v>60</v></c></row></sheetData>',
  ].join('')
@@ -259,7 +259,7 @@ test('native Sheets keeps shared formulas editable after replacing their master 
   const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet()
   return ['B1','B2','B3'].map(address=>{
    const cell=sheet.getRange(address)
-   return [cell.getFormula(),cell.getValue()]
+   return [cell.getFormula().toUpperCase(),cell.getValue()]
   })
  })
  await expect.poll(cells).toEqual([['=A1*2',20],['=A2*2',40],['=A3*2',60]])

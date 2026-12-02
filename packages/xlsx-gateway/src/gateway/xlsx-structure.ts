@@ -1496,7 +1496,8 @@ function axisReferences(
   for (const { code } of formulaCodeSegments(formula)) {
     for (const match of code.matchAll(FORMULA_REFERENCE_PATTERN)) {
       const qualifier = match[2]
-      const parts = (match[3] ?? '').split(':').map((part) => axisOrdinal(part, axis))
+      if (isCellLikeDefinedName(match[3] ?? '')) continue
+      const parts = (match[3] ?? '').toUpperCase().split(':').map((part) => axisOrdinal(part, axis))
       const first = parts[0]
       const last = parts[parts.length - 1]
       if (!first || !last) continue
@@ -2406,14 +2407,22 @@ export function shiftCellArea(area: CellArea, ops: readonly StructuralOp[]): Cel
 // and an ASCII-only qualifier made such references invisible to every
 // consumer (the formula closure then never loaded their precedents).
 export const FORMULA_REFERENCE_PATTERN = new RegExp(
-  "(^|[^\\p{L}\\p{N}_.$'!:])" +
+  "(^|[^\\p{L}\\p{N}_.$'!:\\\\])" +
     "(?:('(?:[^']|'')+'|[\\p{L}_][\\p{L}\\p{N}_.]*)!)?" +
-    '(\\$?[A-Z]{1,3}\\$?[0-9]+(?::\\$?[A-Z]{1,3}\\$?[0-9]+)?' +
-    '|\\$?[A-Z]{1,3}:\\$?[A-Z]{1,3}' +
+    '(\\$?[A-Za-z]{1,3}\\$?[0-9]+(?::\\$?[A-Za-z]{1,3}\\$?[0-9]+)?' +
+    '|\\$?[A-Za-z]{1,3}:\\$?[A-Za-z]{1,3}' +
     '|\\$?[0-9]+:\\$?[0-9]+)' +
-    '(?![0-9\\p{L}_(])',
+    '(?![\\p{N}\\p{L}_.\\\\(])',
   'gu',
 )
+
+// Names such as YTD2025 and A1048577 resemble cells but lie outside Excel's grid.
+export function isCellLikeDefinedName(token: string): boolean {
+  const cell = /^([A-Za-z]{1,3})(\d+)$/.exec(token)
+  if (!cell) return false
+  const row = Number(cell[2])
+  return row < 1 || row > MAX_GRID_ROWS || lettersToColumn(cell[1]!.toUpperCase()) >= MAX_GRID_COLUMNS
+}
 
 function shiftLocalHyperlinkLocation(
   location: string,
@@ -2432,10 +2441,11 @@ function shiftLocalHyperlinkLocation(
   return qualifier === undefined ? moved : `${qualifier}!${moved}`
 }
 
-/// A double quote in a sheet qualifier or structured table reference is
-/// part of the reference, while an actual string literal is kept verbatim.
+/// Separate string literals and structured table headers from reference-bearing
+/// code. Keep quoted sheet names and external workbook qualifiers with their addresses.
 export function* formulaCodeSegments(formula: string) {
   const markers = /["'[]/g
+  const externalSheet = /[\p{L}\p{N}_.]*!/uy
   let start = 0
   for (let match = markers.exec(formula); match !== null; match = markers.exec(formula)) {
     const { index } = match
@@ -2443,9 +2453,16 @@ export function* formulaCodeSegments(formula: string) {
     const end =
       marker === '[' ? formulaBracketEnd(formula, index) : formulaQuoteEnd(formula, index, marker)
     markers.lastIndex = end
-    if (marker !== '"') continue
-    yield { code: formula.slice(start, index), literal: formula.slice(index, end) }
-    start = end
+    if (marker === "'") continue
+    let literalEnd = end
+    if (marker === '[') {
+      externalSheet.lastIndex = end
+      // Leave the closing bracket with the address so structural edits can
+      // distinguish an external reference while copy still shifts its coordinates.
+      if (formula[end - 1] === ']' && externalSheet.test(formula)) literalEnd--
+    }
+    yield { code: formula.slice(start, index), literal: formula.slice(index, literalEnd) }
+    start = literalEnd
   }
   yield { code: formula.slice(start), literal: '' }
 }
@@ -2535,6 +2552,8 @@ function shiftReferenceToken(
   axis: Axis,
   clipToGrid = false,
 ): string | null {
+  if (isCellLikeDefinedName(token)) return token
+  token = token.toUpperCase()
   const limit = axis === 'column' ? MAX_GRID_COLUMNS : MAX_GRID_ROWS
   const wholeColumn = /^(\$?)([A-Z]{1,3}):(\$?)([A-Z]{1,3})$/.exec(token)
   const whole = wholeColumn ?? /^(\$?)([0-9]+):(\$?)([0-9]+)$/.exec(token)
@@ -2612,22 +2631,10 @@ export function translateSharedFormula(
         return `${lead}${qualifier === undefined ? '' : `${qualifier}!`}${moved}`
       },
     )
-  const special = /["'[]/g
   let translated = ''
-  let cursor = 0
-  let match: RegExpExecArray | null
-  while ((match = special.exec(formula)) !== null) {
-    const start = match.index
-    const marker = match[0]
-    const end =
-      marker === '[' ? formulaBracketEnd(formula, start) : formulaQuoteEnd(formula, start, marker)
-    special.lastIndex = end
-    // Keep a single-quoted sheet name with the reference it qualifies.
-    if (marker === "'") continue
-    translated += moveReferences(formula.slice(cursor, start)) + formula.slice(start, end)
-    cursor = end
+  for (const { code, literal } of formulaCodeSegments(formula)) {
+    translated += moveReferences(code) + literal
   }
-  translated += moveReferences(formula.slice(cursor))
   return failed ? null : translated
 }
 
@@ -2706,7 +2713,8 @@ export function renameStructuredTableReferences(
 }
 
 function translateSharedToken(token: string, rowDelta: number, columnDelta: number): string | null {
-  const parts = token.split(':').map((part) => {
+  if (isCellLikeDefinedName(token)) return token
+  const parts = token.toUpperCase().split(':').map((part) => {
     const cell = /^(\$?)([A-Z]{1,3})(\$?)([0-9]+)$/.exec(part)
     if (cell) {
       const column = translateOrdinal(

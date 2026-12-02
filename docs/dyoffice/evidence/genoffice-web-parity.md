@@ -141,6 +141,8 @@ Excel 打印预览和 PDF 导出会先接收当前单元格的输入，再重算
 
 Excel 读取共享公式时按数值识别组号。同一份 XLSX 中，两组公式分别使用带前导零、正号和 XML 字符引用的组号。桌面 Rust 读取器和 Web Node 读取器均读出六条公式；Web 的公式索引和精确查找也能定位从属单元格。Chromium 中将 A3 从 30 改为 42，再用常量覆盖 B1 的主公式，保存并重开后 B2 和 B3 仍为独立公式，结果分别为 40 和 84。保存包内的公式及历史原件字节均已核对。[读取、查找和保存](../../../apps/web/test/native-sheets/shared-formulas.test.mjs) [浏览器重开](../../../apps/web/test/native-sheets/entry.test.mjs)
 
+含小写引用的共享公式 `a2*2` 向下展开时，Web 与桌面端均得到 `A3*2` 和 `A4*2`。Chromium 用小写主公式验证了编辑、保存和重开。结构编辑与公式平移的回归同时核对了混合大小写地址、字符串、表格列名和工作簿定义的名称。[工作簿回归](../../../apps/web/test/native-sheets/shared-formulas.test.mjs) [浏览器测试](../../../apps/web/test/native-sheets/entry.test.mjs) [公式平移](../../../apps/sheets/tests/shared-formula-materialize.test.ts)
+
 Excel 在工作簿内选择“数值”并转置时，日期序号、百分比、带单位的小数、重算后的公式值和布尔值保留原始类型，富文本转为纯文本。Chromium 将一行粘贴到一列，核对六个目标单元格的值、类型和原有数字格式。对带格式的目标执行“加”后，富文本保持原样，数值按原始精度相加。两处结果和目标格式均通过 XLSX 保存重开复验，历史原件经字节比对一致。[工作簿内转置与加法回归](../../../apps/web/test/native-sheets/entry.test.mjs)
 
 Excel 的“选择性粘贴”使用打开对话框时读取的外部文本。在 Chromium 中从功能区复制两行两列，将系统剪贴板中的纯文本交给对话框，再改写剪贴板，粘贴结果仍保留原来的单元格边界、引号、制表符和末尾换行。另一次粘贴核对了两个仅含空格的单元格。保存并重开 XLSX 后，两处结果均一致，历史版本与导入文件逐字节相同。[剪贴板和保存重开回归](../../../apps/web/test/native-sheets/entry.test.mjs)

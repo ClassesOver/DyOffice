@@ -111,6 +111,13 @@ test('Node XLSX expands shared formulas and preserves their cached results acros
     return zip.generateAsync({ type: 'nodebuffer' })
   }
   const quotedRows = rows.replaceAll(/ (t|si|ref)="([^"]*)"/g, " $1 = '$2'")
+  await t.test('reads and saves shifted formulas written with lower-case references', async () => {
+    const input = await workbookWithRows(rows.replace('A2*2', 'a2*2'))
+    const expanded = await readCells(input)
+    assert.deepEqual(expanded, [[1, 1, '=a2*2', 20], ...expected.slice(1)])
+    const output = await save(input, [{ row: 1, column: 1, writeValue: true, value: 123 }])
+    assert.deepEqual(await readCells(output), [[1, 1, undefined, 123], ...expected.slice(1)])
+  })
   await t.test(
     'keeps followers after replacing a master with quoted formula attributes',
     async () => {
