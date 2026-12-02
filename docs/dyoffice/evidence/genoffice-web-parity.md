@@ -139,6 +139,8 @@ Chromium 使用隔离 Node 执行路径打开同一工作表中的四类单元�
 
 Excel 打印预览和 PDF 导出会先接收当前单元格的输入，再重算公式。Chromium 在 B120 把 8 改为 37.25，直接从文件菜单打开打印，整表预览显示 37.25 和依赖公式的结果 74.5。切换到“选定区域”后仅打印原选中的 B120。通过快捷键重新打开预览，将含第 120 行的那一页输出为具名 PDF，从浏览器打印内容生成的单页 PDF 中提取到两个新数值。源 XLSX 的修订和原件字节均已核对。桌面端回归另覆盖编辑被拒绝、计算超时和接收输入期间切换工作簿。[浏览器打印和 PDF 成品回归](../../../apps/web/test/native-sheets/entry.test.mjs) [桌面端导出回归](../../../apps/sheets/tests/export-formula-settle.test.ts)
 
+Excel 导出 CSV 时保留文本字段的手工换行。Chromium 从两张工作表中导出“本月数据”，逐字节核对单行富文本、包含引号的两行文字、末尾换行和 CHAR(10) 公式的结果。重新导入下载的 CSV 后，四个字段均与源单元格一致。随后只将数量从 42 改为 73 并原名保存，新修订仅该数值变化，CSV 历史版本和源 XLSX 原件经字节比对一致。[浏览器导出、重开与保存回归](../../../apps/web/test/local-browser/sheets-csv-export.test.mjs) [CSV 字段回归](../../../apps/sheets/tests/csv-export.test.ts)
+
 Excel 快速访问栏导出 CSV 时会先接收正在编辑的单元格，再计算依赖公式。Chromium 在 A2 输入 21.25 后直接点击导出。修复前下载的 A2、B2 仍是 12.5、25，修复后读回 21.25、42.5。模拟编辑器拒绝接收输入时，界面提示导出失败，未发起下载；再次点击即可从同一份草稿导出。源 XLSX 的修订和原件字节均已核对。[活动单元格和 CSV 下载回归](../../../apps/web/test/native-sheets/save-download-roundtrip.test.mjs)
 
 Excel 文件菜单导出当前工作表为 CSV 时，可在确认框中修改下载文件名。中文 Chromium 用例从两张工作表中选择“本月数据”，将下载改名为“本月收入 🧾.csv”，逐字节核对 UTF-8 BOM、引号、逗号和公式结果 42。英文用例核对默认文件名、取消、仅填写扩展名时阻止下载，以及无公式数据改名后按回车下载。源工作簿修订及原件字节均已核对。另一次工作区回归通过原名保存 CSV 和另存 XLSX。[文件菜单成品](../../../apps/web/test/local-browser/sheets-csv-export.test.mjs) [英文下载与取消](../../../apps/web/test/native-sheets/save-download-roundtrip.test.mjs) [工作区保存](../../../apps/web/test/local-browser/workspace-print.test.mjs)

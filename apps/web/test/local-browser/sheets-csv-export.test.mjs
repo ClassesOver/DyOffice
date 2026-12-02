@@ -32,7 +32,15 @@ test('XLSX exports only the current sheet as a UTF-8 CSV without saving the work
  await append('xl/workbook.xml','</sheets>','<sheet name="本月数据" sheetId="2" r:id="rIdCSV"/>')
  await append('xl/_rels/workbook.xml.rels','</Relationships>','<Relationship Id="rIdCSV" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>')
  await append('[Content_Types].xml','</Types>','<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>')
- zip.file('xl/worksheets/sheet2.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:B2"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>项目,名称</t></is></c><c r="B1" t="inlineStr"><is><t>数量</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>收入"甲"</t></is></c><c r="B2"><f>20+22</f><v>42</v></c></row></sheetData></worksheet>')
+ zip.file('xl/worksheets/sheet2.xml',`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <dimension ref="A1:B4"/><sheetData>
+  <row r="1"><c r="A1" t="inlineStr"><is><t>项目,名称</t></is></c><c r="B1" t="inlineStr"><is><t>数量</t></is></c></row>
+  <row r="2"><c r="A2" t="inlineStr"><is><t>收入"甲"</t></is></c><c r="B2"><f>20+22</f><v>42</v></c></row>
+  <row r="3"><c r="A3" t="inlineStr"><is><r><rPr><b/></rPr><t>加粗</t></r><r><t>项目</t></r></is></c>
+   <c r="B3" t="inlineStr"><is><t xml:space="preserve">第一行&#10;第二行&#10;</t></is></c></row>
+  <row r="4"><c r="A4" t="inlineStr"><is><t>上行&#10;"下行"</t></is></c>
+   <c r="B4" t="str"><f>"金额"&amp;CHAR(10)&amp;"总计"</f><v>金额&#10;总计</v></c></row>
+  </sheetData></worksheet>`)
  const original=await zip.generateAsync({type:'nodebuffer'})
  const initial=(await importFile(f,f.alice.token,original,'销售.xlsx')).file
  const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,codingHarnesses:false,localShellDirectory:fileURLToPath(new URL('../../dist-local-shell',import.meta.url)),...runtime})
@@ -42,6 +50,7 @@ test('XLSX exports only the current sheet as a UTF-8 CSV without saving the work
  f.cleanup.unshift(()=>browser.close())
  const page=await browser.newPage(),errors=[]
  page.on('pageerror',error=>errors.push(error.message))
+ await page.addInitScript(()=>{window.__genofficeDebugHooks=true})
  await stubHomeHero(page)
  await page.goto(origin)
  await page.getByLabel('用户名',{exact:true}).fill('alice')
@@ -66,7 +75,25 @@ test('XLSX exports only the current sheet as a UTF-8 CSV without saving the work
  const [saved]=await Promise.all([page.waitForEvent('download',{timeout:20000}),warning.getByRole('button',{name:'继续保存为 CSV',exact:true}).click()])
  assert.equal(saved.suggestedFilename(),'本月收入 🧾.csv')
  const bytes=await readFile(await saved.path())
- assert.deepEqual(bytes,Buffer.from('\uFEFF"项目,名称",数量\r\n"收入""甲""",42\r\n'))
+ const expected='\uFEFF"项目,名称",数量\r\n"收入""甲""",42\r\n加粗项目,"第一行\n第二行\n"\r\n"上行\n""下行""","金额\n总计"\r\n'
+ assert.deepEqual(bytes,Buffer.from(expected))
+ const copy=(await importFile(f,f.alice.token,bytes,saved.suggestedFilename())).file
+ await page.goto(origin+'/native-xlsx/?fileId='+copy.fileId)
+ await expect.poll(()=>page.evaluate(()=>{
+  const sheet=window.__genofficeDebug?.univerAPI.getActiveWorkbook()?.getActiveSheet()?.getSheet()
+  if(!sheet)return null
+  return [[2,0],[2,1],[3,0],[3,1]].map(([r,c])=>{
+   const cell=sheet.getCellRaw(r,c)
+   return cell?.v??cell?.p?.body?.dataStream?.replace(/\r\n$/,'').replace(/\r/g,'\n')
+  })
+ }),{timeout:30000}).toEqual(['加粗项目','第一行\n第二行\n','上行\n"下行"','金额\n总计'])
+ await page.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('B2').setValue(73))
+ await page.keyboard.press('ControlOrMeta+s')
+ await page.locator('dialog.web-csv-export-dialog').getByRole('button',{name:'继续保存为 CSV',exact:true}).click()
+ const revision=async()=>(await f.files.openFile(f.alice.token,copy.fileId)).file.revision
+ await expect.poll(revision,{timeout:30000}).not.toBe(copy.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,copy.fileId,await revision()),Buffer.from(expected.replace(',42\r\n',',73\r\n')))
+ assert.deepEqual(await f.files.readFile(f.alice.token,copy.fileId,copy.revision),bytes)
  assert.equal((await f.files.openFile(f.alice.token,initial.fileId)).file.revision,initial.revision)
  assert.deepEqual(await f.files.readFile(f.alice.token,initial.fileId,initial.revision),original)
  assert.deepEqual(errors,[])

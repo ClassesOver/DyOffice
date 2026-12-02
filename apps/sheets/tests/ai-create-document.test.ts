@@ -223,6 +223,7 @@ function fakeSheet(rows: string[][], options: FakeSheetOptions = {}): CsvWorkshe
         }),
     }),
     getSheet: () => ({
+      getCell: (row, column) => ({ v: rows[row]?.[column] }),
       getCellMatrix: () => ({
         forValue: (callback) => {
           if (hasFormulas) callback(0, 0, { f: '=SUM(A1)' })

@@ -15,6 +15,7 @@ import {
   serializeActiveSheetCsv,
   withoutFormulaView,
 } from '../src/renderer/csv-export'
+import { toRichTextDocument } from '../src/renderer/univer-sync'
 import {
   workbookExportCsvRequestSchema,
   workbookExportCsvResultSchema,
@@ -97,6 +98,27 @@ function fakeCsvSheet(rows: string[][], raws?: unknown[][]) {
 }
 
 describe('serializeActiveSheetCsv', () => {
+  it('distinguishes a rich-text terminator from a literal trailing line break', () => {
+    const stream = 'first\r\n'
+    const multiline = 'line 1\rline 2\r\r\r\n'
+    const grid = fakeCsvSheet([[stream, stream, multiline, '\r\n']])
+    const cells = [
+      { p: toRichTextDocument('first') },
+      { v: stream },
+      { p: toRichTextDocument('line 1\nline 2\n\n') },
+      { p: toRichTextDocument('') },
+    ]
+    const sheet = {
+      ...grid,
+      getSheet: () => ({
+        ...grid.getSheet(),
+        getCell: (_row: number, column: number) => cells[column],
+      }),
+    }
+    const csv = serializeActiveSheetCsv(sheet, null)
+    expect(parseCsv(csv, ',')).toEqual([['first', 'first\n', 'line 1\nline 2\n\n', '']])
+  })
+
   it('serializes the display grid with quoting and rectangular padding', () => {
     const sheet = fakeCsvSheet([['name', 'note'], ['a,b', 'say "hi"', 'extra'], ['solo']])
     expect(serializeActiveSheetCsv(sheet as never, null)).toBe(

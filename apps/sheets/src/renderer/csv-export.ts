@@ -3,7 +3,7 @@
 /// quoting, CRLF rows. The main process runs the loss warning + save dialog
 /// and writes UTF-8 with a BOM so Excel reopens it correctly.
 
-import { isDefaultFormat, numfmt } from '@univerjs/core'
+import { isDefaultFormat, numfmt, type ICellData } from '@univerjs/core'
 import { INumfmtService } from '@univerjs/sheets'
 
 import { ConditionalFormattingService } from '@univerjs/preset-sheets-conditional-formatting'
@@ -16,7 +16,7 @@ import { t } from './i18n/locale'
 import { DATE_1904_OFFSET, isCalendarDatePattern, patternType } from './numfmt-fix'
 import { showToast } from './toast-bus'
 import { commitActiveCellEditor, type LazyWorkbookState, type UniverRuntime } from './univer-state'
-import { readRenderedSheetId } from './univer-sync'
+import { joinManualBreaks, readRenderedSheetId } from './univer-sync'
 
 /// Rows fetched per getDisplayValues call, bounding the facade's allocation.
 const EXPORT_ROW_BLOCK = 4096
@@ -46,6 +46,7 @@ export interface CsvWorksheet {
     numColumns: number,
   ): { getDisplayValues(): string[][]; getRawValues(): unknown[][] }
   getSheet(): {
+    getCell(row: number, column: number): Pick<ICellData, 'v' | 'p'> | null | undefined
     getCellMatrix(): {
       forValue(
         callback: (row: number, column: number, cell: { f?: string | null } | null) => unknown,
@@ -59,8 +60,22 @@ export function csvField(text: string): string {
   return /[",\n]/.test(normalized) ? `"${normalized.replace(/"/g, '""')}"` : normalized
 }
 
-export function csvFromDisplayRows(rows: readonly (readonly string[])[]): string {
-  return rows.map((row) => row.map(csvField).join(',') + '\r\n').join('')
+export function csvFromDisplayRows(
+  rows: readonly (readonly string[])[],
+  cellAt?: (row: number, column: number) => Pick<ICellData, 'v' | 'p'> | null | undefined,
+): string {
+  return rows.map((row, r) => {
+    const fields = row.map((text, c) => {
+      const cell = text.endsWith('\r\n') ? cellAt?.(r, c) : undefined
+      if (cell?.p?.body?.dataStream !== text) return csvField(text)
+      // An unwrapped cell can have a single-line layout and multiline v.
+      // The final CRLF in the layout stream closes the document.
+      const content = text.slice(0, -2)
+      const raw = cell.v
+      return csvField(typeof raw === 'string' && joinManualBreaks(raw) === content ? raw : content)
+    })
+    return fields.join(',') + '\r\n'
+  }).join('')
 }
 
 /// Runs `read` with the sheet dropped from the formula-view set, restoring it
@@ -187,7 +202,7 @@ export function serializeActiveSheetCsv(
           }
         }
       }
-      const part = csvFromDisplayRows(displays)
+      const part = csvFromDisplayRows(displays, (row, column) => sheet.getSheet().getCell(start + row, column))
       length += part.length
       if (length > MAX_CSV_EXPORT_CHARS) return true
       parts.push(part)
