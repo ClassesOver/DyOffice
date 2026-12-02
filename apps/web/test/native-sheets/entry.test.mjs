@@ -163,6 +163,84 @@ test('native Sheets copies rich multiline cells and pastes the external text sel
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
 })
 
+test('native Sheets transposes typed workbook values without copying display formats or formulas',{timeout:120000},async t=>{
+ const f=await fixture(t,{nodeEngine:true}),{page,context}=f
+ const archive=await JSZip.loadAsync(f.original)
+ const path='xl/worksheets/sheet1.xml'
+ const sheet=await archive.file(path).async('string')
+ const data=[
+  '<sheetData><row r="1">',
+  '<c r="A1" t="inlineStr"><is><r><rPr><b/></rPr><t>Owner</t></r><r><t xml:space="preserve"> 李</t></r></is></c>',
+  '<c r="B1" s="1"><v>45292</v></c>',
+  '<c r="C1" s="2"><v>0.125</v></c>',
+  '<c r="D1" s="3"><v>1234.567</v></c>',
+  '<c r="E1" s="2"><f>C1*2</f><v>999</v></c>',
+  '<c r="F1" t="b"><v>1</v></c>',
+  '</row><row r="3"><c r="H3" s="3"><v>8</v></c></row></sheetData>',
+ ].join('')
+ archive.file(path,sheet.replace('ref="A1:F3"','ref="A1:H3"').replace(/<sheetData>[\s\S]*?<\/sheetData>/,data))
+ const source=await archive.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,source,'Typed values.xlsx')
+ await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:f.origin})
+ await page.goto(f.origin+'/native-xlsx/?fileId='+file.fileId)
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+ const select=address=>page.evaluate(address=>{
+  const book=window.__genofficeDebug.univerAPI.getActiveWorkbook()
+  book.setActiveRange(book.getActiveSheet().getRange(address))
+ },address)
+ await select('A1:F1')
+ const formats=()=>page.evaluate(()=>{
+  const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getSheet()
+  return Array.from({length:6},(_,row)=>sheet.getComposedCellStyle(row,7).n?.pattern??'General')
+ })
+ const destinationFormats=await formats()
+ assert.match(destinationFormats[2],/kg/)
+ await page.getByRole('button',{name:/^Copy (?:⌘|Ctrl)/}).click()
+ await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toContain('Owner')
+ await select('H1')
+ await page.keyboard.press('Control+Alt+v')
+ const dialog=page.getByRole('dialog',{name:'Paste Special',exact:true})
+ await expect(dialog.getByRole('button',{name:'Paste Link'})).toBeEnabled()
+ await dialog.getByRole('radio',{name:'Values',exact:true}).check()
+ await dialog.getByRole('checkbox',{name:'Transpose'}).check()
+ await dialog.getByRole('button',{name:'OK',exact:true}).click()
+ await expect(dialog).toBeHidden()
+ const readValues=()=>page.evaluate(()=>{
+  const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getSheet()
+  return Array.from({length:6},(_,row)=>{
+   const cell=sheet.getCellRaw(row,7)
+   return [cell?.v??null,cell?.t??null,cell?.f??null,!!cell?.p]
+  })
+ })
+ // Univer stores string, number and boolean cells with type codes 1, 2 and 3.
+ const expected=[['Owner 李',1],[45292,2],[0.125,2],[1234.567,2],[0.25,2],[1,3]].map(pair=>[...pair,null,false])
+ assert.deepEqual(await readValues(),expected)
+ assert.deepEqual(await formats(),destinationFormats)
+ await select('C1')
+ await page.getByRole('button',{name:/^Copy (?:⌘|Ctrl)/}).click()
+ await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toContain('12.50%')
+ await select('A1:D1')
+ await page.keyboard.press('Control+Alt+v')
+ await dialog.getByRole('radio',{name:'Values',exact:true}).check()
+ await dialog.getByRole('radio',{name:'Add',exact:true}).check()
+ await dialog.getByRole('button',{name:'OK',exact:true}).click()
+ await expect(dialog).toBeHidden()
+ const readAdd=()=>page.evaluate(()=>{
+  const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getSheet()
+  return [sheet.getCellRaw(0,0)?.p?.body?.dataStream,...[1,2,3].map(column=>sheet.getCellRaw(0,column)?.v)]
+ })
+ const added=['Owner 李\r\n',45292.125,0.25,1234.692]
+ assert.deepEqual(await readAdd(),added)
+ await page.locator('.qa-btn').first().click()
+ await expect.poll(async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision,{timeout:30000}).not.toBe(file.revision)
+ await page.reload()
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+ assert.deepEqual(await readValues(),expected)
+ assert.deepEqual(await formats(),destinationFormats)
+ assert.deepEqual(await readAdd(),added)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
 test('native Sheets pastes a website picture into the originally selected cell',{timeout:120000},async t=>{
  const f=await fixture(t,{nodeEngine:true}),{page}=f,file=f.opened.file
  const url='https://clipboard-images.example/sheet-picture.png'

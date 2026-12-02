@@ -2,7 +2,7 @@
  * Excel's Paste Special dialog. Univer already ships the plain paste
  * variants (values / formulas / formats / column widths / all except
  * borders) as commands that read the system clipboard; the dialog delegates
- * to them whenever no extra switch is on. Operation, Skip blanks, Transpose,
+ * to them for an in-app copy when no extra switch is on. Operation, Skip blanks, Transpose,
  * Paste Link and the "+ number formats" variants are ours: the copy source is
  * resolved from Univer's copy cache (or the clipboard's plain text when the
  * copy came from another app), cells are transformed here, and one
@@ -29,6 +29,7 @@ import {
 } from '@univerjs/core'
 import { LexerTreeBuilder } from '@univerjs/engine-formula'
 import {
+  InterceptCellContentPriority,
   InsertColCommand,
   InsertRowCommand,
   SelectionMoveType,
@@ -38,6 +39,7 @@ import {
 import { COPY_TYPE, ISheetClipboardService } from '@univerjs/sheets-ui'
 
 import { formatAddress } from '@genoffice/xlsx-gateway/domain/cell-address'
+import { extractRichText } from './edit-journal'
 import { sharedFormulaResolverFor } from './shared-formula-journal'
 import type { UniverRuntime } from './univer-state'
 
@@ -216,7 +218,7 @@ export function applyOperation(
 ): ICellData | null {
   const s = numericValue(source)
   if (s === null) return null
-  const hasTarget = !!target && target.v !== null && target.v !== undefined && target.v !== ''
+  const hasTarget = !isBlankSourceCell(target ?? null)
   const tv = hasTarget ? numericValue(target) : 0
   if (tv === null) return null
   switch (operation) {
@@ -297,8 +299,8 @@ export function transformCell(
     ? { f: formula, si: null, v: null, p: null }
     : { v: source?.v ?? null, t: source?.t ?? null, f: null, si: null, p: source?.p ?? null }
   const plainValue: ICellData = {
-    v: source?.v ?? null,
-    t: source?.t ?? null,
+    v: source?.v ?? extractRichText(source?.p)?.text ?? null,
+    t: source?.t ?? (source?.p ? CellValueType.STRING : null),
     f: null,
     si: null,
     p: null,
@@ -520,6 +522,16 @@ export async function readPasteSpecialSource(runtime: UniverRuntime): Promise<Pa
   return lastCopy ?? { kind: 'none' }
 }
 
+// Keep calculated values (including array results) before number formatting replaces them with display text.
+function pasteCellAt(sheet: Worksheet, row: number, column: number) {
+  return sheet.getCellWithFilteredInterceptors(
+    row,
+    column,
+    'genoffice.paste-special.typed-value',
+    (interceptor) => interceptor.priority !== InterceptCellContentPriority.NUMFMT,
+  )
+}
+
 function readSourceGrid(
   runtime: UniverRuntime,
   source: Extract<PasteSpecialSource, { kind: 'internal' }>,
@@ -531,7 +543,7 @@ function readSourceGrid(
   return source.rows.map((row) =>
     source.cols.map((column) => {
       const raw = worksheet.getCellRaw(row, column)
-      const shown = worksheet.getCell(row, column)
+      const shown = pasteCellAt(worksheet, row, column)
       const f = raw?.f ?? (raw?.si ? resolveShared(row, column, raw.si) : null) ?? null
       const style = worksheet.getComposedCellStyleByCellData(row, column, raw)
       const cell: SourceCell =
@@ -598,7 +610,7 @@ export async function applyPasteSpecial(
       startColumn,
       rows: selection.getHeight(),
       columns: selection.getWidth(),
-      cellAt: (row, column) => targetSheet.getCell(row, column),
+      cellAt: (row, column) => pasteCellAt(targetSheet, row, column),
     },
     relocate,
     linkSheetName,
