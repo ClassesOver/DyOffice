@@ -90,12 +90,21 @@ function spliceDiff(before: string, after: string): diff.Diff[] {
   const limit = Math.min(before.length, after.length)
   while (prefix < limit && before[prefix] === after[prefix]) prefix++
   while (suffix < limit - prefix && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++
+  // UTF-16 may give two different emoji a common half. Keep complete code
+  // points in the replacement so projected breaks cannot divide a surrogate pair.
+  if (prefix && /[\uD800-\uDBFF]/.test(before[prefix - 1]!)) prefix--
+  if (suffix && /[\uDC00-\uDFFF]/.test(before[before.length - suffix]!)) suffix--
   return [
     [diff.EQUAL, before.slice(0, prefix)],
     [diff.DELETE, before.slice(prefix, before.length - suffix)],
     [diff.INSERT, after.slice(prefix, after.length - suffix)],
     [diff.EQUAL, before.slice(before.length - suffix)],
   ]
+}
+
+function textEdits(before: string, after: string): diff.Diff[] {
+  // Bound the cost of aligning an oversized paste.
+  return before.length + after.length <= 4096 ? diff(before, after) : spliceDiff(before, after)
 }
 
 function renderLine(line: NoteLine, text: string): string {
@@ -117,12 +126,8 @@ function renderLine(line: NoteLine, text: string): string {
   else {
     const previous = updated.slice(first, last + 1).join('')
     updated.fill('', first, last + 1)
-    // Bound the cost of aligning a large paste. Keep the common edges and
-    // apply the middle as a single replacement on oversized lines.
-    const edits = previous.length + replacement.length <= 4096
-      ? diff(previous, replacement) : spliceDiff(previous, replacement)
     let run = first, offset = 0, insertion = first
-    for (const [kind, value] of edits) {
+    for (const [kind, value] of textEdits(previous, replacement)) {
       if (kind === diff.INSERT) {
         updated[insertion] += value
         continue
@@ -178,9 +183,45 @@ function splitLine(line: NoteLine, cuts: number[]): string {
   return pieces.join('')
 }
 
-/** A plain-text editor supplies no run identities. When only line breaks
- * changed, character offsets nevertheless identify every surviving source run. */
-function patchBreaks(body: string, old: NoteLine[], lines: string[]): string | undefined {
+function lineBreakOffsets(lines: string[]): number[] {
+  const offsets: number[] = []
+  let length = 0
+  for (let i = 0; i < lines.length - 1; i++) {
+    length += lines[i]!.length
+    offsets.push(length)
+  }
+  return offsets
+}
+
+/** Trace newlines through the textarea edit. Keeping newlines in the diff
+ * anchors existing paragraph boundaries even when adjacent text is deleted.
+ * A wholly new, deleted or moved paragraph uses the paragraph matcher instead. */
+function projectBreaks(source: string[], target: string[]): number[] | undefined {
+  const cuts: number[] = []
+  const keptSource = new Set<number>(), keptTarget = new Set<number>()
+  let offset = 0, oldLine = 0, newLine = 0
+  for (const [kind, value] of textEdits(source.join('\n'), target.join('\n'))) {
+    const chunks = value.split('\n')
+    for (const [i, chunk] of chunks.entries()) {
+      if (kind === diff.EQUAL && chunk.trim()) {
+        keptSource.add(oldLine)
+        keptTarget.add(newLine)
+      }
+      if (kind !== diff.INSERT) offset += chunk.length
+      if (i === chunks.length - 1) continue
+      if (kind !== diff.INSERT) oldLine++
+      if (kind !== diff.DELETE) {
+        cuts.push(offset)
+        newLine++
+      }
+    }
+  }
+  if (source.some((line, i) => line.trim() && !keptSource.has(i)) ||
+      target.some((line, i) => line.trim() && !keptTarget.has(i))) return undefined
+  return cuts
+}
+
+function patchBreaks(body: string, old: NoteLine[], lines: string[], decode: (text: string) => string): string | undefined {
   let left = 0, oldEnd = old.length, newEnd = lines.length
   while (left < oldEnd && left < newEnd && old[left]!.text === lines[left]) left++
   while (oldEnd > left && newEnd > left && old[oldEnd - 1]!.text === lines[newEnd - 1]) {
@@ -193,14 +234,18 @@ function patchBreaks(body: string, old: NoteLine[], lines: string[]): string | u
     else if (oldEnd < old.length) { oldEnd++; newEnd++ }
   }
   const source = old.slice(left, oldEnd), target = lines.slice(left, newEnd)
-  if (!source.length || !target.length || source.some(line => line.paragraph.original.endsWith('/>')) ||
-    source.map(line => line.text).join('') !== target.join('')) return undefined
-
-  const breaks: number[] = []
-  let length = 0
-  for (let i = 0; i < target.length - 1; i++) {
-    length += target[i]!.length
-    breaks.push(length)
+  if (!source.length || !target.length || source.some(line =>
+    line.paragraph.original.endsWith('/>') || line.text.includes('\n'))) return undefined
+  const original = source.map(line => line.text)
+  const mixed = original.join('') !== target.join('')
+  let breaks = lineBreakOffsets(target)
+  if (mixed) {
+    if (source.length === 1 && target.length === 1) return undefined
+    const projected = projectBreaks(original, target)
+    if (!projected) return undefined
+    const oldBreaks = lineBreakOffsets(original)
+    if (oldBreaks.length === projected.length && oldBreaks.every((offset, i) => offset === projected[i])) return undefined
+    breaks = projected
   }
   const first = source[0]!
   const pieces = [body.slice(0, first.start)]
@@ -229,7 +274,21 @@ function patchBreaks(body: string, old: NoteLine[], lines: string[]): string | u
     offset = end
   }
   pieces.push(body.slice(previousEnd))
-  return pieces.join('')
+  const reflowed = pieces.join('')
+  if (!mixed) return reflowed
+
+  // The source now has the requested paragraph boundaries. Apply the text
+  // edits inside each paragraph, so surviving runs and fields keep their XML.
+  const parsed = sourceLines(reflowed, sliceXmlChildren(reflowed, paragraphs), decode)
+  const edits: string[] = []
+  let cursor = 0
+  for (const [i, text] of target.entries()) {
+    const line = parsed[left + i]!
+    if (line.text === text) continue
+    edits.push(reflowed.slice(cursor, line.start), renderLine(line, text))
+    cursor = line.start + line.xml.length
+  }
+  return edits.join('') + reflowed.slice(cursor)
 }
 
 /** Exact matches get their original formatting even when paragraphs move. Use
@@ -292,7 +351,7 @@ export function patchNotesBody(body: string, text: string, decode: (text: string
   // Leave Office's invisible trailing placeholder paragraphs in the suffix.
   // Explicit trailing newlines are reconciled with those placeholders below.
   if (visible && lines.at(-1) !== '') {
-    const reflowed = patchBreaks(body, old.slice(0, visible), lines)
+    const reflowed = patchBreaks(body, old.slice(0, visible), lines, decode)
     if (reflowed !== undefined) return reflowed
   }
   const sources = lineSources(old.slice(0, editable), lines)

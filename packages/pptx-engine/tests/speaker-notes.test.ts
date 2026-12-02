@@ -104,6 +104,39 @@ describe('speaker notes', () => {
     expect(reopened.archive.readText(part)).toBe(rich.replace(source, source.replace(bold('A &amp; B'), bold('A &amp;') + bold(' B'))))
   })
 
+  it('preserves run styles and live fields when typing before saving a split or join', async () => {
+    const opened = await openPptx(await createBlankPptx())
+    setSlideNotes(opened, 0, 'placeholder')
+    const part = 'ppt/notesSlides/notesSlide1.xml'
+    const bold = (text: string) => '<a:r><a:rPr b="1"/><a:t>' + text + '</a:t></a:r>'
+    const field = '<a:fld id="{C2B98877-44AD-43BA-B849-E5939FFEB4CF}" type="datetime1"><a:t>2026</a:t></a:fld>'
+    const para = '<a:p><a:pPr algn="r"/>'
+    const original = opened.archive.readText(part)!.replace(/<a:p>[\s\S]*?<\/a:p>/,
+      para + bold('First item') + field + '</a:p>')
+    opened.archive.entries.set(part, Buffer.from(original))
+    expect(setSlideNotes(opened, 0, 'First\nnew item2026')).toBe(true)
+    const split = original.replace(bold('First item'), bold('First') + '</a:p>' + para + bold('new item'))
+    expect(opened.archive.readText(part)).toBe(split)
+    const reopened = await openPptx(await savePptx(opened))
+    expect(setSlideNotes(reopened, 0, 'Firstupdated item2026')).toBe(true)
+    expect(reopened.archive.readText(part)).toBe(original.replace(bold('First item'), bold('First') + bold('updated item')))
+    expect(getSlideNotes(reopened.archive, reopened.deck.slides[0]!.path)).toBe('Firstupdated item2026')
+  })
+
+  it('keeps the existing paragraph boundary when multiple formatted paragraphs are split and edited', async () => {
+    const opened = await openPptx(await createBlankPptx())
+    setSlideNotes(opened, 0, 'placeholder')
+    const part = 'ppt/notesSlides/notesSlide1.xml'
+    const para = (style: string, text: string) => '<a:p><a:pPr algn="' + style +
+      '"/><a:r><a:rPr lang="fr-FR"/><a:t>' + text + '</a:t></a:r></a:p>'
+    const source = para('l', 'First item!') + para('r', 'Next item')
+    const rich = opened.archive.readText(part)!.replace(/<a:p>[\s\S]*?<\/a:p>/, source)
+    opened.archive.entries.set(part, Buffer.from(rich))
+    expect(setSlideNotes(opened, 0, 'First\nnew item\nNext\nmore items')).toBe(true)
+    const expected = para('l', 'First') + para('l', 'new item') + para('r', 'Next') + para('r', 'more items')
+    expect(opened.archive.readText(part)).toBe(rich.replace(source, expected))
+  })
+
   it('moves multiple breaks in one edit without copying paragraph IDs or losing scoped formatting', async () => {
     const opened = await openPptx(await createBlankPptx())
     setSlideNotes(opened, 0, 'placeholder')

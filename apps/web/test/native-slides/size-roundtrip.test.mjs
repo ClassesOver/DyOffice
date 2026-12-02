@@ -1108,7 +1108,7 @@ test('editing formatted speaker notes retains run styles and soft breaks after s
  await expect(notes).toHaveValue(edited)
 })
 
-test('Enter and Backspace retain a speaker-note hyperlink through split and joined PPTX revisions',{timeout:90_000},async t=>{
+async function editSpeakerNoteLink(t,typing){
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
  deck.addSlide().addNotes('Note marker')
  const archive=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer',compression:true}))
@@ -1132,27 +1132,37 @@ test('Enter and Backspace retain a speaker-note hyperlink through split and join
  await notes.focus()
  await notes.evaluate(el=>el.setSelectionRange(7,7))
  await notes.press('Enter')
- await expect(notes).toHaveValue('Visit w\nebsite')
+ if(typing)await page.keyboard.insertText('new & ')
+ const splitText=typing?'Visit w\nnew & ebsite':'Visit w\nebsite'
+ await expect(notes).toHaveValue(splitText)
  await notes.press('Control+s')
  await expect.poll(revision).not.toBe(file.file.revision)
  const splitRevision=await revision()
- const second=link.replace('>website<','>ebsite<')
- const split=rich.replace(link,link.replace('>website<','>w<')+'</a:r></a:p><a:p>'+second)
+ const first=link.replace('>website<','>w<')+'</a:r>'
+ const second=link.replace('>website<',typing?'>new &amp; ebsite<':'>ebsite<')
+ const split=rich.replace(link,first+'</a:p><a:p>'+second)
  assert.equal(await savedNotes(splitRevision),split)
  await page.reload()
- await expect(notes).toHaveValue('Visit w\nebsite',{timeout:30_000})
+ await expect(notes).toHaveValue(splitText,{timeout:30_000})
  await notes.focus()
  await notes.evaluate(el=>el.setSelectionRange(8,8))
  await notes.press('Backspace')
- await expect(notes).toHaveValue('Visit website')
+ if(typing)await page.keyboard.insertText('my ')
+ const joinedText=typing?'Visit wmy new & ebsite':'Visit website'
+ await expect(notes).toHaveValue(joinedText)
  await notes.press('Control+s')
  await expect.poll(revision).not.toBe(splitRevision)
- assert.equal(await savedNotes(await revision()),rich.replace(link,link.replace('>website<','>w<')+'</a:r>'+second))
+ const joinedSecond=link.replace('>website<',typing?'>my new &amp; ebsite<':'>ebsite<')
+ assert.equal(await savedNotes(await revision()),rich.replace(link,first+joinedSecond))
  assert.equal(await savedNotes(splitRevision),split)
  assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
  await page.reload()
- await expect(notes).toHaveValue('Visit website',{timeout:30_000})
-})
+ await expect(notes).toHaveValue(joinedText,{timeout:30_000})
+}
+
+test('Enter and Backspace retain a speaker-note hyperlink through split and joined PPTX revisions',{timeout:90_000},t=>editSpeakerNoteLink(t,false))
+
+test('typing after splitting and joining a speaker-note hyperlink survives a single save per edit',{timeout:90_000},t=>editSpeakerNoteLink(t,true))
 
 test('undoing a speaker-note cut preserves the original notes part and leaves the presentation clean',{timeout:90_000},async t=>{
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
