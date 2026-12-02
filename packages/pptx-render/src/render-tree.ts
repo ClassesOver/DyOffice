@@ -10,7 +10,7 @@
  * All geometry units = px (absolute target-canvas coordinates), with viewport
  * scale and nested group offsets already applied.
  */
-import type { Fill, Stroke } from '@genoffice/pptx-engine'
+import type { Fill, Stroke, Scene3D } from '@genoffice/pptx-engine'
 import type { PlacedBox } from './coords'
 import type { ExtrusionRender } from './scene3d'
 
@@ -307,6 +307,8 @@ export interface ShapeRenderNode extends RenderNodeBase {
   presetGeometry?: string
   /** Raw avLst adjust values (OOXML units) for the edit layer's adjust handles */
   adjust?: Record<string, number>
+  /** Inputs for reprojecting preset geometry while an adjustment handle is dragged. */
+  adjustmentScene?: { scene: Scene3D; rotationDeg: number; solidColor?: string }
   /** Exact corner radius for roundRect-style geometry (px, computed from avLst adj; 50% of the min side = pill) */
   cornerRadiusPx?: number
   /** Point list of closed-polygon preset geometry (triangle/diamond/arrow…) (local px, drawn closed) */

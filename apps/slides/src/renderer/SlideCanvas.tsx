@@ -33,6 +33,7 @@ import type {
   PictureRenderNode,
   GroupRenderNode,
 } from '@genoffice/pptx-render'
+import { previewShapeAdjustment } from '@genoffice/pptx-render'
 import { boxPivotProps, fillToKonva, isConnectorNode, isEditableText } from './konva-adapter'
 import { tableCellAtPoint, tableCellOverlayBox, tableLocalPointFromStage } from './table-hit'
 import { EDGE_GRIP_PX, isPromptPlaceholder, textHitAtPoint } from './text-hit-area'
@@ -471,8 +472,9 @@ interface Props {
   onDrawCommit?: (rect: DrawRect) => void
   /** Draw mode cancelled from inside the canvas (Escape) */
   onDrawCancel?: () => void
+  localAdjustPreview?: boolean
   /** Yellow adjust-handle drag: full avLst map; preview=true during the drag, false on release */
-  onAdjust?: (sourceId: string, adjust: Record<string, number>, preview: boolean) => void
+  onAdjust?: (sourceId: string, adjust: Record<string, number>, preview: boolean) => void | Promise<void>
   /** Edit Points mode: the shape shows draggable vertices instead of the transform frame */
   editPoints?: EditPointsState | null
   onEditPoints?: (
@@ -780,12 +782,15 @@ function AdjustHandles({
   zoom,
   chromeScale,
   onAdjust,
+  cancelDrag,
 }: {
   node: ShapeRenderNode
   zoom: number
   chromeScale: number
+  cancelDrag?: () => boolean
   onAdjust: (adjust: Record<string, number>, preview: boolean) => void
 }) {
+  const startPosition = useRef<{ x: number; y: number } | null>(null)
   const specs = adjustHandleSpecs(node)
   if (!specs.length) return null
   const b = node.box
@@ -817,6 +822,7 @@ function AdjustHandles({
             stroke={ADJUST_HANDLE_STROKE}
             strokeWidth={1 / z}
             draggable
+            onDragStart={() => { startPosition.current = s }}
             onDragMove={(e) => {
               const merged = { ...fullAdjust(), ...valuesAt(e.target) }
               // pin the handle onto its constraint path
@@ -826,7 +832,12 @@ function AdjustHandles({
               onAdjust(merged, true)
             }}
             onDragEnd={(e) => {
-              onAdjust({ ...fullAdjust(), ...valuesAt(e.target) }, false)
+              if (cancelDrag?.()) {
+                if (startPosition.current) e.target.position(startPosition.current)
+              } else {
+                onAdjust({ ...fullAdjust(), ...valuesAt(e.target) }, false)
+              }
+              startPosition.current = null
             }}
           />
         )
@@ -861,12 +872,18 @@ export function SlideCanvas({
   onDrawCommit,
   onDrawCancel,
   onAdjust,
+  localAdjustPreview,
   editPoints,
   onEditPoints,
   onEditPointsVertex,
   onEditPointsDragging,
   ref,
 }: Props) {
+  const [adjustPreview, setAdjustPreview] = useState<{ base: RenderNode; shape: ShapeRenderNode } | null>(null)
+  useEffect(() => { setAdjustPreview(null) }, [slide, selectedIds, editingText, onAdjust])
+  const displayNode = (node: RenderNode) =>
+    onAdjust && !editingText && adjustPreview?.base === node && selectedIds.length === 1 && selectedIds[0] === node.sourceId
+      ? adjustPreview.shape : node
   const trRef = useRef<Konva.Transformer>(null)
   const layerRef = useRef<Konva.Layer>(null)
   const stageRef = useRef<Konva.Stage>(null)
@@ -1458,7 +1475,7 @@ export function SlideCanvas({
         {slide.nodes.map((n) => (
           <NodeView
             key={n.id}
-            node={n}
+            node={displayNode(n)}
             onSelect={onSelect}
             onEditText={onEditText}
             onTransform={commitGesture}
@@ -1852,10 +1869,26 @@ export function SlideCanvas({
             const id = n.sourceId
             return (
               <AdjustHandles
-                node={n as ShapeRenderNode}
+                node={displayNode(n) as ShapeRenderNode}
                 zoom={zoom}
                 chromeScale={chromeScale}
-                onAdjust={(adjust, preview) => onAdjust(id, adjust, preview)}
+                cancelDrag={localAdjustPreview ? () => {
+                  if (!gestureCancelRef.current) return false
+                  setAdjustPreview(null)
+                  return true
+                } : undefined}
+                onAdjust={(adjust, preview) => {
+                  if (!localAdjustPreview) {
+                    void onAdjust(id, adjust, preview)
+                    return
+                  }
+                  const frame = { base: n, shape: previewShapeAdjustment(n, adjust, slide.scale) }
+                  setAdjustPreview(frame)
+                  if (!preview) {
+                    const clear = () => setAdjustPreview(current => current === frame ? null : current)
+                    void Promise.resolve(onAdjust(id, adjust, false)).then(clear, clear)
+                  }
+                }}
               />
             )
           })()}

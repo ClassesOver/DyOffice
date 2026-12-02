@@ -398,6 +398,8 @@ export interface SlidesAppHost {
   readBrowserPaste?: (transfer: DataTransfer) => ReturnType<Window['slidesApi']['clipboardExternal']>
   /** Saves commit in place without dialogs (the Web workspace). */
   inPlaceSave?: boolean
+  /** Draw handle adjustments on the canvas until the host receives the release commit. */
+  localAdjustPreview?: boolean
   /** Maximum speaker notes length accepted by this host. */
   notesTextLimit?: number
   mediaFileSizeLimit?: number
@@ -3089,7 +3091,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       const now = performance.now()
       if (preview && now - adjustLastSent.current < 80) return
       adjustLastSent.current = now
-      void window.slidesApi
+      return window.slidesApi
         .setShapeAdjust({
           slideIndex: current,
           sourceId,
@@ -3102,6 +3104,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
             setDirty(true)
           }
         })
+        .catch(error => setStatus(error instanceof Error ? error.message : String(error)))
     },
     [current],
   )
@@ -4577,7 +4580,8 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
                                 drawKindRef.current = null
                                 setDrawKind(null)
                               }}
-                              onAdjust={onAdjust}
+                              localAdjustPreview={host?.localAdjustPreview}
+                              onAdjust={hostReadOnly ? undefined : onAdjust}
                               editPoints={editPointsTarget}
                               onEditPoints={commitEditPoints}
                               onEditPointsVertex={(vertex) =>

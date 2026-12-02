@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+在 Web PowerPoint 中拖动圆角矩形的黄色调整手柄，Chromium 在松开鼠标前取样，确认边角已经从绿色变为白色。按 Escape 后边角恢复原色，撤销与重做记录保留。松开鼠标只提交一次形状调整；撤销、重做、保存和重开后，像素及 PPTX 的圆角参数均与预期相符。渲染层还对比了圆角矩形、三角形和圆弧在平面和三维光照下的预览与成品。[浏览器手柄回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [预设几何渲染回归](../../../packages/pptx-render/tests/build-slide.test.ts)
+
 Chromium 在两节各 100 页的 PowerPoint 中，选中除第 1、101 页以外的 198 页，拖到最前面。活动页从原第 200 页移至第 198 页，选区保持连续；第一节变为 199 页，第二节保留原第 101 页。一次撤销恢复原页序和分节，重做后保存。独立原生会话和 Web 重开均核对了全部 200 页及分节归属，历史修订的原件字节保持一致。[跨分节拖动浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
 
 在 200 页的 Web PowerPoint 演示文稿中，全选缩略图后按 Delete 保留第 1 页，一次撤销恢复全部 200 页。通过缩略图菜单删除非连续选中的 197 页后，原第 1、9、200 页保留，原第 200 页成为当前页。Chromium 验证了撤销、重做、保存后 PPTX 内的三个幻灯片部件、重开后的标题顺序及原修订字节。[多页删除浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)

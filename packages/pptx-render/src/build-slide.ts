@@ -416,12 +416,6 @@ function buildShape(
     if (g.path) node.pathData = scaleUnitPath(g.path, box.w, box.h)
     if (g.fillPath) node.fillPathData = scaleUnitPath(g.fillPath, box.w, box.h)
     if (g.strokePath) node.strokePathData = scaleUnitPath(g.strokePath, box.w, box.h)
-  } else if (el.presetGeometry === 'roundRect') {
-    // roundRect corner radius: avLst adj (1/1000 %, default 16667≈16.7%) × short side; 50000 = pill
-    const adj = el.adjust?.adj ?? 16667
-    node.cornerRadiusPx = (Math.min(box.w, box.h) * Math.min(Math.max(adj, 0), 50000)) / 100000
-  } else if (isPillPreset(el.presetGeometry)) {
-    node.cornerRadiusPx = Math.min(box.w, box.h) / 2
   } else if (isConnectorPreset(el.presetGeometry)) {
     // Connectors: after baking flips into the points, clear the box flip flags (the render container no longer mirrors)
     const pts = connectorPoints(el.presetGeometry!, box.w, box.h, box.flipH, box.flipV, el.adjust)
@@ -439,17 +433,8 @@ function buildShape(
         : {}),
     }
     node.box = { ...box, flipH: false, flipV: false }
-  } else if (el.presetGeometry && el.presetGeometry !== 'rect') {
-    const poly = presetPolygon(el.presetGeometry, box.w, box.h, el.adjust)
-    if (poly) node.polygonPoints = poly
-    else {
-      const p = presetPath(el.presetGeometry, box.w, box.h, el.adjust)
-      if (p) {
-        if (p.path) node.pathData = p.path
-        if (p.fillPath) node.fillPathData = p.fillPath
-        if (p.strokePath) node.strokePathData = p.strokePath
-      }
-    }
+  } else {
+    applyPresetOutline(node)
   }
   // Parsed spPr with neither <a:prstGeom> nor <a:custGeom> (and no placeholder geometry to
   // inherit): PowerPoint has nothing to fill or outline and draws the text alone (prod
@@ -464,7 +449,13 @@ function buildShape(
   if (glow) node.glow = glow
   const reflection = resolveReflection(el.reflection, vp)
   if (reflection) node.reflection = reflection
-  if (el.scene3d) applyScene3D(el, node, vp)
+  if (el.scene3d) {
+    if (el.presetGeometry && !el.customGeometry && !node.line) {
+      node.adjustmentScene = { scene: el.scene3d, rotationDeg: box.rotationDeg,
+        ...(node.fill.kind === 'solid' ? { solidColor: node.fill.color } : {}) }
+    }
+    applyScene3D(el.scene3d, node, vp.scale)
+  }
   if (el.text && el.text.paragraphs.length) {
     node.text = layoutText({
       body: el.text,
@@ -479,16 +470,53 @@ function buildShape(
   return node
 }
 
+function applyPresetOutline(node: ShapeRenderNode): void {
+  const { presetGeometry: preset, box, adjust } = node
+  if (!preset || preset === 'rect') return
+  if (preset === 'roundRect') {
+    node.cornerRadiusPx = Math.min(box.w, box.h) * Math.min(Math.max(adjust?.adj ?? 16667, 0), 50000) / 100000
+  } else if (isPillPreset(preset)) {
+    node.cornerRadiusPx = Math.min(box.w, box.h) / 2
+  } else {
+    const polygon = presetPolygon(preset, box.w, box.h, adjust)
+    if (polygon) node.polygonPoints = polygon
+    else {
+      const path = presetPath(preset, box.w, box.h, adjust)
+      if (path?.path) node.pathData = path.path
+      if (path?.fillPath) node.fillPathData = path.fillPath
+      if (path?.strokePath) node.strokePathData = path.strokePath
+    }
+  }
+}
+
+/** A pointer preview uses the same preset outlines and lighting as the saved shape. */
+export function previewShapeAdjustment(node: ShapeRenderNode, adjust: Record<string, number>, scale: number): ShapeRenderNode {
+  const next = { ...node, adjust }
+  delete next.cornerRadiusPx
+  delete next.polygonPoints
+  delete next.pathData
+  delete next.fillPathData
+  delete next.strokePathData
+  applyPresetOutline(next)
+  const projection = node.adjustmentScene
+  if (projection) {
+    delete next.extrusion
+    next.box = { ...node.box, rotationDeg: projection.rotationDeg }
+    if (next.fill.kind === 'solid' && projection.solidColor) next.fill = { ...next.fill, color: projection.solidColor }
+    applyScene3D(projection.scene, next, scale)
+  }
+  return next
+}
+
 /**
  * scene3d/sp3d: a camera with only an in-plane revolution spins the flat shape;
  * anything with a real 3D rotation or extrusion depth gets meshed, projected and
  * shaded (see scene3d.ts) — depth 0 projects just the tilted front cap.
  */
-function applyScene3D(el: TextElement, node: ShapeRenderNode, vp: Viewport): void {
+function applyScene3D(scene: NonNullable<TextElement['scene3d']>, node: ShapeRenderNode, scale: number): void {
   if (node.line) return // connectors keep their polyline rendering
-  const scene = el.scene3d!
   const spin = inPlaneRotationDeg(scene)
-  const depthPx = emuToPx(scene.extrusionEmu ?? 0, vp.scale)
+  const depthPx = emuToPx(scene.extrusionEmu ?? 0, scale)
   const box = node.box
   let rings: number[][] | undefined
   if (node.pathData ?? node.fillPathData)
@@ -520,7 +548,7 @@ function applyScene3D(el: TextElement, node: ShapeRenderNode, vp: Viewport): voi
             h: box.h,
             scene,
             frontColor,
-            bevelPx: emuToPx(scene.bevelTop.wEmu, vp.scale),
+            bevelPx: emuToPx(scene.bevelTop.wEmu, scale),
             ...(node.stroke
               ? { strokeColor: node.stroke.color, strokeWidthPx: node.stroke.widthPx }
               : {}),
@@ -542,7 +570,7 @@ function applyScene3D(el: TextElement, node: ShapeRenderNode, vp: Viewport): voi
     w: box.w,
     h: box.h,
     depthPx,
-    zPx: emuToPx(scene.zEmu ?? 0, vp.scale),
+    zPx: emuToPx(scene.zEmu ?? 0, scale),
     scene,
     frontColor,
     sideColor,
