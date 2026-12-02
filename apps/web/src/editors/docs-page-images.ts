@@ -1,6 +1,6 @@
 import JSZip from 'jszip'
 import { createContext, destroyContext, domToBlob } from 'modern-screenshot'
-import { exportImageArchiveName, exportImageNames } from '../../../../packages/electron-utils/src/export-image-names'
+import { exportImageArchiveName, exportImageNames } from '../../../../packages/ui/src/export-image-names'
 import { bytesBase64 } from '../../../../packages/browser-host/src/analysis-image'
 import blankFont from '../../../docs/src/renderer/fonts/GenOfficePUABlank.woff2?inline'
 import type { BrowserImageExport } from '../../../docs/src/renderer/browser-page-export'

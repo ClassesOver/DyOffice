@@ -1,6 +1,6 @@
 import JSZip from 'jszip'
 import {browserFileNameStem, downloadBrowserFile} from './browser-download'
-import {exportImageArchiveName, exportImageNames} from '../../../../packages/electron-utils/src/export-image-names'
+import {exportImageArchiveName, exportImageNames} from '../../../../packages/ui/src/export-image-names'
 
 export async function downloadSlidesImages(baseName: string, format: 'png' | 'jpg', pages: string[], signal: AbortSignal): Promise<string> {
   signal.throwIfAborted()

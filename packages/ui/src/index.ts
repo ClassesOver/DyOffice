@@ -180,3 +180,4 @@ export type { AssistantWorkspace } from './assistant-workspace'
 
 export { AssistantConversation, useAssistantFileHistory } from './assistant-workspace'
 export { assistantHoldsKeyboard, registerAssistantFocusRoot, useAssistantFocusRoot } from './assistant-focus'
+export { exportImageArchiveName, exportImageNames } from './export-image-names'

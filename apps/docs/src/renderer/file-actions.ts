@@ -5,7 +5,6 @@
  * fresh per call (wrapped in useCallback with the original dependency lists)
  * so state never goes stale.
  */
-import { exportImageNames } from '@genoffice/electron-utils/export-image-names'
 import type { BrowserPageExport } from './browser-page-export'
 import { GRID_STRUT_FAMILY } from './text-layout/strut-face'
 import {
@@ -17,7 +16,7 @@ import {
 import type { Editor } from '@tiptap/core'
 import { history } from '@tiptap/pm/history'
 import { Selection } from '@tiptap/pm/state'
-import { suggestFileName } from '@genoffice/ui'
+import { exportImageNames, suggestFileName } from '@genoffice/ui'
 import { modelTextOf, type RedactableNode } from './ai/redact-view'
 import {
   applyPageNumType,
