@@ -132,6 +132,71 @@ test('Web wraps unembedded Calibri using the bundled desktop faces in the editor
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
 })
 
+async function embedTypeface(deck,family,style,font) {
+  const presPath='ppt/presentation.xml',relsPath='ppt/_rels/presentation.xml.rels'
+  deck.file(presPath,(await deck.file(presPath).async('string')).replace('</p:presentation>',
+    `<p:embeddedFontLst><p:embeddedFont><p:font typeface="${family}"/><p:${style} r:id="rId900"/></p:embeddedFont></p:embeddedFontLst></p:presentation>`))
+  deck.file(relsPath,(await deck.file(relsPath).async('string')).replace('</Relationships>',
+    '<Relationship Id="rId900" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/acceptance.fntdata"/></Relationships>'))
+  deck.file('[Content_Types].xml',(await deck.file('[Content_Types].xml').async('string')).replace('</Types>',
+    '<Default Extension="fntdata" ContentType="application/x-fontdata"/></Types>'))
+  deck.file('ppt/fonts/acceptance.fntdata',font)
+}
+
+test('PPTX embedded font kerning preserves desktop line breaks in the editor and PDF',{timeout:120000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+  const deck=new PptxGenJS(), family='Deck Sans', marker='AVATAR To Wa'
+  for(let i=0;i<2;i++)deck.addSlide().addText(marker,{
+    x:1,y:1,w:167/96,h:1,margin:0,fontFace:family,fontSize:18,
+  })
+  const zip=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer'}))
+  // At 18 pt the first slide enables pair kerning, the second disables it.
+  for(const [slide,threshold] of [[1,1200],[2,4000]]){
+    const path='ppt/slides/slide'+slide+'.xml'
+    const xml=await zip.file(path).async('string')
+    zip.file(path,xml.replace(/<a:rPr\b([^>]*)>/g,(_,attrs)=>
+      '<a:rPr'+attrs.replace(/ kern="[^"]*"/g,'')+' kern="'+threshold+'">'))
+  }
+  const font=await readFile(new URL('../../../docs/src/renderer/fonts/LiberationSans-Regular.ttf',import.meta.url))
+  await embedTypeface(zip,family,'regular',font)
+  const source=await zip.generateAsync({type:'nodebuffer'})
+  const {file}=await importFile(f,f.alice.token,source,'Embedded kerning.pptx')
+  await openDeck(f,file.fileId,'light',2)
+  const expected=[[marker],['AVATAR To','Wa']]
+  const readLines=()=>page.evaluate(async()=>(await window.slidesApi.getRenderSlides()).map(slide=>
+    slide.nodes.find(node=>node.text&&!node.decoration).text.lines.map(line=>line.runs.map(run=>run.text).join('').trim())))
+  assert.deepEqual(await readLines(),expected)
+  await page.locator('.ribbon-tab-file').click()
+  const [download]=await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const pdfTask=getDocument({data:new Uint8Array(await readFile(await download.path()))})
+  try {
+    const pdf=await pdfTask.promise
+    assert.equal(pdf.numPages,2)
+    for(const [i,wanted] of expected.entries()){
+      const {items}=await (await pdf.getPage(i+1)).getTextContent()
+      const rows=new Map()
+      for(const item of items.filter(item=>item.str?.trim())){
+        const baseline=Math.round(item.transform[5])
+        rows.set(baseline,(rows.get(baseline)??'')+item.str)
+      }
+      assert.deepEqual([...rows.values()].map(row=>row.replaceAll(' ','')),wanted.map(row=>row.replaceAll(' ','')))
+    }
+  } finally { await pdfTask.destroy() }
+  await page.locator('.notes-pane textarea').fill('Keep the text kerning')
+  await page.keyboard.press('Control+s')
+  const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  await expect.poll(revision,{timeout:20000}).not.toBe(file.revision)
+  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+  assert.deepEqual(await saved.file('ppt/fonts/acceptance.fntdata').async('nodebuffer'),font)
+  await openDeck(f,file.fileId,'light',2)
+  assert.deepEqual(await readLines(),expected)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
 for (const [style,family] of [['regular','宋体'],['bold','宋体'],['regular','Calibri']]) {
   test(`Web lays out and draws PPTX text with its embedded font (${style} only, ${family})`,{timeout:120000},
     t=>checkEmbeddedFont(t,style,family))
@@ -151,14 +216,7 @@ async function checkEmbeddedFont(t,style,family) {
     `<a:r><a:rPr><a:latin typeface="${family}"/></a:rPr><a:t>${marker}</a:t></a:r>`,
   ))
   const fallback=await deck.generateAsync({type:'nodebuffer'})
-  const presPath='ppt/presentation.xml',relsPath='ppt/_rels/presentation.xml.rels'
-  deck.file(presPath,(await deck.file(presPath).async('string')).replace('</p:presentation>',
-    `<p:embeddedFontLst><p:embeddedFont><p:font typeface="${family}"/><p:${style} r:id="rId900"/></p:embeddedFont></p:embeddedFontLst></p:presentation>`))
-  deck.file(relsPath,(await deck.file(relsPath).async('string')).replace('</Relationships>',
-    '<Relationship Id="rId900" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/acceptance.fntdata"/></Relationships>'))
-  deck.file('[Content_Types].xml',(await deck.file('[Content_Types].xml').async('string')).replace('</Types>',
-    '<Default Extension="fntdata" ContentType="application/x-fontdata"/></Types>'))
-  deck.file('ppt/fonts/acceptance.fntdata',font)
+  await embedTypeface(deck,family,style,font)
   const source=await deck.generateAsync({type:'nodebuffer'})
   const {file}=await importFile(f,f.alice.token,source,'With embedded font.pptx')
   const plain=await importFile(f,f.alice.token,fallback,'Without embedded font.pptx')

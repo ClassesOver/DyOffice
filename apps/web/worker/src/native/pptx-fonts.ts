@@ -15,7 +15,7 @@ import {
   embeddedFontStyle,
   matchingEmbeddedFaces,
 } from '../../../../slides/src/shared/embedded-font-style'
-import { prepareFaceMetrics } from '../../../../slides/src/shared/opentype-metrics'
+import { prepareFaceMetrics, wrapSafeAdvance } from '../../../../slides/src/shared/opentype-metrics'
 
 const carlitoFamilies = new Set(['calibri', 'calibri light', 'carlito', 'carlito go'])
 const carlitoFiles = {
@@ -58,7 +58,7 @@ export function readPresentationFonts(state: OpenedPptx) {
     if (styles.has(face.style)) continue
     const font = parseEmbeddedFontMetrics(face.sfnt)
     if (!font) continue
-    styles.set(face.style, font)
+    styles.set(face.style, wrapSafeAdvance(font, 'shaped'))
     families.set(family, styles)
     const id = createHash('sha256')
       .update(JSON.stringify([family, bold, italic]))

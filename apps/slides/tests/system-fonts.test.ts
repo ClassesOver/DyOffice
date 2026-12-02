@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -32,6 +32,7 @@ vi.mock('../src/main/shaped-metrics', () => ({
 import {
   createSystemFontMetrics,
   familyAvailable,
+  registerEmbeddedFonts,
   resetFontRegistry,
   setUserFontDir,
 } from '../src/main/fonts'
@@ -244,6 +245,29 @@ it('the Web worker uses the desktop bundled Calibri advances, kerning and line m
         }
       }
     }
+  }
+})
+
+it('kerned and unkerned runs with an embedded Liberation Sans face match desktop widths', async () => {
+  const family = 'Embedded kerning fixture'
+  const sfnt = readFileSync(resolve(__dirname, '../../docs/src/renderer/fonts/LiberationSans-Regular.ttf'))
+  const deck = await openPptx(await createBlankPptx())
+  const pres = 'ppt/presentation.xml', rels = 'ppt/_rels/presentation.xml.rels'
+  deck.archive.entries.set(pres, Buffer.from(deck.archive.readText(pres)!.replace('</p:presentation>',
+    `<p:embeddedFontLst><p:embeddedFont><p:font typeface="${family}"/><p:regular r:id="rId900"/></p:embeddedFont></p:embeddedFontLst></p:presentation>`)))
+  deck.archive.entries.set(rels, Buffer.from(deck.archive.readText(rels)!.replace('</Relationships>',
+    '<Relationship Id="rId900" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/sans.fntdata"/></Relationships>')))
+  deck.archive.entries.set('ppt/fonts/sans.fntdata', sfnt)
+  registerEmbeddedFonts([{ typeface: family, style: 'regular', sfnt }])
+  const desktop = createSystemFontMetrics()
+  const { metrics, faces } = readPresentationFonts(deck)
+  expect(faces.map(face => face.family)).toEqual([family])
+  const text = 'AVATAR To Wa'
+  for (const [kerning, width] of [[true, 162.2578125], [false, 173.3671875]] as const) {
+    const run = style(family, { kerning, fontSizePx: 24 })
+    expect(desktop.measure(text, run)).toBeCloseTo(width, 5)
+    expect(metrics.measure(text, run)).toBeCloseTo(desktop.measure(text, run), 5)
+    expect(metrics.metrics(run)).toEqual(desktop.metrics(run))
   }
 })
 

@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+PPTX 内嵌 Liberation Sans 时，18 磅文字 `AVATAR To Wa` 启用字距调整后，桌面版和 Web 的测量宽度均为 162.26 像素，关闭后均为 173.37 像素。Chromium 在 167 像素宽的文本框中分别显示一行和两行，直接下载的 PDF 保留可提取文字及对应换行。修改备注、保存并重开后，换行和内嵌字体字节均保留，历史原件逐字节一致。[桌面度量对照](../../../apps/slides/tests/system-fonts.test.ts) [浏览器与 PDF 回归](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 Chromium 在纯 Node 部署中将 XLSX 外链改为工作区内同名 XLSM 文件的指定修订。取消选择时没有新增修订，确认换源后 G3 的外部公式与缓存值 84 均保留。混合部署中，输入密码打开工作簿后可将 G3 刷新为 37。解密新修订后核对了公式与缓存，再次输入密码重开仍显示 37，原修订的密文逐字节一致。服务测试另验证了刷新期间重新锁定工作簿会拒绝返回计算结果。[浏览器保存与重开](../../../apps/web/test/local-browser/sheets-external-links.test.mjs) [解锁与权限回归](../../../apps/web/test/native-sheets/service.test.mjs)
 
 未嵌入 Calibri 的 PPTX 使用桌面版随附的 Carlito 字体排版。原生测试核对了四种样式在桌面和 Web 的字宽、字距调整和行高。Chromium 的四页样本中，窄字母在 82 像素宽的文本框内保持一行，宽字母在 254 像素宽的文本框内分成两行。下载的 PDF 保留相同的行数、可搜索文字和每页对应的 Carlito 字体子集。编辑后保存的文本仍声明 Calibri，历史原件逐字节一致。[桌面与 Web 度量对照](../../../apps/slides/tests/system-fonts.test.ts) [浏览器和 PDF 回归](../../../apps/web/test/native-slides/image-export.test.mjs)
