@@ -2,6 +2,8 @@ import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createBlankPptx, openPptx } from '@genoffice/pptx-engine'
+import { readPresentationFonts } from '../../web/worker/src/native/pptx-fonts'
 import type { RunStyle } from '@genoffice/pptx-render'
 
 // Vitest turns ?asset imports into /@fs URLs, while font metrics reads the files from disk.
@@ -223,6 +225,27 @@ describe.runIf(mac)(
     })
   },
 )
+
+it('the Web worker uses the desktop bundled Calibri advances, kerning and line metrics', async () => {
+  const deck = await openPptx(await createBlankPptx())
+  const desktop = createSystemFontMetrics()
+  const { metrics, faces } = readPresentationFonts(deck)
+  expect(faces).toEqual([])
+  for (const family of ['Calibri', 'Calibri Light', 'Carlito', 'Carlito GO']) {
+    for (const bold of [false, true]) {
+      for (const italic of [false, true]) {
+        const requested = style(family, { bold, italic })
+        const bundled = style('Carlito', { bold, italic })
+        expect(metrics.metrics(requested)).toEqual(desktop.metrics(bundled))
+        for (const kerning of [true, false]) {
+          expect(metrics.measure('AV Wi 2026', { ...requested, kerning })).toBeCloseTo(
+            desktop.measure('AV Wi 2026', { ...bundled, kerning }), 5,
+          )
+        }
+      }
+    }
+  }
+})
 
 describe('variable-font family names alias to the static family and back', () => {
   // Static "Zqvstat-*" weights and a lone "ZqvvarVariable" file, all Carlito copies: the

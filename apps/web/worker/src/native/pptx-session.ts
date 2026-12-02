@@ -27,7 +27,7 @@ import { inflateSync } from 'node:zlib'
 import { MAX_SLIDES_CLIPBOARD_BYTES, type PptxChildSession, type SlidesPasteView, type SlidesCopyCommand, type SlidesPasteCommand, type SlidesImageCommand, type SlidesModel3dCommand, type SlidesImagePayload, type SlidesApplyView, type SlidesApplyOptions } from './pptx-session-host.ts'
 import { copySlide, copyElementData, hasSlideNumberField, planSlidePastes, type SlideBundle } from '@genoffice/pptx-engine'
 import {embeddedMediaData, mediaInsertOp, recordingOps} from './pptx-media'
-import {readEmbeddedTypefaces} from './pptx-fonts'
+import {readPresentationFonts} from './pptx-fonts'
 import {verifyPptxModificationPassword} from './pptx-modify-password'
 
 /** In-process reuse seam, NOT an authenticated service, durable revision ledger or sandbox.
@@ -818,22 +818,22 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
       return `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`
     }
   }
-  let fontCache: { presentation: Uint8Array | null; relationships: Uint8Array | null; fonts: ReturnType<typeof readEmbeddedTypefaces> } | undefined
-  function embeddedFonts(state: OpenedPptx) {
+  let fontCache: { presentation: Uint8Array | null; relationships: Uint8Array | null; fonts: ReturnType<typeof readPresentationFonts> } | undefined
+  function presentationFonts(state: OpenedPptx) {
     const presentation = state.archive.readBytes('ppt/presentation.xml')
     const relationships = state.archive.readBytes('ppt/_rels/presentation.xml.rels')
     if (!fontCache || fontCache.presentation !== presentation || fontCache.relationships !== relationships) {
-      fontCache = { presentation, relationships, fonts: readEmbeddedTypefaces(state) }
+      fontCache = { presentation, relationships, fonts: readPresentationFonts(state) }
     }
     return fontCache.fonts
   }
   function renderSlides(state: OpenedPptx, width: number): RenderSlide[] {
     if (state.deck.slides.length>MAX_RENDER_SLIDES) throw new Error('RENDER_LIMIT')
     const media = mediaResolver(state)
-    return state.deck.slides.map((slide,index)=>structuredClone(buildRenderSlide(slide,state.deck.size,{fitWidthPx:width,slideNo:index+1,media,metrics:embeddedFonts(state).metrics})))
+    return state.deck.slides.map((slide,index)=>structuredClone(buildRenderSlide(slide,state.deck.size,{fitWidthPx:width,slideNo:index+1,media,metrics:presentationFonts(state).metrics})))
   }
   function renderMaster(state: OpenedPptx, slide: Slide, width: number): RenderSlide {
-    const rendered = structuredClone(buildRenderSlide(slide, state.deck.size, {fitWidthPx:width, media:mediaResolver(state),metrics:embeddedFonts(state).metrics}))
+    const rendered = structuredClone(buildRenderSlide(slide, state.deck.size, {fitWidthPx:width, media:mediaResolver(state),metrics:presentationFonts(state).metrics}))
     // The engine mints parse-time IDs on each read. The renderer's selection
     // must remain addressable through a later parse of the same package part.
     for (const node of rendered.nodes) {
@@ -1007,7 +1007,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
           }
           const media=mediaResolver(state)
           const slides=[...changed].map(i=>structuredClone(buildRenderSlide(state.deck.slides[i]!,state.deck.size,{
-            fitWidthPx:DEFAULT_FIT_WIDTH_PX,slideNo:i+1,media,metrics:embeddedFonts(state).metrics,
+            fitWidthPx:DEFAULT_FIT_WIDTH_PX,slideNo:i+1,media,metrics:presentationFonts(state).metrics,
           })))
           redoStack.length=0;redoBytes=0
           if(!repaste)push(undoStack,before)
@@ -1080,7 +1080,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
           historyCost(state)
           redoStack.length=0;redoBytes=0;push(undoStack,before)
           generation++;stateGeneration=generation
-          return {generation,stateGeneration,...history(),slide:structuredClone(buildRenderSlide(state.deck.slides[slideIndex]!,state.deck.size,{fitWidthPx:DEFAULT_FIT_WIDTH_PX,slideNo:slideIndex+1,media:mediaResolver(state),metrics:embeddedFonts(state).metrics})),sourceId:refreshed.id}
+          return {generation,stateGeneration,...history(),slide:structuredClone(buildRenderSlide(state.deck.slides[slideIndex]!,state.deck.size,{fitWidthPx:DEFAULT_FIT_WIDTH_PX,slideNo:slideIndex+1,media:mediaResolver(state),metrics:presentationFonts(state).metrics})),sourceId:refreshed.id}
         }catch(error){restore(state,before);throw error}
       })
     },
@@ -1153,11 +1153,11 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
       return enqueueWrite(expected,signal,state=>commitEmbeddedAssetOps(state,[mediaInsertOp(state,input)]))
     },
     fontFaces(expected,signal){
-      return enqueue(expected,signal,state=>embeddedFonts(state).faces.map(({id,family,bold,italic})=>({id,family,bold,italic})))
+      return enqueue(expected,signal,state=>presentationFonts(state).faces.map(({id,family,bold,italic})=>({id,family,bold,italic})))
     },
     fontData(expected,sourceId,signal){
       return enqueue(expected,signal,state=>{
-        const face=embeddedFonts(state).faces.find(face=>face.id===sourceId)
+        const face=presentationFonts(state).faces.find(face=>face.id===sourceId)
         return face?Uint8Array.from(face.bytes):null
       })
     },
@@ -1320,7 +1320,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
     render(expected,slide,width,signal) {
       return enqueue(expected,signal,state=>{
         if (!Number.isSafeInteger(slide) || slide<0 || slide>=state.deck.slides.length) throw new Error('INVALID_SLIDE')
-        return structuredClone(buildRenderSlide(state.deck.slides[slide]!,state.deck.size,{fitWidthPx:fitWidth(width),slideNo:slide+1,media:mediaResolver(state),metrics:embeddedFonts(state).metrics}))
+        return structuredClone(buildRenderSlide(state.deck.slides[slide]!,state.deck.size,{fitWidthPx:fitWidth(width),slideNo:slide+1,media:mediaResolver(state),metrics:presentationFonts(state).metrics}))
       })
     },
     chartData(expected,slide,sourceId,signal) {

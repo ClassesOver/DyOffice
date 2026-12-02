@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+未嵌入 Calibri 的 PPTX 使用桌面版随附的 Carlito 字体排版。原生测试核对了四种样式在桌面和 Web 的字宽、字距调整和行高。Chromium 的四页样本中，窄字母在 82 像素宽的文本框内保持一行，宽字母在 254 像素宽的文本框内分成两行。下载的 PDF 保留相同的行数、可搜索文字和每页对应的 Carlito 字体子集。编辑后保存的文本仍声明 Calibri，历史原件逐字节一致。[桌面与 Web 度量对照](../../../apps/slides/tests/system-fonts.test.ts) [浏览器和 PDF 回归](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 PPTX 仅嵌入粗体字形时，Web 与桌面端共用字形选择顺序。Chromium 分别打开仅含常规和仅含粗体的样本，核对常规文字的排版宽度与内嵌字形的浏览器实测宽度，差值均小于 1 像素。直接导出的 PDF 可提取样本文字，字体资源中包含相应的 Liberation Mono 子集。保存备注后重开仍能加载内嵌字体，历史原件逐字节一致。[内嵌字体与 PDF 回归](../../../apps/web/test/native-slides/image-export.test.mjs)
 
 Chromium 在文本框和表格单元格的写入尚未完成时，从文件菜单导出 PPTX 的 PNG 和 PDF。下载的 PNG 与编辑完成后再次导出的图像逐像素一致，PDF 中可提取刚输入的标题和单元格文字。另验证了写入返回 503 时视频导出停止、单元格草稿保留，随后成功导出 PDF。源文件历史修订的字节保持一致。[画布编辑与导出成品回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)

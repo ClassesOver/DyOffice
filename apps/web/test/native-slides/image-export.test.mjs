@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {execFileSync} from 'node:child_process'
 import {createServer} from 'node:https'
+import {createRequire} from 'node:module'
 import {fileURLToPath} from 'node:url'
 import {chromium,expect} from '@playwright/test'
 import JSZip from 'jszip'
@@ -52,17 +53,96 @@ async function openDeck({page,origin}, fileId, theme, count=2) {
 
 const deckFixture = new URL('../fixtures/slides/acceptance.pptx',import.meta.url)
 
-for (const style of ['regular','bold']) {
-  test(`Web lays out and draws PPTX text with its embedded font (${style} only)`,{timeout:120000},
-    t=>checkEmbeddedFont(t,style))
+test('Web wraps unembedded Calibri using the bundled desktop faces in the editor and downloaded PDF',{timeout:120000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+  const deck=new PptxGenJS()
+  deck.defineLayout({name:'Test',width:10,height:7.5})
+  deck.layout='Test'
+  const narrow='iiiiiiii iiii',wide='WWWWWW WWWWWW'
+  for (const [bold,italic] of [[false,false],[true,false],[false,true],[true,true]]) {
+    const slide=deck.addSlide()
+    const style={fontFace:'Calibri',fontSize:18,bold,italic,x:1,h:1,margin:0}
+    slide.addText(narrow,{...style,y:1,w:82/96})
+    slide.addText(wide,{...style,y:3,w:254/96})
+  }
+  const source=await deck.write({outputType:'nodebuffer'})
+  const {file}=await importFile(f,f.alice.token,source,'Calibri wrapping.pptx')
+  await openDeck(f,file.fileId,'light',4)
+  const layouts=await page.evaluate(async()=>{
+    const slides=await window.slidesApi.getRenderSlides()
+    const ctx=document.createElement('canvas').getContext('2d')
+    return Promise.all(slides.map(async slide=>{
+      const shapeLines=slide.nodes.filter(node=>node.text && !node.decoration)
+        .map(node=>node.text.lines.map(line=>line.runs.map(run=>run.text).join('').trim()))
+      const run=slide.nodes.flatMap(node=>node.text?.lines.flatMap(line=>line.runs)??[]).find(run=>run.text.includes('WW'))
+      const cssFont=`${run.italic?'italic':'normal'} ${run.bold?'700':'400'} ${run.fontSizePx*100}px "Carlito GO"`
+      await document.fonts.load(cssFont)
+      ctx.font=cssFont
+      return {shapeLines,width:run.widthPx,drawn:ctx.measureText(run.text).width/100,
+        ascent:run.ascentPx,size:run.fontSizePx}
+    }))
+  })
+  for (const row of layouts) {
+    assert.deepEqual(row.shapeLines,[[narrow],wide.split(' ')])
+    assert.ok(Math.abs(row.width-row.drawn)<1,`worker width ${row.width}, drawn ${row.drawn}`)
+    assert.ok(Math.abs(row.ascent-row.size*1950/2048)<0.01,'Carlito OS/2 ascent')
+  }
+  await page.locator('.ribbon-tab-file').click()
+  const [download]=await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const bytes=await readFile(await download.path())
+  const {PDFDocument,PDFDict,PDFName}=await import('pdf-lib')
+  const structure=await PDFDocument.load(bytes)
+  const pdfFonts=['CarlitoGO','CarlitoGO-Bold','CarlitoGO-Italic','CarlitoGO-BoldItalic']
+  const task=getDocument({data:new Uint8Array(bytes)})
+  try {
+    const pdf=await task.promise
+    assert.equal(pdf.numPages,4)
+    for (let i=1;i<=pdf.numPages;i++) {
+      const fonts=structure.getPage(i-1).node.Resources().lookup(PDFName.of('Font'),PDFDict)
+      const names=fonts.values().map(ref=>structure.context.lookup(ref,PDFDict).get(PDFName.of('BaseFont'))?.toString())
+      assert.ok(names.some(name=>name?.endsWith('+'+pdfFonts[i-1])),names.join(', '))
+      const items=(await (await pdf.getPage(i)).getTextContent()).items
+      for (const [letter,count] of [['i',1],['W',2]]) {
+        const words=items.filter(item=>item.str?.includes(letter))
+        assert.equal(new Set(words.map(item=>Math.round(item.transform[5]))).size,count)
+        assert.equal(words.map(item=>item.str).join('').replaceAll(' ',''),letter.repeat(12))
+      }
+    }
+  } finally { await task.destroy() }
+  const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  assert.equal(await revision(),file.revision)
+  const stage=await page.locator('.stage-rel').boundingBox()
+  await page.mouse.dblclick(stage.x+stage.width*1.4/10,stage.y+stage.height*1.5/7.5)
+  const editor=page.locator('.slide-text-editor')
+  await expect(editor).toBeFocused()
+  await editor.press('End')
+  await page.keyboard.insertText('!')
+  await page.locator('.notes-pane textarea').click()
+  await page.keyboard.press('Control+s')
+  await expect.poll(revision,{timeout:20000}).not.toBe(file.revision)
+  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+  const xml=await saved.file('ppt/slides/slide1.xml').async('string')
+  const editedRun=xml.match(/<a:r>[^]*?<\/a:r>/g)?.find(run=>run.includes('iiii!'))
+  assert.match(editedRun??'',/<a:latin typeface="Calibri"/)
+  assert.doesNotMatch(xml,/Carlito/)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
+for (const [style,family] of [['regular','宋体'],['bold','宋体'],['regular','Calibri']]) {
+  test(`Web lays out and draws PPTX text with its embedded font (${style} only, ${family})`,{timeout:120000},
+    t=>checkEmbeddedFont(t,style,family))
 }
 
-async function checkEmbeddedFont(t,style) {
+async function checkEmbeddedFont(t,style,family) {
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light'})
   const fontName=style==='regular'?'LiberationMono-Regular':'LiberationMono-Bold'
   const font=await readFile(new URL(`../../../docs/src/renderer/fonts/${fontName}.ttf`,import.meta.url))
-  const family='宋体',marker='iiiiiiiiiiii'
+  const marker='iiiiiiiiiiii'
   const deck=await JSZip.loadAsync(await readFile(deckFixture))
   const slidePath='ppt/slides/slide1.xml'
   const slideXml=await deck.file(slidePath).async('string')
@@ -103,7 +183,8 @@ async function checkEmbeddedFont(t,style) {
   const {layoutWidth,drawnAdvance}=await measureTitle()
   assert.ok(Math.abs(layoutWidth-drawnAdvance)<1,`${style}: worker width ${layoutWidth}, embedded glyph advance ${drawnAdvance}`)
   assert.ok(layoutWidth>fallbackWidth*1.7)
-  assert.match(await page.evaluate(name=>window.__genofficeDisplayFontFamily(name),family),/^"宋体",/)
+  const display=await page.evaluate(name=>window.__genofficeDisplayFontFamily(name),family)
+  assert.ok(display.startsWith(`"${family}",`),display)
   await page.locator('.ribbon-tab-file').click()
   const [pdfFile]=await Promise.all([
     page.waitForEvent('download'),
