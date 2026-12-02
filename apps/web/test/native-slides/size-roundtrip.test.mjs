@@ -1083,6 +1083,31 @@ test('PowerPoint Home clipboard distinguishes a table cell from the selected tab
  await expect.poll(tables).toEqual([['West','South']])
 })
 
+test('editing formatted speaker notes retains run styles and soft breaks after save and reopen',{timeout:90_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.addSlide().addNotes('Status marker')
+ const archive=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer',compression:true}))
+ const part='ppt/notesSlides/notesSlide1.xml',source=await archive.file(part).async('string')
+ const label='<a:t>Status: </a:t></a:r>',value='<a:r><a:rPr b="1"/><a:t>draft</a:t></a:r>'
+ const next='<a:br><a:rPr lang="fr-FR"/></a:br><a:r><a:rPr i="1"/><a:t>Follow up</a:t>'
+ const rich=source.replace('<a:t>Status marker</a:t>',label+value+next)
+ assert.notEqual(rich,source)
+ archive.file(part,rich)
+ const {page,f,id,file,original}=await openPresentation(t,await archive.generateAsync({type:'nodebuffer'}))
+ const notes=page.locator('.notes-pane textarea')
+ await expect(notes).toHaveValue('Status: draft\nFollow up',{timeout:30_000})
+ const edited='Status: ready & reviewed\nFollow up'
+ await notes.fill(edited)
+ await notes.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ assert.equal(await saved.file(part).async('string'),rich.replace('>draft<','>ready &amp; reviewed<'))
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+ await page.reload()
+ await expect(notes).toHaveValue(edited)
+})
+
 test('undoing a speaker-note cut preserves the original notes part and leaves the presentation clean',{timeout:90_000},async t=>{
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
  deck.addSlide().addNotes('Quarterly plan')

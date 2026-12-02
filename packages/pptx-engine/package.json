@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@genoffice/zip-gate": "*",
+    "fast-diff": "1.3.0",
     "fast-xml-parser": "^5.12.0",
     "jszip": "^3.10.1",
     "@genoffice/agent-core": "*"
