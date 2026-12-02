@@ -1466,6 +1466,10 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   }, [])
 
   const [printDlgOpen, setPrintDlgOpen] = useState(false)
+  const readPrintNotes = useCallback(async (index: number, page: RenderSlide) => {
+    const draft = notesDraftsRef.current.get(page.partPath ?? index)
+    return draft ? draft.text : window.slidesApi.getNotes(index)
+  }, [])
 
   /** Apply the full slides set after undo/redo, keeping the current slide when it still exists. */
   const applyHistoryResult = useCallback(
@@ -5153,6 +5157,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
       {printDlgOpen && (
         <PrintDialog
+          readNotes={readPrintNotes}
           loadExportImages={window.slidesApi.browserPrintDialog ? loadExportImages : undefined}
           slides={slides}
           images={images}

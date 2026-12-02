@@ -164,7 +164,7 @@ export function handleGlobalKeydown(
   }
   // ⌘P print
   if (mod && !e.altKey && !e.shiftKey && (e.key === 'p' || e.key === 'P')) {
-    if (editing || inField) return
+    if (editing || (inField && !document.activeElement?.matches('.notes-pane textarea'))) return
     e.preventDefault()
     ctx.setPrintDlgOpen(true)
     return

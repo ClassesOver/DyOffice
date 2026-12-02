@@ -955,6 +955,93 @@ test('Web PowerPoint saves a website picture pasted from HTML without a bitmap',
   await expect.poll(pastes).toEqual(['picture','picture','text'])
 })
 
+test('full slide and handout printing work independently of failed notes reads',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light',autoSave:false})
+  const original=await readFile(deckFixture)
+  const {file}=await importFile(f,f.alice.token,original,'Print layouts.pptx')
+  await openDeck(f,file.fileId,'light')
+  await page.evaluate(()=>window.slidesApi.setNotes({slideIndex:1,text:'Second slide notes'}))
+  let offline=true, holdNext=false, release, reads=0
+  const pending=new Promise(resolve=>{release=resolve})
+  await page.route('**/slides/notes',async route=>{
+    if(route.request().postDataJSON().index===1){
+      reads++
+      if(offline)return route.fulfill({status:503,body:''})
+      if(holdNext){holdNext=false;await pending}
+    }
+    return route.continue()
+  })
+  await page.locator('.ribbon-tab-file').click()
+  await page.getByRole('button',{name:/^Print…/}).click()
+  const dialog=page.getByRole('dialog',{name:'Print',exact:true}),preview=dialog.frameLocator('iframe')
+  await expect(preview.locator('.page img')).toHaveCount(2)
+  assert.equal(reads,0)
+  const notes=dialog.getByRole('radio',{name:'Notes Pages',exact:true})
+  const handouts=dialog.getByRole('radio',{name:'Handouts (2 per page)',exact:true})
+  const print=dialog.getByRole('button',{name:'Print',exact:true})
+  await notes.check()
+  await expect(dialog.locator('.print-preview-empty')).toContainText('Print failed')
+  await expect(print).toBeDisabled()
+  const failedReads=reads
+  await handouts.check()
+  await expect(preview.locator('.page')).toHaveCount(1)
+  await expect(preview.locator('.page img')).toHaveCount(2)
+  await expect(print).toBeEnabled()
+  assert.equal(reads,failedReads)
+  offline=false
+  holdNext=true
+  try{
+    await notes.check()
+    await expect.poll(()=>holdNext).toBe(false)
+    await expect(print).toBeDisabled()
+    await handouts.check()
+    await expect(print).toBeEnabled()
+  }finally{release()}
+  await notes.check()
+  await expect(preview.locator('.note').nth(1)).toHaveText('Second slide notes')
+  await captureSlidePrint(page)
+  await handouts.check()
+  await print.click()
+  await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title)).toBe('Print layouts')
+  assert.doesNotMatch(await page.evaluate(()=>window.printedSlides.html),/Second slide notes/)
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+})
+
+test('printing from the notes editor includes its draft while the write is pending',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light',autoSave:false})
+  const original=await readFile(deckFixture)
+  const {file}=await importFile(f,f.alice.token,original,'Print draft.pptx')
+  await openDeck(f,file.fileId,'light')
+  await captureSlidePrint(page)
+  let release,started=false
+  const hold=new Promise(resolve=>{release=resolve})
+  await page.route('**/slides/apply',async route=>{
+    if(route.request().postDataJSON().ops.some(op=>op.op==='setNotes')){started=true;await hold}
+    await route.continue()
+  })
+  const field=page.locator('.notes-pane textarea'),draft='Current draft <&> for print'
+  try{
+    await field.fill(draft)
+    await field.press('ControlOrMeta+p')
+    const dialog=page.getByRole('dialog',{name:'Print',exact:true})
+    await expect(dialog).toBeVisible()
+    await expect.poll(()=>started).toBe(true)
+    await dialog.getByRole('radio',{name:'Current slide',exact:true}).check()
+    await dialog.getByRole('radio',{name:'Notes Pages',exact:true}).check()
+    await expect(dialog.frameLocator('iframe').locator('.note')).toHaveText(draft)
+    await dialog.getByRole('button',{name:'Print',exact:true}).click()
+    await expect.poll(()=>page.evaluate(()=>{
+      const html=window.printedSlides?.html
+      return html&&new DOMParser().parseFromString(html,'text/html').querySelector('.note')?.textContent
+    })).toBe(draft)
+  }finally{release()}
+  await expect.poll(()=>page.evaluate(()=>window.slidesApi.getNotes(0))).toBe(draft)
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+})
+
 test('PPTX prints named PDF notes for a selected hidden slide',{timeout:120000},async t=>{
   const f=await fixture(t),{page}=f
   const archive=await JSZip.loadAsync(await readFile(deckFixture))

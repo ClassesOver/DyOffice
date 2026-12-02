@@ -21,7 +21,8 @@ import {
 import { renderSlidesToImageBase64 } from '../export-render'
 import type { PrintDuplex, PrinterInfo, PrinterOption } from '../../shared/ipc'
 
-type PrintPage = { png: string; previewUrl: string; notes: string }
+type PrintImage = { png: string; previewUrl: string }
+type PreviewError = { range: number[]; error: string }
 
 type RangeMode = 'all' | 'current' | 'custom'
 
@@ -34,6 +35,7 @@ export function PrintDialog({
   slides,
   images,
   loadExportImages,
+  readNotes,
   current,
   documentName,
   onClose,
@@ -43,6 +45,7 @@ export function PrintDialog({
   slides: RenderSlide[]
   images: Map<string, HTMLImageElement>
   loadExportImages?: ActionCtx['loadExportImages']
+  readNotes: (index: number, slide: RenderSlide) => Promise<string>
   /** Current page index, for the "current slide" range */
   current: number
   documentName: string
@@ -51,9 +54,11 @@ export function PrintDialog({
 }) {
   useEscOverlay(true)
   const { lang, t } = useI18n()
-  const [pageCache, setPageCache] = useState(() => new Map<RenderSlide, PrintPage>())
+  const [pageCache, setPageCache] = useState(() => new Map<RenderSlide, PrintImage>())
   const [screenImages] = useState(images)
-  const [previewError, setPreviewError] = useState<{ range: number[]; error: string } | null>(null)
+  const [notesCache, setNotesCache] = useState(() => new Map<RenderSlide, string>())
+  const [imageError, setImageError] = useState<PreviewError | null>(null)
+  const [notesError, setNotesError] = useState<PreviewError | null>(null)
   const [layout, setLayout] = useState<PrintLayout>('full')
   const [rangeMode, setRangeMode] = useState<RangeMode>('all')
   const [customRange, setCustomRange] = useState('')
@@ -148,37 +153,57 @@ export function PrintDialog({
         const pages = missing.map(index => slides[index])
         const decoded = loadExportImages ? await loadExportImages(pages, cancel.signal) : screenImages
         const rendered = await renderSlidesToImageBase64(pages, decoded, { signal: cancel.signal })
-        const notes: string[] = []
-        for (let start = 0; start < missing.length; start += 16) {
-          cancel.signal.throwIfAborted()
-          const batch = missing.slice(start, start + 16)
-          notes.push(...await Promise.all(batch.map(index => window.slidesApi.getNotes(index))))
-        }
         cancel.signal.throwIfAborted()
         const entries = pages.map((page, i) => {
           const png = rendered[i]
           const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0))
           const previewUrl = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }))
           blobUrlsRef.current.push(previewUrl)
-          return [page, { png, previewUrl, notes: notes[i] ?? '' }] as const
+          return [page, { png, previewUrl }] as const
         })
         setPageCache(prev => new Map([...prev, ...entries]))
       } catch (err) {
-        if (!cancel.signal.aborted) setPreviewError({ range: selected, error: String(err) })
+        if (!cancel.signal.aborted) setImageError({ range: selected, error: String(err) })
       }
     })()
     return () => cancel.abort()
   }, [selected, slides, pageCache, screenImages, loadExportImages])
 
+  const needsNotes = layout === 'notes'
+  useEffect(() => {
+    if (!needsNotes) return
+    const missing = selected.filter(index => !notesCache.has(slides[index]))
+    if (!missing.length) return
+    const cancel = new AbortController()
+    setNotesError(null)
+    void (async () => {
+      try {
+        const entries: Array<[RenderSlide, string]> = []
+        for (let start = 0; start < missing.length; start += 16) {
+          const batch = missing.slice(start, start + 16)
+          const notes = await Promise.all(batch.map(i => readNotes(i, slides[i])))
+          cancel.signal.throwIfAborted()
+          batch.forEach((index, i) => entries.push([slides[index], notes[i]]))
+        }
+        setNotesCache(prev => new Map([...prev, ...entries]))
+      } catch (err) {
+        if (!cancel.signal.aborted) setNotesError({range: selected, error: String(err)})
+      }
+    })()
+    return () => cancel.abort()
+  }, [needsNotes, selected, slides, notesCache, readNotes])
+  const previewError = imageError?.range === selected ? imageError : needsNotes ? notesError : null
+
   const prepared = useMemo(() => {
-    const pages: PrintPage[] = []
+    const pages: Array<PrintImage & { notes: string }> = []
     for (const i of selected) {
       const page = pageCache.get(slides[i])
-      if (!page) return null
-      pages.push(page)
+      const note = needsNotes ? notesCache.get(slides[i]) : ''
+      if (!page || note === undefined) return null
+      pages.push({ ...page, notes: note })
     }
     return pages
-  }, [selected, slides, pageCache])
+  }, [selected, slides, pageCache, needsNotes, notesCache])
 
   const previewHtml = useMemo(() => {
     if (!prepared?.length) return null
