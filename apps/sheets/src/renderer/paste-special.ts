@@ -500,7 +500,7 @@ export async function readPasteSpecialSource(runtime: UniverRuntime): Promise<Pa
   const cache = copyCache(runtime)
   const lastCopy = internalSource(cache, cache?.getLastCopyId() ?? null)
   let html = ''
-  let text = ''
+  let text: string | undefined
   try {
     const items = await navigator.clipboard.read()
     const item = items[0]
@@ -514,7 +514,9 @@ export async function readPasteSpecialSource(runtime: UniverRuntime): Promise<Pa
   const copyId = /data-copy-id="([^\s"]+)"/.exec(html)?.[1] ?? null
   const internal = internalSource(cache, copyId)
   if (internal) return internal
-  if (text.trim() !== '') return { kind: 'text', rows: parseClipboardText(text) }
+  if (text !== undefined) {
+    return text.length ? { kind: 'text', rows: parseClipboardText(text) } : { kind: 'none' }
+  }
   return lastCopy ?? { kind: 'none' }
 }
 
@@ -550,14 +552,14 @@ function readSourceGrid(
 export type PasteSpecialResult =
   { ok: true } | { ok: false; reason: 'no-selection' | 'out-of-bounds' | 'nothing' }
 
-/// Runs the dialog's choice; Univer's own command for plain variants.
+/// Use the captured rows for external text. Univer's native commands read the clipboard again.
 export async function applyPasteSpecial(
   runtime: UniverRuntime,
   source: PasteSpecialSource,
   options: PasteSpecialOptions,
 ): Promise<PasteSpecialResult> {
   if (source.kind === 'none') return { ok: false, reason: 'nothing' }
-  if (!needsOwnLayer(options) || (source.kind === 'internal' && source.cut)) {
+  if (source.kind === 'internal' && (source.cut || !needsOwnLayer(options))) {
     const id = UNIVER_DELEGATE[options.type] ?? UNIVER_DELEGATE.all!
     await runtime.univerAPI.executeCommand(id)
     return { ok: true }

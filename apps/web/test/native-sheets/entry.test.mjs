@@ -110,6 +110,59 @@ test('native Sheets keeps the AutoSave override with its original workbook and a
  await expect(toggle).not.toBeChecked()
 })
 
+test('native Sheets copies rich multiline cells and pastes the external text selected in Paste Special',{timeout:120000},async t=>{
+ const f=await fixture(t,{nodeEngine:true}),{page,context}=f
+ const archive=await JSZip.loadAsync(f.original)
+ archive.file('xl/worksheets/sheet1.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><r><rPr><b/></rPr><t>项目</t></r><r><t xml:space="preserve">"甲"&#9;明细&#10;次行&#10;</t></r></is></c><c r="B1" t="inlineStr"><is><t>neighbor</t></is></c></row><row r="2"><c r="B2"><v>42</v></c></row></sheetData></worksheet>')
+ const source=await archive.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,source,'Clipboard.xlsx')
+ await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:f.origin})
+ await page.goto(f.origin+'/native-xlsx/?fileId='+file.fileId)
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+ const select=address=>page.evaluate(address=>{
+  const book=window.__genofficeDebug.univerAPI.getActiveWorkbook()
+  book.setActiveRange(book.getActiveSheet().getRange(address))
+ },address)
+ await select('A1:B2')
+ await page.getByRole('button',{name:/^Copy (?:⌘|Ctrl)/}).click()
+ await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toContain('neighbor')
+ const copied=await page.evaluate(async()=>{
+  const [item]=await navigator.clipboard.read()
+  return {text:await (await item.getType('text/plain')).text(),types:item.types}
+ })
+ assert.ok(copied.types.includes('text/html'))
+ assert.equal(copied.text,'"项目""甲""\t明细\n次行\n"\tneighbor\n\t42')
+ const writeText=text=>page.evaluate(text=>navigator.clipboard.writeText(text),text)
+ const dialog=page.getByRole('dialog',{name:'Paste Special',exact:true})
+ const openValues=async address=>{
+  await select(address)
+  await page.keyboard.press('Control+Alt+v')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('button',{name:'Paste Link'})).toBeDisabled()
+  await dialog.getByRole('radio',{name:'Values',exact:true}).check()
+ }
+ const read=address=>page.evaluate(address=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange(address).getValues(),address)
+ await writeText(copied.text)
+ await openValues('E1')
+ await writeText('new clipboard content')
+ await dialog.getByRole('button',{name:'OK',exact:true}).click()
+ await expect(dialog).toBeHidden()
+ const pasted=[['项目"甲"\t明细\n次行\n','neighbor'],[null,42]]
+ assert.deepEqual(await read('E1:F2'),pasted)
+ await writeText(' \t  ')
+ await openValues('H1')
+ await dialog.getByRole('button',{name:'OK',exact:true}).click()
+ await expect(dialog).toBeHidden()
+ assert.deepEqual(await read('H1:I1'),[[' ','  ']])
+ await page.locator('.qa-btn').first().click()
+ await expect.poll(async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision,{timeout:30000}).not.toBe(file.revision)
+ await page.reload()
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+ assert.deepEqual(await read('E1:F2'),pasted)
+ assert.deepEqual(await read('H1:I1'),[[' ','  ']])
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
 test('native Sheets pastes a website picture into the originally selected cell',{timeout:120000},async t=>{
  const f=await fixture(t,{nodeEngine:true}),{page}=f,file=f.opened.file
  const url='https://clipboard-images.example/sheet-picture.png'
