@@ -842,6 +842,8 @@ test('workspace PowerPoint exports a named PDF to a folder and reopens it',{skip
  const deck=await JSZip.loadAsync(await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)))
  const hidden='ppt/slides/slide2.xml'
  deck.file(hidden,(await deck.file(hidden).async('string')).replace(/<p:sld(?=\s)/,'<p:sld show="0"'))
+ const title='ppt/slides/slide1.xml'
+ deck.file(title,(await deck.file(title).async('string')).replace('<a:t></a:t>','<a:t>审阅意见</a:t>'))
  const original=await deck.generateAsync({type:'nodebuffer'})
  const {file}=await importFile(f,token,original,'Board review.pptx')
  await workspace.moveFile(token,file.fileId,{folderId:sourceFolder.id})
@@ -891,6 +893,8 @@ test('workspace PowerPoint exports a named PDF to a folder and reopens it',{skip
  assert.equal((await f.files.listFiles(token)).files.length,1)
  await expect(source.locator('.status-msg')).toContainText('Local review.pdf')
 
+ let blockedFonts=0
+ await page.route('**/*NotoSansCJKsc-Regular-subset*',route=>{blockedFonts++;return route.abort()})
  let committed
  const finishes=[]
  await page.route('**/api/v1/uploads/*/finish',async route=>{
@@ -913,7 +917,13 @@ test('workspace PowerPoint exports a named PDF to a folder and reopens it',{skip
  assert.deepEqual(finishes,[finishes[0],finishes[0]])
  const files=(await workspace.listFiles(token,{folderId:folder.id})).files
  assert.deepEqual(files.map(item=>[item.id,item.name]),[[committed.fileId,'Board proof.pdf']])
- const output=await PDFDocument.load(await f.files.readFile(token,committed.fileId,committed.revision))
+ const outputBytes=await f.files.readFile(token,committed.fileId,committed.revision)
+ const {renderPdfPages}=await import('../../server/src/pdf/raster.mjs')
+ const report=await renderPdfPages(outputBytes)
+ assert.match(report.pages[0].text,/Acceptance title/)
+ assert.ok(blockedFonts>0)
+ assert.match(report.pages[0].text,/审阅意见/)
+ const output=await PDFDocument.load(outputBytes)
  assert.equal(output.getPageCount(),1)
  assert.deepEqual(output.getPage(0).getSize(),local.getPage(0).getSize())
  await page.getByRole('tab',{name:'Board review.pptx',exact:true}).click()
@@ -1969,13 +1979,18 @@ test('PPTX presenter opens a private synced audience window',{skip:!built,timeou
  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
 })
 
-test('streamed Sheets preserves saved mixed date filter visibility through edit and reopen',{skip:!built,timeout:120000},async t=>{
+const sheetsBuilt = built || Boolean(process.env.DYOFFICE_TEST_LOCAL_SHELL_DIRECTORY && process.env.DYOFFICE_TEST_SHEETS_DIST)
+const filterReaders = process.env.DYOFFICE_TEST_HOST_MANIFEST ? ['node','rust'] : ['node']
+for (const reader of filterReaders) test(`streamed Sheets preserves saved mixed date filter visibility through edit and reopen (${reader})`,{skip:!sheetsBuilt,timeout:120000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+23
  const origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
  await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:false})
  const gateway=fileURLToPath(new URL('../../dist-sheets-server/',import.meta.url))
+ const manifest=reader==='rust'?JSON.parse(await readFile(process.env.DYOFFICE_TEST_HOST_MANIFEST,'utf8')):null
+ const engine=manifest?{DYOFFICE_NATIVE_BINARY:manifest.nativeBinary,DYOFFICE_NATIVE_SHA256:manifest.nativeSha256}
+  :{DYOFFICE_XLSX_NODE_ENGINE:join(gateway,'xlsx-node-engine.mjs')}
  const sheets=await configuredSheetsRuntime({DYOFFICE_AUTH_MODE:'local',DYOFFICE_SANDBOX_MODE:'subprocess',DYOFFICE_DEPLOYMENT_ID:f.deploymentId,
-  DYOFFICE_XLSX_NODE_ENGINE:join(gateway,'xlsx-node-engine.mjs'),DYOFFICE_XLSX_GATEWAY_RUNNER:join(gateway,'gateway-process.mjs'),DYOFFICE_NATIVE_XLSX_DIRECTORY:officeBrowserAsset('sheets'),
+  ...engine,DYOFFICE_XLSX_GATEWAY_RUNNER:join(gateway,'gateway-process.mjs'),DYOFFICE_NATIVE_XLSX_DIRECTORY:officeBrowserAsset('sheets'),
  },{enabled:true})
  f.cleanup.unshift(()=>sheets.close())
  const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,
@@ -1984,7 +1999,7 @@ test('streamed Sheets preserves saved mixed date filter visibility through edit 
  await app.listen({port,host:'127.0.0.1'})
  const zip=await JSZip.loadAsync(await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url)))
  const part='xl/worksheets/sheet1.xml'
- const filter='<autoFilter ref="A1:B5"><filterColumn colId="0"><filters blank="1"><filter val="Open &amp; ready"/><dateGroupItem year="2026" month="2" dateTimeGrouping="month"/></filters></filterColumn></autoFilter>'
+ const filter='<autoFilter xmlns:ext="urn:fixture-extension" ext:ref="C1:C5" ref="A1:B5"><filterColumn ext:colId="7" colId="0"><filters blank="1"><filter val="Open &amp; ready"/><dateGroupItem year="2026" month="2" dateTimeGrouping="month"/></filters></filterColumn></autoFilter>'
  const text=(cell,value)=>'<c r="'+cell+'" t="inlineStr"><is><t>'+value+'</t></is></c>'
  const rows='<row r="1">'+text('A1','Value')+text('B1','ID')+'</row>'+
   '<row r="2"><c r="A2" s="1"><v>46068</v></c>'+text('B2','date')+'</row>'+
@@ -1995,7 +2010,8 @@ test('streamed Sheets preserves saved mixed date filter visibility through edit 
  const xml=await zip.file(part).async('string')
  zip.file(part,xml.replace('<dimension ref="A1:F3"/>','<dimension ref="A1:ZZ20000"/>')
   .replace(/<sheetData>[\s\S]*?<\/sheetData>/,'<sheetData>'+rows+'</sheetData>'+filter))
- const {file}=await importFile(f,f.alice.token,await zip.generateAsync({type:'nodebuffer'}),'mixed-date.xlsx')
+ const original=await zip.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,original,'mixed-date.xlsx')
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const page=await browser.newPage()
  await page.addInitScript(()=>{window.__genofficeDebugHooks=true})
@@ -2038,7 +2054,9 @@ test('streamed Sheets preserves saved mixed date filter visibility through edit 
  assert.ok(savedXml.includes(filter))
  assert.match(savedXml,/<row\b[^>]*\br="5"[^>]*\bhidden="1"/)
  assert.match(savedXml,/<c\b[^>]*\br="C2"[^>]*>\s*<v>51<\/v>/)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
  await page.reload()
  await expect(html).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  await expect.poll(visible).toEqual(['date','literal','blank'])
+ assert.equal(await html.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('C2').getValue()),51)
 })
