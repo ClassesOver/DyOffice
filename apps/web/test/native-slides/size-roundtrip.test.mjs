@@ -1084,6 +1084,92 @@ test('PowerPoint Home clipboard distinguishes a table cell from the selected tab
  await expect.poll(tables).toEqual([['West','South']])
 })
 
+async function editOutputText(page,cell,marker){
+ const editor=page.locator('.slide-text-editor')
+ const current=await page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0])
+ const node=current.nodes.find(n=>cell?n.type==='table':!n.decoration&&n.type!=='table'&&n.text?.lines.length)
+ const {point}=await shapeCanvas(page,current,node.box)
+ const center=cell?point((node.cells[0].x+node.cells[0].w/2)/node.box.w,(node.cells[0].y+node.cells[0].h/2)/node.box.h):point(.5,.5)
+ await page.mouse.dblclick(center.x,center.y)
+ await expect(editor).toBeFocused()
+ await editor.press('Control+a')
+ await page.keyboard.insertText(marker)
+}
+
+test('PowerPoint image and PDF exports use canvas edits pending when the file menu opens',{timeout:120_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS(),slide=deck.addSlide()
+ slide.addText('Original heading',{x:1,y:1,w:6,h:1,fontSize:32,align:'center',valign:'middle'})
+ slide.addTable([['Original cell','East']],{x:1,y:3,w:6,h:1,fontSize:24})
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer',compression:true}))
+ await expect(page.locator('.stage-rel')).toBeVisible()
+ const fileTab=page.locator('.ribbon-tab-file'),editor=page.locator('.slide-text-editor')
+ const pngPixels=async file=>{
+  const archive=await JSZip.loadAsync(await readFile(await file.path()))
+  const [entry]=archive.file(/\.png$/)
+  return createHash('sha256').update(PNG.sync.read(await entry.async('nodebuffer')).data).digest('hex')
+ }
+ const pngButton=page.getByRole('button',{name:/^Export as PNG/})
+ const downloadPng=async()=>{
+  await fileTab.click()
+  const [file]=await Promise.all([page.waitForEvent('download'),pngButton.click()])
+  return pngPixels(file)
+ }
+ const before=await downloadPng()
+ for(const cell of [false,true]){
+  await editOutputText(page,cell,cell?'Current cell':'Current heading')
+  if(cell){
+   let rejectWrite,started=false
+   const rejection=new Promise(resolve=>{rejectWrite=resolve})
+   await page.route('**/slides/apply',async route=>{
+    started=true
+    await rejection
+    await route.fulfill({status:503,body:''})
+   },{times:1})
+   try{
+    await fileTab.click()
+    await expect.poll(()=>started).toBe(true)
+    await page.getByRole('button',{name:'Export as Video (MP4)…',exact:true}).click()
+    await expect(page.locator('.export-video-dialog')).toHaveCount(0)
+   }finally{rejectWrite()}
+   await expect(page.locator('.status-msg')).toContainText('Video export failed')
+   await expect(editor).toHaveText('Current cell')
+   await editor.focus()
+  }
+  let release,writes=0
+  const pending=new Promise(resolve=>{release=resolve})
+  const hold=async route=>{writes++;await pending;await route.continue()}
+  await page.route('**/slides/apply',hold)
+  const download=page.waitForEvent('download')
+  try{
+   await fileTab.click()
+   await expect.poll(()=>writes).toBe(1)
+   const action=cell?page.getByRole('button',{name:'Export as PDF…',exact:true}):pngButton
+   await action.click()
+  }finally{release()}
+  const output=await download
+  await page.unroute('**/slides/apply',hold)
+  await expect(editor).toHaveCount(0)
+  assert.equal(writes,1)
+  if(cell){
+   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+   const pdf=getDocument({data:Uint8Array.from(await readFile(await output.path()))})
+   try{
+    const doc=await pdf.promise,first=await doc.getPage(1)
+    const text=(await first.getTextContent()).items.map(item=>item.str).join(' ').replace(/\s+/g,' ')
+    assert.match(text,/Current heading/)
+    assert.match(text,/Current cell/)
+    assert.doesNotMatch(text,/Original cell/)
+   }finally{await pdf.destroy()}
+  }else{
+   const exported=await pngPixels(output)
+   assert.notEqual(exported,before)
+   assert.equal(exported,await downloadPng())
+  }
+ }
+ assert.equal((await f.files.openFile(f.alice.token,id)).file.revision,file.file.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+})
+
 test('PowerPoint prints the committed canvas text or table cell while preserving the saved revision',{timeout:120_000},async t=>{
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS(),slide=deck.addSlide()
  slide.addText('Old title',{x:1,y:1,w:6,h:1,fontSize:32,align:'center',valign:'middle'})
@@ -1121,15 +1207,8 @@ test('PowerPoint prints the committed canvas text or table cell while preserving
  let before=await preview()
  await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
  for(const cell of [false,true]){
-  const current=await page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0])
-  const node=current.nodes.find(n=>cell?n.type==='table':!n.decoration&&n.type!=='table'&&n.text?.lines.length)
-  const {point}=await shapeCanvas(page,current,node.box)
-  const center=cell?point((node.cells[0].x+node.cells[0].w/2)/node.box.w,(node.cells[0].y+node.cells[0].h/2)/node.box.h):point(.5,.5)
-  await page.mouse.dblclick(center.x,center.y)
-  await expect(editor).toBeFocused()
-  await editor.press('Control+a')
   const marker=cell?'New table value':'New presentation heading'
-  await page.keyboard.insertText(marker)
+  await editOutputText(page,cell,marker)
   if(!cell){
    await page.route('**/slides/apply',route=>route.fulfill({status:503,body:''}),{times:1})
    await editor.press('Control+p')

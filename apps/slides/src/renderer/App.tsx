@@ -1413,18 +1413,44 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   const nameWithAi = useCallback(async () => {
     if (await commitCustomShows()) await fileActions.nameWithAi(() => ctxRef.current, hostRef.current?.namedCopy)
   }, [commitCustomShows])
+  const flushCanvasEdit = useRef<FlushCanvasEdit | null>(null)
+  const prepareCanvasOutput = useCallback(async (
+    failure: 'appPrintFailed' | 'appExportPdfFailed' | 'appExportImagesFailed' | 'appExportVideoFailed',
+  ) => {
+    const flush = flushCanvasEdit.current
+    if (!flush) return true
+    try {
+      if (await flush() !== false) {
+        // The receipt schedules the React update. Exporters read ctxRef, so
+        // also wait for the render that adopts the new slide and closes the overlay.
+        return fileActions.waitForActiveEdit(ctxRef.current)
+      }
+      const message = t('appEditCommitPending')
+      setStatus(message)
+      showToast(message, 'error')
+    } catch (error) {
+      const message = t(failure, { error: String(error) })
+      setStatus(message)
+      showToast(message, 'error')
+    }
+    return false
+  }, [])
   const exportingImages = useRef(false)
   const exportImages = useCallback(async (format: 'png' | 'jpg' = 'png') => {
     if (exportingImages.current) return
     exportingImages.current = true
-    try { await fileActions.exportImages(ctxRef.current, format, hostRef.current?.downloadImages) }
-    finally { exportingImages.current = false }
-  }, [])
+    try {
+      if (await prepareCanvasOutput('appExportImagesFailed')) {
+        await fileActions.exportImages(ctxRef.current, format, hostRef.current?.downloadImages)
+      }
+    } finally { exportingImages.current = false }
+  }, [prepareCanvasOutput])
   const exportingPdf = useRef(false)
   const exportPdf = useCallback(async (searchable = false) => {
     if (exportingPdf.current) return
     exportingPdf.current = true
     try {
+      if (!await prepareCanvasOutput(searchable ? 'appPrintFailed' : 'appExportPdfFailed')) return
       const host = hostRef.current
       if (searchable) {
         if (host?.searchablePdf) await fileActions.printSearchablePdf(ctxRef.current,host.searchablePdf.print)
@@ -1433,8 +1459,11 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       }
     }
     finally { exportingPdf.current = false }
-  }, [])
+  }, [prepareCanvasOutput])
   const [videoDlgOpen, setVideoDlgOpen] = useState(false)
+  const openVideoExport = useCallback(async () => {
+    if (await prepareCanvasOutput('appExportVideoFailed')) setVideoDlgOpen(true)
+  }, [prepareCanvasOutput])
 
   // Headless export mode (--headless-export): this renderer lives in a hidden
   // window whose only job is to run the File menu's PDF export against a path
@@ -1467,22 +1496,9 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   }, [])
 
   const [printDlgOpen, setPrintDlgOpen] = useState(false)
-  const flushCanvasEdit = useRef<FlushCanvasEdit | null>(null)
   const openPrint = useCallback(async () => {
-    try {
-      if (await flushCanvasEdit.current?.() === false) {
-        const message = t('appEditCommitPending')
-        setStatus(message)
-        showToast(message, 'error')
-        return
-      }
-      setPrintDlgOpen(true)
-    } catch (error) {
-      const message = t('appPrintFailed', { error: String(error) })
-      setStatus(message)
-      showToast(message, 'error')
-    }
-  }, [])
+    if (await prepareCanvasOutput('appPrintFailed')) setPrintDlgOpen(true)
+  }, [prepareCanvasOutput])
   const readPrintNotes = useCallback(async (index: number, page: RenderSlide) => {
     const draft = notesDraftsRef.current.get(page.partPath ?? index)
     return draft ? draft.text : window.slidesApi.getNotes(index)
@@ -2851,7 +2867,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       else if (cmd === 'export-pdf') void exportPdf()
       else if (cmd === 'export-images') void exportImages('png')
       else if (cmd === 'export-images-jpg') void exportImages('jpg')
-      else if (cmd === 'export-video') setVideoDlgOpen(true)
+      else if (cmd === 'export-video') void openVideoExport()
       else if (cmd === 'print') void openPrint()
       // Through the preview path so the zoom pivots on the viewport center, not the scroll origin
       else if (cmd === 'zoom-in') previewZoom(nextPreset)
@@ -2868,6 +2884,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     nameWithAi,
     exportPdf,
     exportImages,
+    openVideoExport,
     openPrint,
     undo,
     redo,
@@ -3803,7 +3820,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
         onPrint={openPrint}
         onExportImages={() => void exportImages('png')}
         onExportImagesJpg={() => void exportImages('jpg')}
-        onExportVideo={() => setVideoDlgOpen(true)}
+        onExportVideo={openVideoExport}
         onFormat={onFormat}
         zoom={zoom}
         onZoom={previewZoom}

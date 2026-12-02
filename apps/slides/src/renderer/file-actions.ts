@@ -29,6 +29,10 @@ import { showToast } from './components/toast-bus'
 export async function flushActiveEdit(ctx: ActionCtx): Promise<boolean> {
   const active = document.activeElement as HTMLElement | null
   if (active?.isContentEditable) active.blur()
+  return waitForActiveEdit(ctx)
+}
+
+export async function waitForActiveEdit(ctx: ActionCtx): Promise<boolean> {
   // A button click can move focus before the asynchronous blur commit finishes.
   // The editing ref, not the currently focused node, owns the pending state.
   for (let i = 0; i < 40 && ctx.editingActiveRef.current; i++) {
