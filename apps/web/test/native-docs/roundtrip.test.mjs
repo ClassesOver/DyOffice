@@ -129,7 +129,9 @@ test('native Word Save As downloads named HTML and Markdown from the unsaved dra
  await page.keyboard.insertText(marker)
  await page.keyboard.press('Enter')
  const dialog=page.getByRole('dialog',{name:/^(Save a copy to your workspace|Download a copy)$/})
- for(const [format,name] of [['html','Web preview'],['md','Editorial notes']]){
+ const htmlName='a'.repeat(179)+'📈季度草稿'
+ const markdownName='季'.repeat(82)+'📈ab'
+ for(const [format,name] of [['html',htmlName],['md',markdownName]]){
   await page.keyboard.press('ControlOrMeta+Shift+s')
   await dialog.getByRole('combobox',{name:'File format',exact:true}).selectOption(format,{timeout:5000})
   await expect(dialog.getByRole('combobox',{name:'Folder',exact:true})).toBeHidden()
@@ -151,15 +153,16 @@ test('native Word Save As downloads named HTML and Markdown from the unsaved dra
  await dialog.getByRole('combobox',{name:'File format',exact:true}).selectOption('pdf')
  const savePdf=page.getByRole('dialog',{name:'Save as PDF',exact:true})
  await expect(savePdf.getByRole('combobox',{name:'Folder',exact:true})).toBeHidden()
- await savePdf.getByRole('textbox',{name:'File name'}).fill('Quarterly draft')
+ await savePdf.getByRole('textbox',{name:'File name'}).fill(htmlName)
  await savePdf.getByRole('button',{name:'Open print dialog',exact:true}).click()
- await expect(page.locator('html')).toHaveAttribute('data-print-title','Quarterly draft',{timeout:25000})
+ await expect(page.locator('html')).toHaveAttribute('data-print-title',htmlName,{timeout:25000})
  try{
   const bytes=await page.pdf({preferCSSPageSize:true,printBackground:true})
   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
   const task=getDocument({data:Uint8Array.from(bytes)})
   try{
    const pdf=await task.promise
+   assert.equal((await pdf.getMetadata()).info.Title,htmlName)
    assert.match((await (await pdf.getPage(1)).getTextContent()).items.map(item=>item.str??'').join(' '),new RegExp(marker))
   }finally{await task.destroy()}
  }finally{await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')))}
@@ -963,6 +966,43 @@ test('native Word exports a named PDF with mixed paper and bookmark links inside
     assert.deepEqual(printed.getPages().map(p=>[Math.round(p.getWidth()),Math.round(p.getHeight())]),[[612,792],[612,792],[792,612]])
   }finally{await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')))}
   await expect(page.locator('style[data-docs-print-paper]')).toHaveCount(0)
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+})
+
+test('native Word downloads a long-named Markdown archive with editable draft text and working image links', {timeout:90000}, async t => {
+  const f=await fixture(t),{page}=f
+  const gif=Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')
+  const doc=await parseDocx(f.original)
+  const retained=doc.blocks.filter(block=>!block.hidden&&block.docxIndex!==null)
+    .map(block=>({kind:'original',docxIndex:block.docxIndex}))
+  const original=Buffer.from(await saveDocx(doc,[...retained,{
+    kind:'image',image:{base64:gif.toString('base64'),mime:'image/gif',widthPx:36,heightPx:18},
+  }]))
+  const {file}=await importFile(f,f.alice.token,original,'Report with picture.docx')
+  await page.goto(f.origin+'/native-docx/?fileId='+file.fileId)
+  const editor=page.locator('.tiptap.doc-page[contenteditable="true"]').first()
+  await expect(editor.locator('img').first()).toBeVisible({timeout:30000})
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.insertText('Unsaved report title')
+  await page.keyboard.press('ControlOrMeta+Shift+s')
+  const dialog=page.getByRole('dialog',{name:/^(Save a copy to your workspace|Download a copy)$/})
+  await dialog.getByRole('combobox',{name:'File format',exact:true}).selectOption('md')
+  const prefix='季'.repeat(81)+' (A)',name=prefix+'📈期'
+  await dialog.getByRole('textbox',{name:'File name'}).fill(name)
+  const [download]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Download copy',exact:true}).click()])
+  const dir=await mkdtemp(join(tmpdir(),'dyoffice-word-md-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  assert.equal(download.suggestedFilename(),prefix+'📈.zip')
+  execFileSync('python3',['-m','zipfile','-e',await download.path(),dir])
+  const markdown=await readFile(join(dir,prefix+'📈.md'),'utf8')
+  assert.match(markdown,/Unsaved report title/)
+  const image=/!\[[^\]]*\]\(([^)]+)\)/.exec(markdown)
+  assert.ok(image)
+  const path=decodeURIComponent(image[1])
+  assert.equal(path,prefix+'_files/image1.gif')
+  assert.deepEqual(await readFile(join(dir,path)),gif)
   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })

@@ -42,6 +42,23 @@ test('Word Web exports plain Markdown directly', async t => {
   assert.equal(globalThis.fetch.mock.callCount(), 0)
 })
 
+test('a long Markdown export keeps each ZIP component within its own UTF-8 filename budget', async t => {
+  const { api, downloads } = fixture(t)
+  const stem = '季'.repeat(81) + ' (A)📈期'
+  assert.equal(Buffer.byteLength(stem),254)
+  const result = await api.exportMarkdown('Report.docx', imageReference('image1.png'), [
+    {name:'image1.png',src:'data:image/png;base64,'+pixel.toString('base64')},
+  ], stem + '.md')
+  assert.equal(result.ok,true)
+  assert.equal(downloads[0].name,stem.slice(0,-1)+'.zip')
+  const zip=await JSZip.loadAsync(await downloads[0].blob.arrayBuffer())
+  const name=stem.slice(0,-1)+'.md', folder='季'.repeat(81)+' (A)_files'
+  assert.equal(await zip.file(name).async('string'),`![](${encodeURIComponent(folder).replace('(', '%28').replace(')', '%29')}/image1.png)`)
+  assert.deepEqual(await zip.file(folder+'/image1.png').async('nodebuffer'),pixel)
+  for(const entry of Object.keys(zip.files))
+    for(const part of entry.split('/'))assert.ok(Buffer.byteLength(part)<=255)
+})
+
 test('Word Web bundles data and same-origin blob pictures with matching relative Markdown paths', async t => {
   const embedded = URL.createObjectURL(new Blob([pixel], { type: 'image/png' }))
   t.after(() => URL.revokeObjectURL(embedded))

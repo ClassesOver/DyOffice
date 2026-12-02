@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+Word「另存为」可保留包含中文和 emoji 的长文件名。Chromium 从未保存的草稿导出 HTML、纯 Markdown 和 PDF，核对了下载名称、PDF 标题元数据和导出正文。带图 Markdown 分别按 ZIP 文件名、正文文件名和图片目录的 UTF-8 长度预留后缀；在磁盘上解压后，正文内的相对链接可读回与原图逐字节一致的 GIF。工作区原修订及其内容保持一致。[浏览器下载与解压回归](../../../apps/web/test/native-docs/roundtrip.test.mjs) [Markdown 媒体与命名回归](../../../apps/web/test/unit/docs-markdown-export.test.mjs)
+
 PPTX 正文使用全角名称 `ＭＳ Ｐゴシック`、内嵌字体声明使用 `MS Pゴシック` 时，Web 按桌面规则匹配字体。Chromium 中样本文字的排版宽度与内嵌字形实测宽度 129.6 像素相差不到 1 像素。放映窗口加载同一字体，PDF 保留可提取文字，修改备注后保存仍保留原始全角名称和字体字节。另一份文件给这两个名称分别嵌入不同字体，下载的 PDF 第一页使用 Liberation Serif，第二页使用 Liberation Mono。[桌面与 Web 度量](../../../apps/slides/tests/system-fonts.test.ts) [浏览器保存、放映与 PDF 回归](../../../apps/web/test/native-slides/image-export.test.mjs)
 
 两页 PPTX 共用同一份内嵌字体时，Chromium 在第一页输入字体缺少的字符并保存。第二页仍能用原字体排版，重开后的文字宽度一致。随后在第二页输入粗斜体符号 `‖`，该符号只有内嵌粗体字形支持。再次保存、重开后，两份字体数据均逐字节保留。下载的 PDF 中，正文使用 Liberation Mono，符号使用 Liberation Serif Bold，历史 PPTX 原件逐字节一致。[浏览器与 PDF 回归](../../../apps/web/test/native-slides/image-export.test.mjs) [关系及字体子集回归](../../../packages/pptx-engine/tests/embedded-fonts.test.ts)

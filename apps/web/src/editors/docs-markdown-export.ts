@@ -1,5 +1,5 @@
 import { MARKDOWN_IMAGE_EXTENSIONS, MARKDOWN_MEDIA_DIR_TOKEN, type MarkdownImage } from '../../../docs/src/shared/ipc.ts'
-import { browserFileName, decodeBrowserBase64 } from './browser-download.ts'
+import { browserExportStem, decodeBrowserBase64 } from './browser-download.ts'
 
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024
 const MAX_EXPORT_BYTES = 32 * 1024 * 1024
@@ -17,13 +17,6 @@ function markdownSections(markdown: string): { text: string; fenced: boolean }[]
   }
   sections.push({ text: markdown.slice(offset), fenced: false })
   return sections
-}
-
-function safeBaseName(name: string): string {
-  const cleaned = browserFileName(name, 'Document').replace(/\p{Cs}/gu, '_')
-  // Leave room for the media directory suffix under extraction tools' 255-byte name limit.
-  const base = Array.from(cleaned).slice(0, 60).join('').replace(/[.\s]+$/g, '') || 'Document'
-  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(base) ? `_${base}` : base
 }
 
 interface EmbeddedImage { extension: string; bytes: ArrayBuffer }
@@ -59,8 +52,7 @@ export async function prepareMarkdownDownload(
   if (markdown.length > MAX_EXPORT_BYTES || images.length > MAX_IMAGES) throw new RangeError('Markdown export is too large.')
   const original = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
   if (original.size > MAX_EXPORT_BYTES) throw new RangeError('Markdown export is too large.')
-  const base = safeBaseName(name)
-  const markdownName = `${base}.md`
+  const markdownName = browserExportStem(name, 'Document', '.md') + '.md'
   if (!images.length) return { name: markdownName, blob: original, imagesDropped: 0 }
 
   const sections = markdownSections(markdown)
@@ -81,7 +73,7 @@ export async function prepareMarkdownDownload(
     mediaBytes += asset.bytes.byteLength
   }
 
-  const folder = `${base}_files`
+  const folder = browserExportStem(name, 'Document', '_files') + '_files'
   const destination = encodeURIComponent(folder).replace(/[()]/g, value => value === '(' ? '%28' : '%29')
   const content = sections.map(section => section.fenced ? section.text :
     section.text.replace(mediaReference, (_match, alt: string, source: string) => {
@@ -100,5 +92,5 @@ export async function prepareMarkdownDownload(
   for (const image of attached.values()) zip.file(`${folder}/${image.name}`, image.bytes)
   const bytes = await zip.generateAsync({ type: 'arraybuffer', compression: 'STORE' })
   if (bytes.byteLength > MAX_EXPORT_BYTES) throw new RangeError('Markdown export is too large.')
-  return { name: `${base}.zip`, blob: new Blob([bytes], { type: 'application/zip' }), imagesDropped }
+  return { name: browserExportStem(name, 'Document', '.zip') + '.zip', blob: new Blob([bytes], { type: 'application/zip' }), imagesDropped }
 }
