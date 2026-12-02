@@ -339,7 +339,20 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     if (!state) return
     for (const handler of historyHandlers) { try { handler(state) } catch { /* renderer listeners cannot change durable results */ } }
   }
-  async function requestPath(path:string,httpMethod:'GET'|'POST'|'PUT',payload?:object,beforeDispatch?:()=>void) {
+  // Both hyperlink endpoints are read-only POSTs. Repeat the identical request inside
+  // its queue slot so edits cannot move the slide generation between attempts.
+  const fetchLinkMetadata: typeof fetch = async (url, init) => {
+    try {
+      const response = await fetchImpl(url, init)
+      if (![502, 503, 504].includes(response.status)) return response
+      void response.body?.cancel().catch(() => {})
+    } catch (error) {
+      if (!(error instanceof TypeError) || init?.signal?.aborted) throw error
+    }
+    return fetchImpl(url, init)
+  }
+
+  async function requestPath(path:string,httpMethod:'GET'|'POST'|'PUT',payload?:object,beforeDispatch?:()=>void,send=fetchImpl) {
     if (disposed) throw hostError('UNAVAILABLE', 'disposed')
     const controller = new AbortController(); controllers.add(controller)
     try {
@@ -355,7 +368,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
         if(path.endsWith('/apply')&&applyFence&&!applyFence())throw hostError('UNAVAILABLE','analysis target changed')
         beforeDispatch?.()
         const proof = csrf
-        const response = await fetchImpl(path, {method:httpMethod,credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{...(payload?{'content-type':'application/json'}:{}),'x-csrf-token':proof!},...(payload?{body:JSON.stringify(payload)}:{})})
+        const response = await send(path, {method:httpMethod,credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{...(payload?{'content-type':'application/json'}:{}),'x-csrf-token':proof!},...(payload?{body:JSON.stringify(payload)}:{})})
         if (response.status === 403 && attempt === 0) { if (csrf === proof) csrf = undefined; continue }
         if (!response.ok) throw hostError(response.status === 401 || response.status === 403 ? 'UNAUTHORIZED' : response.status === 409 ? 'CONFLICT' : 'UNAVAILABLE', 'slides call')
         if (!response.headers.get('content-type')?.includes('application/json')) throw hostError('INVALID_RESPONSE', 'slides call')
@@ -370,7 +383,8 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       if(disposed||current.revision.revision!==revision||current.lease?.editorId!==authority.editorId||
         current.lease.leaseEpoch!==authority.leaseEpoch)throw hostError('CONFLICT','slides unlock')
     }:undefined
-    return requestPath(`/api/v1/files/${fileId}/slides/${method}`,'POST',{revision,generation,...input,editorId:lease?.editorId,leaseEpoch:lease?.leaseEpoch},beforeDispatch)
+    const send = method === 'links' || method === 'run-links' ? fetchLinkMetadata : fetchImpl
+    return requestPath(`/api/v1/files/${fileId}/slides/${method}`,'POST',{revision,generation,...input,editorId:lease?.editorId,leaseEpoch:lease?.leaseEpoch},beforeDispatch,send)
   }
   async function acquireSlot(){
     if (inFlight.count >= 1) await new Promise<void>(resolve => waiting.push(resolve))

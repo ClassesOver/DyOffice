@@ -18,7 +18,7 @@ import {
   type VideoExportOptions,
   type VideoExportResult,
 } from './video-export/export-video'
-import { t } from './i18n/locale'
+import { getLang, t } from './i18n/locale'
 import { showToast } from './components/toast-bus'
 
 /**
@@ -304,9 +304,7 @@ export async function exportVideoFile(
 }
 
 /**
- * Element and text-run hyperlinks of every exported page as clickable overlay
- * rects (the pages are rasterized, so links must ride along separately). Link
- * fetch failures degrade to a link-less PDF rather than failing the export.
+ * Read the shape and text hyperlinks for all visible pages before publishing the PDF.
  */
 async function collectPdfLinks(ctx: ActionCtx): Promise<ExportPdfLink[][]> {
   const modelIndexes = ctx.slides.flatMap((s, i) => (s.hidden ? [] : [i]))
@@ -317,17 +315,23 @@ async function collectPdfLinks(ctx: ActionCtx): Promise<ExportPdfLink[][]> {
     // Keep the renderer's link reads inside the browser bridge's queue limit.
     for (let offset = 0; offset < modelIndexes.length; offset += 16) {
       const batch = modelIndexes.slice(offset, offset + 16)
-      const [elements, runs] = await Promise.all([
-        Promise.all(batch.map(index => window.slidesApi.getSlideLinks(index))),
-        Promise.all(batch.map(index => window.slidesApi.getRunLinks(index))),
-      ])
-      linkLists.push(...elements)
-      runLinkLists.push(...runs)
+      // Let queued reads finish before reporting a failure and accepting another export.
+      const results = await Promise.all(batch.map(index => Promise.allSettled([
+        window.slidesApi.getSlideLinks(index),
+        window.slidesApi.getRunLinks(index),
+      ])))
+      for (const [elements, runs] of results) {
+        if (elements.status === 'rejected') throw elements.reason
+        if (runs.status === 'rejected') throw runs.reason
+        if (!Array.isArray(elements.value) || !Array.isArray(runs.value)) throw new Error('Missing slide link list')
+        linkLists.push(elements.value)
+        runLinkLists.push(runs.value)
+      }
     }
     const visible = modelIndexes.map((mi) => ctx.slides[mi]!)
     return collectExportPdfLinks(visible, linkLists, runLinkLists, pageOfModelIndex)
-  } catch {
-    return []
+  } catch (cause) {
+    throw new Error(getLang() === 'zh' ? '无法读取幻灯片超链接，请重试。' : 'Could not read slide hyperlinks. Try again.', { cause })
   }
 }
 
@@ -358,11 +362,11 @@ export async function printSearchablePdf(ctx: ActionCtx, print: BrowserSlidePdfP
   try {
     checkBrowserPdfDimensions(visible)
     ctx.setStatus(t('appPrintProgress'))
+    const links = await collectPdfLinks(ctx)
     const images = await ctx.loadExportImages(visible)
     await waitForSlideFonts()
     const pages = await renderSlidesToPdfPages(visible, images, 64 * 1024 * 1024)
     if (pages.pages.some(page => 'png' in page && !page.png)) throw new Error('A slide could not be rendered.')
-    const links = await collectPdfLinks(ctx)
     await print(exportBaseName(ctx), {...pages, widthPx:first.widthPx, heightPx:first.heightPx, links})
     ctx.setStatus('')
   } catch (error) {
@@ -389,6 +393,7 @@ export async function exportPdf(ctx: ActionCtx, outPath?: string, browserExport?
       checkBrowserPdfDimensions(visible)
       const path = await browserExport(exportBaseName(ctx),async () => {
         ctx.setStatus(t('appExportPdfProgress'))
+        const links = await collectPdfLinks(ctx)
         const images = await ctx.loadExportImages(visible)
         await waitForSlideFonts()
         const limit = 64 * 1024 * 1024
@@ -397,7 +402,7 @@ export async function exportPdf(ctx: ActionCtx, outPath?: string, browserExport?
         })
         return {
           ...pages, widthPx: visible[0].widthPx, heightPx: visible[0].heightPx,
-          links: await collectPdfLinks(ctx),
+          links,
           async rasterNode(pageIndex, nodeIndex, signal) {
             signal.throwIfAborted()
             const slide = visible[pageIndex]
@@ -420,7 +425,8 @@ export async function exportPdf(ctx: ActionCtx, outPath?: string, browserExport?
     if (!target) return false
     ctx.setStatus(t('appExportPdfProgress'))
     const { pages, fontCss } = await renderSlidesToPdfPages(visible, ctx.images)
-    const links = await collectPdfLinks(ctx)
+    // Desktop file export has historically allowed a local PDF without optional annotations.
+    const links = await collectPdfLinks(ctx).catch(() => [])
     const r = await window.slidesApi.exportPdf({
       filePath: target,
       pages,

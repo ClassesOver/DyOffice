@@ -1134,6 +1134,7 @@ test('native read calls serialize against writes and queued reads use the adopte
    assert.equal(active,1,'Server session admits only one operation at a time')
    if(method==='apply'){started.resolve();await release.promise}
    active--
+   if(method==='links'&&calls.filter(call=>call.method==='links').length===1)throw new TypeError('Connection interrupted')
    return new Response(JSON.stringify(method==='apply'?{generation:1,dirty:true,changed:[0]}:method==='run-links'?[{sourceId:'e1-title',paraIndex:0,runIndex:1,target:{kind:'slide',slideIndex:0}}]:[]),{headers:{'content-type':'application/json'}})
   }
   return server.fetchImpl(url,init)
@@ -1143,7 +1144,7 @@ test('native read calls serialize against writes and queued reads use the adopte
  const reads=Promise.all([bridge.api.getAnimations(0),bridge.api.getSlideLinks(0),bridge.api.getRunLinks(0)])
  release.resolve();assert.equal(await write,true)
  assert.deepEqual((await reads)[2],[{sourceId:'e1-title',paraIndex:0,runIndex:1,target:{kind:'slide',slideIndex:0}}])
- assert.deepEqual(calls,[{method:'apply',generation:0},{method:'animations',generation:1},{method:'links',generation:1},{method:'run-links',generation:1}])
+ assert.deepEqual(calls,[{method:'apply',generation:0},{method:'animations',generation:1},{method:'links',generation:1},{method:'links',generation:1},{method:'run-links',generation:1}])
 })
 
 test('a mutation queued behind reopening cannot edit a replaced session or report false success',async t=>{

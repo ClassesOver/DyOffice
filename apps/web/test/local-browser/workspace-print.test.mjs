@@ -893,6 +893,21 @@ test('workspace PowerPoint exports a named PDF to a folder and reopens it',{skip
  assert.equal((await f.files.listFiles(token)).files.length,1)
  await expect(source.locator('.status-msg')).toContainText('Local review.pdf')
 
+ const uploads=[]
+ const trackUpload=request=>{if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/files/uploads')uploads.push(request.url())}
+ page.on('request',trackUpload)
+ const missingLinks=route=>route.fulfill({status:503,body:''})
+ await page.route('**/slides/links',missingLinks)
+ await exportPdf()
+ await name.fill('Board proof')
+ await location.selectOption(folder.id)
+ await destination.getByRole('button',{name:'Save copy',exact:true}).click()
+ await expect(source.locator('.status-msg')).toContainText('PDF export failed')
+ assert.deepEqual(uploads,[])
+ assert.deepEqual((await workspace.listFiles(token,{folderId:folder.id})).files,[])
+ await page.unroute('**/slides/links',missingLinks)
+ page.off('request',trackUpload)
+
  let blockedFonts=0
  await page.route('**/*NotoSansCJKsc-Regular-subset*',route=>{blockedFonts++;return route.abort()})
  let committed

@@ -30,6 +30,8 @@ PowerPoint 直接下载 PDF 和保存 PDF 到工作区共用桌面 SVG 页面。
 
 同一份三页 PPTX 的直接下载版和 Chromium 打印版都保留了旋转形状的链接位置。第一页的 3 × 2 英寸矩形旋转 90° 并水平翻转后，外链的点击区域为 2 × 3 英寸，四条边与预期位置的差值均小于 2 磅。形状中的“Open appendix”可选择，两个单词上的链接都指向原文稿第三页。中间的隐藏页没有导出，两个 PDF 的实际目标均为第二页“Visible appendix”。源 PPTX 修订及字节经核对。[两种 PDF 成品](../../../apps/web/test/native-slides/image-export.test.mjs) [嵌套组与文字点击区域](../../../apps/slides/tests/export-links.test.ts)
 
+Web 导出 PDF 时会在同一幻灯片修订上重试一次暂时失败的链接读取。Chromium 分别让形状链接和文字链接请求首次返回 503，然后核对直接下载和打印两份 PDF 的外链、点击区域、跨页目标及源 PPTX 字节。持续返回 503 时，两种入口均提示无法读取幻灯片超链接，未产生下载或打开打印窗口。保存到工作区时，同样的故障没有发起上传，目标文件夹仍为空。解除故障后成功保存并重开了指定文件夹中的 PDF。[下载及打印成品](../../../apps/web/test/native-slides/image-export.test.mjs) [工作区保存](../../../apps/web/test/local-browser/workspace-print.test.mjs) [读取重试与编辑顺序](../../../apps/web/test/native-slides/bridge.test.mjs)
+
 同一份 PPTX 的 Times New Roman 粗斜体、Courier New 斜体和 Arial 粗体分别直接导出和打印为 PDF。直接下载版的三段文字均可选择，分别嵌入 Liberation Serif 粗斜体、Liberation Mono 斜体和 Liberation Sans 粗体。与 Chromium 打印版逐段对照，文字宽度和基线起点的差值均小于 2 磅。[下载与打印成品对照](../../../apps/web/test/native-slides/image-export.test.mjs)
 
 直接导出时，如果找不到可嵌入的字形，Web 会用编辑器画布绘制该对象，并在同一位置保留可选择、可搜索的文字层。Chromium 阻断中文替代字体后，同页另一个文本框和矢量矩形仍保留。与有字体的 PDF 相比，中文标题仍旋转 30°，文字起点和宽度的差值都小于 1 磅。PDFium 渲染的标题笔画像素与编辑器导出的 PNG 重合超过 90%。带阴影和倒影的形状只提取出一份原文，其中的希伯来文字方向和 👩‍⚕️ 的完整 Unicode 序列均已核对。工作区保存后重开的 PDF 同样能提取缺字体的“审阅意见”。整页 SVG 无法转换时，仍使用整页图片回退。[缺字与效果成品](../../../apps/web/test/native-slides/image-export.test.mjs) [工作区 PDF 重开](../../../apps/web/test/local-browser/workspace-print.test.mjs)

@@ -1070,10 +1070,31 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
       assert.ok((await (await pdf.getPage(2)).getTextContent()).items.some(item=>item.str==='Visible appendix'))
     }finally{await task.destroy()}
   }
+  // A temporary outage on one hyperlink read must preserve annotations on every page.
+  let temporaryFailures=0
+  const unavailable=route=>{temporaryFailures++;return route.fulfill({status:503,body:''})}
+  await page.route('**/slides/links',unavailable,{times:1})
   await page.locator('.ribbon-tab-file').click()
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
   await verify(await readFile(await download.path()))
+  assert.equal(temporaryFailures,1)
   await captureSlidePrint(page)
+  const failedDownloads=[]
+  const trackDownload=file=>failedDownloads.push(file)
+  page.on('download',trackDownload)
+  const blocked=route=>route.fulfill({status:503,body:''})
+  await page.route('**/slides/run-links',blocked)
+  for(const [menu,message] of [['Export as PDF…','PDF export failed'],['Save as searchable PDF…','Print failed']]){
+    await page.locator('.ribbon-tab-file').click()
+    await page.getByRole('button',{name:menu,exact:true}).click()
+    await expect(page.locator('.status-msg')).toContainText(message)
+    await expect(page.locator('.status-msg')).toContainText('Could not read slide hyperlinks')
+  }
+  assert.deepEqual(failedDownloads,[])
+  assert.equal(await page.evaluate(()=>window.printedSlides),undefined)
+  await page.unroute('**/slides/run-links',blocked)
+  page.off('download',trackDownload)
+  await page.route('**/slides/run-links',unavailable,{times:1})
   await page.locator('.ribbon-tab-file').click()
   await page.getByRole('button',{name:'Save as searchable PDF…',exact:true}).click()
   await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title)).toBe('Linked appendix')
@@ -1082,6 +1103,7 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
     await preview.setContent(await page.evaluate(()=>window.printedSlides.html))
     await verify(await preview.pdf({preferCSSPageSize:true,printBackground:true}))
   }finally{await preview.close()}
+  assert.equal(temporaryFailures,2)
   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
