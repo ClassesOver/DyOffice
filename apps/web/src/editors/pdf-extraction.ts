@@ -8,10 +8,10 @@ export type PdfPageLayout={kind:'split';perPage:2|4|9}|{kind:'merge';perSheet:nu
 
 export const MAX_WORKSPACE_COPY_BYTES=32*1024*1024
 export type PdfCopyDestination={name:string;folderId?:string}
-type PublicationDestination=PdfCopyDestination&{format?:WorkspaceFileFormat}
+type PublicationDestination=PdfCopyDestination&{format?:WorkspaceFileFormat;uniqueName?:boolean}
 type Prepared={uploadId:string;fileId:string;sha256:string;size:number;receipt?:RevisionRef;delivered?:boolean;expired?:boolean}
 type PresentCopy=(receipt:RevisionRef,signal?:AbortSignal)=>Promise<void>
-type PendingCopies={files:Prepared[];revealBatch?:PresentCopy;delivery?:'open'|'save';format?:WorkspaceFileFormat}
+type PendingCopies={files:Prepared[];revealBatch?:PresentCopy;delivery?:'open'|'save';format?:WorkspaceFileFormat;uniqueName?:boolean}
 /** Recovery resumes the same ordered uploads without regenerating the PDFs. */
 export function createPdfExtraction({fileId,name,language='zh',request,getRevision,onCreated,onSaved,onBatchPublished}:{language?:'en'|'zh';fileId:string;name:string;request:SettingsRequest;getRevision:()=>string;onCreated?:PresentCopy;onSaved?:PresentCopy;onBatchPublished?:PresentCopy}){
  const text=pdfWorkspaceCopyStrings[language]
@@ -21,14 +21,14 @@ export function createPdfExtraction({fileId,name,language='zh',request,getRevisi
  const remove=async(uploadId:string)=>{await request(`/api/v1/uploads/${encodeURIComponent(uploadId)}`,'DELETE').catch(()=>{})}
  const updateProgress=()=>{if(pending)progress={created:pending.files.filter(item=>!!item.receipt).length,total:pending.files.length}}
  async function finish(signal?:AbortSignal){
-  const {files:queue,revealBatch,delivery,format='pdf'}=pending!
+  const {files:queue,revealBatch,delivery,format='pdf',uniqueName}=pending!
   const present=delivery==='save'?onSaved:onCreated
   for(const current of queue){
    signal?.throwIfAborted()
    if(current.delivered||current.expired)continue
    if(!current.receipt){
     let result:{format:string;file:RevisionRef}
-    try{result=await request(`/api/v1/uploads/${encodeURIComponent(current.uploadId)}/finish`,'POST',undefined,signal)}
+    try{result=await request(`/api/v1/uploads/${encodeURIComponent(current.uploadId)}/finish${uniqueName?'?uniqueName=1':''}`,'POST',undefined,signal)}
     catch(error){
      // 只有 410 证明上传在发布前过期；409 也可能在发布后因授权版本变化返回。
      if((error as {status?:number})?.status===410){
@@ -111,7 +111,7 @@ export function createPdfExtraction({fileId,name,language='zh',request,getRevisi
    busy=true
    try{return await finish(signal)}finally{busy=false}
   },
-  async publish(bytes:Uint8Array<ArrayBuffer>,{format='pdf',...destination}:PublicationDestination,active:()=>boolean,signal?:AbortSignal,delivery:'open'|'save'='open'){
+  async publish(bytes:Uint8Array<ArrayBuffer>,{format='pdf',uniqueName,...destination}:PublicationDestination,active:()=>boolean,signal?:AbortSignal,delivery:'open'|'save'='open'){
    const check=()=>{
     signal?.throwIfAborted()
     if(!active())throw Error('Copy authorization changed.')
@@ -133,7 +133,7 @@ export function createPdfExtraction({fileId,name,language='zh',request,getRevisi
     check()
     await request(`/api/v1/uploads/${encodeURIComponent(uploadId)}/content`,'PUT',new Blob([bytes]),signal)
     check()
-    pending={files:[{uploadId,fileId:stage.fileId,sha256,size:bytes.byteLength}],delivery,format};updateProgress()
+    pending={files:[{uploadId,fileId:stage.fileId,sha256,size:bytes.byteLength}],delivery,format,uniqueName};updateProgress()
     finishStarted=true
     return await finish(signal)
    }catch(error){

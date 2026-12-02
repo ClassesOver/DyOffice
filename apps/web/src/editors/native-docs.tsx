@@ -281,7 +281,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
       if(destination.download)return await downloadMailMerge({...input,files},source.name,signal)
       if(!await draftAuthority.verify()||!active())return reportMailMerge({ok:false,count:0})
       mailMergeOutput??=createMailMergeWorkspaceOutput({fileId,name:source.name,request,getRevision:()=>host.getState(fileId).revision.revision})
-      return reportMailMerge(await mailMergeOutput.publish(files,destination.folderId,active,signal))
+      return reportMailMerge(await mailMergeOutput.publish(files,{folderId:destination.folderId,uniqueName:folderOnly},active,signal))
     }catch{
       return signal.aborted?{ok:false,canceled:true}:reportMailMerge({ok:false,count:0})
     }finally{copying=false;if(!disposed)changed()}

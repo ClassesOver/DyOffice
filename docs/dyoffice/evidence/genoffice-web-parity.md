@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+Word 邮件合并将两条同名收件人记录保存到已有 `lEe.docx` 的工作区文件夹时，Chromium 生成了 `Lee-2.docx` 和 `Lee-3.docx`。根目录已有的 `Lee-3.docx` 不占用目标文件夹的编号。首次保存回执丢失后，重试确认了原上传，已有文档的修订和字节均保留。逐份读取 DOCX 核对了两条收件人代码。下载 ZIP 使用包内编号，两条记录分别保存在 `Lee.docx` 和 `Lee-2.docx`。[浏览器邮件合并回归](../../../apps/web/test/native-docs/roundtrip.test.mjs) [桌面端文件命名回归](../../../apps/docs/tests/merge-output.test.ts)
+
 Word「另存为」可保留包含中文和 emoji 的长文件名。Chromium 从未保存的草稿导出 HTML、纯 Markdown 和 PDF，核对了下载名称、PDF 标题元数据和导出正文。带图 Markdown 分别按 ZIP 文件名、正文文件名和图片目录的 UTF-8 长度预留后缀；在磁盘上解压后，正文内的相对链接可读回与原图逐字节一致的 GIF。工作区原修订及其内容保持一致。[浏览器下载与解压回归](../../../apps/web/test/native-docs/roundtrip.test.mjs) [Markdown 媒体与命名回归](../../../apps/web/test/unit/docs-markdown-export.test.mjs)
 
 PPTX 正文使用全角名称 `ＭＳ Ｐゴシック`、内嵌字体声明使用 `MS Pゴシック` 时，Web 按桌面规则匹配字体。Chromium 中样本文字的排版宽度与内嵌字形实测宽度 129.6 像素相差不到 1 像素。放映窗口加载同一字体，PDF 保留可提取文字，修改备注后保存仍保留原始全角名称和字体字节。另一份文件给这两个名称分别嵌入不同字体，下载的 PDF 第一页使用 Liberation Serif，第二页使用 Liberation Mono。[桌面与 Web 度量](../../../apps/slides/tests/system-fonts.test.ts) [浏览器保存、放映与 PDF 回归](../../../apps/web/test/native-slides/image-export.test.mjs)

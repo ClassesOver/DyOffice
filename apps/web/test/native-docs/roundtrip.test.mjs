@@ -643,6 +643,7 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   const csv='Name,Code\nAda,0007\nGrace,0100'
   await pick('recipients.csv','text/csv',Buffer.from(csv))
   await panel.getByRole('button',{name:'Name',exact:true}).click()
+  await panel.getByRole('button',{name:'Code',exact:true}).click()
   await expect(panel.locator('.mailmerge-preview')).toContainText('Ada')
   await panel.getByRole('radio',{name:'One document for all records'}).check()
   const single=await merge()
@@ -653,7 +654,7 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   assert.doesNotMatch(all,/MERGEFIELD/)
 
   const {csvToXlsxBuffer}=await import('@genoffice/xlsx-gateway/gateway/csv-import-xlsx')
-  const xlsx=await csvToXlsxBuffer('Name,Code\nLee,0007\nLee,0100','Recipients')
+  const xlsx=await csvToXlsxBuffer('Name,Code\nLee,West-007\nLee,East-100','Recipients')
   const workspace=createWorkspaceService(f.transactions)
   const folder=await workspace.createFolder(f.alice.token,{name:'Campaigns',parentId:null})
   const savedCsv=Buffer.from('Name,Code\nRiley,0007')
@@ -688,9 +689,10 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   const batch=await merge()
   const zip=await JSZip.loadAsync(await readFile(await batch.path()))
   assert.deepEqual(Object.keys(zip.files),['Lee.docx','Lee-2.docx'])
-  for(const entry of Object.values(zip.files)){
-    const xml=await documentXml(await entry.async('nodebuffer'))
+  for(const [name,code] of [['Lee.docx','West-007'],['Lee-2.docx','East-100']]){
+    const xml=await documentXml(await zip.file(name).async('nodebuffer'))
     assert.match(xml,/<w:t[^>]*>[^<]*Lee/)
+    assert.ok(xml.includes(code))
     assert.doesNotMatch(xml,/MERGEFIELD/)
   }
 
@@ -715,6 +717,9 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   await expect(outputFolder).toHaveValue(folder.id)
   await output.getByRole('button',{name:'Cancel',exact:true}).click()
   assert.equal((await f.files.listFiles(f.alice.token)).files.length,3)
+  const existing=(await importFile(f,f.alice.token,f.original,'lEe.docx')).file
+  await workspace.moveFile(f.alice.token,existing.fileId,{folderId:archive.id})
+  await importFile(f,f.alice.token,f.original,'Lee-3.docx')
   const listCopies=async()=>(await workspace.listFiles(f.alice.token,{folderId:archive.id})).files
   const verifyCopy=async name=>{
     const item=(await listCopies()).find(candidate=>candidate.name===name)
@@ -723,7 +728,7 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
     return documentXml(await f.files.readFile(f.alice.token,copy.fileId,copy.revision))
   }
   const finishes=[]
-  await page.route('**/api/v1/uploads/*/finish',async route=>{
+  await page.route(url=>/^\/api\/v1\/uploads\/[^/]+\/finish$/.test(url.pathname),async route=>{
     finishes.push(route.request().url())
     if(finishes.length===1){
       const response=await route.fetch()
@@ -741,13 +746,16 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   await confirm.click()
   await expect(page.getByText('Saved 2 merged documents.',{exact:true})).toBeVisible({timeout:20000})
   await expect(confirm).toHaveCount(0)
-  assert.deepEqual((await listCopies()).map(item=>item.name).sort(),['Lee-2.docx','Lee.docx'])
+  assert.deepEqual((await listCopies()).map(item=>item.name).sort(),['Lee-2.docx','Lee-3.docx','lEe.docx'])
+  assert.equal((await f.files.openFile(f.alice.token,existing.fileId)).file.revision,existing.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,existing.fileId,existing.revision),f.original)
   assert.equal(finishes.length,3)
   assert.equal(finishes[0],finishes[1])
   assert.notEqual(finishes[2],finishes[0])
-  for(const name of ['Lee.docx','Lee-2.docx']){
+  for(const [name,code] of [['Lee-2.docx','West-007'],['Lee-3.docx','East-100']]){
     const xml=await verifyCopy(name)
     assert.match(xml,/<w:t[^>]*>[^<]*Lee/)
+    assert.ok(xml.includes(code))
     expectPaper(xml,13680,5940)
   }
   await page.getByRole('button',{name:'Start Mail Merge',exact:true}).click()
@@ -767,7 +775,7 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   assert.deepEqual(await f.files.readFile(f.alice.token,recipient.fileId,recipient.revision),xlsx)
   assert.equal((await f.files.openFile(f.alice.token,csvSource.fileId)).file.revision,csvSource.revision)
   assert.deepEqual(await f.files.readFile(f.alice.token,csvSource.fileId,csvSource.revision),savedCsv)
-  assert.equal((await f.files.listFiles(f.alice.token)).files.length,6)
+  assert.equal((await f.files.listFiles(f.alice.token)).files.length,8)
 })
 
 test('Web Word compares an unsaved draft with a local DOCX without changing either file',{timeout:120000},async t=>{

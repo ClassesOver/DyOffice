@@ -66,21 +66,14 @@ export function namedMailMergeFiles({mode, files}: MergeOutputRequest): MergeOut
   if (!files.length || files.length > ROW_LIMIT - 1 || files.some(file => !file.data.byteLength) ||
       ((mode === 'single' || mode === 'labels') && files.length !== 1) ||
       files.reduce((sum, file) => sum + file.data.byteLength, 0) > BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES) return []
-  const used = new Set<string>()
-  return files.map(file => {
-    const name = mailMergeDocxName(file.name), stem = name.slice(0, -5)
-    let entry = name
-    for (let i = 2; used.has(entry.toLowerCase()); i++) entry = `${stem}-${i}.docx`
-    used.add(entry.toLowerCase())
-    return {...file, name: entry}
-  })
+  return files.map(file => ({...file, name: mailMergeDocxName(file.name)}))
 }
 
 export function createMailMergeWorkspaceOutput(options: Parameters<typeof createPdfExtraction>[0]) {
   const publisher = createPdfExtraction(options)
   type Batch = {
     files: MergeOutputRequest['files']
-    folderId?: string
+    destination: {folderId?: string; uniqueName: boolean}
     active: () => boolean
     written: number
   }
@@ -93,7 +86,7 @@ export function createMailMergeWorkspaceOutput(options: Parameters<typeof create
       }
       for (const file of current.files.slice(current.written)) {
         if (!await publisher.publish(new Uint8Array(file.data), {
-          name: file.name, folderId: current.folderId, format: 'docx',
+          ...current.destination, name: file.name, format: 'docx',
         }, current.active, signal, 'save')) throw Error('The document could not be published')
         current.written++
       }
@@ -106,9 +99,9 @@ export function createMailMergeWorkspaceOutput(options: Parameters<typeof create
   }
   return {
     hasPending: () => !!batch && publisher.hasPending(),
-    async publish(files: Batch['files'], folderId: string | undefined, active: Batch['active'], signal: AbortSignal) {
+    async publish(files: Batch['files'], destination: Batch['destination'], active: Batch['active'], signal: AbortSignal) {
       if (batch) return {ok: false, count: batch.written}
-      batch = {files, folderId, active, written: 0}
+      batch = {files, destination, active, written: 0}
       return write(batch, signal)
     },
     async confirm(signal: AbortSignal) {
@@ -135,7 +128,14 @@ export async function downloadMailMerge(
 
   const { default: JSZip } = await import('jszip')
   const zip = new JSZip()
-  for (const file of files) zip.file(file.name, file.data)
+  const used = new Set<string>()
+  for (const file of files) {
+    const stem = file.name.slice(0, -5)
+    let entry = file.name
+    for (let i = 2; used.has(entry.toLowerCase()); i++) entry = `${stem}-${i}.docx`
+    zip.file(entry, file.data)
+    used.add(entry.toLowerCase())
+  }
   const archive = await zip.generateAsync({type:'blob',compression:'STORE'})
   signal.throwIfAborted()
   const name = browserFileName(templateName.replace(/\.docx$/i, ''), 'document') + '-merged.zip'

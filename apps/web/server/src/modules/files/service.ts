@@ -381,8 +381,8 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
           const names = (await connection.query<{name:string}>(`SELECT lower(f.name) AS name FROM files f
             LEFT JOIN workspace_file_state s ON s.deployment_id=f.deployment_id AND s.owner_id=f.owner_id AND s.file_id=f.id
             WHERE f.deployment_id=$1 AND f.owner_id=$2 AND f.deleted_at IS NULL AND f.purge_started_at IS NULL
-              AND s.folder_id IS NULL AND starts_with(lower(f.name),lower($3))`,
-            [...scope(principal),prefix],
+              AND s.folder_id IS NOT DISTINCT FROM $3::uuid AND starts_with(lower(f.name),lower($4))`,
+            [...scope(principal),folderId,prefix],
           )).rows
           const occupied = new Set(names.map(item=>item.name))
           for (let index = 2; occupied.has(name.toLowerCase());index++) {
