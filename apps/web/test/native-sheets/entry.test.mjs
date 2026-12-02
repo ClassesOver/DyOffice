@@ -284,6 +284,52 @@ test('native Sheets keeps shared formulas editable after replacing their master 
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
 })
 
+test('native Sheets fills formulas with a Unicode sheet reference and defined name', {timeout:120000}, async t => {
+ const f=await fixture(t,{nodeEngine:true}),{page}=f
+ const archive=await JSZip.loadAsync(f.original), path='xl/worksheets/sheet1.xml'
+ const workbook=await archive.file('xl/workbook.xml').async('string')
+ archive.file('xl/workbook.xml',workbook.replaceAll('Acceptance','汇总').replace('name="Revenue"','name="库存A1"').replace('$A$2:$A$3','$A$4'))
+ const formula='汇总!a1+库存A1'
+ const rows=[
+  `<row r="1"><c r="A1"><v>10</v></c><c r="B1"><f>${formula}</f><v>17</v></c><c r="C1"><f t="shared" ref="C1:C3" si="0">${formula}</f><v>17</v></c></row>`,
+  '<row r="2"><c r="A2"><v>20</v></c><c r="C2"><f t="shared" si="0"/><v>27</v></c></row>',
+  '<row r="3"><c r="A3"><v>30</v></c><c r="C3"><f t="shared" si="0"/><v>37</v></c></row>',
+  '<row r="4"><c r="A4"><v>7</v></c></row>',
+ ]
+ archive.file(path,(await archive.file(path).async('string')).replace(/<sheetData>[\s\S]*?<\/sheetData>/,'<sheetData>'+rows.join('')+'</sheetData>'))
+ const source=await archive.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,source,'Formula fill.xlsx')
+ await page.goto(f.origin+'/native-xlsx/?fileId='+file.fileId)
+ const ready=()=>expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+ await ready()
+ const result=await page.evaluate(async()=>{
+  const {univerAPI,applyOps}=window.__genofficeDebug
+  const sheetId=univerAPI.getActiveWorkbook().getActiveSheet().getSheetId()
+  return applyOps([{op:'fill_range',sheetId,source:'B1',target:'B1:B3'}])
+ })
+ assert.equal(result.ok,true,JSON.stringify(result))
+ const cells=()=>page.evaluate(()=>{
+  const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet()
+  return ['B2','C2','B3','C3'].map(address=>{
+   const cell=sheet.getRange(address)
+   return [cell.getFormula(),cell.getValue()]
+  })
+ })
+ const expected=[['=汇总!A2+库存A1',27],['=汇总!A2+库存A1',27],['=汇总!A3+库存A1',37],['=汇总!A3+库存A1',37]]
+ await expect.poll(cells).toEqual(expected)
+ await page.locator('.qa-btn').first().click()
+ const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await expect.poll(revision,{timeout:30000}).not.toBe(file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+ const xml=await saved.file(path).async('string')
+ assert.ok(xml.includes('<f>汇总!A2+库存A1</f>'))
+ assert.ok(xml.includes('<f>汇总!A3+库存A1</f>'))
+ await page.reload()
+ await ready()
+ await expect.poll(cells).toEqual(expected)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
 test('native Sheets pastes a website picture into the originally selected cell',{timeout:120000},async t=>{
  const f=await fixture(t,{nodeEngine:true}),{page}=f,file=f.opened.file
  const url='https://clipboard-images.example/sheet-picture.png'

@@ -143,6 +143,8 @@ Excel 读取共享公式时按数值识别组号。同一份 XLSX 中，两组�
 
 含小写引用的共享公式 `a2*2` 向下展开时，Web 与桌面端均得到 `A3*2` 和 `A4*2`。Chromium 用小写主公式验证了编辑、保存和重开。结构编辑与公式平移的回归同时核对了混合大小写地址、字符串、表格列名和工作簿定义的名称。[工作簿回归](../../../apps/web/test/native-sheets/shared-formulas.test.mjs) [浏览器测试](../../../apps/web/test/native-sheets/entry.test.mjs) [公式平移](../../../apps/sheets/tests/shared-formula-materialize.test.ts)
 
+在名为“汇总”的工作表中，Chromium 将 `汇总!a1+库存A1` 从 B1 填充到 B3。B2 和 B3 的引用各下移一行，定义名称“库存A1”保持原样，计算结果为 27 和 37。相同文件中 C 列的共享公式经桌面 Rust 读取器对照，与浏览器填充结果一致。浏览器另核对了保存包内公式、重开后的值和历史原件。[填充与重开](../../../apps/web/test/native-sheets/entry.test.mjs) [共享公式索引](../../../apps/sheets/tests/shared-formula-index.test.ts)
+
 Excel 在工作簿内选择“数值”并转置时，日期序号、百分比、带单位的小数、重算后的公式值和布尔值保留原始类型，富文本转为纯文本。Chromium 将一行粘贴到一列，核对六个目标单元格的值、类型和原有数字格式。对带格式的目标执行“加”后，富文本保持原样，数值按原始精度相加。两处结果和目标格式均通过 XLSX 保存重开复验，历史原件经字节比对一致。[工作簿内转置与加法回归](../../../apps/web/test/native-sheets/entry.test.mjs)
 
 Excel 的“选择性粘贴”使用打开对话框时读取的外部文本。在 Chromium 中从功能区复制两行两列，将系统剪贴板中的纯文本交给对话框，再改写剪贴板，粘贴结果仍保留原来的单元格边界、引号、制表符和末尾换行。另一次粘贴核对了两个仅含空格的单元格。保存并重开 XLSX 后，两处结果均一致，历史版本与导入文件逐字节相同。[剪贴板和保存重开回归](../../../apps/web/test/native-sheets/entry.test.mjs)

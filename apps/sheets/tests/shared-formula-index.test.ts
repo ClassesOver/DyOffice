@@ -27,6 +27,11 @@ const listed: WorkbookSharedFormulaGroup = {
 }
 
 describe('sharedFormulaText', () => {
+  it('reconstructs the same cross-sheet formula as the workbook reader', () => {
+    const group = { ...column, formula: '=汇总!a2+库存A1' }
+    expect(sharedFormulaText(group, group.row + 1, group.column)).toBe('=汇总!A3+库存A1')
+  })
+
   it('shifts relative references by the follower offset and pins absolute ones', () => {
     expect(sharedFormulaText(column, 3, 4)).toBe('=D4+$A$1+Other!B3')
     expect(sharedFormulaText(column, 5, 5)).toBe('=E6+$A$1+Other!C5')

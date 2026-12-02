@@ -15,6 +15,8 @@ import type { StructuralOperation } from './workbook-dsl.ts'
  * Function names like LOG10 are protected by boundary checks.
  */
 
+export { offsetFormulaRefs } from './formula-references.ts'
+
 export interface ShiftSpec {
   readonly axis: 'row' | 'column'
   /** 0-based first affected index */
@@ -64,7 +66,7 @@ function formatRef(part: RefPart): string {
 /**
  * Shifted reference. null means the ref fell inside a deleted region; undefined
  * means the shift pushed it past the grid edge, which Excel rewrites to #REF!
- * as surely (offsetRefPart has the mirror check for copy/fill).
+ * as surely.
  */
 function shiftRefPart(part: RefPart, spec: ShiftSpec): RefPart | null | undefined {
   const value = spec.axis === 'row' ? part.row : part.col
@@ -109,18 +111,6 @@ export interface FormulaShiftResult {
   readonly hasRefError: boolean
 }
 
-/**
- * @param formulaSheetMatchesOp true when the cell holding this formula lives
- *        on the sheet the structural op targets (bare refs are rewritten)
- * @param opSheetName name of the op's target sheet (matches explicit prefixes)
- */
-function offsetRefPart(part: RefPart, rowDelta: number, columnDelta: number): RefPart | null {
-  const row = part.rowAbs === '$' ? part.row : part.row + rowDelta
-  const col = part.colAbs === '$' ? part.col : part.col + columnDelta
-  if (row < 0 || row >= MAX_GRID_ROWS || col < 0 || col >= MAX_GRID_COLUMNS) return null
-  return { ...part, row, col }
-}
-
 // Whole-column spans (B:D) — REF_RE only matches refs with a row component,
 // so these need their own pass (fill-right must shift =SUM(B:B) to =SUM(C:C)).
 // The `:` in the lookbehind stops the second column of one span (or the end
@@ -146,88 +136,10 @@ const ROW_SPAN_RE =
   /(?<![A-Za-z0-9_.$!:])(?:(?:'((?:[^']|'')+)'|([A-Za-z0-9_.]+))!)?(\$?)([0-9]{1,7}):(\$?)([0-9]{1,7})(?![A-Za-z0-9($!:])/g
 
 /**
- * Rewrites A1-style references for COPY/FILL semantics (Excel's fill handle):
- * relative axes shift by the cell's offset from its source cell, `$`-anchored
- * axes stay pinned, and references pushed off the grid become #REF!.
- * Sheet-qualified refs shift too (as in Excel), string literals are skipped,
- * and whole-row spans (3:5) shift on fill-down while whole-column spans
- * shift on fill-right ($ pins either axis; off-grid becomes #REF!).
+ * @param formulaSheetMatchesOp true when the cell holding this formula lives
+ *        on the sheet the structural op targets (bare refs are rewritten)
+ * @param opSheetName name of the op's target sheet (matches explicit prefixes)
  */
-export function offsetFormulaRefs(formula: string, rowDelta: number, columnDelta: number): string {
-  if (rowDelta === 0 && columnDelta === 0) return formula
-  const segments = formula.split(REWRITE_SKIP_RE)
-  const rewritten = segments.map((segment, index) => {
-    if (index % 2 === 1) return segment
-    let out = segment.replace(
-      REF_RE,
-      (match, quoted, bare, aAbsC, aCol, aAbsR, aRow, bAbsC, bCol, bAbsR, bRow) => {
-        const prefix = quoted !== undefined ? `'${quoted}'!` : bare !== undefined ? `${bare}!` : ''
-        const first = offsetRefPart(
-          {
-            colAbs: aAbsC as string,
-            col: columnIndex(aCol as string),
-            rowAbs: aAbsR as string,
-            row: Number(aRow) - 1,
-          },
-          rowDelta,
-          columnDelta,
-        )
-        if (bCol === undefined) {
-          return first ? `${prefix}${formatRef(first)}` : `${prefix}#REF!`
-        }
-        const second = offsetRefPart(
-          {
-            colAbs: bAbsC as string,
-            col: columnIndex(bCol as string),
-            rowAbs: bAbsR as string,
-            row: Number(bRow) - 1,
-          },
-          rowDelta,
-          columnDelta,
-        )
-        if (!first || !second) return `${prefix}#REF!`
-        return `${prefix}${formatRef(first)}:${formatRef(second)}`
-      },
-    )
-    if (columnDelta !== 0) {
-      out = out.replace(COLUMN_SPAN_RE, (match, quoted, bare, aAbs, aCol, bAbs, bCol) => {
-        const prefix = quoted !== undefined ? `'${quoted}'!` : bare !== undefined ? `${bare}!` : ''
-        // Returns the full component including its anchor ("$B" stays "$B").
-        const shift = (abs: string, letters: string): string | null => {
-          if (abs === '$') return `$${letters.toUpperCase()}`
-          const shifted = columnIndex(letters) + columnDelta
-          return shifted < 0 || shifted >= MAX_GRID_COLUMNS ? null : columnLabel(shifted)
-        }
-        const first = shift(aAbs as string, aCol as string)
-        const second = shift(bAbs as string, bCol as string)
-        if (first === null || second === null) return `${prefix}#REF!`
-        return `${prefix}${first}:${second}`
-      })
-    }
-    // Whole-row spans (2:4): the row-axis mirror of the column pass above
-    // (fill-down must shift =SUM(2:4) to =SUM(3:5), like =SUM(B:B) → =SUM(C:C)
-    // on fill-right). REF_RE needs a column component, so without this pass
-    // whole-row refs silently stay stale on copy/fill.
-    if (rowDelta !== 0) {
-      out = out.replace(ROW_SPAN_RE, (match, quoted, bare, aAbs, aRow, bAbs, bRow) => {
-        const prefix = quoted !== undefined ? `'${quoted}'!` : bare !== undefined ? `${bare}!` : ''
-        // Returns the full component including its anchor ("$2" stays "$2").
-        const shift = (abs: string, digits: string): string | null => {
-          if (abs === '$') return `$${digits}`
-          const shifted = Number(digits) - 1 + rowDelta
-          return shifted < 0 || shifted >= MAX_GRID_ROWS ? null : String(shifted + 1)
-        }
-        const first = shift(aAbs as string, aRow as string)
-        const second = shift(bAbs as string, bRow as string)
-        if (first === null || second === null) return `${prefix}#REF!`
-        return `${prefix}${first}:${second}`
-      })
-    }
-    return out
-  })
-  return rewritten.join('')
-}
-
 export function shiftFormulaRefs(
   formula: string,
   op: StructuralOperation,

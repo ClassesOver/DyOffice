@@ -194,6 +194,17 @@ describe('shiftFormulaRefs at the grid edge', () => {
 })
 
 describe('offsetFormulaRefs', () => {
+  it('copies references to Unicode and numeric sheets without changing defined names and table headers', () => {
+    const formula = '=汇总!a2+2024!B3+库存A1+ytd2025+A1.rate+[@Q1]'
+    expect(offsetFormulaRefs(formula, 1, 0)).toBe(
+      '=汇总!A3+2024!B4+库存A1+ytd2025+A1.rate+[@Q1]',
+    )
+  })
+
+  it('marks just the off-grid reference when copying a formula', () => {
+    expect(offsetFormulaRefs('=汇总!A1+B2+[@A1]', -1, 0)).toBe('=汇总!#REF!+B1+[@A1]')
+  })
+
   it('shifts lowercase cell refs and whole-column spans on fill', () => {
     expect(offsetFormulaRefs('=sum(a1:b2)+sum($b:d)', 0, 1)).toBe('=sum(B1:C2)+sum($B:E)')
   })
