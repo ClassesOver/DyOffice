@@ -209,7 +209,6 @@ export interface InstalledVisualFrame {
 const installedFrames = new Map<string, InstalledVisualFrame[]>()
 interface VisualInstallation extends Disposable {
   workbook: ReturnType<ActiveWorkbook['getWorkbook']>
-  sessionId: string
   sheetId: string
   records: Map<string, { signature: string; disposables: Disposable[] }>
 }
@@ -325,14 +324,12 @@ export function installWorkbookVisuals(
   if (
     !scope ||
     scope.workbook !== model ||
-    scope.sessionId !== file.sessionId ||
     scope.sheetId !== sheetId
   ) {
     scope?.dispose()
     const records: VisualInstallation['records'] = new Map()
     scope = {
       workbook: model,
-      sessionId: file.sessionId,
       sheetId,
       records,
       dispose() {
@@ -397,6 +394,8 @@ export function installWorkbookVisuals(
       : {}
     const signature = JSON.stringify({
       visual,
+      // Charts render from metadata. Other visuals can load media by session ID.
+      mediaSession: visual.kind === 'chart' ? undefined : file.sessionId,
       chartEdit: chartEditing?.edits.get(visual.chartPath ?? visual.id),
       layout,
       fromRow,
@@ -1159,7 +1158,6 @@ function EditableShapeVisual({
   // overflow-hidden and pinned to the old anchor, so translating the visual
   // inside it clips everything that leaves the original box.
   const ghostRef = useRef<HTMLDivElement | null>(null)
-  const moveDeltaRef = useRef({ dx: 0, dy: 0 })
   const isSelected = useIsSelected(visual.id)
   const isChart = visual.kind === 'chart' && visual.chart !== undefined
 
@@ -1385,7 +1383,6 @@ function EditableShapeVisual({
         const mode = handleCorner ? ('resize' as const) : ('move' as const)
         event.currentTarget.setPointerCapture(event.pointerId)
         setDragActive(true)
-        moveDeltaRef.current = { dx: 0, dy: 0 }
         setDrag({
           mode,
           corner: handleCorner ?? 'se',
@@ -1440,7 +1437,6 @@ function EditableShapeVisual({
           return
         }
         // Move: drive the body-level ghost directly, no re-render per event.
-        moveDeltaRef.current = { dx, dy }
         const host = event.currentTarget
         if (!ghostRef.current && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) {
           const rect = host.getBoundingClientRect()
@@ -1464,11 +1460,13 @@ function EditableShapeVisual({
       onPointerUp={(event) => {
         if (!drag) return
         const { mode, corner } = drag
-        const { dx, dy } = mode === 'move' ? moveDeltaRef.current : drag
+        const dx = event.clientX - drag.startX
+        const dy = event.clientY - drag.startY
         setDrag(null)
         setDragActive(false)
         const committed = (Math.abs(dx) > 2 || Math.abs(dy) > 2) && commitDrag(mode, corner, dx, dy)
-        if (committed && ghostRef.current && !isChart) {
+        if (committed && ghostRef.current) {
+          ghostRef.current.style.transform = `translate(${dx}px, ${dy}px)`
           parkDropGhost(visual.id, ghostRef.current, event.currentTarget)
           ghostRef.current = null
         } else {
