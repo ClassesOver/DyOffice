@@ -76,6 +76,7 @@ function harness(pendingFormula = true, appliedBarrier = true) {
   }
   let activeSheet = worksheet
   const workbook = {
+    isCellEditing: () => false,
     getId: () => 'book',
     getActiveSheet: () => activeSheet,
     getActiveRange: () => null,
@@ -227,6 +228,7 @@ describe('exports right after the load wait for the formula results', () => {
     const h = harness()
     h.showSecondSheet()
     const exported = handleExportCsv(h.csvContext)
+    await tick()
     h.finishCalculation()
     await exported
     expect(exportCsv).toHaveBeenCalledWith(expect.objectContaining({
@@ -264,6 +266,46 @@ describe('exports right after the load wait for the formula results', () => {
     h.finishCalculation()
     expect((await created).ok).toBe(false)
     expect(createDocument).not.toHaveBeenCalled()
+  })
+
+  it('stops preview and PDF export when the active editor declines the edit', async () => {
+    const h = harness()
+    const editor = h.runtime.univerAPI.getActiveWorkbook()!
+    const endEditing = vi.fn().mockResolvedValue(false)
+    Object.assign(editor, { isCellEditing: () => true, endEditingAsync: endEditing })
+    const setMessage = vi.fn()
+    const ctx = { ...h.pageLayoutContext, setMessage }
+    expect(await openPrintPreviewHost(ctx)).toBeNull()
+    expect(await handleExportPdf(ctx)).toBe(false)
+    expect(endEditing.mock.calls).toEqual([[true], [true]])
+    expect(setMessage.mock.calls).toEqual([['Unable to print.'], ['Unable to export the PDF.']])
+    expect(h.calculate).not.toHaveBeenCalled()
+    expect(exportPdf).not.toHaveBeenCalled()
+  })
+
+  it('leaves the next workbook alone when committing an edit replaces the print source', async () => {
+    const h = harness()
+    const ctx = { ...h.pageLayoutContext, setMessage: vi.fn() }
+    Object.assign(h.runtime.univerAPI.getActiveWorkbook()!, {
+      isCellEditing: () => true,
+      endEditingAsync: async () => {
+        ctx.lazyWorkbookRef.current = null
+        return true
+      },
+    })
+    expect(await openPrintPreviewHost(ctx)).toBeNull()
+    expect(h.calculate).not.toHaveBeenCalled()
+    expect(ctx.setMessage).not.toHaveBeenCalled()
+  })
+
+  it('reports a formula timeout without opening a preview with stale values', async () => {
+    vi.useFakeTimers()
+    const h = harness(false)
+    const ctx = { ...h.pageLayoutContext, setMessage: vi.fn() }
+    const opened = openPrintPreviewHost(ctx)
+    await vi.advanceTimersByTimeAsync(FORMULA_SETTLE_TIMEOUT_MS)
+    expect(await opened).toBeNull()
+    expect(ctx.setMessage).toHaveBeenCalledWith('Unable to print.')
   })
 
   it('the ribbon PDF export waits for the pass', async () => {

@@ -141,6 +141,7 @@ describe('print and PDF workbook readiness coordination', () => {
       isSheetHidden: () => false,
     }
     const workbook = {
+      isCellEditing: () => false,
       getId: () => undefined,
       getActiveSheet: () => worksheet,
       getActiveRange: () => selectedRanges.at(-1) ?? null,
@@ -555,6 +556,8 @@ describe('headless export (outPath): every sheet, formulas settled', () => {
     const calculate = vi.fn()
     let calculationEnd: ((state: number) => void) | null = null
     const workbook = {
+      isCellEditing: () => false,
+      getId: () => 'test-workbook',
       getActiveSheet: () => sheet1,
       getActiveRange: () => null,
       getSheets: () => [sheet1, sheet2, hidden],
