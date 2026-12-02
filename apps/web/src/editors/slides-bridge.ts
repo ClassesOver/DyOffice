@@ -44,7 +44,7 @@ type Recovery = {candidate?:string|undefined;saved?: SaveReceipt; resolve(value:
 /** The server pptx session: pinned to the file revision, fenced by generation. */
 type Session = {fontIds?:string;nameCandidate?:string;authority?:{editorId:string;leaseEpoch:number};revision: string; generation: number; dirty: boolean; size: {cx: number; cy: number}; defaultFont: string; writeProtected: boolean}
 type EditAuthority = NonNullable<Session['authority']>
-type ApplyResponse = {generation: number; dirty: boolean; changed?: number[]; created?: Array<{id:string;slide:number;index:number}>; size?: {cx:number;cy:number}; order?: string[]; index?: number; sections?: SectionInfo[] | null; history?: {canUndo: boolean; canRedo: boolean}; slide?: OpenResult['slides'][number]; transaction?: {applied:boolean;dryRun?:boolean;plan?:string[];failures?:Array<{index:number;error:string}>;records?:Array<{op:{op:string};slidePath?:string;created?:string[];after?:unknown}>}}
+type ApplyResponse = {generation: number; dirty: boolean; changed?: number[]; replacementCount?: number; created?: Array<{id:string;slide:number;index:number}>; size?: {cx:number;cy:number}; order?: string[]; index?: number; sections?: SectionInfo[] | null; history?: {canUndo: boolean; canRedo: boolean}; slide?: OpenResult['slides'][number]; transaction?: {applied:boolean;dryRun?:boolean;plan?:string[];failures?:Array<{index:number;error:string}>;records?:Array<{op:{op:string};slidePath?:string;created?:string[];after?:unknown}>}}
 type HistoryState = {canUndo: boolean; canRedo: boolean}
 const SLIDE_IMAGE_LIMIT = 6990508
 const CLIPBOARD_KEY = 'dyoffice.pptx.clipboard'
@@ -1125,9 +1125,13 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     async findReplace(input: FindReplaceOp) {
       const raw = await applyOps([op('findReplace', {find: input.find, replace: input.replace, ...(input.matchCase !== undefined ? {matchCase: input.matchCase} : {}), ...(input.firstOnly !== undefined ? {firstOnly: input.firstOnly} : {}), ...(input.slideIndex !== undefined ? {slideIndex: input.slideIndex} : {}), ...(input.elementId !== undefined ? {elementId: input.elementId} : {})})])
-      if (!raw?.changed?.length) return {count: 0, update: null}
-      const deck = await fetchDeck()
-      return {count: raw.changed.length, update: {order: deck.slides.map(slide => slide.partPath ?? ''), slides: deck.slides}}
+      if (!raw?.replacementCount) return {count: 0, update: null}
+      const {slides} = await fetchDeck()
+      const changed = new Set(raw.changed)
+      return {count: raw.replacementCount, update: {
+        order: slides.map(slide => slide.partPath ?? ''),
+        slides: slides.filter((_,index) => changed.has(index)),
+      }}
     },
     async setSlideLayout(input: SetSlideLayoutOp) {
       const raw = await applyOps([op('setSlideLayout', {target: {slide: input.slideIndex}, ...(input.layoutPath ? {layout: input.layoutPath} : {})})])

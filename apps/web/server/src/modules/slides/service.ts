@@ -65,7 +65,7 @@ export interface SlidesSlidesView { generation: number; slides: SlidesRenderSlid
 export interface SlidesStepResponse { generation: number; dirty: boolean; size: {cx:number;cy:number}; slides: SlidesRenderSlideLike[] | null; sections: Sections; history: { canUndo: boolean; canRedo: boolean } }
 type SlidesTransaction = SlidesApplyView['transaction']
 type SlidesTransactionRecord = NonNullable<SlidesTransaction['records']>[number] & {slidePath?: string}
-export interface SlidesApplyResponse { generation: number; dirty: boolean; changed: number[]; created: SlidesCreatedEntryView[]; size: {cx:number;cy:number}; order?: string[]; index?: number; sections: Sections; history: { canUndo: boolean; canRedo: boolean }; transaction: Omit<SlidesTransaction, 'records'> & {records?: SlidesTransactionRecord[]} }
+export interface SlidesApplyResponse { generation: number; dirty: boolean; changed: number[]; replacementCount?: number; created: SlidesCreatedEntryView[]; size: {cx:number;cy:number}; order?: string[]; index?: number; sections: Sections; history: { canUndo: boolean; canRedo: boolean }; transaction: Omit<SlidesTransaction, 'records'> & {records?: SlidesTransactionRecord[]} }
 
 const OP_REJECTED = new Set(['GENERATION_CONFLICT','OP_REJECTED','SESSION_CLOSED','INVALID_SLIDE','HISTORY_BATCH_ACTIVE'])
 const OP_INVALID = new Set(['OPS_LIMIT','PAYLOAD_LIMIT','INVALID_OPS','INVALID_MEDIA','INVALID_ELEMENT','INVALID_GENERATED_PAGE','UNSUPPORTED_OP','UNSUPPORTED_FIELD','INVALID_TARGET','INVALID_PARAGRAPHS','INVALID_RUN','INVALID_FILL','INVALID_STROKE','INVALID_TABLE','INVALID_GEOMETRY','INVALID_KIND','INVALID_ROTATION','INVALID_LAYOUT','INVALID_TEXT','INVALID_FIT_WIDTH','RENDER_LIMIT','INVALID_MASTER_PART','MASTER_EDIT_REJECTED'])
@@ -244,7 +244,13 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
     entry.size = view.size
     entry.sections = view.sections ?? entry.sections
     entry.history = { canUndo: view.canUndo, canRedo: view.canRedo }
-    const changed: number[] = []
+    // A standalone Find and Replace reports match count and affected pages in its
+    // native result. Unlike an element edit, its record has no single slideId.
+    const onlyRecord = view.records.length === 1 ? view.records[0] : undefined
+    const replacement = onlyRecord?.op.op === 'findReplace' && view.transaction.applied
+      ? onlyRecord.after as {count: number; changedSlides: number[]}
+      : undefined
+    const changed: number[] = replacement ? [...replacement.changedSlides] : []
     let orderChanged = false, index: number | undefined
     for (const rec of view.records) {
       const name = typeof rec.op === 'string' ? rec.op : String(rec.op?.op ?? '')
@@ -271,6 +277,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
     })}
     return {
       generation: view.generation, dirty: dirty(entry), changed, created: view.created ?? [], size: view.size, sections: entry.sections, history: entry.history, transaction,
+      ...(replacement ? { replacementCount: replacement.count } : {}),
       ...(orderChanged ? { order: view.paths } : {}),
       ...(index !== undefined ? { index } : {}),
     }

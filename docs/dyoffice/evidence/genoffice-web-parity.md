@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+PowerPoint 的查找替换面板使用原生引擎返回的替换次数和受影响页码。Chromium 在两页上区分大小写替换三处，撤销后只替换当前匹配，再关闭大小写匹配替换剩余三处。用例核对了面板计数、单次替换的目标页、保存后的两页 XML、重开后的文字及历史修订原件。[查找替换浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
+
 在 Web PowerPoint 功能区全选一页上的标题、带文字的形状和图片，再点击加粗、右对齐。Chromium 核对两处文字的字重和水平位置，每个命令都能一步撤销、重做。保存后的 PPTX 中，两处文字均含粗体与右对齐属性；第二页 XML 和历史原件字节保持一致，重开仍能读回两处粗体。[多选格式浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
 
 四个原生 Web 编辑器的显式文件下载使用 `download=1`，让请求在传输槽位繁忙时短暂排队。预览和编辑器后台读取沿用现有并发限制。签名样本验收会从文件菜单下载指定修订，并与保存原件逐字节比对。[传输队列集成测试](../../../apps/web/test/local-integration/files.test.mjs) [OOXML 签名原件](../../../apps/web/test/local-browser/native-office-signature.test.mjs) [PDF 签名原件](../../../apps/web/test/local-browser/native-pdf-protection.test.mjs)
