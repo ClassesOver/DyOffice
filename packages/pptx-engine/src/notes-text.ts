@@ -14,11 +14,12 @@ interface NoteRun extends XmlChildSlice {
   text: string
 }
 interface NoteLine {
+  start: number
   text: string
   runs: NoteRun[]
   xml: string
   beforeBreak: string
-  paragraph: { prefix: string; suffix: string; after: string; original: string }
+  paragraph: { prefix: string; suffix: string; after: string; original: string; scope: string; separator: string }
 }
 
 function sourceLines(body: string, parts: XmlChildSlice[], decode: (text: string) => string): NoteLine[] {
@@ -30,7 +31,15 @@ function sourceLines(body: string, parts: XmlChildSlice[], decode: (text: string
     const last = content.at(-1)
     const start = content[0]?.start ?? children.find(c => c.name === 'a:endParaRPr')?.start ?? xml.lastIndexOf('</a:p')
     const end = last ? last.start + last.xml.length : start
+    const opening = /^<a:p(?:[^>"']|"[^"]*"|'[^']*')*>/.exec(xml)![0]
+    // The new paragraph inherits scoped namespace and compatibility declarations,
+    // but must not duplicate identifiers attached to the source paragraph.
+    const scope = [...opening.matchAll(/\s+([\w:.-]+)\s*=\s*(?:"[^"]*"|'[^']*')/g)]
+      .filter(([, name]) => name === 'xmlns' || /^(?:xmlns|xml|mc):/.test(name!))
+      .map(attr => attr[0]).join('')
     const paragraph = {
+      scope,
+      separator: '</a:p><a:p' + scope + '>' + (children.find(child => child.name === 'a:pPr')?.xml ?? ''),
       prefix: start < 0 ? xml.replace(/\/>$/, '>') : xml.slice(0, start),
       suffix: start < 0 ? '</a:p>' : xml.slice(end),
       after: parts[i + 1] ? body.slice(part.start + xml.length, parts[i + 1]!.start) : '',
@@ -38,7 +47,7 @@ function sourceLines(body: string, parts: XmlChildSlice[], decode: (text: string
     }
     let from = Math.max(start, 0), beforeBreak = '', lineRuns: NoteRun[] = []
     const finish = (to: number) => {
-      lines.push({text: lineRuns.map(r => r.text).join(''), runs: lineRuns, xml: xml.slice(from, to), beforeBreak, paragraph})
+      lines.push({start: part.start + from, text: lineRuns.map(r => r.text).join(''), runs: lineRuns, xml: xml.slice(from, to), beforeBreak, paragraph})
     }
     for (const child of content) {
       if (child.name === 'a:br') {
@@ -144,6 +153,85 @@ function renderLine(line: NoteLine, text: string): string {
   return pieces.join('') + line.xml.slice(cursor)
 }
 
+/** Insert hard paragraph boundaries at decoded character offsets, leaving every
+ * whole run (including fields) in its original XML form. */
+function splitLine(line: NoteLine, cuts: number[]): string {
+  if (!cuts.length) return line.xml
+  const separator = line.paragraph.separator
+  const pieces: string[] = []
+  let cut = 0, offset = 0, cursor = 0
+  for (const run of line.runs) {
+    pieces.push(line.xml.slice(cursor, run.start))
+    let start = 0
+    while (cut < cuts.length && cuts[cut]! < offset + run.text.length) {
+      const end = cuts[cut++]! - offset
+      if (start < end) pieces.push(renderRun(run, run.text.slice(start, end)))
+      pieces.push(separator)
+      start = end
+    }
+    pieces.push(renderRun(run, run.text.slice(start)))
+    offset += run.text.length
+    cursor = run.start + run.xml.length
+  }
+  pieces.push(line.xml.slice(cursor))
+  while (cut++ < cuts.length) pieces.push(separator)
+  return pieces.join('')
+}
+
+/** A plain-text editor supplies no run identities. When only line breaks
+ * changed, character offsets nevertheless identify every surviving source run. */
+function patchBreaks(body: string, old: NoteLine[], lines: string[]): string | undefined {
+  let left = 0, oldEnd = old.length, newEnd = lines.length
+  while (left < oldEnd && left < newEnd && old[left]!.text === lines[left]) left++
+  while (oldEnd > left && newEnd > left && old[oldEnd - 1]!.text === lines[newEnd - 1]) {
+    oldEnd--
+    newEnd--
+  }
+  // Include the adjacent text when the entire edit is an empty line.
+  if (left === oldEnd || left === newEnd) {
+    if (left > 0) left--
+    else if (oldEnd < old.length) { oldEnd++; newEnd++ }
+  }
+  const source = old.slice(left, oldEnd), target = lines.slice(left, newEnd)
+  if (!source.length || !target.length || source.some(line => line.paragraph.original.endsWith('/>')) ||
+    source.map(line => line.text).join('') !== target.join('')) return undefined
+
+  const breaks: number[] = []
+  let length = 0
+  for (let i = 0; i < target.length - 1; i++) {
+    length += target[i]!.length
+    breaks.push(length)
+  }
+  const first = source[0]!
+  const pieces = [body.slice(0, first.start)]
+  let offset = 0, cut = 0, previousEnd = first.start
+  for (const [i, line] of source.entries()) {
+    if (i > 0 && breaks[cut] === offset) {
+      pieces.push(body.slice(previousEnd, line.start))
+      cut++
+    } else if (i > 0) {
+      const previous = source[i - 1]!.paragraph
+      // Moving raw runs between different namespace scopes could change their
+      // meaning. Keep the usual paragraph text-edit path for that case.
+      if (previous.scope !== line.paragraph.scope) return undefined
+      if (previous !== line.paragraph && previous.after) {
+        if (previous.after.replace(/<!--[\s\S]*?-->/g, '').trim()) return undefined
+        pieces.push(previous.after)
+      }
+    }
+    const end = offset + line.text.length
+    const cuts: number[] = []
+    while (cut < breaks.length && (breaks[cut]! < end || i === source.length - 1)) {
+      cuts.push(breaks[cut++]! - offset)
+    }
+    pieces.push(splitLine(line, cuts))
+    previousEnd = line.start + line.xml.length
+    offset = end
+  }
+  pieces.push(body.slice(previousEnd))
+  return pieces.join('')
+}
+
 /** Exact matches get their original formatting even when paragraphs move. Use
  * the leading word to locate edited lines among insertions, then pair remaining
  * lines in order within each gap between matched paragraphs. */
@@ -201,6 +289,12 @@ export function patchNotesBody(body: string, text: string, decode: (text: string
   let visible = old.length
   while (visible && !old[visible - 1]!.text) visible--
   const editable = Math.max(visible, Math.min(old.length, 1))
+  // Leave Office's invisible trailing placeholder paragraphs in the suffix.
+  // Explicit trailing newlines are reconciled with those placeholders below.
+  if (visible && lines.at(-1) !== '') {
+    const reflowed = patchBreaks(body, old.slice(0, visible), lines)
+    if (reflowed !== undefined) return reflowed
+  }
   const sources = lineSources(old.slice(0, editable), lines)
   let tail = lines.length
   while (tail && lines[tail - 1] === '' && sources[tail - 1] === undefined) tail--

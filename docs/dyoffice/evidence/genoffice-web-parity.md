@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+Chromium 在备注的粗体超链接中间按 Enter，保存并重开，再用 Backspace 合并两段。两个修订中的文字片段均指向原链接，PPTX 的链接关系部件逐字节一致，原修订和拆段修订可独立读回。引擎另验证了移动多个换行时的段落对齐、日期字段和原有软换行。[备注键盘与保存回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [备注 XML 回归](../../../packages/pptx-engine/tests/speaker-notes.test.ts)
+
 Chromium 在演讲者备注中修改粗体文字并保存。逐字节比对 PPTX 备注部件，只有该处文字发生变化，软换行和下一行的斜体均保留。历史修订仍可读回原件，刷新页面后可见新文字。引擎回归另覆盖同页段落的插入、删除、对齐、列表样式和日期字段。[浏览器保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [备注部件回归](../../../packages/pptx-engine/tests/speaker-notes.test.ts)
 
 Chromium 在带粗体的演讲者备注中剪切一个词，再撤销到原文。保存按钮恢复禁用，切换幻灯片没有发送备注写入请求。只修改第二页并保存后，下载的 PPTX 保留了第一页备注部件的原始字节，重开可读到第二页的新备注。另验证了写入期间改回原文、首读延迟时主动清空，以及保存后收到较早的读取结果，最终写入均保留了最后一次编辑。[备注撤销和读写时序回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)

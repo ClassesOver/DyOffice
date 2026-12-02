@@ -83,6 +83,46 @@ describe('speaker notes', () => {
     expect(reopened.archive.readText(part)).toBe(original.replace(status, changed))
   })
 
+  it('retains styled runs and a live date field when a paragraph is split and joined', async () => {
+    const opened = await openPptx(await createBlankPptx())
+    setSlideNotes(opened, 0, 'placeholder')
+    const part = 'ppt/notesSlides/notesSlide1.xml'
+    const format = '<a:pPr lvl="1" algn="r"/>'
+    const bold = (value: string) => '<a:r><a:rPr b="1"/><a:t>' + value + '</a:t></a:r>'
+    const date = '<a:fld id="{C2B98877-44AD-43BA-B849-E5939FFEB4CF}" type="datetime1"><a:t>2026</a:t></a:fld>'
+    const br = '<a:br><a:rPr i="1"/></a:br>'
+    const source = '<a:p>' + format + bold('A &amp; B') + date + br + bold('End') + '</a:p>'
+    const rich = opened.archive.readText(part)!.replace(/<a:p>[\s\S]*?<\/a:p>/, source)
+    opened.archive.entries.set(part, Buffer.from(rich))
+    expect(setSlideNotes(opened, 0, 'A &\n B2026\nEnd')).toBe(true)
+    const split = '<a:p>' + format + bold('A &amp;') + '</a:p><a:p>' + format + bold(' B') + date + br + bold('End') + '</a:p>'
+    expect(opened.archive.readText(part)).toBe(rich.replace(source, split))
+    const reopened = await openPptx(await savePptx(opened))
+    const path = reopened.deck.slides[0]!.path
+    expect(getSlideNotes(reopened.archive, path)).toBe('A &\n B2026\nEnd')
+    expect(setSlideNotes(reopened, 0, 'A & B2026\nEnd')).toBe(true)
+    expect(reopened.archive.readText(part)).toBe(rich.replace(source, source.replace(bold('A &amp; B'), bold('A &amp;') + bold(' B'))))
+  })
+
+  it('moves multiple breaks in one edit without copying paragraph IDs or losing scoped formatting', async () => {
+    const opened = await openPptx(await createBlankPptx())
+    setSlideNotes(opened, 0, 'placeholder')
+    const part = 'ppt/notesSlides/notesSlide1.xml'
+    const scope = ' xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"'
+    const style = '<a:pPr algn="ctr"/>'
+    const run = (value: string) => '<a:r><a:rPr i="1"/><a:t>' + value + '</a:t></a:r>'
+    const para = (id: string) => '<a:p' + scope + ' a14:paraId="' + id + '">' + style
+    const rich = opened.archive.readText(part)!.replace(/<a:p>[\s\S]*?<\/a:p>/,
+      para('00000001') + run('Hello') + '</a:p><!--gap-->' + para('00000002') + run('World') + '</a:p>')
+    opened.archive.entries.set(part, Buffer.from(rich))
+    expect(setSlideNotes(opened, 0, 'Hel\nloWor\nld')).toBe(true)
+    const xml = opened.archive.readText(part)!
+    const next = '</a:p><a:p' + scope + '>' + style
+    expect(xml).toContain(para('00000001') + run('Hel') + next + run('lo') + '<!--gap-->' + run('Wor') + next + run('ld') + '</a:p>')
+    expect(xml.match(/a14:paraId=/g)).toHaveLength(1)
+    expect(getSlideNotes(opened.archive, opened.deck.slides[0]!.path)).toBe('Hel\nloWor\nld')
+  })
+
   it('keeps the second of two identical paragraphs and converts an edited field into styled text', async () => {
     const opened = await openPptx(await createBlankPptx())
     setSlideNotes(opened, 0, 'placeholder')

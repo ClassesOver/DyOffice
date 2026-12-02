@@ -1108,6 +1108,52 @@ test('editing formatted speaker notes retains run styles and soft breaks after s
  await expect(notes).toHaveValue(edited)
 })
 
+test('Enter and Backspace retain a speaker-note hyperlink through split and joined PPTX revisions',{timeout:90_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.addSlide().addNotes('Note marker')
+ const archive=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer',compression:true}))
+ const part='ppt/notesSlides/notesSlide1.xml',rels='ppt/notesSlides/_rels/notesSlide1.xml.rels'
+ const source=await archive.file(part).async('string')
+ const label='<a:t>Visit </a:t></a:r>',link='<a:r><a:rPr b="1"><a:hlinkClick r:id="rIdNotesWeb"/></a:rPr><a:t>website</a:t>'
+ const rich=source.replace('<a:t>Note marker</a:t>',label+link)
+ assert.notEqual(rich,source)
+ const targets=(await archive.file(rels).async('string')).replace('</Relationships>',
+  '<Relationship Id="rIdNotesWeb" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/" TargetMode="External"/></Relationships>')
+ archive.file(part,rich)
+ archive.file(rels,targets)
+ const {page,f,id,file,original}=await openPresentation(t,await archive.generateAsync({type:'nodebuffer'}))
+ const notes=page.locator('.notes-pane textarea'),revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ const savedNotes=async rev=>{
+  const zip=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,rev))
+  assert.equal(await zip.file(rels).async('string'),targets)
+  return zip.file(part).async('string')
+ }
+ await expect(notes).toHaveValue('Visit website',{timeout:30_000})
+ await notes.focus()
+ await notes.evaluate(el=>el.setSelectionRange(7,7))
+ await notes.press('Enter')
+ await expect(notes).toHaveValue('Visit w\nebsite')
+ await notes.press('Control+s')
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const splitRevision=await revision()
+ const second=link.replace('>website<','>ebsite<')
+ const split=rich.replace(link,link.replace('>website<','>w<')+'</a:r></a:p><a:p>'+second)
+ assert.equal(await savedNotes(splitRevision),split)
+ await page.reload()
+ await expect(notes).toHaveValue('Visit w\nebsite',{timeout:30_000})
+ await notes.focus()
+ await notes.evaluate(el=>el.setSelectionRange(8,8))
+ await notes.press('Backspace')
+ await expect(notes).toHaveValue('Visit website')
+ await notes.press('Control+s')
+ await expect.poll(revision).not.toBe(splitRevision)
+ assert.equal(await savedNotes(await revision()),rich.replace(link,link.replace('>website<','>w<')+'</a:r>'+second))
+ assert.equal(await savedNotes(splitRevision),split)
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+ await page.reload()
+ await expect(notes).toHaveValue('Visit website',{timeout:30_000})
+})
+
 test('undoing a speaker-note cut preserves the original notes part and leaves the presentation clean',{timeout:90_000},async t=>{
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
  deck.addSlide().addNotes('Quarterly plan')
