@@ -15,7 +15,7 @@ import { formulaViewSheets } from './formula-view'
 import { t } from './i18n/locale'
 import { DATE_1904_OFFSET, isCalendarDatePattern, patternType } from './numfmt-fix'
 import { showToast } from './toast-bus'
-import type { LazyWorkbookState, UniverRuntime } from './univer-state'
+import { commitActiveCellEditor, type LazyWorkbookState, type UniverRuntime } from './univer-state'
 import { readRenderedSheetId } from './univer-sync'
 
 /// Rows fetched per getDisplayValues call, bounding the facade's allocation.
@@ -247,6 +247,11 @@ export async function captureActiveSheetCsv(
   const state = ctx.lazyWorkbookRef.current
   const sameWorkbook = () => ctx.univerRef.current === runtime &&
     ctx.lazyWorkbookRef.current === state && runtime.univerAPI.getActiveWorkbook()?.getId() === workbookId
+  if (!(await commitActiveCellEditor(workbook))) {
+    ctx.setMessage(t('appCsvExportFailed'))
+    return null
+  }
+  if (!sameWorkbook()) return null
   if (ctx.prepare && (!(await ctx.prepare()) || !sameWorkbook())) return null
   if (state && !state.flags.preloadComplete) {
     ctx.setMessage(t('appCsvExportNeedsFullLoad'))

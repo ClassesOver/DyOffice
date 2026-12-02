@@ -204,6 +204,51 @@ async function verifyAssistant(t, replay, live) {
 test('native XLSX assistant streams with the selected personal Skill and leaves the workbook unchanged', {timeout: 120_000}, t => verifyAssistant(t))
 
 const readReplay = async () => JSON.parse(await readFile(new URL('../fixtures/sheets/assistant-replay.json', import.meta.url), 'utf8'))
+test('XLSX CSV export includes the active cell edit and its dependent formula without saving', {timeout:120000}, async t=>{
+ const f=await fixture(t,false,false,await readReplay()), {page}=f
+ const cellValues=()=>page.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A2:B2').getValues()[0])
+ const opened=await page.evaluate(()=>{
+  const workbook=window.__genofficeDebug.univerAPI.getActiveWorkbook()
+  workbook.setActiveRange(workbook.getActiveSheet().getRange('A2'))
+  return workbook.startEditing()
+ })
+ assert.equal(opened,true)
+ await expect.poll(()=>page.evaluate(()=>document.activeElement?.isContentEditable)).toBe(true)
+ await page.keyboard.press('ControlOrMeta+a')
+ await page.keyboard.insertText('21.25')
+ assert.deepEqual(await cellValues(),[12.5,25])
+ const exportButton=page.getByRole('button',{name:'Export active sheet as CSV',exact:true})
+ const dialog=page.getByRole('dialog',{name:'Export current sheet as CSV'})
+ // Decline the first commit while leaving the real cell editor open for retry.
+ await page.evaluate(()=>{
+  const prototype=Object.getPrototypeOf(window.__genofficeDebug.univerAPI.getActiveWorkbook())
+  const endEditing=prototype.endEditingAsync
+  prototype.endEditingAsync=async function(){
+   prototype.endEditingAsync=endEditing
+   return false
+  }
+ })
+ let downloads=0
+ page.on('download',()=>downloads++)
+ await exportButton.click()
+ await expect(page.locator('.status-msg')).toHaveText('Unable to export the CSV.')
+ await expect(dialog).toHaveCount(0)
+ assert.equal(downloads,0)
+ assert.deepEqual(await cellValues(),[12.5,25])
+ await exportButton.click()
+ await expect(dialog).toContainText('Formulas will be exported as values')
+ const [download]=await Promise.all([
+  page.waitForEvent('download'),
+  dialog.getByRole('button',{name:'Continue as CSV',exact:true}).click(),
+ ])
+ const csv=await readFile(await download.path(),'utf8')
+ assert.deepEqual(csv.split('\r\n')[1].split(',').slice(0,2),['21.25','42.5'])
+ assert.deepEqual(await cellValues(),[21.25,42.5])
+ const {file}=f.opened
+ assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),f.original)
+})
+
 test('XLSX browser CSV bridge confirms loss and downloads current values without committing the workbook', {timeout:120_000}, async t=>{
  const f=await fixture(t,false,false,await readReplay())
  await f.page.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A2').setValue(21.25))

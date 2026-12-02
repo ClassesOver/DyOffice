@@ -137,6 +137,8 @@ F14 的 OOXML 包签名存在保存缺口。在 `e5719120` 上使用 Apache POI 
 
 Chromium 使用隔离 Node 执行路径打开同一工作表中的四类单元格。旧编辑器能修改带密码的允许编辑区域，复用的原生防护现仅豁免无需解锁的区域。新构建中默认锁定格和需密码的区域均拒绝写入，单元格样式明确解锁的单元格和无密码编辑区域可保存。下载与对应新修订字节相同，保护标签和历史原件保持原样，重开后四个数值符合预期。工作表保护单测 8 项及 Web Sheets 类型检查通过。`5647d1ea` 的同一 Chromium 用例复跑通过。[Chromium 保存重开用例](../../../apps/web/test/native-sheets/entry.test.mjs)
 
+Excel 快速访问栏导出 CSV 时会先接收正在编辑的单元格，再计算依赖公式。Chromium 在 A2 输入 21.25 后直接点击导出。修复前下载的 A2、B2 仍是 12.5、25，修复后读回 21.25、42.5。模拟编辑器拒绝接收输入时，界面提示导出失败，未发起下载；再次点击即可从同一份草稿导出。源 XLSX 的修订和原件字节均已核对。[活动单元格和 CSV 下载回归](../../../apps/web/test/native-sheets/save-download-roundtrip.test.mjs)
+
 Excel 文件菜单导出当前工作表为 CSV 时，可在确认框中修改下载文件名。中文 Chromium 用例从两张工作表中选择“本月数据”，将下载改名为“本月收入 🧾.csv”，逐字节核对 UTF-8 BOM、引号、逗号和公式结果 42。英文用例核对默认文件名、取消、仅填写扩展名时阻止下载，以及无公式数据改名后按回车下载。源工作簿修订及原件字节均已核对。另一次工作区回归通过原名保存 CSV 和另存 XLSX。[文件菜单成品](../../../apps/web/test/local-browser/sheets-csv-export.test.mjs) [英文下载与取消](../../../apps/web/test/native-sheets/save-download-roundtrip.test.mjs) [工作区保存](../../../apps/web/test/local-browser/workspace-print.test.mjs)
 
 Web Excel 通过 Node 和 Rust 两种读取器分别复验了同一份工作表。A 列的筛选同时保留 2026 年 2 月、指定文本和空白，编辑器沿用原文件保存的可见行。修改 C2 为 `51` 并保存后，下载包中的筛选 XML 和隐藏行标记均保留，重开读到 `51`，可见记录与打开时一致，历史修订的字节也与原件一致。此类日期分组条件在 Web 中只读。[Chromium 保存与重开用例](../../../apps/web/test/local-browser/workspace-print.test.mjs) [Rust 工作表读取用例](../../../apps/sheets/native/xlsx-engine/src/tests.rs)
