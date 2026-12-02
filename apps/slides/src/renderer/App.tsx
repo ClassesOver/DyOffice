@@ -764,6 +764,8 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   const [loadedNotes, setLoadedNotes] = useState<(LoadedNotes & { key: NotesKey }) | null>(null)
   const notesLoadedRef = useRef(loadedNotes)
   const notesWriteRef = useRef<Promise<string | void> | null>(null)
+  const notesReadRef = useRef<{ key: NotesKey } | null>(null)
+  const notesWritingKey = useRef<NotesKey | null>(null)
   const notesReconcileRef = useRef<Promise<void> | null>(null)
   const updateNotesDrafts = useCallback((edit: (drafts: Map<NotesKey, PendingNotes>) => void) => {
     const drafts = new Map(notesDraftsRef.current)
@@ -774,7 +776,11 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   const loadNotes = useCallback((entry: typeof loadedNotes) => {
     notesLoadedRef.current = entry
     setLoadedNotes(entry)
-  }, [])
+    // Typing can precede the first read. Only a confirmed baseline can establish a no-op.
+    if (entry && notesWritingKey.current !== entry.key && notesDraftsRef.current.get(entry.key)?.text === entry.text) {
+      updateNotesDrafts(drafts => drafts.delete(entry.key))
+    }
+  }, [updateNotesDrafts])
   /** Notes pane height (px): default shows ~4 lines (PowerPoint-like), drag-resizable */
   const [notesHeight, setNotesHeight] = useState(100)
   const notesDragRef = useRef<{ startY: number; startH: number } | null>(null)
@@ -906,10 +912,12 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       // if the user keeps editing. An unchanged failed write is retried by Save.
       for (let pass = 0; pass < 2; pass++) {
         for (const [key, pending] of notesDraftsRef.current) {
-          if (attempted.has(pending)) continue
+          if (attempted.has(pending) || notesDraftsRef.current.get(key) !== pending) continue
           const index = notesDraftIndex(pending, ctxRef.current.slides)
           if (index >= 0 && limit != null && pending.text.length > limit) continue
           let stored: string | undefined
+          notesWritingKey.current = key
+          if (notesReadRef.current?.key === key) notesReadRef.current = null
           try {
             if (index >= 0 && await window.slidesApi.setNotes({ slideIndex: index, text: pending.text })) {
               setDirty(true)
@@ -922,8 +930,12 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
             }
           } catch {
             // Keep the draft for an explicit retry.
+          } finally {
+            notesWritingKey.current = null
           }
           if (stored === undefined && index >= 0) {
+            // A lost receipt can leave the old baseline stale. Verify it on the next read.
+            if (notesLoadedRef.current?.key === key) loadNotes(null)
             if (notesDraftsRef.current.get(key) === pending) {
               const failed = { ...pending, writeFailed: true }
               attempted.add(failed)
@@ -932,7 +944,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
           } else {
             updateNotesDrafts(drafts => {
               const live = drafts.get(key)
-              if (live === pending) drafts.delete(key)
+              if (live === pending || (live && live.text === stored)) drafts.delete(key)
               else if (live && stored !== undefined) drafts.set(key, { ...live, base: stored })
             })
           }
@@ -2462,16 +2474,19 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   // collapsed add-notes bar shows the current slide's first note line
   useEffect(() => {
     if (!hasDoc) return
-    let cancelled = false
+    const read = { key: notesKey }
+    notesReadRef.current = read
     const flushed = analysisSaving.current ? undefined : flushNotes()
     void Promise.resolve(flushed)
-      .then(() => window.slidesApi.getNotes(current))
-      .then((t) => {
-        if (!cancelled) loadNotes({ key: notesKey, index: current, text: t })
+      .then(async () => {
+        if (notesReadRef.current !== read) return
+        const text = await window.slidesApi.getNotes(current)
+        // A save may have loaded newer text while this read was in flight.
+        if (notesReadRef.current === read) loadNotes({ key: notesKey, index: current, text })
       })
       .catch(() => { /* Keep any local draft if the notes read fails. */ })
     return () => {
-      cancelled = true
+      if (notesReadRef.current === read) notesReadRef.current = null
     }
   }, [hasDoc, current, notesKey, path, annotationsNonce, flushNotes, loadNotes])
 
@@ -2480,6 +2495,11 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       updateNotesDrafts(drafts => {
         const previous = drafts.get(notesKey)
         const loaded = notesLoadedRef.current
+        // While a write is pending the server may already have replaced this baseline.
+        if (loaded?.key === notesKey && loaded.text === text && notesWritingKey.current !== notesKey) {
+          drafts.delete(notesKey)
+          return
+        }
         drafts.set(notesKey, startNotesDraft(
           previous ?? null,
           loaded?.key === notesKey ? loaded : null,

@@ -1082,3 +1082,183 @@ test('PowerPoint Home clipboard distinguishes a table cell from the selected tab
  await expect(page.locator('.stage-rel')).toBeVisible()
  await expect.poll(tables).toEqual([['West','South']])
 })
+
+test('undoing a speaker-note cut preserves the original notes part and leaves the presentation clean',{timeout:90_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.addSlide().addNotes('Quarterly plan')
+ deck.addSlide().addNotes('Second slide')
+ const archive=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer',compression:true}))
+ const part='ppt/notesSlides/notesSlide1.xml',source=await archive.file(part).async('string')
+ const rich=source.replace('<a:t>Quarterly plan</a:t>','<a:t>Quarterly </a:t></a:r><a:r><a:rPr b="1"/><a:t>plan</a:t>')
+ assert.notEqual(rich,source)
+ archive.file(part,rich)
+ const {page,f,file,id,original}=await openPresentation(t,await archive.generateAsync({type:'nodebuffer'}))
+ await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(page.url()).origin})
+ const notes=page.locator('.notes-pane textarea'),save=page.locator('button.qa-btn[aria-label^="Save"]')
+ const thumbs=page.locator('.thumb'),edits=[]
+ page.on('request',req=>{if(req.url().endsWith('/slides/apply'))edits.push(...req.postDataJSON().ops.filter(op=>op.op==='setNotes'))})
+ await expect(notes).toHaveValue('Quarterly plan')
+ await notes.focus()
+ await notes.press('Control+End')
+ await notes.press('Control+Shift+ArrowLeft')
+ await page.getByRole('button',{name:/^Cut \(/}).click()
+ await expect(notes).toHaveValue('Quarterly ')
+ assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'plan')
+ await expect(save).toBeEnabled()
+ await notes.press('Control+z')
+ await expect(notes).toHaveValue('Quarterly plan')
+ await expect(save).toBeDisabled()
+ await thumbs.nth(1).click()
+ await expect(notes).toHaveValue('Second slide')
+ assert.deepEqual(edits,[])
+ await expect(page.getByRole('button',{name:'Undo',exact:true})).toBeDisabled()
+ assert.equal((await f.files.openFile(f.alice.token,id)).file.revision,file.file.revision)
+ await notes.focus()
+ await notes.press('Control+End')
+ await page.evaluate(()=>navigator.clipboard.writeText(' revised'))
+ await page.getByRole('button',{name:'Paste',exact:true}).click()
+ await expect(notes).toHaveValue('Second slide revised')
+ await notes.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ assert.equal(await saved.file(part).async('string'),rich)
+ assert.deepEqual(edits.map(op=>op.text),['Second slide revised'])
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+ await page.reload()
+ await expect(notes).toHaveValue('Quarterly plan')
+ await thumbs.nth(1).click()
+ await expect(notes).toHaveValue('Second slide revised')
+})
+
+test('reverting speaker notes during a pending write saves the final text',{timeout:90_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.addSlide().addNotes('Original notes')
+ const {page,f,id,file}=await openPresentation(t,await deck.write({outputType:'nodebuffer',compression:true}))
+ const field=page.locator('.notes-pane textarea'),edits=[]
+ await expect(field).toHaveValue('Original notes')
+ let release
+ const stalled=new Promise(resolve=>{release=resolve})
+ await page.route('**/slides/apply',async route=>{
+  const note=route.request().postDataJSON().ops.find(op=>op.op==='setNotes')
+  if(note){
+   edits.push(note.text)
+   if(edits.length===1)await stalled
+  }
+  await route.continue()
+ })
+ try{
+  await field.fill('Pending replacement')
+  await field.press('Control+s')
+  await expect.poll(()=>edits).toEqual(['Pending replacement'])
+  await field.fill('Original notes')
+ }finally{release()}
+ await expect.poll(()=>edits).toEqual(['Pending replacement','Original notes'])
+ await expect(page.locator('.status-msg')).toContainText('Saved')
+ const revision=(await f.files.openFile(f.alice.token,id)).file.revision
+ assert.notEqual(revision,file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,revision))
+ const xml=await saved.file('ppt/notesSlides/notesSlide1.xml').async('string')
+ assert.match(xml,/>Original notes</)
+ assert.doesNotMatch(xml,/Pending replacement/)
+ await page.reload()
+ await expect(field).toHaveValue('Original notes')
+})
+
+async function withDelayedOpeningNotes(page,whilePending){
+ const pattern='**/slides/notes'
+ let release,reading,first=true
+ const stalled=new Promise(resolve=>{release=resolve}),started=new Promise(resolve=>{reading=resolve})
+ const delay=async route=>{
+  if(!first)return route.continue()
+  first=false
+  const response=await route.fetch()
+  reading()
+  await stalled
+  await route.fulfill({response,headers:{...response.headers(),'x-test-delayed-notes':'1'}})
+ }
+ await page.route(pattern,delay)
+ const delivered=page.waitForResponse(response=>response.headers()['x-test-delayed-notes']==='1')
+ try{
+  await page.reload()
+  await started
+  await whilePending()
+ }finally{
+  release()
+  await (await delivered).finished()
+  await page.unroute(pattern,delay)
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+ }
+}
+
+test('speaker notes distinguish an unknown baseline from an intentionally empty draft',{timeout:120_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.addSlide().addNotes('Stored original')
+ const {page,f,id,file}=await openPresentation(t,await deck.write({outputType:'nodebuffer',compression:true}))
+ const field=page.locator('.notes-pane textarea'),save=page.locator('button.qa-btn[aria-label^="Save"]')
+ await expect(field).toHaveValue('Stored original')
+ for(const replacement of ['Stored original','']){
+  await withDelayedOpeningNotes(page,async()=>{
+   await field.fill('Temporary draft')
+   await field.fill(replacement)
+   await expect(save).toBeEnabled()
+  })
+  await expect(field).toHaveValue(replacement)
+  if(replacement){
+   await expect(save).toBeDisabled()
+   assert.equal((await f.files.openFile(f.alice.token,id)).file.revision,file.file.revision)
+  }else{
+   await expect(save).toBeEnabled()
+   await field.press('Control+s')
+   await expect(page.locator('.status-msg')).toContainText('Saved')
+   await expect(save).toBeDisabled()
+  }
+ }
+ const revision=(await f.files.openFile(f.alice.token,id)).file.revision
+ assert.notEqual(revision,file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,revision))
+ assert.doesNotMatch(await saved.file('ppt/notesSlides/notesSlide1.xml').async('string'),/Stored original|Temporary draft/)
+ await page.reload()
+ await expect(page.locator('.stage-rel')).toBeVisible()
+ assert.equal(await page.evaluate(()=>window.slidesApi.getNotes(0)),'')
+})
+
+test('a delayed host response cannot discard notes edited after a newer save',{timeout:90_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.addSlide().addNotes('Opening slide')
+ deck.addSlide().addNotes('First version')
+ const {page,f,id,file}=await openPresentation(t,await deck.write({outputType:'nodebuffer',compression:true}))
+ const field=page.locator('.notes-pane textarea'),save=page.locator('button.qa-btn[aria-label^="Save"]')
+ await expect(field).toHaveValue('Opening slide')
+ // Delay delivery to the shared renderer after the native Web read has released its request slot.
+ await page.evaluate(()=>{
+  const api=window.slidesApi,read=api.getNotes
+  api.getNotes=async index=>{
+   const text=await read(index)
+   if(index===1){
+    api.getNotes=read
+    await new Promise(resolve=>{window.deliverNote=resolve})
+   }
+   return text
+  }
+ })
+ await page.locator('.thumb').nth(1).click()
+ await page.waitForFunction(()=>typeof window.deliverNote==='function')
+ try{
+  await field.fill('Published replacement')
+  await field.press('Control+s')
+  await expect(page.locator('.status-msg')).toContainText('Saved')
+  await expect(save).toBeDisabled()
+  await field.fill('First version')
+ }finally{
+  await page.evaluate(()=>{window.deliverNote();return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))})
+ }
+ await expect(field).toHaveValue('First version')
+ await expect(save).toBeEnabled()
+ await field.press('Control+s')
+ await expect(save).toBeDisabled()
+ const revision=(await f.files.openFile(f.alice.token,id)).file.revision
+ assert.notEqual(revision,file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,revision))
+ assert.match(await saved.file('ppt/notesSlides/notesSlide2.xml').async('string'),/>First version</)
+})
