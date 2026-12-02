@@ -88,7 +88,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
     return new File([decodeBrowserBase64(picture.base64)],`Clipboard picture.${ext}`,{type:picture.mime})
   }:undefined
   const bridge = createSheetsBridge(host,fileId,prefs,{
-    isCsv,confirmCsvSave:()=>confirmWebCsvSave(locale,!!copyAuthority?.current() && canCopy()),
+    isCsv,confirmCsvSave:()=>confirmWebCsvSave(locale,!!copyAuthority?.current() && canCopy(),copyLifetime.signal),
     getExportLayout:name=>{if(!editor)throw new Error(text.unavailable);return editor.getExportLayout(name)},
     docxCreationAvailable:opened.capabilities?.docx==='editable',onChange:()=>changed(),
     getAttachmentFile:path=>assistant?.api.getAttachmentFile(path)??Promise.resolve(null),
@@ -100,7 +100,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   const revision=host.getState(fileId).revision.revision
   const importUnlock=passwordProtected&&!guest?takeOfficeImportUnlock(revision):undefined
   const initiallyUnlocked=!passwordProtected||!!importUnlock&&await bridge.adoptWorkbookImportUnlock(revision,importUnlock)
-  const documentApi=createWebWorkbookDocumentApi(bridge.api,async input=>downloadWebCsv(input),{language:locale})
+  const documentApi=createWebWorkbookDocumentApi(bridge.api,async input=>downloadWebCsv(input),{language:locale,signal:copyLifetime.signal})
   const assistantNotice = guest||passwordProtected?'':editorAssistantNotice(assistantResult,locale)
   const assistantAvailable = Boolean(assistant?.available)
   const panelPrefs = {...await bridge.api.getAiPanelPrefs(), showAiSidebar: assistantAvailable}

@@ -24,30 +24,39 @@ test('CSV export downloads UTF-8 bytes with a safe filename and releases the obj
 
 test('native workbook CSV export warns about loss before downloading the current sheet',async()=>{
  const calls=[],warnings=[]
- const api=createWebWorkbookDocumentApi({async createDocument(){throw Error('not used')},async exportCsv(){throw Error('This operation is unavailable in the Web editor.')}},async input=>calls.push(input),{language:'en',confirmCsvExport:message=>{warnings.push(message);return true},chooseCsvExport:async(message)=>{warnings.push(message);return 'csv'}})
- assert.deepEqual(await api.exportCsv({fileName:'Sales.csv',content:'Amount\n42',hasFormulas:true,activeSheetName:'Revenue'}),{canceled:false,path:'Sales.csv'})
- assert.deepEqual(calls,[{type:'csv',title:'Sales',content:'\uFEFFAmount\n42'}])
+ const api=createWebWorkbookDocumentApi({async createDocument(){throw Error('not used')},async exportCsv(){throw Error('This operation is unavailable in the Web editor.')}},async input=>calls.push(input),{language:'en',chooseCsvExport:async(message,{proposedName})=>{warnings.push(message);assert.equal(proposedName,'Sales.csv');return {choice:'csv',name:'Revenue 🧾.CSV'}}})
+ assert.deepEqual(await api.exportCsv({fileName:'Sales.csv',content:'Amount\n42',hasFormulas:true,activeSheetName:'Revenue'}),{canceled:false,path:'Revenue 🧾.csv'})
+ assert.deepEqual(calls,[{type:'csv',title:'Revenue 🧾',content:'\uFEFFAmount\n42'}])
  assert.match(warnings[0],/formatting/i)
  assert.match(warnings[0],/formulas.*values/i)
  assert.match(warnings[0],/Revenue/)
 })
 
 test('native workbook CSV export can reroute formula exports to Save As XLSX',async()=>{
- const api=createWebWorkbookDocumentApi({async createDocument(){throw Error('not used')},async exportCsv(){throw Error('not used')}},async()=>{throw Error('CSV should not download')},{chooseCsvExport:async()=> 'xlsx'})
+ const api=createWebWorkbookDocumentApi({async createDocument(){throw Error('not used')},async exportCsv(){throw Error('not used')}},async()=>{throw Error('CSV should not download')},{chooseCsvExport:async()=> ({choice:'xlsx'})})
  assert.deepEqual(await api.exportCsv({fileName:'Sales.csv',content:'Amount\n42',hasFormulas:true}),{canceled:true,saveAsXlsxInstead:true})
 })
 
 test('native workbook CSV export cancellation and desktop paths never download',async()=>{
  const calls=[]
- const api=createWebWorkbookDocumentApi({async createDocument(){throw Error('not used')},async exportCsv(){throw Error('This operation is unavailable in the Web editor.')}},async input=>calls.push(input),{language:'zh',confirmCsvExport:message=>{assert.match(message,/格式/);return false}})
+ const api=createWebWorkbookDocumentApi({async createDocument(){throw Error('not used')},async exportCsv(){throw Error('This operation is unavailable in the Web editor.')}},async input=>calls.push(input),{language:'zh',chooseCsvExport:async(message,{offerXlsx})=>{assert.match(message,/格式/);assert.equal(offerXlsx,false);return {choice:'cancel'}}})
  assert.deepEqual(await api.exportCsv({fileName:'Sales.csv',content:'Amount\n42',hasFormulas:false}),{canceled:true})
  await assert.rejects(()=>api.exportCsv({fileName:'Sales.csv',content:'Amount\n42',hasFormulas:false,targetPath:'/tmp/sales.csv'}),/path|路径/i)
  assert.deepEqual(calls,[])
 })
 
 test('native CSV export reports a safe filename and propagates failed downloads',async()=>{
- const api=createWebWorkbookDocumentApi({async createDocument(){throw Error('not used')}},async()=>{}, {confirmCsvExport:()=>true})
+ const api=createWebWorkbookDocumentApi({async createDocument(){throw Error('not used')}},async()=>{}, {chooseCsvExport:async()=>({choice:'csv'})})
  assert.deepEqual(await api.exportCsv({fileName:'Sales/2026.CSV',content:'项目,42',hasFormulas:false}),{canceled:false,path:'Sales_2026.csv'})
- const failed=createWebWorkbookDocumentApi({async createDocument(){throw Error('not used')}},async()=>{throw Error('download failed')},{confirmCsvExport:()=>true})
+ const failed=createWebWorkbookDocumentApi({async createDocument(){throw Error('not used')}},async()=>{throw Error('download failed')},{chooseCsvExport:async()=>({choice:'csv'})})
  await assert.rejects(()=>failed.exportCsv({fileName:'Sales.csv',content:'42',hasFormulas:false}),/download failed/)
+})
+
+test('CSV names fit the download name byte limit and preserve complete characters',async()=>{
+ const name='报'.repeat(83)+'🧾.CSV'
+ const expected='报'.repeat(83)+'.csv'
+ let downloaded
+ const api=createWebWorkbookDocumentApi({},async input=>{downloaded=input.title},{chooseCsvExport:async()=>({choice:'csv',name})})
+ assert.deepEqual(await api.exportCsv({fileName:'Report.csv',content:'',hasFormulas:false}),{canceled:false,path:expected})
+ assert.equal(downloaded+'.csv',expected)
 })

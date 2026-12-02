@@ -227,6 +227,25 @@ test('XLSX browser CSV bridge confirms loss and downloads current values without
  assert.deepEqual(result,{canceled:false,path:'工作表.csv'})
  assert.equal(download.suggestedFilename(),'工作表.csv')
  assert.deepEqual(await readFile(await download.path()),Buffer.from('\uFEFF项目,金额\r\n21.25,42.5\r\n'))
+ const valuesOnly={...request,hasFormulas:false,content:'42\r\n'}
+ const [renamed,renamedResult]=await Promise.all([
+  f.page.waitForEvent('download'),
+  f.page.evaluate(request=>window.desktopApi.exportCsv(request),valuesOnly),
+  (async()=>{
+   const name=dialog.getByRole('textbox',{name:'File name',exact:true})
+   await expect(name).toHaveValue('工作表.csv')
+   await expect(dialog.getByRole('button',{name:'Save as .xlsx',exact:true})).toHaveCount(0)
+   await name.fill('.csv')
+   await name.press('Enter')
+   await expect(dialog).toBeVisible()
+   assert.equal(await name.evaluate(input=>input.validity.valid),false)
+   await name.fill('Values only')
+   await name.press('Enter')
+  })(),
+ ])
+ assert.deepEqual(renamedResult,{canceled:false,path:'Values only.csv'})
+ assert.equal(renamed.suggestedFilename(),'Values only.csv')
+ assert.deepEqual(await readFile(await renamed.path()),Buffer.from('\uFEFF42\r\n'))
  const head=(await f.files.openFile(f.alice.token,f.opened.file.fileId)).file
  assert.equal(head.revision,f.opened.file.revision)
  assert.deepEqual(await f.files.readFile(f.alice.token,head.fileId,head.revision),f.original)
