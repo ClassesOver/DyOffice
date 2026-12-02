@@ -76,6 +76,34 @@ describe('createImageLoader', () => {
     expect(flushed(apply)).toEqual([['a'], ['b', 'c']])
   })
 
+  it('exports already decoded and in-flight images before the screen batch is published', async () => {
+    const apply = vi.fn()
+    const loader = createImageLoader(apply)
+    loader.load(['ready', 'visible', 'hidden'])
+    img('ready').onload!()
+    const first = loader.forExport(new Set(['ready', 'visible']))
+    const second = loader.forExport(new Set(['visible']))
+    img('visible').onload!()
+    expect(await first).toEqual(new Map([['ready', img('ready')], ['visible', img('visible')]]))
+    expect(await second).toEqual(new Map([['visible', img('visible')]]))
+    expect(apply).not.toHaveBeenCalled()
+    expect(loader.pending()).toBe(1)
+    expect(FakeImage.instances).toHaveLength(3)
+  })
+
+  it('cancels just the waiting export and rejects remaining exports on disposal', async () => {
+    const loader = createImageLoader(vi.fn())
+    const cancel = new AbortController()
+    const cancelled = loader.forExport(new Set(['a']), cancel.signal)
+    const remaining = loader.forExport(new Set(['a']))
+    cancel.abort()
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+    expect(loader.pending()).toBe(1)
+    expect(FakeImage.instances).toHaveLength(1)
+    loader.dispose()
+    await expect(remaining).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
   it('stops applying after dispose', () => {
     const apply = vi.fn()
     const loader = createImageLoader(apply, 16, 100)

@@ -98,6 +98,31 @@ function mockBrowserClipboard(t) {
   }
 }
 
+test('PowerPoint keyboard and menu paste prefer supported raster files over clipboard text', async t => {
+  const clipboard = mockBrowserClipboard(t)
+  const {bridge} = await openBridge(await bundleBridge(t), createSlidesMockServer({slideCount:1}), t)
+  const text = new Blob(['image caption'], {type:'text/plain'})
+  for (const [mime, ext, hex] of [
+    ['image/bmp', 'bmp', '424d00000000'],
+    ['image/webp', 'webp', '524946460400000057454250'],
+    ['image/tiff', 'tif', '49492a0008000000'],
+    ['image/jpeg', 'jpg', 'ffd8ffe0'],
+    ['image/gif', 'gif', '474946383961'],
+  ]) {
+    const bytes = Buffer.from(hex, 'hex')
+    const image = new File([bytes], 'picture.' + ext, {type:mime})
+    const expected = {kind:'image', base64:bytes.toString('base64'), ext}
+    clipboard.items = []
+    const transfer = {files:[image], getData:type => type === 'text/plain' ? 'image caption' : ''}
+    assert.deepEqual(await bridge.readBrowserPaste(transfer), expected)
+    clipboard.items = [new ClipboardItem({'text/plain':text}), new ClipboardItem({[mime]:image})]
+    assert.deepEqual(await bridge.api.clipboardExternal(), expected)
+  }
+  const invalid = new Blob(['not a picture'], {type:'image/png'})
+  clipboard.items = [new ClipboardItem({'image/png':invalid, 'text/plain':text})]
+  assert.deepEqual(await bridge.api.clipboardExternal(), {kind:'text', text:'image caption'})
+})
+
 test('slides bridge reads a whole-slide reference from the browser clipboard in a fresh tab', async t => {
   const format = 'web application/x-dyoffice-slide-reference'
   const id = '05cd6db2-b941-46a9-b145-34b12142ff55'

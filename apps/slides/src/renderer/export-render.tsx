@@ -10,7 +10,7 @@ import { Layer, Stage } from 'react-konva'
 import type { RenderNode, RenderSlide } from '@genoffice/pptx-render'
 import { SlideThumb } from './SlideThumb'
 import { StaticNode } from './NodeBody'
-import { rotatedBounds, type NodeRaster } from './export-svg'
+import type { NodeRaster } from './export-svg'
 
 /** Pixel ratio of the exported bitmap (2x hi-res, 1280 viewport width → 2560px PNG) */
 const EXPORT_PIXEL_RATIO = 2
@@ -37,7 +37,7 @@ export async function renderSlidesToPngBase64(
 export async function renderSlidesToImageBase64(
   slides: RenderSlide[],
   images: Map<string, HTMLImageElement>,
-  opts: { format?: 'png' | 'jpg'; pixelRatio?: number; maxOutputChars?: number } = {},
+  opts: { format?: 'png' | 'jpg'; pixelRatio?: number; maxOutputChars?: number; signal?: AbortSignal } = {},
 ): Promise<string[]> {
   const format = opts.format ?? 'png'
   const pixelRatio = opts.pixelRatio ?? EXPORT_PIXEL_RATIO
@@ -50,6 +50,7 @@ export async function renderSlidesToImageBase64(
   let encodedChars = 0
   try {
     for (const slide of slides) {
+      opts.signal?.throwIfAborted()
       const stage = await new Promise<Konva.Stage>((resolve) => {
         root.render(
           <SlideThumb
@@ -62,6 +63,7 @@ export async function renderSlidesToImageBase64(
       })
       // Wait one frame for Konva to finish batchDraw, then capture
       await new Promise((r) => requestAnimationFrame(r))
+      opts.signal?.throwIfAborted()
       if (format === 'jpg') {
         // Same pixel size as toDataURL with the same pixelRatio
         const src = stage.toCanvas({ pixelRatio })
@@ -103,12 +105,6 @@ export async function rasterizeSlideNode(
   images: Map<string, HTMLImageElement>,
   pixelRatio: number = EXPORT_PIXEL_RATIO,
 ): Promise<NodeRaster | null> {
-  const b = rotatedBounds(node.box)
-  const x = Math.floor(b.x - NODE_RASTER_PAD)
-  const y = Math.floor(b.y - NODE_RASTER_PAD)
-  const w = Math.ceil(b.w + 2 * NODE_RASTER_PAD)
-  const h = Math.ceil(b.h + 2 * NODE_RASTER_PAD)
-  if (w < 1 || h < 1) return null
   const container = document.createElement('div')
   container.style.cssText = 'position:fixed;left:-100000px;top:0;pointer-events:none;'
   document.body.appendChild(container)
@@ -131,6 +127,12 @@ export async function rasterizeSlideNode(
       )
     })
     await new Promise((r) => requestAnimationFrame(r))
+    const b = stage.getLayers()[0].getClientRect()
+    const x = Math.max(0, Math.floor(b.x - NODE_RASTER_PAD))
+    const y = Math.max(0, Math.floor(b.y - NODE_RASTER_PAD))
+    const w = Math.min(slide.widthPx, Math.ceil(b.x + b.width + NODE_RASTER_PAD)) - x
+    const h = Math.min(slide.heightPx, Math.ceil(b.y + b.height + NODE_RASTER_PAD)) - y
+    if (w < 1 || h < 1) return null
     const href = stage.toDataURL({ mimeType: 'image/png', pixelRatio, x, y, width: w, height: h })
     return { href, x, y, w, h }
   } finally {

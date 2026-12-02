@@ -126,47 +126,67 @@ async function readClipboardPng(item:ClipboardItem):Promise<string> {
 
 type ReadClipboardPicture = (html:string)=>Promise<{kind:'image';base64:string;ext:string}|null>
 
+const clipboardImageExtensions = new Map([
+  ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'],
+  ['image/bmp', 'bmp'], ['image/webp', 'webp'], ['image/tiff', 'tif'],
+])
+
+async function clipboardPicture(blob: Blob) {
+  if (!blob.size || blob.size > 5 * 1024 * 1024) return null
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  const mime = sniffImageMime(bytes)
+  const ext = mime && clipboardImageExtensions.get(mime)
+  return ext ? {kind:'image' as const, base64:bytesToBase64(bytes), ext} : null
+}
+
 async function readSystemClipboard(readPicture?:ReadClipboardPicture):ReturnType<SlidesApi['clipboardExternal']> {
   const {marker,items}=await readClipboard()
   if(marker?.kind==='slides')return {kind:'slide'}
   if(marker?.kind==='elements')return {kind:'internal',elementReference:marker.id}
-  try {
-    for(const item of items){
-      const data=await readClipboardPng(item)
-      if(data)return {kind:'image',base64:data,ext:'png'}
-      if(readPicture&&item.types.includes('text/html')){
-        const blob=await item.getType('text/html')
-        const picture=blob.size<=4*1024*1024?await readPicture(await blob.text()):null
-        if(picture)return picture
-      }
-      if(item.types.includes('text/plain')){
-        const blob=await item.getType('text/plain')
-        const text=await blob.slice(0,4*1024*1024).text()
-        if(text.trim())return {kind:'text',text}
-      }
+  // Match the desktop paste order across all clipboard items.
+  for (const item of items) {
+    for (const type of item.types) {
+      if (!clipboardImageExtensions.has(type)) continue
+      try {
+        const picture = await clipboardPicture(await item.getType(type))
+        if (picture) return picture
+      } catch { /* Try the other representations. */ }
     }
-  }catch{ /* The clipboard data is unavailable. */ }
+  }
+  if (readPicture) {
+    for (const item of items) {
+      if (!item.types.includes('text/html')) continue
+      try {
+        const blob = await item.getType('text/html')
+        const picture = blob.size <= 4*1024*1024 && await readPicture(await blob.text())
+        if (picture) return picture
+      } catch { /* Fall back to another item or its plain text. */ }
+    }
+  }
+  for (const item of items) {
+    if (!item.types.includes('text/plain')) continue
+    try {
+      const blob = await item.getType('text/plain')
+      const text = await blob.slice(0,4*1024*1024).text()
+      if (text.trim()) return {kind:'text',text}
+    } catch { /* Try the next text item. */ }
+  }
   return {kind:'none'}
 }
 async function readBrowserPaste(transfer:DataTransfer,readPicture?:ReadClipboardPicture):ReturnType<SlidesApi['clipboardExternal']> {
   // Event data is readable only while the paste handler is running.
   const text = transfer.getData('text/plain').slice(0, 4 * 1024 * 1024)
   const html = readPicture ? transfer.getData('text/html') : ''
-  const images = Array.from(transfer.files).filter(file =>
-    ['image/png', 'image/jpeg', 'image/gif'].includes(file.type),
-  )
+  const images = Array.from(transfer.files).filter(file => clipboardImageExtensions.has(file.type))
   const { marker, markerItem } = await readClipboard(false)
   // The system item provides a current reference; a remembered marker can
   // outlive the clipboard contents that were actually pasted.
   if (markerItem && marker?.kind === 'slides') return { kind: 'slide' }
   if (markerItem && marker?.kind === 'elements') return { kind: 'internal', elementReference: marker.id }
   for (const image of images) {
-    if (!image.size || image.size > 5 * 1024 * 1024) continue
     try {
-      const bytes = new Uint8Array(await image.arrayBuffer())
-      const mime = sniffImageMime(bytes)
-      const ext = mime === 'image/png' ? 'png' : mime === 'image/jpeg' ? 'jpg' : mime === 'image/gif' ? 'gif' : null
-      if (ext) return { kind: 'image', base64: bytesToBase64(bytes), ext }
+      const picture = await clipboardPicture(image)
+      if (picture) return picture
     } catch { /* Try the next readable format. */ }
   }
   const picture=html&&await readPicture?.(html)
@@ -498,7 +518,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       if(!fetched)return null
       base64=fetched.base64;mime=fetched.mime
     }
-    if(!base64||base64.length>SLIDE_IMAGE_LIMIT||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64))return null
+    if(!base64||base64.length>SLIDE_IMAGE_LIMIT||base64.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(base64))return null
     const ext=(input.ext??({ 'image/png':'png','image/jpeg':'jpg','image/gif':'gif'} as Record<string,string>)[mime]??'').toLowerCase().replace(/^jpeg$/,'jpg').replace(/^tiff$/,'tif')
     if(ext==='webp'&&input.base64){
       try {

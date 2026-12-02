@@ -154,6 +154,7 @@ export interface ActionCtx {
   setDirty: Set<boolean>
   setStatus: Set<string>
   images: Map<string, HTMLImageElement>
+  loadExportImages: (slides: RenderSlide[], signal?: AbortSignal) => Promise<Map<string, HTMLImageElement>>
 
   // Selection / editing
   selectedIds: string[]

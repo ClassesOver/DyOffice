@@ -21,6 +21,7 @@ import {openIsolatedPptxSession} from '../../worker/src/native/pptx-session-host
 import {createSlidesBridge} from '../../src/editors/slides-bridge.ts'
 import {auditSlideLayout} from '@genoffice/pipelines/slides/layout-audit'
 const bytes=()=>readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url))
+const mockSessionHeaders={cookie:'__Host-dyoffice-session='+'s'.repeat(43)}
 const slidesHost={openSession(input,_signal){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}}
 
 test('AI layout audit gets the edited page number after a same-batch slide move',async t=>{
@@ -30,7 +31,7 @@ test('AI layout audit gets the edited page number after a same-batch slide move'
  registerSlidesRoutes(app,slides,{authenticate:async()=>{}},{originCheck(){},requireSession(){}})
  const bridge=createSlidesBridge({getState:()=>({revision:{revision},name:'deck.pptx',lease:{editorId,leaseEpoch:1}})},fileId,{language:'en'},{fetchImpl:async(url,init)=>{
   if(url==='/api/v1/auth/csrf')return Response.json({csrfToken:'a'.repeat(43)})
-  const res=await app.inject({method:init.method,url,payload:JSON.parse(init.body)})
+  const res=await app.inject({method:init.method,url,headers:mockSessionHeaders,payload:JSON.parse(init.body)})
   return new Response(res.body,{status:res.statusCode,headers:{'content-type':'application/json'}})
  }})
  t.after(()=>bridge.dispose())
@@ -45,7 +46,7 @@ test('AI layout audit gets the edited page number after a same-batch slide move'
  const editedPage=Number(result.records.find(record=>record.op==='setTransform').target)
  assert.equal(editedPage,1)
  assert.match(auditSlideLayout(result.slides[editedPage]).join('\n'),/Off slide:/)
- const invalid=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/apply`,payload:{revision,editorId,leaseEpoch:1,generation:1,ops:[
+ const invalid=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/apply`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:1,ops:[
   {op:'addTable',target:{slide:1},offset:{x:0,y:0,cx:1000000,cy:1000000},rows:1,cols:1,colWidthsEmu:[0]},
  ]}})
  assert.equal(invalid.statusCode,400)
@@ -57,7 +58,7 @@ test('AI rollback routes restore multiple native edits and fence lease, revision
  const slides=createSlidesService({files:{openFile:async()=>({format:'pptx',file:{revision}}),download:async()=>({format:'pptx',bytes:deck})},leases:{renewLease:async(_token,_id,input)=>{if(!leaseActive||input.editorId!==editorId||input.leaseEpoch!==1)throw Object.assign(new Error('lease'),{statusCode:409})}},revisions:{},host:slidesHost})
  t.after(async()=>{slides.closeAll();await app.close()})
  registerSlidesRoutes(app,slides,{authenticate:async()=>{}},{originCheck(){},requireSession(){}})
- const post=(method,payload={})=>app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/${method}`,payload:{revision,editorId,leaseEpoch:1,generation:0,...payload}})
+ const post=(method,payload={})=>app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/${method}`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:0,...payload}})
  const original=(await post('open')).json().slides
  const begin=await post('history-batch-begin');assert.equal(begin.statusCode,200,begin.body);assert.deepEqual(begin.json(),{opened:true})
  assert.equal((await post('apply',{ops:[{op:'setText',target:{slide:0,el:'e_904989a1'},paragraphs:[{runs:[{text:'AI text'}]}]}]})).statusCode,200)
@@ -120,7 +121,7 @@ test('generated pages round trip through the HTTP routes and isolated PPTX worke
  t.after(async()=>{slides.closeAll();await app.close()})
  registerSlidesRoutes(app,slides,{authenticate:async()=>{}},{originCheck(){},requireSession(){}})
  const url='/api/v1/files/'+fileId+'/slides/'
- const post=(method,payload={})=>app.inject({method:'POST',url:url+method,payload:{revision,editorId,leaseEpoch:1,generation:0,...payload}})
+ const post=(method,payload={})=>app.inject({method:'POST',url:url+method,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:0,...payload}})
  const opened=await post('open')
  assert.equal(opened.statusCode,200,opened.body)
  assert.deepEqual(opened.json().size,{cx:9144000,cy:6858000})
@@ -285,7 +286,7 @@ test('static native slides entry authorizes owners, serves build assets and gate
  assert.equal((await f.app.inject({url:'/native-pptx/assets/main.js'})).statusCode,401)
  assert.equal((await f.app.inject({url:'/native-pptx/assets/main.js',headers:{cookie:'__Host-dyoffice-session='+f.alice.token}})).statusCode,200)
  assert.equal((await f.app.inject({url:'/native-pptx/src/editors/slides-entry.tsx',headers:{cookie:'__Host-dyoffice-session='+f.alice.token}})).statusCode,404)
- assert.deepEqual((await f.app.inject({url:'/api/v1/capabilities',headers:{cookie:'__Host-dyoffice-session='+f.alice.token}})).json(),{docx:'unsupported',xlsx:'unsupported',pptx:'editable',pdf:'unsupported'})
+ assert.deepEqual((await f.app.inject({url:'/api/v1/capabilities',headers:{cookie:'__Host-dyoffice-session='+f.alice.token}})).json(),{docx:'unsupported',xlsx:'unsupported',pptx:'editable',pdf:'unsupported',pptImport:'editable',odpImport:'editable',otpImport:'editable'})
  assert.equal((await f.app.inject({url:'/api/v1/files/'+f.file.file.fileId,headers:{cookie:'__Host-dyoffice-session='+f.alice.token}})).json().capabilities.pptx,'editable')
  const doc=await importFile(f,f.alice.token,Buffer.from('not a docx'),'broken.docx').catch(()=>null)
  void doc
@@ -372,7 +373,7 @@ test('master edits are lease and generation fenced and exported from the origina
  })
  t.after(async()=>{slides.closeAll();await app.close()})
  registerSlidesRoutes(app, slides, {authenticate:async()=>{}}, {originCheck(){},requireSession(){}})
- const post = (method,payload={}) => app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/${method}`,payload:{revision,editorId,leaseEpoch:1,generation:0,...payload}})
+ const post = (method,payload={}) => app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/${method}`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:0,...payload}})
  assert.equal((await post('open')).statusCode,200)
  const listed = await post('master-parts',{fitWidthPx:960})
  assert.equal(listed.statusCode,200,listed.body)
@@ -394,7 +395,7 @@ test('master edits are lease and generation fenced and exported from the origina
  slides.closeAll()
  const bridge=createSlidesBridge({getState:()=>({revision:{revision},name:'deck.pptx',lease:{editorId,leaseEpoch:1}})},fileId,{language:'en'},{fetchImpl:async(url,init)=>{
   if(url==='/api/v1/auth/csrf')return Response.json({csrfToken:'a'.repeat(43)})
-  const response=await app.inject({method:init.method,url,payload:JSON.parse(init.body)})
+  const response=await app.inject({method:init.method,url,headers:mockSessionHeaders,payload:JSON.parse(init.body)})
   return new Response(response.body,{status:response.statusCode,headers:{'content-type':'application/json'}})
  }})
  t.after(()=>bridge.dispose())

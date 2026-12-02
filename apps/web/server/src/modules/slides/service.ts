@@ -76,19 +76,22 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const MAX_IMAGE_BASE64 = Math.ceil(MAX_IMAGE_BYTES/3)*4
 const EMU_MAX=2147483647
 const IMAGE_MIME_BY_EXT:Record<string,string>={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif'}
+function decodeImageBytes(encoded: string | undefined) {
+  if (typeof encoded !== 'string' || encoded.length < 4 || encoded.length > MAX_IMAGE_BASE64) throw authError(400)
+  const bytes = Buffer.from(encoded, 'base64')
+  if (bytes.length < 10 || bytes.length > MAX_IMAGE_BYTES || bytes.toString('base64') !== encoded) throw authError(400)
+  return bytes
+}
 function decodeImage(input:{bytesBase64?:string;ext?:string}){
-  if(typeof input.bytesBase64!=='string'||input.bytesBase64.length<4||input.bytesBase64.length>MAX_IMAGE_BASE64||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(input.bytesBase64))throw authError(400)
-  const bytes=Buffer.from(input.bytesBase64,'base64')
-  if(bytes.length<10||bytes.length>MAX_IMAGE_BYTES||bytes.toString('base64')!==input.bytesBase64)throw authError(400)
+  const bytes=decodeImageBytes(input.bytesBase64)
   const mime=sniffImageMime(bytes)
   const ext=input.ext?.toLowerCase().replace(/^jpeg$/,'jpg').replace(/^tiff$/,'tif')??''
   if(!mime||({bmp:'image/bmp',tif:'image/tiff',...IMAGE_MIME_BY_EXT} as Record<string,string>)[ext]!==mime)throw authError(400)
   return {bytes,ext}
 }
 function decodeGeneratedImage(input:SlidesGeneratedImageInput){
-  if(typeof input.url!=='string'||input.url.length<1||input.url.length>4096||!/^https?:\/\//i.test(input.url)||typeof input.bytesBase64!=='string'||input.bytesBase64.length<4||input.bytesBase64.length>MAX_IMAGE_BASE64||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(input.bytesBase64))throw authError(400)
-  const bytes=Buffer.from(input.bytesBase64,'base64')
-  if(bytes.length<10||bytes.length>MAX_IMAGE_BYTES||bytes.toString('base64')!==input.bytesBase64)throw authError(400)
+  if(typeof input.url!=='string'||input.url.length<1||input.url.length>4096||!/^https?:\/\//i.test(input.url))throw authError(400)
+  const bytes=decodeImageBytes(input.bytesBase64)
   const mime=bytes[0]===0x89&&bytes[1]===0x50&&bytes[2]===0x4e&&bytes[3]===0x47?'image/png':bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff?'image/jpeg':bytes[0]===0x47&&bytes[1]===0x49&&bytes[2]===0x46&&bytes[3]===0x38?'image/gif':null
   const ext=input.ext.toLowerCase().replace(/^jpeg$/,'jpg')
   if(!mime||IMAGE_MIME_BY_EXT[ext]!==mime)throw authError(400)

@@ -258,8 +258,8 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
         : undefined
       if(publisher&&!destination)return null
       if(publisher&&(!active()||!await copyAuthority?.verify()))throw expired()
-      const {pages,widthPx,heightPx,links}=await render()
-      const bytes=await buildSlidesPdf(pages,widthPx,heightPx,links,signal)
+      const pages=await render()
+      const bytes=await buildSlidesPdf(pages,signal)
       signal.throwIfAborted()
       if(host.getState(fileId).status==='unauthorized'||(publisher&&!active()))throw expired()
       const filename=slidesPdfFileName(destination?.name??suggested)

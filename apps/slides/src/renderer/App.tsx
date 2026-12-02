@@ -4,7 +4,6 @@ import {createAnalysisSaveConsent} from '../../../../packages/browser-host/src/a
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   GroupRenderNode,
-  RenderFill,
   RenderNode,
   RenderSlide,
   ShapeRenderNode,
@@ -54,7 +53,7 @@ import {
   liveRtl,
 } from './TextEditOverlay'
 import { CropOverlay } from './CropOverlay'
-import { createImageLoader } from './image-loader'
+import { createImageLoader, slideImageUrls } from './image-loader'
 import { runHeadlessPdfExport } from './headless-export'
 import { syncPrivateFonts } from './doc-fonts'
 import { toPickerHex } from './color-input'
@@ -2814,45 +2813,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     previewZoom,
   ])
 
-  // Load images (dataUrl → HTMLImageElement): picture elements + picture fills + background images
-  // (recursing into group children and decoration nodes). Walk all pages so thumbnails get
-  // background images/pictures of non-current pages (otherwise unvisited pages' thumbnails are blank).
-  useEffect(() => {
-    if (slides.length === 0) return
-    const urls = new Set<string>()
-    const addFillUrl = (fill: RenderFill | undefined) => {
-      if (fill && fill.kind === 'image' && fill.dataUrl) urls.add(fill.dataUrl)
-    }
-    const addBulletUrls = (
-      text: { lines: Array<{ runs: Array<{ image?: string }> }> } | undefined,
-    ) => {
-      for (const l of text?.lines ?? []) for (const r of l.runs) if (r.image) urls.add(r.image)
-    }
-    const walk = (nodes: readonly RenderNode[]) => {
-      for (const n of nodes) {
-        if (n.type === 'picture' && n.dataUrl) urls.add(n.dataUrl)
-        if (n.type === 'shape' || n.type === 'text') {
-          if (n.fill) addFillUrl(n.fill)
-          addBulletUrls(n.text)
-        }
-        if (n.type === 'chart') {
-          addFillUrl((n as { bgFill?: RenderFill }).bgFill)
-          for (const b of (n as { bars: Array<{ fill?: RenderFill }> }).bars)
-            if (b.fill) addFillUrl(b.fill)
-        }
-        if (n.type === 'group' && Array.isArray(n.children)) walk(n.children)
-        if (n.type === 'table' && Array.isArray(n.cells)) {
-          for (const c of n.cells) {
-            if (c.fill) addFillUrl(c.fill)
-            addBulletUrls(c.text)
-          }
-        }
-      }
-    }
-    for (const s of slides) {
-      addFillUrl(s.background)
-      walk(s.nodes)
-    }
+  const getImageLoader = useCallback(() => {
     if (!imageLoaderRef.current) {
       imageLoaderRef.current = createImageLoader((entries) => {
         setImages((prev) => {
@@ -2862,8 +2823,17 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
         })
       })
     }
-    imageLoaderRef.current.load(urls)
-  }, [slides])
+    return imageLoaderRef.current
+  }, [])
+
+  const loadExportImages = useCallback(
+    (pages: RenderSlide[], signal?: AbortSignal) => getImageLoader().forExport(slideImageUrls(pages), signal),
+    [getImageLoader],
+  )
+
+  useEffect(() => {
+    if (slides.length) getImageLoader().load(slideImageUrls(slides))
+  }, [slides, getImageLoader])
   // Dispose on unmount and clear the ref so a remount (e.g. React Strict Mode's
   // dev double-mount) lazily recreates a fresh loader instead of reusing a disposed one.
   useEffect(
@@ -3563,6 +3533,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     setDirty,
     setStatus,
     images,
+    loadExportImages,
     selectedIds,
     setSelectedIds,
     editing,
@@ -5128,6 +5099,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
       {printDlgOpen && (
         <PrintDialog
+          loadExportImages={window.slidesApi.browserPrintDialog ? loadExportImages : undefined}
           slides={slides}
           images={images}
           current={current}

@@ -8,9 +8,11 @@ import type { ExportPdfLink } from '../shared/ipc'
 import { baseName } from '../shared/base-name'
 import { modelSaveAsName } from './file-naming'
 import type { ActionCtx } from './action-context'
+import { waitForSlideFonts } from './doc-fonts'
 import { collectExportPdfLinks } from './export-links'
 import { renderSlidesToPdfPages, type PdfExportPages } from './export-pages'
-import { renderSlidesToImageBase64 } from './export-render'
+import type { NodeRaster } from './export-svg'
+import { rasterizeSlideNode, renderSlidesToImageBase64 } from './export-render'
 import {
   exportVideo,
   type VideoExportOptions,
@@ -235,7 +237,8 @@ export async function exportImages(ctx: ActionCtx, format: 'png' | 'jpg' = 'png'
         throw new Error('Slide dimensions exceed the image export limit')
       }
       ctx.setStatus(t('appExportImagesProgress', { count: visible.length }))
-      const pages = await renderSlidesToImageBase64(visible, ctx.images, {format, maxOutputChars:64 * 1024 * 1024})
+      const images = await ctx.loadExportImages(visible)
+      const pages = await renderSlidesToImageBase64(visible, images, {format, maxOutputChars:64 * 1024 * 1024})
       const archive = await download(exportBaseName(ctx), format, pages)
       ctx.setStatus(t('appExportImagesDone', {count:pages.length, dir:archive}))
       return
@@ -268,18 +271,25 @@ export async function exportVideoFile(
   signal: AbortSignal,
   browserDownload = false,
 ): Promise<VideoExportResult> {
-  if (!ctx.slides.some((s) => !s.hidden)) {
+  const visible = ctx.slides.filter((s) => !s.hidden)
+  if (!visible.length) {
     ctx.setStatus(t('appExportNoSlides'))
     return { ok: false, cancelled: true }
   }
   const path = await window.slidesApi.pickExportVideoPath(`${exportBaseName(ctx)}.mp4`)
   if (!path) return { ok: false, cancelled: true }
-  const r = await exportVideo(
-    { slides: ctx.slides, images: ctx.images, path, requireNarration: browserDownload },
-    opts,
-    onProgress,
-    signal,
-  )
+  let r: VideoExportResult
+  try {
+    const images = browserDownload ? await ctx.loadExportImages(visible, signal) : ctx.images
+    r = await exportVideo(
+      { slides: ctx.slides, images, path, requireNarration: browserDownload },
+      opts,
+      onProgress,
+      signal,
+    )
+  } catch (error) {
+    r = signal.aborted ? { ok: false, cancelled: true } : { ok: false, error: String(error) }
+  }
   if (r.ok) {
     ctx.setStatus(t('appExportVideoDone', { path: r.path }))
     showToast(t('appExportVideoDone', { path: r.path }))
@@ -321,9 +331,16 @@ async function collectPdfLinks(ctx: ActionCtx): Promise<ExportPdfLink[][]> {
   }
 }
 
-export type SlidePdfPages = { pages: string[]; widthPx: number; heightPx: number; links: ExportPdfLink[][] }
-export type BrowserSlidePdfExport = (baseName: string, render: () => Promise<SlidePdfPages>) => Promise<string | null>
-export type BrowserSlidePdfPrint = (baseName: string, pages: PdfExportPages & Omit<SlidePdfPages, 'pages'>) => Promise<void>
+export type SlidePdfPages = PdfExportPages & { widthPx: number; heightPx: number; links: ExportPdfLink[][] }
+export type BrowserPdfNodeRaster = (page: number, node: number, signal: AbortSignal) => Promise<NodeRaster | null>
+export type BrowserSlidePdfExport = (
+  baseName: string,
+  render: () => Promise<SlidePdfPages & {
+    rasterNode: BrowserPdfNodeRaster
+    rasterPage: (index: number, signal: AbortSignal) => Promise<string>
+  }>,
+) => Promise<string | null>
+export type BrowserSlidePdfPrint = (baseName: string, pages: SlidePdfPages) => Promise<void>
 
 function checkBrowserPdfDimensions(slides: ActionCtx['slides']): void {
   if (slides.some(slide => slide.widthPx > 4096 || slide.heightPx > 4096 || slide.widthPx * slide.heightPx > 4 * 1024 * 1024)) {
@@ -341,7 +358,9 @@ export async function printSearchablePdf(ctx: ActionCtx, print: BrowserSlidePdfP
   try {
     checkBrowserPdfDimensions(visible)
     ctx.setStatus(t('appPrintProgress'))
-    const pages = await renderSlidesToPdfPages(visible, ctx.images, 64 * 1024 * 1024)
+    const images = await ctx.loadExportImages(visible)
+    await waitForSlideFonts()
+    const pages = await renderSlidesToPdfPages(visible, images, 64 * 1024 * 1024)
     if (pages.pages.some(page => 'png' in page && !page.png)) throw new Error('A slide could not be rendered.')
     const links = await collectPdfLinks(ctx)
     await print(exportBaseName(ctx), {...pages, widthPx:first.widthPx, heightPx:first.heightPx, links})
@@ -370,8 +389,29 @@ export async function exportPdf(ctx: ActionCtx, outPath?: string, browserExport?
       checkBrowserPdfDimensions(visible)
       const path = await browserExport(exportBaseName(ctx),async () => {
         ctx.setStatus(t('appExportPdfProgress'))
-        const pages = await renderSlidesToImageBase64(visible,ctx.images,{format:'png',maxOutputChars:64 * 1024 * 1024})
-        return {pages,widthPx:visible[0].widthPx,heightPx:visible[0].heightPx,links:await collectPdfLinks(ctx)}
+        const images = await ctx.loadExportImages(visible)
+        await waitForSlideFonts()
+        const limit = 64 * 1024 * 1024
+        const pages = await renderSlidesToPdfPages(visible, images, limit, {
+          browserPdf: true,
+        })
+        return {
+          ...pages, widthPx: visible[0].widthPx, heightPx: visible[0].heightPx,
+          links: await collectPdfLinks(ctx),
+          async rasterNode(pageIndex, nodeIndex, signal) {
+            signal.throwIfAborted()
+            const slide = visible[pageIndex]
+            const node = slide?.nodes[nodeIndex]
+            if (!node) throw Error('Unknown PDF slide object')
+            const raster = await rasterizeSlideNode(node, slide, images)
+            signal.throwIfAborted()
+            return raster
+          },
+          async rasterPage(index, signal) {
+            const [png] = await renderSlidesToImageBase64([visible[index]], images, { maxOutputChars: limit, signal })
+            return png
+          },
+        }
       })
       ctx.setStatus(path ? t('appExportPdfDone',{path}) : '')
       return Boolean(path)
