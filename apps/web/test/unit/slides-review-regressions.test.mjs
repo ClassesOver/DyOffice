@@ -152,3 +152,15 @@ test('large text selections share one format, slide and group; unrelated edits k
  const oversized=Array.from({length:1000},(_,i)=>({...ops[0],font,target:{slide:0,el:'shape-'+i}}))
  assert.throws(()=>assertApplySize(oversized,'per_op'),{statusCode:413})
 })
+
+test('whole-deck visibility batches address up to 200 distinct slides with one visibility setting',async()=>{
+ const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
+ const hide=Array.from({length:200},(_,slide)=>({op:'setHidden',target:{slide},hidden:true}))
+ assert.doesNotThrow(()=>assertApplySize(hide))
+ for(const last of [
+  {...hide.at(-1),hidden:false},
+  {...hide.at(-1),op:'deleteSlide'},
+  {...hide.at(-1),target:{slide:0}},
+ ])assert.throws(()=>assertApplySize([...hide.slice(0,-1),last]),{statusCode:400})
+ assert.throws(()=>assertApplySize([...hide,{op:'setHidden',target:{slide:200},hidden:true}]),{statusCode:400})
+})

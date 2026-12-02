@@ -1,4 +1,4 @@
-import {PPTX_OPERATION_BYTES, withinPptxBatchLimit} from '../../../shared/pptx-operation-batch.ts'
+import {MAX_RENDER_SLIDES, PPTX_OPERATION_BYTES, withinPptxBatchLimit} from '../../../shared/pptx-operation-batch.ts'
 import {isSelfContainedGlb} from '../../../../slides/src/shared/model3d-glb'
 import {decodeInkPayload,encodeInkPayload,INK_NAME_PREFIX,MAX_INK_PAYLOAD_BYTES} from '../../../../slides/src/shared/ink-payload'
 import {WEB_NOTES_TEXT_LIMIT} from '../../../../slides/src/shared/notes-draft'
@@ -105,7 +105,6 @@ const ZIP_LIMITS = {maxParts:1500, maxPartBytes:8*1024*1024, maxTotalBytes:64*10
 // Undo history is whole-deck snapshots (slides deep, archive entries shallow): bound both the
 // count and the estimated retained bytes so a hostile deck cannot grow the session without limit.
 const MAX_HISTORY = 8, MAX_HISTORY_BYTES = 16 * 1024 * 1024
-const MAX_RENDER_SLIDES = 200
 const MAX_GENERATED_BYTES=64*1024*1024,MAX_GENERATED_PAGES=200,GENERATED_PAGE_TTL_MS=30*60_000
 const MIN_FIT_WIDTH_PX = 320, MAX_FIT_WIDTH_PX = 4096, DEFAULT_FIT_WIDTH_PX = 960
 const EMU_MAX = 2147483647, ROT_DEG_MAX = 35791

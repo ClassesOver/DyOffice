@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+在 200 页的 Web PowerPoint 中，Chromium 用缩略图菜单隐藏第 1、3 页，撤销并重做，然后一次隐藏前 199 页，再取消隐藏第 1、3 页。保存后逐页核对 PPTX 的隐藏属性与标题，重开核对缩略图及页序；历史修订的原件字节保持一致。[多页隐藏浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
+
 PowerPoint 的查找替换面板使用原生引擎返回的替换次数和受影响页码。Chromium 在两页上区分大小写替换三处，撤销后只替换当前匹配，再关闭大小写匹配替换剩余三处。用例核对了面板计数、单次替换的目标页、保存后的两页 XML、重开后的文字及历史修订原件。[查找替换浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
 
 在 Web PowerPoint 功能区全选同一页上的 205 个文本对象和一张图片，点击加粗、右对齐。Chromium 核对全部 205 个对象的字重和水平位置，每个命令都能一步撤销、重做。保存后的 PPTX 中，这些对象均含粗体与右对齐属性；第二页 XML 和历史原件字节保持一致，重开仍能读回全部粗体。相同格式的整页选区沿用 256 KiB 请求上限。[多选格式浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)

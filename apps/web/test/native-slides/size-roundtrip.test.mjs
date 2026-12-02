@@ -4,6 +4,7 @@ import {mkdtemp,readFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {execFileSync} from 'node:child_process'
+import {createRequire} from 'node:module'
 import {createServer} from 'node:https'
 import {fileURLToPath} from 'node:url'
 import {expect} from '@playwright/test'
@@ -473,4 +474,56 @@ test('PowerPoint reports actual substitutions for Replace and Replace All and sa
  await page.reload()
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
  await expect.poll(titles).toEqual(finished)
+})
+
+test('PowerPoint hides and unhides selected thumbnails without losing page order',{timeout:180_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+ const deck=new PptxGenJS(),count=200
+ for(let i=1;i<=count;i++)deck.addSlide().addText('Page '+i,{x:0.5,y:0.5,w:4,h:1})
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer',compression:true}))
+ const thumbs=page.locator('.thumb')
+ await expect(thumbs).toHaveCount(count,{timeout:30_000})
+ const hidden=()=>page.locator('.thumb.thumb-hidden .thumb-num').allTextContents()
+ const action=async(index,label)=>{
+  await thumbs.nth(index).click({button:'right'})
+  await page.getByText(label,{exact:true}).click()
+ }
+
+ await thumbs.first().click()
+ await thumbs.nth(2).click({modifiers:['Control']})
+ await action(2,'Hide Slide')
+ await expect.poll(hidden).toEqual(['1','3'])
+ await expect(thumbs).toHaveCount(count)
+ await page.getByRole('button',{name:'Undo',exact:true}).click()
+ await expect.poll(hidden).toEqual([])
+ await page.getByRole('button',{name:'Redo',exact:true}).click()
+ await expect.poll(hidden).toEqual(['1','3'])
+
+ await thumbs.first().click()
+ await thumbs.nth(count-2).click({modifiers:['Shift']})
+ await action(1,'Hide Slide')
+ await expect(page.locator('.thumb.thumb-hidden')).toHaveCount(count-1)
+ await thumbs.first().click()
+ await thumbs.nth(2).click({modifiers:['Control']})
+ await action(2,'Unhide Slide')
+ const expected=Array.from({length:count-1},(_,i)=>String(i+1)).filter(n=>n!=='1'&&n!=='3')
+ await expect.poll(hidden).toEqual(expected)
+ await expect(thumbs).toHaveCount(count)
+ assert.equal((await f.files.openFile(f.alice.token,id)).file.revision,file.file.revision)
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ for(let n=1;n<=count;n++){
+  const xml=await saved.file('ppt/slides/slide'+n+'.xml').async('string')
+  assert.equal(/<p:sld\b[^>]*\bshow="0"/.test(xml),expected.includes(String(n)))
+  assert.ok(xml.includes('>Page '+n+'<'))
+ }
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+ await page.reload()
+ await expect(thumbs).toHaveCount(count,{timeout:30_000})
+ await expect.poll(hidden).toEqual(expected)
+ const orderedTitles=await page.evaluate(async()=>(await window.slidesApi.getRenderSlides()).map(slide=>
+  slide.nodes.flatMap(node=>node.text?.lines.flatMap(line=>line.runs.map(run=>run.text))??[]).join('')))
+ assert.deepEqual(orderedTitles,Array.from({length:count},(_,i)=>'Page '+(i+1)))
 })
