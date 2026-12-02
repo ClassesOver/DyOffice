@@ -195,7 +195,7 @@ export function isBlankSourceCell(cell: SourceCell): boolean {
   return !hasValue && !cell.f && !cell.p
 }
 
-function numericValue(cell: SourceCell | ICellData | null | undefined): number | null {
+function numericValue(cell: Nullable<ICellData | SourceCell>): number | null {
   if (!cell || cell.v === null || cell.v === undefined || cell.v === '') return null
   if (cell.t === CellValueType.BOOLEAN) return null
   if (typeof cell.v === 'number') return cell.v
