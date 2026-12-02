@@ -29,7 +29,7 @@ import { join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import * as opentype from 'opentype.js'
-import type { EmbeddedFontFace } from '@genoffice/pptx-engine'
+import type { EmbeddedFontFace, EmbeddedFontStyle } from '@genoffice/pptx-engine'
 import {
   OpentypeMetrics,
   HeuristicMetrics,
@@ -37,6 +37,7 @@ import {
   type OpentypeFontLike,
   type RunStyle,
 } from '@genoffice/pptx-render'
+import { embeddedFontStyle, matchingEmbeddedFaces } from '../shared/embedded-font-style'
 import { classifyCjkScript, classifyCjkScriptByNameScript } from '../shared/cjk-script'
 import { scanFontDirs, type ScanTask } from './font-scan'
 import {
@@ -83,8 +84,8 @@ export function getUserFontDir(): string | null {
  * live until the app exits — like PowerPoint keeping embedded fonts while the deck is open.
  */
 const EMBEDDED_FONT_DIR = join(tmpdir(), 'genoffice-embedded-fonts')
-/** norm(typeface) -> styleKey ('<bold><italic>') -> extracted sfnt path */
-const embeddedFaces = new Map<string, Map<string, string>>()
+/** Normalized typeface -> declared style -> extracted sfnt path. */
+const embeddedFaces = new Map<string, Map<EmbeddedFontStyle, string>>()
 
 /** Register a deck's embedded faces; true when anything new was added (metrics must reset). */
 export function registerEmbeddedFonts(faces: EmbeddedFontFace[]): boolean {
@@ -92,15 +93,12 @@ export function registerEmbeddedFonts(faces: EmbeddedFontFace[]): boolean {
   for (const f of faces) {
     const key = norm(f.typeface)
     if (!key) continue
-    const styleKey =
-      (f.style === 'bold' || f.style === 'boldItalic' ? '1' : '0') +
-      (f.style === 'italic' || f.style === 'boldItalic' ? '1' : '0')
     let perStyle = embeddedFaces.get(key)
     if (!perStyle) {
       perStyle = new Map()
       embeddedFaces.set(key, perStyle)
     }
-    if (perStyle.has(styleKey)) continue
+    if (perStyle.has(f.style)) continue
     const path = join(
       EMBEDDED_FONT_DIR,
       `${createHash('sha256').update(f.sfnt).digest('hex').slice(0, 32)}.ttf`,
@@ -111,7 +109,7 @@ export function registerEmbeddedFonts(faces: EmbeddedFontFace[]): boolean {
     } catch {
       continue
     }
-    perStyle.set(styleKey, path)
+    perStyle.set(f.style, path)
     added = true
   }
   return added
@@ -953,10 +951,7 @@ class FontRegistry {
   ): { font: OpentypeFontLike; family: string; path: string; offset: number } | undefined {
     const perStyle = embeddedFaces.get(origKey)
     if (!perStyle) return undefined
-    const want = `${style.bold ? 1 : 0}${style.italic ? 1 : 0}`
-    for (const k of [...new Set([want, `${want[0]}0`, `0${want[1]}`, '00', ...perStyle.keys()])]) {
-      const path = perStyle.get(k)
-      if (!path) continue
+    for (const path of matchingEmbeddedFaces(perStyle, embeddedFontStyle(style.bold, style.italic))) {
       const hit = this.loadBest(path, origKey, style, origKey, weightTargetOf(style.fontFamily))
       // Subset faces may strip name records: fall back to the declared typeface for CSS
       if (hit) return { ...hit, family: hit.family || style.fontFamily }

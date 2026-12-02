@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+PPTX 仅嵌入粗体字形时，Web 与桌面端共用字形选择顺序。Chromium 分别打开仅含常规和仅含粗体的样本，核对常规文字的排版宽度与内嵌字形的浏览器实测宽度，差值均小于 1 像素。直接导出的 PDF 可提取样本文字，字体资源中包含相应的 Liberation Mono 子集。保存备注后重开仍能加载内嵌字体，历史原件逐字节一致。[内嵌字体与 PDF 回归](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 Chromium 在文本框和表格单元格的写入尚未完成时，从文件菜单导出 PPTX 的 PNG 和 PDF。下载的 PNG 与编辑完成后再次导出的图像逐像素一致，PDF 中可提取刚输入的标题和单元格文字。另验证了写入返回 503 时视频导出停止、单元格草稿保留，随后成功导出 PDF。源文件历史修订的字节保持一致。[画布编辑与导出成品回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
 
 Chromium 在 PowerPoint 文本框和表格单元格中输入新文字后直接按 Ctrl+P。延迟写入时，工作区和文件菜单的打印命令均等到编辑成功才打开预览，同一次修改只写入一次。逐像素核对了预览、实际打印图像和重开预览的结果。文本写入返回 503 时草稿保留，重试后可打印；工作区原修订字节保持一致。[画布编辑与打印回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)

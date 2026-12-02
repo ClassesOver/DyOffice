@@ -52,10 +52,16 @@ async function openDeck({page,origin}, fileId, theme, count=2) {
 
 const deckFixture = new URL('../fixtures/slides/acceptance.pptx',import.meta.url)
 
-test('Web lays out and draws PPTX text with its embedded font',{timeout:120000},async t=>{
+for (const style of ['regular','bold']) {
+  test(`Web lays out and draws PPTX text with its embedded font (${style} only)`,{timeout:120000},
+    t=>checkEmbeddedFont(t,style))
+}
+
+async function checkEmbeddedFont(t,style) {
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light'})
-  const font=await readFile(new URL('../../../docs/src/renderer/fonts/LiberationMono-Regular.ttf',import.meta.url))
+  const fontName=style==='regular'?'LiberationMono-Regular':'LiberationMono-Bold'
+  const font=await readFile(new URL(`../../../docs/src/renderer/fonts/${fontName}.ttf`,import.meta.url))
   const family='宋体',marker='iiiiiiiiiiii'
   const deck=await JSZip.loadAsync(await readFile(deckFixture))
   const slidePath='ppt/slides/slide1.xml'
@@ -67,7 +73,7 @@ test('Web lays out and draws PPTX text with its embedded font',{timeout:120000},
   const fallback=await deck.generateAsync({type:'nodebuffer'})
   const presPath='ppt/presentation.xml',relsPath='ppt/_rels/presentation.xml.rels'
   deck.file(presPath,(await deck.file(presPath).async('string')).replace('</p:presentation>',
-    `<p:embeddedFontLst><p:embeddedFont><p:font typeface="${family}"/><p:regular r:id="rId900"/></p:embeddedFont></p:embeddedFontLst></p:presentation>`))
+    `<p:embeddedFontLst><p:embeddedFont><p:font typeface="${family}"/><p:${style} r:id="rId900"/></p:embeddedFont></p:embeddedFontLst></p:presentation>`))
   deck.file(relsPath,(await deck.file(relsPath).async('string')).replace('</Relationships>',
     '<Relationship Id="rId900" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/acceptance.fntdata"/></Relationships>'))
   deck.file('[Content_Types].xml',(await deck.file('[Content_Types].xml').async('string')).replace('</Types>',
@@ -76,21 +82,27 @@ test('Web lays out and draws PPTX text with its embedded font',{timeout:120000},
   const source=await deck.generateAsync({type:'nodebuffer'})
   const {file}=await importFile(f,f.alice.token,source,'With embedded font.pptx')
   const plain=await importFile(f,f.alice.token,fallback,'Without embedded font.pptx')
-  const width=()=>page.evaluate(async marker=>{
+  const measureTitle=()=>page.evaluate(async({family,marker})=>{
     const [slide]=await window.slidesApi.getRenderSlides()
-    return slide.nodes.flatMap(node=>node.text?.lines.flatMap(line=>line.runs)??[])
-      .find(run=>run.text===marker)?.widthPx??0
-  },marker)
+    const run=slide.nodes.flatMap(node=>node.text?.lines.flatMap(line=>line.runs)??[])
+      .find(run=>run.text===marker)
+    const ctx=document.createElement('canvas').getContext('2d')
+    // Measure at a larger size so pixel rounding does not dominate the comparison.
+    ctx.font=`${run.fontSizePx*100}px "${family}"`
+    return {layoutWidth:run.widthPx,drawnAdvance:ctx.measureText(marker).width/100}
+  },{family,marker})
   const browsersHasFont=(target=page)=>target.evaluate(family=>Array.from(document.fonts).some(
     face=>face.family===family&&face.status==='loaded',
   ),family)
   await openDeck(f,plain.file.fileId,'light')
-  const fallbackWidth=await width()
+  const {layoutWidth:fallbackWidth}=await measureTitle()
   assert.ok(fallbackWidth>0)
   assert.equal(await browsersHasFont(),false)
   await openDeck(f,file.fileId,'light')
   await expect.poll(browsersHasFont,{timeout:15000}).toBe(true)
-  assert.ok(await width()>fallbackWidth*1.7)
+  const {layoutWidth,drawnAdvance}=await measureTitle()
+  assert.ok(Math.abs(layoutWidth-drawnAdvance)<1,`${style}: worker width ${layoutWidth}, embedded glyph advance ${drawnAdvance}`)
+  assert.ok(layoutWidth>fallbackWidth*1.7)
   assert.match(await page.evaluate(name=>window.__genofficeDisplayFontFamily(name),family),/^"宋体",/)
   await page.locator('.ribbon-tab-file').click()
   const [pdfFile]=await Promise.all([
@@ -109,7 +121,7 @@ test('Web lays out and draws PPTX text with its embedded font',{timeout:120000},
     const pdf=await PDFDocument.load(await readFile(await pdfFile.path()))
     const resources=pdf.getPage(0).node.Resources().lookup(PDFName.of('Font'),PDFDict)
     const names=resources.values().map(ref=>pdf.context.lookup(ref,PDFDict).get(PDFName.of('BaseFont'))?.toString())
-    assert.ok(names.some(name=>name?.includes('LiberationMono')),names.join(', '))
+    assert.ok(names.some(name=>name?.includes(style==='regular'?'LiberationMono':'LiberationMono-Bold')),names.join(', '))
   } finally { await pdfTask.destroy() }
   await page.getByText('Slide Show',{exact:true}).first().click()
   await page.getByRole('button',{name:'Presenter View',exact:true}).click()
@@ -138,7 +150,8 @@ test('Web lays out and draws PPTX text with its embedded font',{timeout:120000},
   await expect.poll(browsersHasFont,{timeout:15000}).toBe(false)
   const edited=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
   assert.equal(edited.file('ppt/fonts/acceptance.fntdata'),null)
-})
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+}
 
 test('Web speaker notes warn on reload and save with Ctrl+S while focused',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
