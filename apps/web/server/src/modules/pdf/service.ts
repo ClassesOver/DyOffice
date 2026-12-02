@@ -125,7 +125,7 @@ export interface PdfPageLayoutInput extends Omit<PdfExtractPagesInput,'pages'> {
 
 export interface PdfApplyOpsUploadInput {baseRevision:string;editorId:string;leaseEpoch:number;idempotencyKey?:string;snapshot:unknown}
 export interface PdfDraftInsertsUploadInput {baseRevision:string;editorId:string;leaseEpoch:number;idempotencyKey?:string;operation:PdfDraftInserts}
-export type PdfRedactedCopyInput={baseRevision:string;editorId:string;leaseEpoch:number;name?:string}&
+export type PdfRedactedCopyInput=Omit<PdfExtractPagesInput,'pages'>&
  ({patterns?:PdfRedactPattern[];ids:string[];regions?:never}|{regions:unknown;ids?:never;patterns?:never})
 export interface PdfReplacePagesInput {baseRevision:string;editorId:string;leaseEpoch:number;idempotencyKey?:string;pages?:number[];afterPageIndex?:number}
 function validatePdfCopyName(name:string|undefined) {
@@ -451,7 +451,8 @@ export function createPdfService({
     async stageRedactedCopy(token:string,fileId:string,input:PdfRedactedCopyInput,signal?:AbortSignal){
       const raw=JSON.stringify({version:1,action:'redactedCopy',revision:input.baseRevision,patterns:input.patterns,ids:input.ids,regions:input.regions})
       try{parsePdfRedactionsRequest(raw)}catch{throw authError(400)}
-      if(input.name!==undefined&&(typeof input.name!=='string'||!input.name.trim()||input.name.length>255||!input.name.toLowerCase().endsWith('.pdf')))throw authError(400)
+      const requestedName=typeof input.name==='string'?input.name.trim():input.name
+      validatePdfCopyName(requestedName)
       const check=()=>signal?.throwIfAborted(),authorize=async()=>{
         check();const lease=await leases.getLease(token,fileId);check()
         if(!lease.active||!lease.heldByCurrentSession||lease.editorId!==input.editorId||lease.leaseEpoch!==input.leaseEpoch)throw authError(409)
@@ -469,8 +470,8 @@ export function createPdfService({
         const result=await createIsolatedPdfRedactedCopyJob().execute(source.bytes,raw,signal);check()
         if(result.inputSha256!==inputSha256||!Buffer.isBuffer(result.bytes)||result.size!==result.bytes.length||result.bytes.length>64*1024*1024||result.sha256!==createHash('sha256').update(result.bytes).digest('hex'))throw Error('PDF_OUTPUT_BINDING')
         const after=await authorize();if(after.file.sha256!==inputSha256)throw authError(409)
-        const name=input.name?.trim()||`${source.name.replace(/\.pdf$/i,'').slice(0,230)}-涂黑副本.pdf`
-        upload=await files.stageUpload(token,{name,size:result.size});check()
+        const name=requestedName??appendPdfCopySuffix(source.name,'-涂黑副本.pdf')
+        upload=await files.stageUpload(token,{name,size:result.size,...(input.folderId===undefined?{}:{folderId:input.folderId})});check()
         await files.receiveUpload(token,upload.uploadId,result.bytes);check()
         const final=await authorize();if(final.file.sha256!==inputSha256)throw authError(409)
         return {uploadId:upload.uploadId,fileId:upload.fileId,sha256:result.sha256,size:result.size}

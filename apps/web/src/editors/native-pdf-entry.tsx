@@ -35,7 +35,7 @@ import {createNativePdfPageCopies} from './native-pdf-page-copies'
 import type {PdfRedactionReview} from './pdf-redactions'
 import {browserFileName,decodeBrowserBase64,downloadBrowserFile} from './browser-download'
 import {confirmWorkspaceCopy} from './web-ai-naming'
-import {MAX_WORKSPACE_COPY_BYTES,type PdfCopyDestination} from './pdf-extraction'
+import {MAX_WORKSPACE_COPY_BYTES,type PdfCopyDestination,type PdfRedactedCopy} from './pdf-extraction'
 import {printInBrowser} from './browser-print'
 import {subscribeBrowserDocumentCommands,workspaceOpenAction} from './browser-document-command'
 import {pickLocalFiles} from './pick-local-files'
@@ -92,13 +92,14 @@ async function mount(){
   canSign:()=>isClean()&&!ribbonBusy&&!ribbonPending&&!redacting&&!review?.candidates.length&&!workspaceCopies?.hasPending(),
   deliverSigned:deliverSignedCopy,
  })
- const copyName=(value:string|undefined,fallback:string,extension='pdf')=>{
+ const copyName=(value:string|undefined,fallback:string,extension='pdf',qualifier='')=>{
   const suffix='.'+extension
   const stem=value?.toLowerCase().endsWith(suffix)?value.slice(0,-suffix.length):value
   const points=Array.from(browserFileName(stem??'',fallback).replace(/[\p{Cs}\u202a-\u202e\u2066-\u2069]/gu,'_'))
   const encoder=new TextEncoder()
-  while(encoder.encode(points.join('')+suffix).length>255)points.pop()
-  return points.join('')+suffix
+  const ending=qualifier+suffix
+  while(encoder.encode(points.join('')+ending).length>255)points.pop()
+  return points.join('')+ending
  }
  const api={
   ...grant.api,...certificate,...createBrowserPdfSavedSignatures(grant.accountIdentity,browserActions.signal),
@@ -574,6 +575,21 @@ async function mount(){
   render()
   return result
  }
+ async function saveRedactedCopy(publisher:NonNullable<typeof copies>,input:PdfRedactedCopy) {
+  const base=grant.current(),signal=browserActions.signal
+  const locale=prefs?.language==='en'?'en':'zh'
+  const name=copyName(grant.path.split('/').pop(),'document','pdf',locale==='en'?'-redacted':'-涂黑副本')
+  const destination=workspaceCopies
+   ?await confirmWorkspaceCopy(name,{locale,signal,request:grant.workspaceRequest,fileId}):{name}
+  if(!destination)return null
+  signal.throwIfAborted()
+  if(base!==grant.current()||editor?.status!=='ready'||('ids' in input&&!isClean())){
+   throw Error(locale==='en'?'The PDF changed. Review the redactions again.':'PDF 状态已变化，请重新核对涂黑标记。')
+  }
+  return publisher.redact(input,signal,{
+   name:destination.name===name?name:copyName(destination.name,'document'),folderId:destination.folderId,
+  })
+ }
  async function publishRedaction(){
   if(!copies||redacting||!review)return
   if(!recoverRedaction){
@@ -584,7 +600,8 @@ async function mount(){
   }
   redacting=true;reviewError='';render()
   try{
-   const ok=recoverRedaction?await copies.confirm():await copies.redact({patterns:review.patterns,ids:[...selected]})
+   const ok=recoverRedaction?await copies.confirm(browserActions.signal):await saveRedactedCopy(copies,{patterns:review.patterns,ids:[...selected]})
+   if(ok===null)return
    if(!ok)reviewError='当前无法生成副本，请稍后核对。'
    else{recoverRedaction=false;clearReview()}
   }catch(error){
@@ -600,7 +617,8 @@ async function mount(){
   if(!recoverManual&&(review||copies.hasPending()))throw Error('请先清除查找候选或确认待保存的副本。')
   redacting=true
   try{
-   const ok=recoverManual?await copies.confirm():await copies.redact({regions})
+   const ok=recoverManual?await copies.confirm(browserActions.signal):await saveRedactedCopy(copies,{regions})
+   if(ok===null)return false
    if(!ok)throw Error('当前不能生成涂黑副本。')
    recoverManual=false
    return true

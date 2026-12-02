@@ -139,7 +139,7 @@ export function createPdfExtraction({fileId,name,request,getRevision,onCreated,o
     throw error
    }finally{busy=false}
   },
-  redact:(input:PdfRedactedCopy,signal?:AbortSignal)=>prepare('redact',input,signal),
+  redact:(input:PdfRedactedCopy,signal?:AbortSignal,destination?:PdfCopyDestination)=>prepare('redact',input,signal,destination),
   extract:(pages:readonly number[],signal?:AbortSignal,destination?:PdfCopyDestination)=>prepare('extract',pages,signal,destination),
   split:(pagesPerFile:number,signal?:AbortSignal,destination?:PdfCopyDestination)=>prepare('split',pagesPerFile,signal,destination),
   layout:(operation:PdfPageLayout,signal?:AbortSignal,destination?:PdfCopyDestination)=>prepare('layout',operation,signal,destination),

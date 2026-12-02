@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | F01 DOCX | 原生段落、表格、样式、批注，撤销、租约与回执恢复 | 下载后核对实际 OOXML、历史原件和 Web 重开；逐项记录复杂布局与字体的结果 |
 | F02 XLSX | 使用 Univer 和原 XLSX 写入链验证公式、格式、定义名称、图表、透视表与批量撤销 | 核对公式、缓存、原始数值和未编辑部件。默认 Node/WASI、Rust 及混合部署均已验证查看、换源、刷新和断开外链。加密工作簿已验证导入、保存、密码轮换及重开 |
-| F03 PPTX | 原生文本、形状、图片、图表、页序、撤销与保存 | 复开后继续编辑原生对象并核对母版关系。Web 已接母版和版式编辑；部分导出仍不可用 |
+| F03 PPTX | 原生文本、形状、图片、图表、页序、撤销与保存 | 复开后继续编辑原生对象并核对母版关系。Web 已接母版和版式编辑、PNG/JPEG、MP4 和 PDF 导出。直接下载及保存到工作区的 PDF 支持矢量形状和可搜索文字，文件菜单另有浏览器打印入口 |
 | F04 PDF | 原文编辑、批注、页面、表单、扫描页和受保护文档 | 独立提取与渲染核对内容、像素和历史原件。实际签名验证与特殊样本单独记结果 |
 | 四格式助手 | 工具按可执行能力注册；真实工具写回、保存、重开，核对委派后的恢复 | 分别记录测试替身、真实模型、本机或外接 Harness、正式隔离环境的结果 |
 
@@ -15,6 +15,20 @@
 四个原生 Web 编辑器的显式文件下载使用 `download=1`，让请求在传输槽位繁忙时短暂排队。预览和编辑器后台读取沿用现有并发限制。签名样本验收会从文件菜单下载指定修订，并与保存原件逐字节比对。[传输队列集成测试](../../../apps/web/test/local-integration/files.test.mjs) [OOXML 签名原件](../../../apps/web/test/local-browser/native-office-signature.test.mjs) [PDF 签名原件](../../../apps/web/test/local-browser/native-pdf-protection.test.mjs)
 
 候选 `731e5a8d` 的原生 Web 编辑器按 F01–F04 定向复验。DOCX 下载字节和修订相同，重开保留段落、表格、样式和批注锚点。XLSX 浅色、深色两条路径均保留原公式、日期、百分比与单位，下载成品含 `B2=A2*2` 的缓存 `42.5`、原生图表数据和原有绘图部件。XLSX 首轮浅色用例在画布已出现但工作簿还未就绪时检查过早，调整为等待明确的就绪事件后，两条路径均通过。PPTX 下载和重开保留可编辑形状、颜色、链接、动画及图表。PDF 定向复验检查页旋转、重排后的表单、原文编辑与批注、原件字节，以及丢失保存响应后恢复同一修订。 组合用例的末段图片保存与重开曾触及 120 秒总限，调整总时限后在 132.1 秒通过。四格式定向用例合计 9 项通过。[DOCX](../../../apps/web/test/native-docs/roundtrip.test.mjs) [XLSX](../../../apps/web/test/native-sheets/entry.test.mjs) [PPTX](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [PDF](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
+
+本轮在 Chromium 中跨 DOCX 复制图片。源 GIF 只有 1 × 1 像素，在 Word 中设置为 144 × 72 像素、居中、右侧四周型环绕。系统剪贴板同时读出 PNG 位图与携带原始 GIF 的 HTML。粘贴到另一份有正文的 DOCX 后，保存包中的 GIF 与源文件逐字节一致，原生解析和 Web 重开均读回相同尺寸、对齐和环绕方式。浏览器拒绝写入剪贴板时，剪切保留源图片。源文件和目标文件的历史修订均经字节核对。[Word 跨文档复制回归](../../../apps/web/test/native-docs/roundtrip.test.mjs)
+
+同一工作树的四格式 Chromium 定向复验通过 6 项。Word 覆盖上述图片复制，Excel 分别通过 Node 和 Rust 读取器保存、重开混合日期筛选，PowerPoint 保存并重开接近 5 MiB 的 BMP。PDF 一项核对旋转、墨迹、书签及表单控件删除，另一项在调整页序后保存、重开并再次编辑表单填字。[Excel 用例](../../../apps/web/test/local-browser/workspace-print.test.mjs) [PowerPoint 用例](../../../apps/web/test/native-slides/image-export.test.mjs) [PDF 用例](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
+
+Word 的“文件”和“转换”菜单均可从当前分页预览逐页导出 PNG。桌面端写入选定文件夹，Web 端下载一个 ZIP，沿用桌面端的图片命名和 192 dpi 输出尺寸。Chromium 混合纸张用例从一份未保存的草稿导出纵向和横向两页，核对了 1632 × 2112、2112 × 1632 像素、临时正文、内嵌字体的实际字宽、文字颜色和图片尺寸。深色界面打开同一文件的只读修订再次导出，第一页空白，第二页 PNG 与浅色界面的成品逐字节一致。模拟第二页编码失败时没有下载，重试后取得完整 ZIP。两种入口均未生成文件修订。[Word 图片导出和混合纸张 PDF 回归](../../../apps/web/test/native-docs/roundtrip.test.mjs)
+
+PowerPoint 导出 PNG、JPEG、PDF 和 MP4 时会等待可见页的图片。Chromium 验证了两页各有不同背景图片、第二页隐藏的 PPTX。可见页图片解码失败时，PNG、普通 PDF 和可搜索 PDF 的文件菜单均显示失败。等待图片期间可取消 MP4。重试后从下载的 PNG 和普通 PDF 中读取到第一页的原始背景色。打印预览默认跳过隐藏页，选中“打印隐藏幻灯片”后会等待第二页图片，切换回可见页则可立即打印。两页预览准备好后，第二页像素与源图一致。原 PPTX 的修订和字节均已核对。[PowerPoint 导出与打印回归](../../../apps/web/test/native-slides/image-export.test.mjs) [图片加载回归](../../../apps/slides/tests/image-loader.test.ts)
+
+PowerPoint 直接下载 PDF 和保存 PDF 到工作区共用桌面 SVG 页面。Chromium 从两份成品中都提取到原生标题文字。从剪贴板粘贴的新文本也能直接导出并搜索，原演示文稿保持原修订。下载版和浏览器打印版的样本标题宽度及基线坐标相差均小于 2 磅。另一个双页样本中，旋转 30° 的中文标题可搜索，矩形保留矢量路径。第二页的阴影形状使用局部位图，标题仍可选择。嵌入字体样本的 PDF 包含源文稿的 Liberation Mono 字体子集。GIF 背景的像素由 PDFium 独立渲染核对。工作区用例验证了指定文件夹、保存回执重试、PDF 重开和原 PPTX 修订。[直接下载成品](../../../apps/web/test/native-slides/image-export.test.mjs) [工作区保存与重开](../../../apps/web/test/local-browser/workspace-print.test.mjs)
+
+直接导出时，如果找不到可嵌入的字形，Web 会用编辑器画布绘制该对象，并在同一位置保留可选择、可搜索的文字层。Chromium 阻断中文替代字体后，同页另一个文本框和矢量矩形仍保留。与有字体的 PDF 相比，中文标题仍旋转 30°，文字起点和宽度的差值都小于 1 磅。PDFium 渲染的标题笔画像素与编辑器导出的 PNG 重合超过 90%。带阴影和倒影的形状只提取出一份原文，其中的希伯来文字方向和 👩‍⚕️ 的完整 Unicode 序列均已核对。工作区保存后重开的 PDF 同样能提取缺字体的“审阅意见”。整页 SVG 无法转换时，仍使用整页图片回退。[缺字与效果成品](../../../apps/web/test/native-slides/image-export.test.mjs) [工作区 PDF 重开](../../../apps/web/test/local-browser/workspace-print.test.mjs)
+
+PDF 涂黑副本沿用桌面“另存为”的操作，在 Web 中可选择工作区文件夹和文件名。Chromium 分别从敏感信息候选和手动画框发起涂黑，取消保存位置后保留勾选状态和手动画框。253 字节的中文源文件名在建议副本名中保留完整的“-涂黑副本.pdf”后缀。重新保存后，在指定文件夹核对了两份命名副本。两个入口分别模拟保存回执丢失，重试均打开同一份副本。原 PDF 的修订及字节保持一致，成品中已删除选定邮箱，未选邮箱和正文仍可提取。PostgreSQL 集成用例验证指定其他账号的文件夹返回 404。[浏览器成品回归](../../../apps/web/test/local-browser/pdf-redactions.test.mjs) [工作区权限与修订校验](../../../apps/web/test/local-integration/pdf-redactions.test.mjs)
 
 ## 四格式 AI 工具验收
 
@@ -109,6 +123,8 @@ F14 的 OOXML 包签名存在保存缺口。在 `e5719120` 上使用 Apache POI 
 
 Chromium 使用隔离 Node 执行路径打开同一工作表中的四类单元格。旧编辑器能修改带密码的允许编辑区域，复用的原生防护现仅豁免无需解锁的区域。新构建中默认锁定格和需密码的区域均拒绝写入，单元格样式明确解锁的单元格和无密码编辑区域可保存。下载与对应新修订字节相同，保护标签和历史原件保持原样，重开后四个数值符合预期。工作表保护单测 8 项及 Web Sheets 类型检查通过。`5647d1ea` 的同一 Chromium 用例复跑通过。[Chromium 保存重开用例](../../../apps/web/test/native-sheets/entry.test.mjs)
 
+Web Excel 通过 Node 和 Rust 两种读取器分别复验了同一份工作表。A 列的筛选同时保留 2026 年 2 月、指定文本和空白，编辑器沿用原文件保存的可见行。修改 C2 为 `51` 并保存后，下载包中的筛选 XML 和隐藏行标记均保留，重开读到 `51`，可见记录与打开时一致，历史修订的字节也与原件一致。此类日期分组条件在 Web 中只读。[Chromium 保存与重开用例](../../../apps/web/test/local-browser/workspace-print.test.mjs) [Rust 工作表读取用例](../../../apps/sheets/native/xlsx-engine/src/tests.rs)
+
 固定候选 `ab22f217` 的无 Docker 宿主隔离专项通过 5 项。真实 Node 工作簿网关在 systemd 隔离中完成解析与保存规划，原生 Rust 打开、保存并重开 XLSX。隔离检查核对动态非 root 身份、私有根目录、能力移除、控制进程凭据不继承及原生输出文件边界。用例见 [网关隔离](../../../apps/web/test/host-native/gateway.test.mjs)和 [Rust 进程隔离](../../../apps/web/test/host-native/process.test.mjs)。
 
 在固定候选 `d90ea092` 上复跑完整的 Node 网关和 Rust 宿主隔离套件，11 项全部通过。除实际 XLSX 保存重开外，复验核对内核限制网络和进程数、CPU/内存/墙钟超限终止、取消清理，以及控制进程被终止后 systemd 回收对应任务。[网关隔离](../../../apps/web/test/host-native/gateway.test.mjs) [Rust 进程隔离](../../../apps/web/test/host-native/process.test.mjs)
@@ -136,6 +152,8 @@ F12 使用 `d8392ce2` 的构建产物通过 Chromium 定向复验。断网时实
 同一提交的 GitHub Actions 已完成 [DOCX 原生浏览器与原引擎回归](https://github.com/ClassesOver/DyOffice/actions/runs/44972164512/job/137054101707)、[XLSX 原生浏览器、隔离 Worker 与 gateway 回归](https://github.com/ClassesOver/DyOffice/actions/runs/44972164512/job/137054101587)和 [PPTX 原生会话与包重开回归](https://github.com/ClassesOver/DyOffice/actions/runs/44972164426/job/137054101419)。PPTX 该作业覆盖原生包操作；四格式 Chromium 共用作业随后失败，三个失败均来自同一个工具清单测试文件。无数据源分析的夹具仍把依赖数据源的 `insert_data_result` 计入预期。
 
 当前工作分支补齐 PPTX 手动插入与替换图片。原功能区打开浏览器文件选择器，后续走既有受授权图片变更与原生 PPTX 保存链。桥接回归先因接口不可用失败，再通过；包含取消、只读、无效图片和选择期间文稿变更的边界。最终补丁通过桥接与 Chromium 共 43 项。浏览器验证选择图片、替换后保持原框、下载字节和重开原生图片对象。原图片布局 23 项回归、Web PPTX 类型检查和浏览器依赖边界扫描通过。手动 BMP 已接入同一功能区与原生保存链。Chromium 核对浏览器解码的尺寸和像素、下载包中的原始 BMP 字节，以及重开后的原生图片对象。图片头单元测试 9 项、Web PPTX 与服务器及 Worker 类型检查、Slides 构建和 Web 依赖边界检查通过。
+
+PPTX 图片粘贴复验覆盖键盘和功能区入口。桥接用例核对 JPEG、GIF、BMP、TIFF、WebP 和配套文字的选择顺序。Chromium 禁用异步剪贴板读取后，通过系统粘贴 PNG，再用浏览器粘贴事件传入 WebP。保存包中两张 PNG 的尺寸和像素通过核对，重开后两张均为图片对象。另用剪贴板读取替身向功能区提供 5,225,526 字节的 BMP，保存包中的 BMP 与输入逐字节相同。网页图片粘贴和跨标签页粘贴可编辑形状也通过复验。[桥接用例](../../../apps/web/test/native-slides/bridge.test.mjs) [Chromium 保存与重开用例](../../../apps/web/test/native-slides/image-export.test.mjs)
 
 PDF 本机 Chromium 套件 6 项全部通过，覆盖真实 OCR 保存与像素核对、页序和表单、选区与导航、原文与功能区编辑、保存回执恢复及受保护结构只读。使用测试模型响应的场景不计入真实模型验收。
 

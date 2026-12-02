@@ -12,6 +12,7 @@ import {fileFixture,importFile} from '../helpers/files.mjs'
 import {password} from '../helpers/identity.mjs'
 import {mockProviderNetwork} from '../helpers/provider-network.mjs'
 import {buildLocalApp} from '../../server/src/app.ts'
+import {createWorkspaceService} from '../../server/src/modules/workspace/service.ts'
 import {createGlobalConfigService} from '../../server/src/modules/admin/service.ts'
 
 const nativePdfDirectory=process.env.DYOFFICE_TEST_NATIVE_PDF_DIST
@@ -29,7 +30,14 @@ test('Native PDF user-reviewed redaction saves one separate copy and recovers a 
  })
  await createGlobalConfigService({transactions:f.transactions,keyring}).saveGlobalConfig(f.adminSigned.token,0,{upserts:[{id:'shared-chat',kind:'chat',providerId:'deepseek',label:'Test model',model:'synthetic-model',baseUrl:'https://provider.example/v1/chat/completions',enabled:true,apiKey:'synthetic-key'}],defaults:{chat:'shared-chat'}})
  const doc=await PDFDocument.create(),p=doc.addPage([500,600]);p.drawText('PUBLIC',{x:40,y:430,size:14});p.drawText('chosen@example.com',{x:40,y:350,size:14});p.drawText('keep@example.com',{x:40,y:270,size:14})
- const bytes=Buffer.from(await doc.save()),source=(await importFile(f,f.alice.token,bytes,'private.pdf')).file
+ // Leave less than one CJK character of spare space under the 255-byte file name limit.
+ const stem='密'.repeat(83),suggestedName='密'.repeat(79)+'-涂黑副本.pdf'
+ const bytes=Buffer.from(await doc.save()),source=(await importFile(f,f.alice.token,bytes,stem+'.pdf')).file
+ const workspace=createWorkspaceService(f.transactions)
+ const sourceFolder=await workspace.createFolder(f.alice.token,{name:'Originals',parentId:null})
+ const destinationFolder=await workspace.createFolder(f.alice.token,{name:'Reviewed',parentId:null})
+ await workspace.moveFile(f.alice.token,source.fileId,{folderId:sourceFolder.id})
+ const savedCopies=async()=>(await workspace.listFiles(f.alice.token,{folderId:destinationFolder.id})).files
  app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,globalConfigKeyring:keyring,providerGateway:{mode:'shared'},codingHarnesses:false,nativePdfDirectory,localShellDirectory:process.env.DYOFFICE_TEST_LOCAL_SHELL_DIRECTORY??fileURLToPath(new URL('../../dist-local-shell',import.meta.url))})
  await app.listen({host:'127.0.0.1',port:4240});browser=await launchTestBrowser()
  const context=await browser.newContext({viewport:{width:1440,height:1000}}),tab=await context.newPage()
@@ -38,6 +46,15 @@ test('Native PDF user-reviewed redaction saves one separate copy and recovers a 
  await tab.getByRole('button',{name:'登录',exact:true}).click();await expect(tab.locator('.home')).toBeVisible()
  await tab.goto(origin+'/#/file/'+source.fileId)
  const editor=tab.frameLocator('.workspace-document:not([hidden]) iframe.workspace-document-frame')
+ const destination=editor.getByRole('dialog',{name:'保存副本到工作区'})
+ const filename=destination.getByRole('textbox',{name:'文件名'})
+ const folder=destination.getByRole('combobox',{name:'保存位置'})
+ const saveToFolder=async name=>{
+  await expect(folder).toHaveValue(sourceFolder.id)
+  await filename.fill(name)
+  await folder.selectOption(destinationFolder.id)
+  await destination.getByRole('button',{name:'保存副本',exact:true}).click()
+ }
  const review=editor.getByRole('region',{name:'涂黑候选审查',exact:true})
  await expect(editor.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  await editor.getByRole('button',{name:'注释',exact:true}).click()
@@ -64,15 +81,23 @@ test('Native PDF user-reviewed redaction saves one separate copy and recovers a 
  await expect(editor.locator('svg[aria-label="待确认的涂黑标记"] rect')).toHaveCount(1)
  await review.getByRole('button',{name:'生成涂黑副本',exact:true}).click()
  assert.equal(stages,0)
+ await review.getByRole('button',{name:'确认永久涂黑并另存',exact:true}).click()
+ await expect(filename).toHaveValue(suggestedName,{timeout:5000})
+ await destination.getByRole('button',{name:'取消',exact:true}).click()
+ assert.equal(stages,0)
+ await expect(review.getByRole('checkbox',{name:/keep@example.com/})).not.toBeChecked()
+ await review.getByRole('button',{name:'生成涂黑副本',exact:true}).click()
  await tab.route('**/api/v1/uploads/*/finish',async route=>{
   const response=await route.fetch({timeout:10000});assert.equal(response.status(),200);created=(await response.json()).file;await route.abort('failed')
  },{times:1})
  await review.getByRole('button',{name:'确认永久涂黑并另存',exact:true}).click()
+ await saveToFolder('客户审阅')
  await expect(editor.getByRole('button',{name:'确认保存结果',exact:true})).toBeVisible({timeout:30000});assert.ok(created)
  assert.notEqual(created.fileId,source.fileId);assert.equal((await f.files.listFiles(f.alice.token)).files.length,2)
  await editor.getByRole('button',{name:'确认保存结果',exact:true}).click()
  await expect(tab).toHaveURL(origin+'/#/file/'+created.fileId,{timeout:30000})
  assert.equal(stages,1);assert.equal(finishes,2)
+ assert.deepEqual((await savedCopies()).map(copy=>[copy.id,copy.name]),[[created.fileId,'客户审阅.pdf']])
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,2)
  const output=await f.files.readFile(f.alice.token,created.fileId,created.revision),items=await readPdfLeafObjects(output),text=items.filter(o=>o.type===1).map(o=>o.text).join('|')
  assert.doesNotMatch(text,/chosen@example.com/);assert.match(text,/keep@example.com/);assert.match(text,/PUBLIC/)
@@ -105,6 +130,13 @@ test('Native PDF user-reviewed redaction saves one separate copy and recovers a 
  },{times:1})
  tab.once('dialog',dialog=>dialog.accept())
  await apply.click()
+ await expect(filename).toHaveValue(suggestedName)
+ await destination.getByRole('button',{name:'取消',exact:true}).click()
+ await expect(editor.locator('.pdf-redaction-mark')).toHaveCount(1)
+ assert.equal(stages,1)
+ tab.once('dialog',dialog=>dialog.accept())
+ await apply.click()
+ await saveToFolder('Manual copy.pdf')
  const recover=editor.getByRole('button',{name:'确认保存结果',exact:true})
  await expect(recover).toBeVisible({timeout:30000})
  assert.ok(created)
@@ -121,6 +153,7 @@ test('Native PDF user-reviewed redaction saves one separate copy and recovers a 
  const manualText=manualItems.filter(o=>o.type===1).map(o=>o.text).join('|')
  assert.doesNotMatch(manualText,/chosen@example.com/);assert.match(manualText,/keep@example.com/);assert.match(manualText,/PUBLIC/)
  assert.equal(stages,2);assert.equal(finishes,4)
+ assert.ok((await savedCopies()).some(copy=>copy.id===created.fileId&&copy.name==='Manual copy.pdf'))
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,3)
  assert.deepEqual(await f.files.readFile(f.alice.token,source.fileId,source.revision),bytes)
 })
