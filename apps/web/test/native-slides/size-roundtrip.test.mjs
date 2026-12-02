@@ -872,3 +872,89 @@ test('PowerPoint previews a Bezier control drag on an imported freeform without 
  await expect.poll(path).toBe(shape.pathData)
  await expect.poll(pixel).toEqual([0,136,68])
 })
+
+test('PowerPoint edits selected rich text through the browser context clipboard menu',{timeout:120_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+ const deck=new PptxGenJS()
+ deck.addSlide().addText('Menu text',{x:2,y:1.5,w:4,h:1,fontSize:32,align:'center',valign:'middle'})
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer',compression:true}))
+ await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(page.url()).origin})
+ await expect(page.locator('.stage-rel')).toBeVisible()
+ const slide=await page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0])
+ const {box}=slide.nodes.find(n=>!n.decoration&&n.sourceId)
+ const {point}=await shapeCanvas(page,slide,box),center=point(.5,.5)
+ const editor=page.locator('.slide-text-editor')
+ await page.mouse.dblclick(center.x,center.y)
+ await expect(editor).toBeFocused()
+ await page.keyboard.press('Control+a')
+ const menu=async(label)=>{
+  const pos=await editor.evaluate(el=>{
+   const range=getSelection().getRangeAt(0),rect=range.getBoundingClientRect()
+   if(!el.contains(range.commonAncestorContainer))throw Error('lost editor selection')
+   return {x:rect.left+rect.width/2,y:rect.top+rect.height/2}
+  })
+  await page.mouse.click(pos.x,pos.y,{button:'right'})
+  await page.locator('.ctx-menu').getByRole('button',{name:new RegExp('^'+label+'\\b')}).click()
+ }
+ await menu('Copy')
+ assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'Menu text')
+ await menu('Cut')
+ await expect(editor).toHaveText('')
+ assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'Menu text')
+ await page.keyboard.press('Control+z')
+ await expect(editor).toHaveText('Menu text')
+ await page.keyboard.press('Control+a')
+ let imageRequests=0
+ await page.route('**/unused-clipboard-image.png',route=>{imageRequests++;return route.abort()})
+ await page.evaluate(()=>navigator.clipboard.write([new ClipboardItem({
+  'text/html':new Blob(['<strong>Budget</strong> <a href="https://example.com/approval"><i>approved</i></a><img src="/unused-clipboard-image.png">'],{type:'text/html'}),
+  'text/plain':new Blob(['Budget approved'],{type:'text/plain'}),
+ })]))
+ await menu('Paste')
+ await expect(editor).toHaveText('Budget approved')
+ await page.keyboard.press('Escape')
+ await expect(editor).toHaveCount(0)
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ const xml=await saved.file('ppt/slides/slide1.xml').async('string')
+ const run=text=>[...xml.matchAll(/<a:r>.*?<\/a:r>/gs)].map(m=>m[0]).find(r=>r.includes('>'+text+'<'))
+ assert.match(run('Budget'),/\bb="1"/)
+ assert.match(run('approved'),/\bi="1"/)
+ assert.match(run('approved'),/<a:hlinkClick\b/)
+ assert.match(await saved.file('ppt/slides/_rels/slide1.xml.rels').async('string'),/https:\/\/example\.com\/approval/)
+ assert.equal(imageRequests,0)
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+ await page.reload()
+ await expect(page.locator('.stage-rel')).toBeVisible()
+ await page.mouse.dblclick(center.x,center.y)
+ await expect(editor).toHaveText('Budget approved')
+ // A clipboard permission prompt can finish after the user has moved the caret.
+ await page.keyboard.press('Control+a')
+ await page.evaluate(()=>{
+  const clipboard=navigator.clipboard
+  Object.defineProperty(clipboard,'read',{configurable:true,value:()=>new Promise(resolve=>{
+   window.finishTextPaste=()=>resolve([new ClipboardItem({'text/plain':new Blob(['late paste'],{type:'text/plain'})})])
+  })})
+  window.pendingTextPaste=window.slidesApi.nativeClipboard('paste')
+ })
+ await page.keyboard.press('ArrowRight')
+ await page.evaluate(async()=>{
+  window.finishTextPaste()
+  await window.pendingTextPaste
+  delete navigator.clipboard.read
+ })
+ await expect(editor).toHaveText('Budget approved')
+ await page.evaluate(()=>navigator.clipboard.writeText('!'))
+ await menu('Paste')
+ await expect(editor).toHaveText('Budget approved!')
+ await page.keyboard.press('Control+z')
+ await expect(editor).toHaveText('Budget approved')
+ await page.evaluate(()=>Object.defineProperty(navigator.clipboard,'read',{
+  configurable:true,value:async()=>{throw new DOMException('Permission denied','NotAllowedError')},
+ }))
+ await menu('Paste')
+ await expect(page.getByText('Browser clipboard unavailable. Press Ctrl+V.',{exact:true}).first()).toBeVisible()
+ await expect(editor).toHaveText('Budget approved')
+})

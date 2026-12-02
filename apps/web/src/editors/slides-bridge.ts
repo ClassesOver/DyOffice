@@ -20,6 +20,7 @@ import {messages} from './messages.ts'
 import {browserFileName, decodeBrowserBase64, downloadBrowserFile} from './browser-download'
 import {fetchClipboardImage, type ClipboardImageFetcher} from './docs-image-clipboard'
 import {printInBrowser} from './browser-print.ts'
+import {pasteSlideText} from './slides-text-clipboard'
 import {createBrowserVideoFiles} from './slides-browser-video'
 import {subscribeBrowserDocumentCommands} from './browser-document-command'
 import {createDocumentImageApi} from './web-ai-media-api.ts'
@@ -61,7 +62,7 @@ function clipboardMarker():ClipboardMarker|null {
     return typeof value?.id==='string'&&(value.kind==='slides'||value.kind==='elements')?value:null
   }catch{return localClipboard}
 }
-function setClipboardMarker(marker:ClipboardMarker) {
+function setClipboardMarker(marker:ClipboardMarker|null) {
   localClipboard=marker
   try { if(typeof window!=='undefined')window.sessionStorage.setItem(CLIPBOARD_KEY,JSON.stringify(marker)) }catch { /* In-memory fallback for restricted embeds. */ }
 }
@@ -236,7 +237,7 @@ function chooseLocalFile(signal: AbortSignal,accept:string): Promise<File | null
 }
 const choosePicture=(signal:AbortSignal)=>chooseLocalFile(signal,'.png,.jpg,.jpeg,.gif,.bmp,.webp,.tif,.tiff')
 
-export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs: Preferences, {fetchImpl = fetch, onChange = () => {}, searchApi, mediaApi, clipboardImageFetcher, skillsApi, pickPicture = choosePicture, confirmImportedChart = () => typeof window !== 'undefined' && window.confirm('Editing this imported chart may remove number formats, trendlines, error bars, and per-point styles. Continue?')}: {fetchImpl?: typeof fetch; onChange?: () => void; searchApi?: {webSearch: (query: string, maxResults?: number) => Promise<Awaited<ReturnType<SlidesApi['webSearch']>>>; imageSearch: (query: string, maxResults?: number) => Promise<Awaited<ReturnType<SlidesApi['imageSearch']>>>}; mediaApi?: {generateImage: SlidesApi['generateImage']; analyzeMedia: SlidesApi['analyzeMedia'];fetchImage?:(url:string)=>Promise<{base64:string;mime:string}|null>}; clipboardImageFetcher?: ClipboardImageFetcher; skillsApi?: Pick<SlidesApi, 'skillsList' | 'skillText'>; pickPicture?: (signal: AbortSignal) => Promise<File|null>; confirmImportedChart?:()=>boolean} = {}) {
+export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs: Preferences, {fetchImpl = fetch, onChange = () => {}, onTextClipboardUnavailable, searchApi, mediaApi, clipboardImageFetcher, skillsApi, pickPicture = choosePicture, confirmImportedChart = () => typeof window !== 'undefined' && window.confirm('Editing this imported chart may remove number formats, trendlines, error bars, and per-point styles. Continue?')}: {fetchImpl?: typeof fetch; onChange?: () => void; onTextClipboardUnavailable?: (op:'cut'|'copy'|'paste')=>void; searchApi?: {webSearch: (query: string, maxResults?: number) => Promise<Awaited<ReturnType<SlidesApi['webSearch']>>>; imageSearch: (query: string, maxResults?: number) => Promise<Awaited<ReturnType<SlidesApi['imageSearch']>>>}; mediaApi?: {generateImage: SlidesApi['generateImage']; analyzeMedia: SlidesApi['analyzeMedia'];fetchImage?:(url:string)=>Promise<{base64:string;mime:string}|null>}; clipboardImageFetcher?: ClipboardImageFetcher; skillsApi?: Pick<SlidesApi, 'skillsList' | 'skillText'>; pickPicture?: (signal: AbortSignal) => Promise<File|null>; confirmImportedChart?:()=>boolean} = {}) {
   let saveFence:(()=>boolean)|null=null,applyFence:(()=>boolean)|null=null
   let committed:import('../../../../packages/web-contracts/src/api').RevisionRef|null=null
   async function guardedSave(check:()=>boolean,action:()=>Promise<boolean>){
@@ -934,9 +935,22 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
         'Recording stopped at the Web recording limit. You can save this take.',
     },
     getRecentFiles: async () => <string[]>[],
-    setShowFullScreen: async () => {}, nativeClipboard: async () => {},
+    setShowFullScreen: async () => {},
+    async nativeClipboard(op:'cut'|'copy'|'paste') {
+      const current=session
+      if (!current || disposed || opening) return
+      const canEdit=captureImageTarget(current)
+      if (op!=='copy' && (current.writeProtected || !canEdit())) return
+      try {
+        if (op==='paste') await pasteSlideText(canEdit)
+        else if (document.execCommand(op)) setClipboardMarker(null)
+        else onTextClipboardUnavailable?.(op)
+      } catch {
+        if (!disposed && session===current) onTextClipboardUnavailable?.(op)
+      }
+    },
     clipboardExternal:()=>readSystemClipboard(readClipboardPicture),
-    clipboardProbe:async()=>clipboardMarker()!==null||Boolean(globalThis.navigator?.clipboard?.read),
+    clipboardProbe:async()=>clipboardMarker()!==null||Boolean(globalThis.navigator?.clipboard?.read || globalThis.navigator?.clipboard?.readText),
     hasSlideClipboard:async()=>(await readClipboard(false)).marker?.kind==='slides',
     async copySlides({slideIndexes,pngs,cut}) {
       const indexes=[...new Set(slideIndexes)].sort((a,b)=>a-b)

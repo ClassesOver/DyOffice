@@ -102,6 +102,12 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
   }
   const bridge = createSlidesBridge(host, fileId, prefs, {
     onChange: () => changed(), searchApi, mediaApi,
+    onTextClipboardUnavailable(op) {
+      const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
+      const shortcut = modifier + ({copy:'C', cut:'X', paste:'V'}[op])
+      actionError = chinese ? `浏览器无法访问剪贴板，请按 ${shortcut}。` : `Browser clipboard unavailable. Press ${shortcut}.`
+      changed()
+    },
     clipboardImageFetcher:clipboardMedia?(url,signal)=>copyAuthority?.current()&&!closing
       ?clipboardMedia.fetchImage(url,signal):Promise.resolve(null):undefined,
     skillsApi: {

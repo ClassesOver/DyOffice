@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+Chromium 在 Web PowerPoint 文本框内通过右键菜单复制和剪切选中的文字，核对了系统剪贴板，并用一次撤销恢复剪切内容。粘贴含粗体、斜体和超链接的文字后，下载的 PPTX 保留了对应的文本格式与链接关系，历史原件字节未变，重开可继续编辑。另验证了纯文本粘贴及撤销、移动光标后丢弃延迟返回的粘贴，以及浏览器拒绝读取剪贴板时给出键盘快捷键提示。[文本剪贴板浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
+
 在 Web PowerPoint 的“编辑顶点”模式下，Chromium 拖动绿色矩形的顶点，确认松手前轮廓已移开并露出白色背景。按 Esc 恢复原轮廓，再次拖动并松手只产生一次编辑。撤销、重做和保存重开后的像素符合预期，PPTX 中的起点坐标与松手时提交的坐标一致。导入的自由曲线也支持拖动单个贝塞尔控制点，端点和另一控制点保持原位。渲染测试还核对了三维形状在拖动时与提交后的轮廓和光照。[浏览器顶点与控制点回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [三维路径渲染回归](../../../packages/pptx-render/tests/build-slide.test.ts)
 
 在 Web PowerPoint 中拖动圆角矩形的黄色调整手柄，Chromium 在松开鼠标前取样，确认边角已经从绿色变为白色。按 Escape 后边角恢复原色，撤销与重做记录保留。松开鼠标只提交一次形状调整；撤销、重做、保存和重开后，像素及 PPTX 的圆角参数均与预期相符。渲染层还对比了圆角矩形、三角形和圆弧在平面和三维光照下的预览与成品。[浏览器手柄回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [预设几何渲染回归](../../../packages/pptx-render/tests/build-slide.test.ts)
