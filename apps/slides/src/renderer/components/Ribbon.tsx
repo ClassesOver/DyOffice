@@ -1117,6 +1117,8 @@ export function Ribbon({
   onToggleFormat,
   hasSelection,
   hasTextSelection,
+  canCopy,
+  canCut,
   canPaste,
   onCopy,
   onCut,
@@ -1609,6 +1611,8 @@ export function Ribbon({
     aiAvailable,
     brushMode,
     canDistribute,
+    canCopy,
+    canCut,
     canPaste,
     closePanels,
     curBulletChar,
@@ -1906,6 +1910,7 @@ export function Ribbon({
             key={tb}
             className={`ribbon-tab ${collapse.tabClass(tab === tb)}`}
             data-tip={collapse.tabTip(tab === tb)}
+            onMouseDown={(e) => { if (editing) e.preventDefault() }}
             onClick={() => {
               collapse.onTabPress(tab === tb)
               setTab(tb)
@@ -1919,6 +1924,7 @@ export function Ribbon({
           <button
             key={contextTab}
             className={`ribbon-tab ribbon-tab-context ${collapse.tabClass(tab === contextTab)}`}
+            onMouseDown={(e) => { if (editing) e.preventDefault() }}
             onClick={() => {
               collapse.onTabPress(tab === contextTab)
               setTab(contextTab)

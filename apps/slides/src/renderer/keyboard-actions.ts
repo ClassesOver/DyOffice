@@ -21,7 +21,7 @@ import { rangeSelection } from '../shared/slide-selection'
 import { nextPreset, prevPreset } from './zoom-steps'
 
 /** Whether focus is in a text input (input/textarea/contentEditable) — these cases use native undo/delete */
-function inTextField(): boolean {
+export function inTextField(): boolean {
   const el = document.activeElement as HTMLElement | null
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
 }

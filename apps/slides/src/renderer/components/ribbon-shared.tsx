@@ -348,6 +348,8 @@ export interface Props {
   hasSelection: boolean
   /** Whether the selection contains text-capable elements (text boxes/shapes/tables): font group availability outside editing (pictures/charts etc. grayed) */
   hasTextSelection: boolean
+  canCopy: boolean
+  canCut: boolean
   canPaste: boolean
   onCopy: () => void
   onCut: () => void
@@ -606,6 +608,8 @@ export interface RibbonTabCtx extends Pick<
   | 'aiAvailable'
   | 'brushMode'
   | 'canDistribute'
+  | 'canCopy'
+  | 'canCut'
   | 'canPaste'
   | 'curBulletChar'
   | 'curAlign'

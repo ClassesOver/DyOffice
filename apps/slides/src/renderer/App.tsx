@@ -164,7 +164,7 @@ import * as redactActions from './redact-actions'
 import * as arrangeActions from './arrange-actions'
 import * as tableActions from './table-actions'
 import * as styleActions from './style-actions'
-import { handleGlobalKeydown, slideRailHasFocus } from './keyboard-actions'
+import { handleGlobalKeydown, inTextField, slideRailHasFocus } from './keyboard-actions'
 import { clickSelection, currentAfterHistory, normalizeSelection } from '../shared/slide-selection'
 import {
   notesDraftIndex,
@@ -196,6 +196,22 @@ const PREVIEWABLE_TRANSITIONS: TransitionKind[] = [
 const THUMBS_W_KEY = 'ai-slides-thumbs-width'
 const THUMBS_W_DEFAULT = 120
 const THUMBS_W_MIN = 110
+
+type ClipboardTarget = 'caret' | 'range' | 'plain-selection' | 'slides' | 'objects'
+
+function clipboardTarget(previous?: ClipboardTarget): ClipboardTarget {
+  const el = document.activeElement
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+    if (el.selectionStart !== null && el.selectionStart !== el.selectionEnd) return el.readOnly ? 'plain-selection' : 'range'
+    return 'caret'
+  }
+  const selectedText = window.getSelection()?.isCollapsed === false
+  if (el instanceof HTMLElement && el.isContentEditable) return selectedText ? 'range' : 'caret'
+  if (selectedText) return 'plain-selection'
+  // Keyboard focus can enter the ribbon from the rail. Keep its slide selection actionable.
+  if (slideRailHasFocus() || (previous === 'slides' && el?.closest('.ribbon'))) return 'slides'
+  return 'objects'
+}
 
 function clampThumbsW(w: number): number {
   return Math.min(Math.max(w, THUMBS_W_MIN), Math.min(400, Math.round(window.innerWidth * 0.4)))
@@ -1439,18 +1455,6 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
   const [printDlgOpen, setPrintDlgOpen] = useState(false)
 
-  /** Whether focus is in a text input (input/textarea/contentEditable) — these cases use native undo/delete */
-  const inTextField = () => {
-    const el = document.activeElement as HTMLElement | null
-    return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
-  }
-
-  // Text dragged in plain DOM (e.g. AI panel) focuses body; canvas shape selection stays collapsed
-  const hasDomTextSelection = () => {
-    const sel = window.getSelection()
-    return !!sel && !sel.isCollapsed
-  }
-
   /** Apply the full slides set after undo/redo, keeping the current slide when it still exists. */
   const applyHistoryResult = useCallback(
     async (r: RenderSlide[] | null, current: number, partPath?: string) => {
@@ -1987,8 +1991,19 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     [],
   )
 
-  const copySelected = useCallback(() => clipboardActions.copySelected(ctxRef.current), [])
-  const cutSelected = useCallback(() => clipboardActions.cutSelected(ctxRef.current), [])
+  const [clipboardFocus, setClipboardFocus] = useState<ClipboardTarget>(() => clipboardTarget())
+  useEffect(() => {
+    const update = () => setClipboardFocus(previous => clipboardTarget(previous))
+    const afterBlur = () => queueMicrotask(update)
+    document.addEventListener('focusin', update)
+    document.addEventListener('focusout', afterBlur)
+    document.addEventListener('selectionchange', update)
+    return () => {
+      document.removeEventListener('focusin', update)
+      document.removeEventListener('focusout', afterBlur)
+      document.removeEventListener('selectionchange', update)
+    }
+  }, [])
 
   // The clipboard lives in the main process, so a slide copied here can be pasted
   // into any other open deck.
@@ -2005,10 +2020,27 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     [],
   )
 
-  const pasteClipboard = useCallback(() => {
+  const runClipboard = useCallback(async (op: 'cut' | 'copy' | 'paste') => {
     const { target, canInsert } = slideInputTarget()
-    return clipboardActions.pasteClipboard(target, undefined, canInsert)
-  }, [slideInputTarget])
+    if (op !== 'copy' && !canInsert()) return
+    const focus = clipboardTarget(clipboardFocus)
+    if (focus === 'range' || focus === 'caret' || (focus === 'plain-selection' && op === 'copy')) {
+      if (focus === 'caret' && op !== 'paste') return
+      await window.slidesApi.nativeClipboard(op)
+      if (op !== 'paste') setHasClipboard(await window.slidesApi.clipboardProbe())
+      return
+    }
+    if (target.masterItems || focus === 'plain-selection') return
+    if (op === 'paste') {
+      return clipboardActions.pasteClipboard(target, undefined, () => canInsert() && clipboardTarget(focus) === focus)
+    }
+    if (focus === 'slides') {
+      if (op === 'cut') return slideActions.cutSlides(target, target.selectedSlides)
+      return clipboardActions.copySlides(target, target.selectedSlides)
+    }
+    if (op === 'cut') return clipboardActions.cutSelected(target)
+    return clipboardActions.copySelected(target)
+  }, [clipboardFocus, slideInputTarget])
   const duplicateSelected = useCallback(
     (ids: string[], dxPx = 16, dyPx = 16) =>
       clipboardActions.duplicateSelected(ctxRef.current, ids, dxPx, dyPx),
@@ -2786,18 +2818,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       else if (cmd === 'zoom-reset') previewZoom(1)
       else if (cmd === 'undo') void undo()
       else if (cmd === 'redo') void redo()
-      else if (cmd === 'cut') {
-        if (editing || inTextField() || hasDomTextSelection())
-          void window.slidesApi.nativeClipboard('cut')
-        else void cutSelected()
-      } else if (cmd === 'copy') {
-        if (editing || inTextField() || hasDomTextSelection())
-          void window.slidesApi.nativeClipboard('copy')
-        else void copySelected()
-      } else if (cmd === 'paste') {
-        if (editing || inTextField()) void window.slidesApi.nativeClipboard('paste')
-        else void pasteClipboard()
-      }
+      else if (cmd === 'cut' || cmd === 'copy' || cmd === 'paste') void runClipboard(cmd)
     })
   }, [
     openDialog,
@@ -2808,10 +2829,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     exportImages,
     undo,
     redo,
-    editing,
-    cutSelected,
-    copySelected,
-    pasteClipboard,
+    runClipboard,
     masterItems,
     previewZoom,
   ])
@@ -3703,6 +3721,12 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       }
     })
 
+  const copySelection = clipboardFocus === 'slides' ? !masterItems && selectedSlides.length > 0
+    : clipboardFocus === 'objects' ? !masterItems && selectedIds.length > 0
+    : clipboardFocus !== 'caret'
+  const cutSelection = !hostReadOnly && copySelection && clipboardFocus !== 'plain-selection' &&
+    (clipboardFocus !== 'slides' || selectedSlides.length < slides.length)
+
   return (
     <div className="app">
       <ToastHost />
@@ -3766,10 +3790,13 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
         }
         hasSelection={selectedIds.length > 0}
         hasTextSelection={hasTextSelection}
-        canPaste={hasClipboard}
-        onCopy={() => void copySelected()}
-        onCut={() => void cutSelected()}
-        onPaste={() => void pasteClipboard()}
+        canCopy={copySelection}
+        canCut={cutSelection}
+        canPaste={!hostReadOnly && hasClipboard && clipboardFocus !== 'plain-selection' &&
+          (!masterItems || clipboardFocus === 'caret' || clipboardFocus === 'range')}
+        onCopy={() => void runClipboard('copy')}
+        onCut={() => void runClipboard('cut')}
+        onPaste={() => void runClipboard('paste')}
         hasBrushFormat={brushFormat !== null}
         brushMode={brushMode}
         onFormatBrushClick={onFormatBrushClick}
