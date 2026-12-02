@@ -100,7 +100,10 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   const revision=host.getState(fileId).revision.revision
   const importUnlock=passwordProtected&&!guest?takeOfficeImportUnlock(revision):undefined
   const initiallyUnlocked=!passwordProtected||!!importUnlock&&await bridge.adoptWorkbookImportUnlock(revision,importUnlock)
-  const documentApi=createWebWorkbookDocumentApi(bridge.api,async input=>downloadWebCsv(input),{language:locale})
+  const documentApi=createWebWorkbookDocumentApi(bridge.api,async input=>downloadWebCsv(input),{
+    language:locale,
+    workbookCopyExtension:()=>workspaceCopy && !copying && canCopy() ? copyExtension : undefined,
+  })
   const assistantNotice = guest||passwordProtected?'':editorAssistantNotice(assistantResult,locale)
   const assistantAvailable = Boolean(assistant?.available)
   const panelPrefs = {...await bridge.api.getAiPanelPrefs(), showAiSidebar: assistantAvailable}

@@ -33,7 +33,7 @@ test('native workbook CSV export warns about loss before downloading the current
 })
 
 test('native workbook CSV export can reroute formula exports to Save As XLSX',async()=>{
- const api=createWebWorkbookDocumentApi({async createDocument(){throw Error('not used')},async exportCsv(){throw Error('not used')}},async()=>{throw Error('CSV should not download')},{chooseCsvExport:async()=> 'xlsx'})
+ const api=createWebWorkbookDocumentApi({async createDocument(){throw Error('not used')},async exportCsv(){throw Error('not used')}},async()=>{throw Error('CSV should not download')},{workbookCopyExtension:()=>'.xlsx',chooseCsvExport:async(_message,_language,extension)=>{assert.equal(extension,'.xlsx');return 'xlsx'}})
  assert.deepEqual(await api.exportCsv({fileName:'Sales.csv',content:'Amount\n42',hasFormulas:true}),{canceled:true,saveAsXlsxInstead:true})
 })
 
