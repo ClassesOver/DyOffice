@@ -3,7 +3,7 @@
 /// quoting, CRLF rows. The main process runs the loss warning + save dialog
 /// and writes UTF-8 with a BOM so Excel reopens it correctly.
 
-import { isDefaultFormat, numfmt } from '@univerjs/core'
+import { CellValueType, type ICellData, isDefaultFormat, numfmt } from '@univerjs/core'
 import { INumfmtService } from '@univerjs/sheets'
 
 import { ConditionalFormattingService } from '@univerjs/preset-sheets-conditional-formatting'
@@ -16,7 +16,7 @@ import { t } from './i18n/locale'
 import { DATE_1904_OFFSET, isCalendarDatePattern, patternType } from './numfmt-fix'
 import { showToast } from './toast-bus'
 import type { LazyWorkbookState, UniverRuntime } from './univer-state'
-import { readRenderedSheetId } from './univer-sync'
+import { joinManualBreaks, readRenderedSheetId } from './univer-sync'
 
 /// Rows fetched per getDisplayValues call, bounding the facade's allocation.
 const EXPORT_ROW_BLOCK = 4096
@@ -44,9 +44,10 @@ export interface CsvWorksheet {
     column: number,
     numRows: number,
     numColumns: number,
-  ): { getDisplayValues(): string[][]; getRawValues(): unknown[][] }
+  ): { getDisplayValues(): string[][] }
   getSheet(): {
     getCellMatrix(): {
+      getValue(row: number, column: number): ICellData | null | undefined
       forValue(
         callback: (row: number, column: number, cell: { f?: string | null } | null) => unknown,
       ): void
@@ -140,6 +141,42 @@ export function cellPatternLookup(
 /// column ("########") — never a real cell text worth exporting.
 const isHashOverflow = (text: string): boolean => text.length > 0 && /^#+$/.test(text)
 
+function csvCellText(
+  display: string,
+  cell: ICellData | null | undefined,
+  row: number,
+  column: number,
+  patternOf?: CellPatternLookup,
+): string {
+  const raw = cell?.v
+  const stream = cell?.p?.body?.dataStream
+  if (stream) {
+    if (display !== stream) return display
+    // A joined-line rendering keeps the original text in v. Other rich cells
+    // carry one document terminator after the user's last character.
+    const text = stream.replace(/\r\n$/, '')
+    return typeof raw === 'string' && joinManualBreaks(raw) === text ? raw : text
+  }
+  if (cell?.t === CellValueType.BOOLEAN) {
+    if (display === '1' || display === 'true') return 'TRUE'
+    if (display === '0' || display === 'false') return 'FALSE'
+    return display
+  }
+  if (!patternOf || typeof raw !== 'number' || !Number.isFinite(raw)) return display
+  const full = String(raw)
+  if (display === full) return display
+  const format = patternOf(row, column, raw)
+  if (format === null) return full
+  if (isHashOverflow(display) && format.renderValue !== null) {
+    try {
+      return numfmt.format(format.pattern, format.renderValue)
+    } catch {
+      return full
+    }
+  }
+  return display
+}
+
 /// Serializes the active sheet's display grid; 'too-large' when the text
 /// exceeds the IPC cap. Callers gate on preloadComplete first.
 ///
@@ -157,6 +194,7 @@ export function serializeActiveSheetCsv(
 ): string | 'too-large' {
   const rowCount = Math.max(sheet.getLastRow(), 0) + 1
   const columnCount = Math.max(sheet.getLastColumn(), 0) + 1
+  const cells = sheet.getSheet().getCellMatrix()
   const parts: string[] = []
   let length = 0
   const tooLarge = withoutFormulaView(formulaViewSheets(state), sheet.getSheetId(), () => {
@@ -164,27 +202,10 @@ export function serializeActiveSheetCsv(
       const blockRows = Math.min(EXPORT_ROW_BLOCK, rowCount - start)
       const range = sheet.getRange(start, 0, blockRows, columnCount)
       const displays = range.getDisplayValues()
-      if (patternOf) {
-        const raws = range.getRawValues()
-        for (let rowOffset = 0; rowOffset < displays.length; rowOffset += 1) {
-          const displayRow = displays[rowOffset]
-          if (!displayRow) continue
-          for (let column = 0; column < displayRow.length; column += 1) {
-            const raw = raws[rowOffset]?.[column]
-            if (typeof raw !== 'number' || !Number.isFinite(raw)) continue
-            const display = displayRow[column] ?? ''
-            const full = String(raw)
-            if (display === full) continue
-            const format = patternOf(start + rowOffset, column, raw)
-            if (format === null) displayRow[column] = full
-            else if (isHashOverflow(display) && format.renderValue !== null) {
-              try {
-                displayRow[column] = numfmt.format(format.pattern, format.renderValue)
-              } catch {
-                displayRow[column] = full
-              }
-            }
-          }
+      for (const [offset, values] of displays.entries()) {
+        const row = start + offset
+        for (const [column, display] of values.entries()) {
+          values[column] = csvCellText(display, cells.getValue(row, column), row, column, patternOf)
         }
       }
       const part = csvFromDisplayRows(displays)

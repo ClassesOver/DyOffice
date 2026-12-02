@@ -14,7 +14,7 @@ import {fileFixture,importFile} from '../helpers/files.mjs'
 import {password} from '../helpers/identity.mjs'
 import {stubHomeHero} from '../helpers/home-hero.mjs'
 
-test('XLSX exports only the current sheet as a UTF-8 CSV without saving the workbook',{timeout:120000},async t=>{
+test('XLSX exports the current edit, rich text and booleans on the active sheet without saving the workbook',{timeout:120000},async t=>{
  const port=4293,origin='http://127.0.0.1:'+port
  const f=await fileFixture(t,{origin,buildApp:false})
  await f.preferences.update(f.alice.token,{language:'zh',autoSave:false})
@@ -32,7 +32,14 @@ test('XLSX exports only the current sheet as a UTF-8 CSV without saving the work
  await append('xl/workbook.xml','</sheets>','<sheet name="本月数据" sheetId="2" r:id="rIdCSV"/>')
  await append('xl/_rels/workbook.xml.rels','</Relationships>','<Relationship Id="rIdCSV" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>')
  await append('[Content_Types].xml','</Types>','<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>')
- zip.file('xl/worksheets/sheet2.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:B2"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>项目,名称</t></is></c><c r="B1" t="inlineStr"><is><t>数量</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>收入"甲"</t></is></c><c r="B2"><f>20+22</f><v>42</v></c></row></sheetData></worksheet>')
+ zip.file('xl/worksheets/sheet2.xml',`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <dimension ref="A1:B5"/><sheetData>
+   <row r="1"><c r="A1" t="inlineStr"><is><t>项目,名称</t></is></c><c r="B1" t="inlineStr"><is><t>数量</t></is></c></row>
+   <row r="2"><c r="A2" t="inlineStr"><is><t>收入"甲"</t></is></c><c r="B2"><f>20+22</f><v>42</v></c></row>
+   <row r="3"><c r="A3" t="inlineStr"><is><r><rPr><b/></rPr><t>粗体</t></r><r><t>项目</t></r></is></c><c r="B3" t="b"><v>1</v></c></row>
+   <row r="4"><c r="A4" t="inlineStr"><is><r><rPr><i/></rPr><t xml:space="preserve">末尾换行&#10;</t></r></is></c><c r="B4" t="b"><v>0</v></c></row>
+   <row r="5"><c r="A5"><v>1</v></c><c r="B5" t="b"><f>A5=1</f><v>1</v></c></row>
+  </sheetData></worksheet>`)
  const original=await zip.generateAsync({type:'nodebuffer'})
  const initial=(await importFile(f,f.alice.token,original,'销售.xlsx')).file
  const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,codingHarnesses:false,localShellDirectory:fileURLToPath(new URL('../../dist-local-shell',import.meta.url)),...runtime})
@@ -42,6 +49,7 @@ test('XLSX exports only the current sheet as a UTF-8 CSV without saving the work
  f.cleanup.unshift(()=>browser.close())
  const page=await browser.newPage(),errors=[]
  page.on('pageerror',error=>errors.push(error.message))
+ await page.addInitScript(()=>{globalThis.__genofficeDebugHooks=true})
  await stubHomeHero(page)
  await page.goto(origin)
  await page.getByLabel('用户名',{exact:true}).fill('alice')
@@ -50,9 +58,19 @@ test('XLSX exports only the current sheet as a UTF-8 CSV without saving the work
  await expect(page.locator('.home')).toBeVisible()
  await page.goto(origin+'/native-xlsx/?fileId='+initial.fileId)
  await expect(page.locator('#univer-container canvas').first()).toBeVisible({timeout:30000})
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  const activeSheet=page.getByRole('tab',{name:'本月数据',exact:true})
  await activeSheet.click()
  await expect(activeSheet).toHaveAttribute('aria-selected','true')
+ await expect.poll(()=>page.evaluate(()=>globalThis.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A2').getValue()),{timeout:30000}).toBe('收入"甲"')
+ await page.evaluate(()=>{
+  const book=globalThis.__genofficeDebug.univerAPI.getActiveWorkbook()
+  book.getActiveSheet().getRange('A2').activate()
+  book.startEditing()
+ })
+ await expect.poll(()=>page.evaluate(()=>globalThis.__genofficeDebug.univerAPI.getActiveWorkbook().isCellEditing())).toBe(true)
+ await page.keyboard.press('End')
+ await page.keyboard.type('new')
  await page.getByRole('button',{name:'文件',exact:true}).click()
  const button=page.getByRole('group',{name:'文件',exact:true}).getByRole('button',{name:'导出当前工作表为 CSV',exact:true})
  await expect(button).toBeEnabled()
@@ -63,7 +81,7 @@ test('XLSX exports only the current sheet as a UTF-8 CSV without saving the work
  const [saved]=await Promise.all([page.waitForEvent('download',{timeout:20000}),warning.getByRole('button',{name:'继续保存为 CSV',exact:true}).click()])
  assert.equal(saved.suggestedFilename(),'销售.csv')
  const bytes=await readFile(await saved.path())
- assert.deepEqual(bytes,Buffer.from('\uFEFF"项目,名称",数量\r\n"收入""甲""",42\r\n'))
+ assert.deepEqual(bytes,Buffer.from('\uFEFF"项目,名称",数量\r\n"收入""甲""new",42\r\n粗体项目,TRUE\r\n"末尾换行\n",FALSE\r\n1,TRUE\r\n'))
  assert.equal((await f.files.openFile(f.alice.token,initial.fileId)).file.revision,initial.revision)
  assert.deepEqual(errors,[])
 })
