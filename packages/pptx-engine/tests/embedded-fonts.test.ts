@@ -379,6 +379,17 @@ describe('stripEmbeddedFonts', () => {
     expect(staleEmbeddedTypefaces(archive, demand('misans|italic', 'Hello'))).toEqual([])
     expect(staleEmbeddedTypefaces(archive, demand('misans|italic', 'Bold'))).toEqual(['MiSans'])
   })
+
+  it('checks equivalent family spellings without merging two explicitly declared subsets', async () => {
+    const archive = await archiveWithFonts()
+    const pres = 'ppt/presentation.xml'
+    archive.entries.set(pres, Buffer.from(archive.readText(pres)!.replace('Montserrat', 'ＭｉＳａｎｓ')))
+    expect(staleEmbeddedTypefaces(archive, demand('ｍｉｓａｎｓ|regular', 'Hello'))).toEqual(['ＭｉＳａｎｓ'])
+    expect(staleEmbeddedTypefaces(archive, demand('misans|regular', 'abc'))).toEqual(['MiSans'])
+    expect(staleEmbeddedTypefaces(archive, demand('mi-sans|regular', 'Hello'))).toEqual([])
+    const mixed = new Map([...demand('mi_sans|regular', 'Hello'), ...demand('mi sans|regular', 'abc')])
+    expect(staleEmbeddedTypefaces(archive, mixed)).toEqual(['MiSans'])
+  })
 })
 
 describe('save strips embedded faces the edits outgrew', () => {

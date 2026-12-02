@@ -9,6 +9,7 @@ import { XMLParser } from 'fast-xml-parser'
 import { mtxToSfnt } from './vendor/mtx'
 import { PackageArchive, resolveTarget } from './zip'
 import { packageRelationshipGraph } from './resource-cleanup'
+import { indexFontFamilies } from './font-family'
 import { asXmlNode, xmlArray } from './xml-utils'
 import type { GroupElement, Slide, SlideElement, TableElement, TextElement, TextRun } from './types'
 
@@ -242,13 +243,28 @@ export function staleEmbeddedTypefaces(archive: PackageArchive, demand: GlyphDem
     }
     return lookups.get(relId) ?? null
   }
+  const blocks = embeddedFontBlocks(pres)
+  const resolveFamily = indexFontFamilies(blocks.map(({ typeface }) => [typeface, typeface] as const))
+  // Keep demand attached to the exact declaration when a file embeds distinct names
+  // that share a desktop lookup key. Several run spellings can use the same subset.
+  const byFace = new Map<string, Set<number>>()
+  for (const [key, points] of demand) {
+    const separator = key.lastIndexOf('|')
+    const name = key.slice(0, separator)
+    const declared = name === '*' ? '*' : resolveFamily(name)
+    if (!declared) continue
+    const resolvedKey = declared.toLowerCase() + key.slice(separator)
+    let needed = byFace.get(resolvedKey)
+    if (!needed) byFace.set(resolvedKey, (needed = new Set()))
+    for (const cp of points) needed.add(cp)
+  }
   const stale: string[] = []
-  for (const face of embeddedFontBlocks(pres)) {
+  for (const face of blocks) {
     if (!face.parts.size) continue
     const covers = EMBEDDED_STYLES.every((style) => {
       const needed = new Set([
-        ...(demand.get(demandKey(face.typeface, style)) ?? []),
-        ...(demand.get(demandKey('*', style)) ?? []),
+        ...(byFace.get(demandKey(face.typeface, style)) ?? []),
+        ...(byFace.get(demandKey('*', style)) ?? []),
       ])
       if (!needed.size) return true
       const [relId] = matchingEmbeddedFaces(face.parts, style)

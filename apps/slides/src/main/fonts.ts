@@ -31,6 +31,7 @@ import { createHash } from 'node:crypto'
 import * as opentype from 'opentype.js'
 import {
   embeddedFontStyle,
+  fontFamilyKey as norm,
   matchingEmbeddedFaces,
   type EmbeddedFontFace,
   type EmbeddedFontStyle,
@@ -222,14 +223,6 @@ function cloudFontBase(): string | undefined {
 
 /** Directory scan budget; the FontCache readdir has stalled for minutes on some Macs */
 const SCAN_DEADLINE_MS = 3000
-
-/** Normalize: NFKC (full-width MS -> MS), lowercase, strip spaces/hyphens/underscores. */
-function norm(s: string): string {
-  return s
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[\s\-_]/g, '')
-}
 
 // Japanese fonts: Windows families/filenames and macOS Hiragino serve as each other's fallback
 const YU_GOTHIC = ['YuGothM', 'YuGothB', 'YuGothR', 'YuGothic']

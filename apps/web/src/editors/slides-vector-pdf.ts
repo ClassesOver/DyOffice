@@ -1,37 +1,39 @@
 import PdfKit from 'pdfkit'
+import { indexFontFamilies } from '@genoffice/pptx-engine/font-family'
 import type { NodeRaster } from '../../../slides/src/renderer/export-svg'
 import drawSvg from 'svg-to-pdfkit'
 import { decodeBrowserBase64 } from './browser-download'
 
-type Face = { family: string; bold: boolean; italic: boolean; source: string }
+type Face = { bold: boolean; italic: boolean; source: string }
 type PdfWriter = InstanceType<typeof PdfKit>
 
 function familyName(name: string): string {
   return name
     .trim()
     .replace(/^['"]|['"]$/g, '')
-    .normalize('NFKC')
     .toLowerCase()
 }
 
 // The desktop SVG exporter supplies these embedded and bundled faces as data URLs.
-function readFaces(css: string): Face[] {
+function readFaces(css: string) {
   const sheet = new CSSStyleSheet()
   sheet.replaceSync(css)
-  return Array.from(sheet.cssRules).flatMap((rule) => {
-    if (!(rule instanceof CSSFontFaceRule)) return []
+  const families = new Map<string, Face[]>()
+  for (const rule of Array.from(sheet.cssRules)) {
+    if (!(rule instanceof CSSFontFaceRule)) continue
     const style = rule.style
     const source = /url\(\s*['"]?(data:[^)'"]+)/.exec(style.getPropertyValue('src'))?.[1]
-    if (!source) return []
-    return [
-      {
-        family: familyName(style.fontFamily),
-        source,
-        bold: /^(?:bold|[6-9]00)$/.test(style.fontWeight),
-        italic: style.fontStyle === 'italic',
-      },
-    ]
-  })
+    if (!source) continue
+    const family = familyName(style.fontFamily)
+    const faces = families.get(family) ?? []
+    faces.push({
+      source,
+      bold: /^(?:bold|[6-9]00)$/.test(style.fontWeight),
+      italic: style.fontStyle === 'italic',
+    })
+    families.set(family, faces)
+  }
+  return indexFontFamilies(families)
 }
 
 const cjkFallback = new URL(
@@ -41,7 +43,8 @@ const cjkFallback = new URL(
 
 function latinSubstitute(families: string[], bold: boolean, italic: boolean): Face {
   let family = 'Sans'
-  for (const name of families) {
+  for (const familyName of families) {
+    const name = familyName.normalize('NFKC')
     if (/^(times new roman|times|liberation serif|serif)$/.test(name)) family = 'Serif'
     else if (/^(courier new|courier|liberation mono|monospace)$/.test(name)) family = 'Mono'
     else if (!/^(arial|helvetica|liberation sans|sans-serif|system-ui)$/.test(name)) continue
@@ -52,7 +55,7 @@ function latinSubstitute(families: string[], bold: boolean, italic: boolean): Fa
     `../../../docs/src/renderer/fonts/Liberation${family}-${style}.ttf`,
     import.meta.url,
   ).href
-  return { family, source, bold, italic }
+  return { source, bold, italic }
 }
 
 function covers(doc: PdfWriter, text: string): boolean {
@@ -66,7 +69,7 @@ function covers(doc: PdfWriter, text: string): boolean {
 }
 
 export function createSlideVectorWriter(css: string, signal: AbortSignal) {
-  const faces = readFaces(css)
+  const facesFor = readFaces(css)
   const loaded = new Map<string, Promise<ArrayBuffer>>()
   function fontBytes(source: string) {
     const cached = loaded.get(source)
@@ -101,8 +104,8 @@ export function createSlideVectorWriter(css: string, signal: AbortSignal) {
       const bold = /^(?:bold|[6-9]00)$/.test(element.getAttribute('font-weight') ?? '')
       const italic = element.getAttribute('font-style') === 'italic'
       const candidates = families.flatMap((family) =>
-        faces
-          .filter((face) => face.family === family)
+        (facesFor(family) ?? [])
+          .slice()
           .sort(
             (a, b) =>
               Number(b.bold === bold) +
@@ -112,7 +115,6 @@ export function createSlideVectorWriter(css: string, signal: AbortSignal) {
           ),
       )
       candidates.push(latinSubstitute(families, bold, italic), {
-        family: '',
         source: cjkFallback,
         bold: false,
         italic: false,

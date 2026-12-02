@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
   embeddedFontStyle,
+  fontFamilyKey,
+  indexFontFamilies,
   listEmbeddedFonts,
   matchingEmbeddedFaces,
   type EmbeddedFontStyle,
@@ -19,7 +21,7 @@ import {
 } from '../../../../slides/src/shared/embedded-font-limits'
 import { prepareFaceMetrics, wrapSafeAdvance } from '../../../../slides/src/shared/opentype-metrics'
 
-const carlitoFamilies = new Set(['calibri', 'calibri light', 'carlito', 'carlito go'])
+const carlitoFamilies = new Set(['calibri', 'calibrilight', 'carlito', 'carlitogo'])
 const carlitoFiles = {
   regular: 'Carlito-Regular.ttf',
   bold: 'Carlito-Bold.ttf',
@@ -47,21 +49,19 @@ function bundledCarlito(style: EmbeddedFontStyle) {
   return bundled.get(style)
 }
 
-const familyKey = (family: string) => family.trim().toLowerCase()
-
 export function readPresentationFonts(state: OpenedPptx) {
   const faces: SlidesEmbeddedTypeface[] = []
-  const families = new Map<string, Map<EmbeddedFontStyle, OpentypeFontLike>>()
+  const families = new Map<string, { name: string; styles: Map<EmbeddedFontStyle, OpentypeFontLike> }>()
   for (const face of listEmbeddedFonts(state.archive, WEB_EMBEDDED_FONT_LIMITS)) {
     const bold = face.style === 'bold' || face.style === 'boldItalic'
     const italic = face.style === 'italic' || face.style === 'boldItalic'
-    const family = familyKey(face.typeface)
-    const styles = families.get(family) ?? new Map<EmbeddedFontStyle, OpentypeFontLike>()
-    if (styles.has(face.style)) continue
+    const family = face.typeface.trim().toLowerCase()
+    const entry = families.get(family) ?? { name: face.typeface, styles: new Map<EmbeddedFontStyle, OpentypeFontLike>() }
+    if (entry.styles.has(face.style)) continue
     const font = parseEmbeddedFontMetrics(face.sfnt)
     if (!font) continue
-    styles.set(face.style, wrapSafeAdvance(font, 'shaped'))
-    families.set(family, styles)
+    entry.styles.set(face.style, wrapSafeAdvance(font, 'shaped'))
+    families.set(family, entry)
     const id = createHash('sha256')
       .update(JSON.stringify([family, bold, italic]))
       .update(face.sfnt)
@@ -70,7 +70,7 @@ export function readPresentationFonts(state: OpenedPptx) {
   }
 
   // Resolve all four run styles once per family before the per-glyph layout loop.
-  for (const styles of families.values()) {
+  for (const { styles } of families.values()) {
     const embedded = new Map(styles)
     for (const key of ['regular', 'bold', 'italic', 'boldItalic'] as const) {
       if (embedded.has(key)) continue
@@ -78,19 +78,20 @@ export function readPresentationFonts(state: OpenedPptx) {
       if (font) styles.set(key, font)
     }
   }
-  function isBundled(family: string) {
-    return carlitoFamilies.has(family) && !families.has(family)
-  }
+  const embeddedFamily = indexFontFamilies(families)
+  const isBundled = (family: string) => carlitoFamilies.has(fontFamilyKey(family))
   const metrics = Object.assign(
     new OpentypeMetrics((style) => {
-      const family = familyKey(style.fontFamily)
       const key = embeddedFontStyle(style.bold, style.italic)
-      return isBundled(family) ? bundledCarlito(key) : families.get(family)?.get(key)
+      const embedded = embeddedFamily(style.fontFamily)
+      if (embedded) return embedded.styles.get(key)
+      return isBundled(style.fontFamily) ? bundledCarlito(key) : undefined
     }),
     {
       displayFamily(style: RunStyle) {
-        const family = familyKey(style.fontFamily)
-        return isBundled(family) && bundledCarlito(embeddedFontStyle(style.bold, style.italic))
+        const embedded = embeddedFamily(style.fontFamily)
+        if (embedded) return embedded.name
+        return isBundled(style.fontFamily) && bundledCarlito(embeddedFontStyle(style.bold, style.italic))
           ? 'Carlito GO'
           : style.fontFamily
       },

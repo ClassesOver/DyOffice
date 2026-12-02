@@ -140,6 +140,7 @@ export {
   type SlideAnimation,
   type SlideShapeKey,
 } from './animation'
+export { fontFamilyKey, indexFontFamilies } from './font-family'
 export { PackageArchive, PPTX_ZIP_LIMITS, assertZipWithinLimits } from './zip'
 export {
   listEmbeddedFonts,

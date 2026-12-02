@@ -232,7 +232,7 @@ it('the Web worker uses the desktop bundled Calibri advances, kerning and line m
   const desktop = createSystemFontMetrics()
   const { metrics, faces } = readPresentationFonts(deck)
   expect(faces).toEqual([])
-  for (const family of ['Calibri', 'Calibri Light', 'Carlito', 'Carlito GO']) {
+  for (const family of ['Calibri', 'Calibri Light', 'Carlito', 'Carlito GO', 'Ｃａｌｉｂｒｉ', 'Calibri-Light']) {
     for (const bold of [false, true]) {
       for (const italic of [false, true]) {
         const requested = style(family, { bold, italic })
@@ -262,6 +262,9 @@ it('kerned and unkerned runs with an embedded Liberation Sans face match desktop
   const desktop = createSystemFontMetrics()
   const { metrics, faces } = readPresentationFonts(deck)
   expect(faces.map(face => face.family)).toEqual([family])
+  const alias = style('Ｅｍｂｅｄｄｅｄ-kerning_fixture')
+  expect(metrics.displayFamily(alias)).toBe(family)
+  expect(metrics.measure('AVATAR', alias)).toBeCloseTo(desktop.measure('AVATAR', alias), 5)
   const text = 'AVATAR To Wa'
   for (const [kerning, width] of [[true, 162.2578125], [false, 173.3671875]] as const) {
     const run = style(family, { kerning, fontSizePx: 24 })

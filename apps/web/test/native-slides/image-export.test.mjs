@@ -132,15 +132,18 @@ test('Web wraps unembedded Calibri using the bundled desktop faces in the editor
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
 })
 
-async function embedTypeface(deck,family,style,font) {
+async function embedTypeface(deck,family,style,font,id='rId900',part='fonts/acceptance.fntdata') {
   const presPath='ppt/presentation.xml',relsPath='ppt/_rels/presentation.xml.rels'
-  deck.file(presPath,(await deck.file(presPath).async('string')).replace('</p:presentation>',
-    `<p:embeddedFontLst><p:embeddedFont><p:font typeface="${family}"/><p:${style} r:id="rId900"/></p:embeddedFont></p:embeddedFontLst></p:presentation>`))
+  const pres=await deck.file(presPath).async('string')
+  const face=`<p:embeddedFont><p:font typeface="${family}"/><p:${style} r:id="${id}"/></p:embeddedFont>`
+  deck.file(presPath,pres.includes('</p:embeddedFontLst>')?pres.replace('</p:embeddedFontLst>',face+'</p:embeddedFontLst>'):
+    pres.replace('</p:presentation>',`<p:embeddedFontLst>${face}</p:embeddedFontLst></p:presentation>`))
   deck.file(relsPath,(await deck.file(relsPath).async('string')).replace('</Relationships>',
-    '<Relationship Id="rId900" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/acceptance.fntdata"/></Relationships>'))
-  deck.file('[Content_Types].xml',(await deck.file('[Content_Types].xml').async('string')).replace('</Types>',
+    `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="${part}"/></Relationships>`))
+  const ct=await deck.file('[Content_Types].xml').async('string')
+  if(!ct.includes('Extension="fntdata"'))deck.file('[Content_Types].xml',ct.replace('</Types>',
     '<Default Extension="fntdata" ContentType="application/x-fontdata"/></Types>'))
-  deck.file('ppt/fonts/acceptance.fntdata',font)
+  deck.file('ppt/'+part,font)
 }
 
 test('PPTX embedded font kerning preserves desktop line breaks in the editor and PDF',{timeout:120000},async t=>{
@@ -202,7 +205,47 @@ for (const [style,family] of [['regular','宋体'],['bold','宋体'],['regular',
     t=>checkEmbeddedFont(t,style,family))
 }
 
-async function checkEmbeddedFont(t,style,family) {
+test('PPTX resolves a full-width Japanese run name to its embedded face through save, PDF and presentation mode',{timeout:120000},
+  t=>checkEmbeddedFont(t,'regular','MS Pゴシック','ＭＳ Ｐゴシック'))
+
+test('PPTX renders and exports distinct embedded faces with equivalent full-width names',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const zip=await JSZip.loadAsync(await readFile(deckFixture)), marker='iiiiiiiiiiii'
+  const families=['MS Pゴシック','ＭＳ Ｐゴシック'], fonts=['LiberationSerif','LiberationMono']
+  for(const [i,family] of families.entries()){
+    const path=`ppt/slides/slide${i+1}.xml`
+    zip.file(path,(await zip.file(path).async('string')).replace('<a:rPr/><a:t>Acceptance title</a:t>',
+      `<a:rPr><a:latin typeface="${family}"/></a:rPr><a:t>${marker}</a:t>`))
+    const font=await readFile(new URL(`../../../docs/src/renderer/fonts/${fonts[i]}-Regular.ttf`,import.meta.url))
+    await embedTypeface(zip,family,'regular',font,'rId'+(900+i),`fonts/face${i}.fntdata`)
+  }
+  const source=await zip.generateAsync({type:'nodebuffer'})
+  const {file}=await importFile(f,f.alice.token,source,'Two embedded faces.pptx')
+  await openDeck(f,file.fileId,'light')
+  const runs=await page.evaluate(async marker=>(await window.slidesApi.getRenderSlides()).map(slide=>
+    slide.nodes.flatMap(node=>node.text?.lines.flatMap(line=>line.runs)??[]).find(run=>run.text===marker)),marker)
+  assert.deepEqual(runs.map(run=>run.fontFamily),families)
+  assert.ok(runs[1].widthPx>runs[0].widthPx*1.7)
+  await page.locator('.ribbon-tab-file').click()
+  const [download]=await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const task=getDocument({data:new Uint8Array(await readFile(await download.path())),fontExtraProperties:true})
+  try{
+    const pdf=await task.promise
+    for(const [i,font] of fonts.entries()){
+      const slide=await pdf.getPage(i+1)
+      await slide.getOperatorList()
+      const item=(await slide.getTextContent()).items.find(item=>item.str===marker)
+      assert.ok(item)
+      assert.ok(slide.commonObjs.get(item.fontName).name.includes(font),`page ${i+1} should use ${font}`)
+    }
+  }finally{await task.destroy()}
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
+async function checkEmbeddedFont(t,style,family,runFamily=family) {
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light'})
   const fontName=style==='regular'?'LiberationMono-Regular':'LiberationMono-Bold'
@@ -213,7 +256,7 @@ async function checkEmbeddedFont(t,style,family) {
   const slideXml=await deck.file(slidePath).async('string')
   deck.file(slidePath,slideXml.replace(
     '<a:r><a:rPr/><a:t>Acceptance title</a:t></a:r>',
-    `<a:r><a:rPr><a:latin typeface="${family}"/></a:rPr><a:t>${marker}</a:t></a:r>`,
+    `<a:r><a:rPr><a:latin typeface="${runFamily}"/></a:rPr><a:t>${marker}</a:t></a:r>`,
   ))
   const fallback=await deck.generateAsync({type:'nodebuffer'})
   await embedTypeface(deck,family,style,font)
@@ -227,7 +270,7 @@ async function checkEmbeddedFont(t,style,family) {
     const ctx=document.createElement('canvas').getContext('2d')
     // Measure at a larger size so pixel rounding does not dominate the comparison.
     ctx.font=`${run.fontSizePx*100}px "${family}"`
-    return {layoutWidth:run.widthPx,drawnAdvance:ctx.measureText(marker).width/100}
+    return {layoutWidth:run.widthPx,drawnAdvance:ctx.measureText(marker).width/100,displayFamily:run.fontFamily}
   },{family,marker})
   const browsersHasFont=(target=page)=>target.evaluate(family=>Array.from(document.fonts).some(
     face=>face.family===family&&face.status==='loaded',
@@ -238,10 +281,11 @@ async function checkEmbeddedFont(t,style,family) {
   assert.equal(await browsersHasFont(),false)
   await openDeck(f,file.fileId,'light')
   await expect.poll(browsersHasFont,{timeout:15000}).toBe(true)
-  const {layoutWidth,drawnAdvance}=await measureTitle()
+  const {layoutWidth,drawnAdvance,displayFamily}=await measureTitle()
   assert.ok(Math.abs(layoutWidth-drawnAdvance)<1,`${style}: worker width ${layoutWidth}, embedded glyph advance ${drawnAdvance}`)
   assert.ok(layoutWidth>fallbackWidth*1.7)
-  const display=await page.evaluate(name=>window.__genofficeDisplayFontFamily(name),family)
+  assert.equal(displayFamily,family)
+  const display=await page.evaluate(name=>window.__genofficeDisplayFontFamily(name),displayFamily)
   assert.ok(display.startsWith(`"${family}",`),display)
   await page.locator('.ribbon-tab-file').click()
   const [pdfFile]=await Promise.all([
@@ -277,6 +321,7 @@ async function checkEmbeddedFont(t,style,family) {
   await expect.poll(revision,{timeout:15000}).not.toBe(file.revision)
   const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
   assert.deepEqual(await saved.file('ppt/fonts/acceptance.fntdata').async('nodebuffer'),font)
+  assert.ok((await saved.file(slidePath).async('string')).includes(`<a:latin typeface="${runFamily}"/>`))
   await openDeck(f,file.fileId,'light')
   await expect.poll(browsersHasFont,{timeout:15000}).toBe(true)
   const stripped=await page.evaluate(async({family,marker})=>{
@@ -284,7 +329,7 @@ async function checkEmbeddedFont(t,style,family) {
     const node=slide.nodes.find(node=>node.text?.lines.some(line=>line.runs.some(run=>run.text===marker)))
     await window.slidesApi.editText({slideIndex:0,sourceId:node.sourceId,paragraphs:[{runs:[{text:'🦔',fontFamily:family}]}]})
     return window.slidesApi.save()
-  },{family,marker})
+  },{family:runFamily,marker})
   assert.equal(stripped.ok,true)
   await expect.poll(browsersHasFont,{timeout:15000}).toBe(false)
   const edited=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
