@@ -9,7 +9,7 @@ type LocalNewDeps={getSessionProof:()=>string|undefined;bindSession:(expectedPro
 type LocalNewTemplateDeps=LocalNewDeps&{fetchTemplate:()=>Promise<Response>}
 function createLocalNew(format:'xlsx'|'pptx'|'pdf',busyMessage:string,unsupportedMessage:string,deps:LocalNewDeps,template?:{name:string;fetch:()=>Promise<Response>}){
  let pending=false,unknown=false
- const uncertain=()=>new Error('无法确认上次创建结果，请刷新最近文件核对，不要重复创建；重新加载工作区后再试。')
+ const uncertain=()=>new Error('无法确认上次创建结果，请到“个人文件”中核对，不要重复创建；重新加载工作区后再试。')
  return async()=>{
   if(unknown)throw uncertain()
   if(pending)throw new Error(busyMessage)
@@ -45,7 +45,7 @@ function createLocalNew(format:'xlsx'|'pptx'|'pdf',busyMessage:string,unsupporte
     throw error
    }
    deps.changed()
-   try{await deps.open(id,bound.request)}catch{throw new Error('文件已创建，但打开失败。请从最近文件中打开，不要重复创建。')}
+   try{await deps.open(id,bound.request)}catch{throw new Error('文件已创建，但打开失败。请从“个人文件”中打开，不要重复创建。')}
   }finally{pending=false}
  }
 }

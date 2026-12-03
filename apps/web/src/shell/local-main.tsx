@@ -258,7 +258,7 @@ async function upload(file:File,expectedProof:string|undefined,autoName=false,pa
    if((nativeProtectedWorkbook||nativeProtectedDocument)&&!prepared)return 'password-required' as const
   }catch{
    discardOfficeImportUnlock(fileId)
-   notifyFilesChanged();throw new Error('文件已上传，但打开失败。请从最近文件中打开，不要重复上传。')
+   notifyFilesChanged();throw new Error('文件已上传，但打开失败。请到工作区的目标文件夹中打开，不要重复上传。')
   }finally{releaseDocx?.()}
  }finally{busy=false}
 }
@@ -339,15 +339,35 @@ function installBridge(deploymentId?:string){
    // Reusing this closure after any write is unsafe, including a late auth error.
    used=true
    const stage=await bound.request<{uploadId:string;fileId:string}>('/api/v1/files/uploads','POST',{name:createdFile.name,size:createdFile.size},saveSignal)
-   await bound.request(`/api/v1/uploads/${encodeURIComponent(stage.uploadId)}/content`,'PUT',createdFile,saveSignal)
-   const result=await bound.request<{file:RevisionRef}>(`/api/v1/uploads/${encodeURIComponent(stage.uploadId)}/finish`,'POST',undefined,saveSignal)
-   if(!isRevisionRef(result?.file)||result.file.size<1||result.file.fileId!==stage.fileId)throw new Error('无法确认文档创建的保存版本，请核对工作区文件，不要重复创建。')
+   const upload='/api/v1/uploads/'+encodeURIComponent(stage.uploadId)
+   const ready=await bound.request<{uploadId:string;sha256:string;size:number}>(upload+'/content','PUT',createdFile,saveSignal)
+   if(ready?.uploadId!==stage.uploadId||ready.size!==createdFile.size||!/^[a-f0-9]{64}$/i.test(ready.sha256)){
+    await bound.request(upload,'DELETE').catch(()=>{})
+    throw new Error('上传回执与生成的文档不一致。')
+   }
+   const finish=()=>bound.request<OpenFileResult>(upload+'/finish','POST',undefined,saveSignal)
+   let result:OpenFileResult
+   try{result=await finish()}catch(error){
+    saveSignal?.throwIfAborted()
+    const status=(error as {status?:number}).status
+    if(!(error instanceof TypeError||error instanceof SyntaxError||status===408||(status!==undefined&&status>=500)))throw error
+    // The upload ID is fixed. Replaying finish returns the original revision if it was published.
+    try{result=await finish()}catch{
+     saveSignal?.throwIfAborted()
+     notifyFilesChanged()
+     throw new Error('无法确认文档是否已创建，请到“个人文件”中核对，不要重复创建。')
+    }
+   }
+   if(!isRevisionRef(result?.file)||result.format!==type||result.file.fileId!==stage.fileId||result.file.sha256!==ready.sha256||result.file.size!==ready.size){
+    notifyFilesChanged()
+    throw new Error('无法确认文档创建的保存版本，请到“个人文件”中核对，不要重复创建。')
+   }
    const id=result.file.fileId
    const saved=type==='docx'?pendingAiDocContents.begin(id,{title,html:content}):null
    notifyFilesChanged()
    // The Word editor must write and save the generated body even if another tab is selected.
    try{await openCreatedDocument(documentTabs,capabilities,id,bound.request,{mountInBackground:type==='docx'})}catch{
-    const error=`${type==='pdf'?'PDF':'Word 文档'}已写入工作区，但打开失败。请从最近文件中打开，不要重复创建。`
+    const error=`${type==='pdf'?'PDF':'Word 文档'}已写入工作区，但打开失败。请从“个人文件”中打开，不要重复创建。`
     if(saved)pendingAiDocContents.complete(id,{ok:false,error})
     throw new Error(error)
    }

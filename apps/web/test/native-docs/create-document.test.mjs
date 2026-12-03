@@ -150,6 +150,47 @@ test('real shell DOCX creation waits for saved body; native bridge rejects a fai
 })
 
 
+test('generated Word body survives a lost template publication reply without a second file',{timeout:90000},async t=>{
+ const f=await fixture(t),finishes=[]
+ let stages=0
+ f.page.on('request',request=>{if(request.method()==='POST'&&request.url().endsWith('/api/v1/files/uploads'))stages++})
+ await f.page.route('**/api/v1/uploads/*/finish',async route=>{
+  finishes.push(route.request().url())
+  if(finishes.length>1)return route.continue()
+  assert.equal((await route.fetch()).status(),200)
+  await route.abort()
+ })
+ const receipt=await f.page.evaluate(()=>window.dyofficeCreateAiDoc({type:'docx',title:'Recovered report',content:'<p>Recovered quarterly results</p>'}))
+ assert.equal(stages,1)
+ assert.equal(finishes.length,2)
+ assert.equal(finishes[0],finishes[1])
+ const files=(await f.files.listFiles(f.alice.token)).files
+ assert.deepEqual(files.map(file=>[file.id,file.revision]),[[receipt.fileId,receipt.revision]])
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,receipt.fileId,receipt.revision))
+ assert.match(await saved.file('word/document.xml').async('string'),/Recovered quarterly results/)
+ await f.page.goto(f.origin+'/native-docx/?fileId='+receipt.fileId)
+ await expect(f.page.locator('.tiptap.doc-page').first()).toContainText('Recovered quarterly results',{timeout:30000})
+})
+
+test('lost PDF publication replies direct the user to the single saved workspace file',{timeout:90000},async t=>{
+ const f=await fixture(t)
+ const pdf=await readFile(new URL('../../../pdf/tests/fixtures/plain-sample.pdf',import.meta.url))
+ const finishes=[]
+ await f.page.route('**/api/v1/uploads/*/finish',async route=>{
+  finishes.push(route.request().url())
+  assert.equal((await route.fetch()).status(),200)
+  await route.abort()
+ })
+ await assert.rejects(f.page.evaluate(bytes=>window.dyofficeCreateAiDoc({
+  type:'pdf',title:'Recovered PDF',content:'<p>Sample PDF</p>',file:new Blob([Uint8Array.from(bytes)],{type:'application/pdf'}),
+ }),Array.from(pdf)),/个人文件/)
+ assert.equal(finishes.length,2)
+ assert.equal(finishes[0],finishes[1])
+ const files=(await f.files.listFiles(f.alice.token)).files
+ assert.equal(files.length,1)
+ assert.deepEqual(Buffer.from(await f.files.readFile(f.alice.token,files[0].id,files[0].revision)),pdf)
+})
+
 test('two independently logged-in browsers merge concurrent Word input and persist it on reopen',{timeout:90_000},async t=>{
  const f=await fixture(t,{wordCollaboration:true})
  const {file:{fileId}}=await importFile(f,f.alice.token,await readFile(new URL('../../../../fixtures/generated/kitchen-sink.docx',import.meta.url)),'Concurrent.docx')
