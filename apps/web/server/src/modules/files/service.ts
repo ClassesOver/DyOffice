@@ -117,6 +117,11 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
     if (!reference) throw authError(404)
     return { file, reference }
   }
+  function readRevisionBytes(reference: Pick<FileRow,'object_key'|'size'|'sha256'>, maxBytes?: number, signal?: AbortSignal) {
+    if (maxBytes !== undefined && reference.size > maxBytes) throw authError(413)
+    signal?.throwIfAborted()
+    return objects.readVerified({ key: reference.object_key, size: reference.size, sha256: reference.sha256 }, signal)
+  }
   const legacySignatureResults = new Map<string, boolean>()
   const legacyInspections = new Map<string, Promise<boolean>>()
   const validateLegacyOffice = createFileValidator({maxConcurrent:1})
@@ -514,11 +519,18 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
     download: (token: OfficeReadCredential, fileId: string, revision: string, maxBytes?: number, signal?: AbortSignal) => readRevision(token, fileId, revision, async (connection, principal) => {
       signal?.throwIfAborted()
       const { file, reference } = await requireReadableRevision(connection, principal, fileId, revision)
-      if (maxBytes !== undefined && reference.size > maxBytes) throw authError(413)
-      signal?.throwIfAborted()
-      const bytes = await objects.readVerified({ key: reference.object_key, size: reference.size, sha256: reference.sha256 }, signal)
+      const bytes = await readRevisionBytes(reference, maxBytes, signal)
       return { bytes, name: file.name, format: file.format, ...(reference.office_password_protected && isSpreadsheetArchive(file.format) ? {workbookPasswordProtected:true as const} : {}) }
     }),
+    readWorkbookLinkSource: (token: string, fileId: string, revision: string, maxBytes: number, signal?: AbortSignal) =>
+      readRevision(token, fileId, revision, async (connection, principal) => {
+        signal?.throwIfAborted()
+        const { file, reference } = await requireReadableRevision(connection, principal, fileId, revision)
+        if (!isSpreadsheetArchive(file.format)) throw authError(415)
+        // The target workbook's unlock grant never applies to a linked source.
+        if (reference.office_password_protected) return null
+        return readRevisionBytes(reference, maxBytes, signal)
+      }),
     async readFile(token: FileCredential, fileId: string, revision: string, signal?: AbortSignal): Promise<Buffer> { return (await service.download(token,fileId,revision,undefined,signal)).bytes },
     listFiles: async (token: FileCredential, { trash = false, cursor, limit = 50 }: { trash?: boolean; cursor?: string; limit?: number } = {}) => {
       if (typeof trash !== 'boolean' || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw authError(400)

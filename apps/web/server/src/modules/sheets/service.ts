@@ -256,11 +256,10 @@ export function createSheetsService({ files, native, readPackage, leases, fetchQ
       const sources:BoundWorkbookSource[]=[]
       for(const binding of bindings){
         signal?.throwIfAborted()
-        const source=await files.download(token,binding.fileId,binding.revision,remaining)
-        if(!isSpreadsheetArchive(source.format))throw authError(415)
-        if(source.workbookPasswordProtected)throw authError(423)
-        remaining-=source.bytes.length
-        sources.push({index:binding.index,bytes:source.bytes})
+        const source=await files.readWorkbookLinkSource(token,binding.fileId,binding.revision,remaining,signal)
+        if(source===null)continue
+        remaining-=source.length
+        sources.push({index:binding.index,bytes:source})
       }
       signal?.throwIfAborted()
       const report=await native.refreshExternalLinks(bytes,sources,signal)

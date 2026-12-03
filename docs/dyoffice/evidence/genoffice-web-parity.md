@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+Excel 网页版可刷新同时引用普通工作簿和密码保护工作簿的外链。Chromium 在 Node 读取、Rust 计算的混合部署中点击“更新值”，普通来源的 `G3` 缓存从 84 更新为 37，受保护来源的 `I3` 缓存保留 96。保存后的 XLSX 保留了两条外链公式和受保护来源的关系目标，重开后两格仍显示 37 和 96。服务端按源修订检查保护状态，跳过加密文件的内容读取；普通和加密目标工作簿均复验了访问控制。[浏览器保存与重开](../../../apps/web/test/local-browser/sheets-external-links.test.mjs) [源修订读取与访问控制](../../../apps/web/test/native-sheets/service.test.mjs)
+
 Excel 网页版导出当前工作表时可选择“下载 CSV”或“另存为 CSV…”。Chromium 用真实文件句柄代替系统选择窗口，将未保存的数值 `21.25` 和公式结果 `42.5` 写入选定的 CSV。取消选择和模拟磁盘写满后，已有 CSV 的内容均保留。重试成功后，文件包含 UTF-8 BOM，全部字节与下载版本一致；源工作簿的修订和字节也已核对。[CSV 写入与失败重试回归](../../../apps/web/test/native-sheets/save-download-roundtrip.test.mjs)
 
 PDF 网页版可从“PDF 转换器”把 PNG 或 JPEG 逐页写入所选文件夹，沿用桌面端的页码命名，例如 `Quarterly-p2.png`。Chromium 用真实目录句柄代替系统选择窗口。取消时，待保存的旋转仍在草稿中；确认后，第一页按旋转后的尺寸导出。第二页模拟磁盘写满时显示文件名和已完成的页数，原有文件内容保留。重试后，两种格式的页尺寸和颜色均已核对。无目录选择器时，另以含 A0 页的 PDF 验证 ZIP 下载。[PDF 文件夹与 ZIP 导出回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
