@@ -763,7 +763,7 @@ export class AgentLoop<TSnapshot = unknown> {
     const normalized = messages
       .filter((m) => !(m.role === 'user' && m.text === TURN_LIMIT_NOTE))
       .map((m) =>
-        m.role === 'assistant' && !m.text ? { ...m, text: COMPLETED_VIA_TOOLS_TEXT } : m,
+        m.role === 'assistant' && !m.text?.trim() ? { ...m, text: COMPLETED_VIA_TOOLS_TEXT } : m,
       )
     // Unanswered user messages (a failed or interrupted run persisted them without a
     // reply) must not re-enter the model context: trailing ones would pair with the
@@ -1147,7 +1147,7 @@ export class AgentLoop<TSnapshot = unknown> {
       this.running = false
       if (this.history.at(-1) !== this.runUserMsg || this.turnText) {
         this.dropTurnLimitNote()
-        this.history.push({ role: 'assistant', text: this.turnText || COMPLETED_VIA_TOOLS_TEXT })
+        this.history.push({ role: 'assistant', text: this.turnText.trim() ? this.turnText : COMPLETED_VIA_TOOLS_TEXT })
         this.runUserMsg = null
       } else {
         this.rollbackFailedRun()
@@ -1434,7 +1434,7 @@ export class AgentLoop<TSnapshot = unknown> {
       // read-only empty turns poison follow-ups just the same. onDone still
       // reports the raw turn text so app UIs keep their localized fallbacks
       // instead of surfacing this English placeholder.
-      this.history.push({ role: 'assistant', text: this.turnText || COMPLETED_VIA_TOOLS_TEXT })
+      this.history.push({ role: 'assistant', text: this.turnText.trim() ? this.turnText : COMPLETED_VIA_TOOLS_TEXT })
       this.running = false
       this.runUserMsg = null
       this.mergeRunUsage()
@@ -1643,7 +1643,7 @@ export class AgentLoop<TSnapshot = unknown> {
       const taskIds = this.pendingYield
       this.pendingYield = null
       if (!results.some(result => result.isError)) {
-        this.history.push({ role: 'assistant', text: this.turnText || COMPLETED_VIA_TOOLS_TEXT })
+        this.history.push({ role: 'assistant', text: this.turnText.trim() ? this.turnText : COMPLETED_VIA_TOOLS_TEXT })
         this.running = false
         this.runUserMsg = null
         this.mergeRunUsage()

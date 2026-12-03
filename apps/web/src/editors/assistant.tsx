@@ -41,9 +41,10 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
       {messages.map(m=><div key={m.turnId+':'+m.role} data-sender={m.sender} className={'ai-msg ai-msg-'+m.role} dir="auto">
         {m.scope&&<AiScopeQuote scope={m.scope}/>}
         {!!m.attachments?.length&&<SentAttachments atts={m.attachments.map((attachment,index)=>({...attachment,path:m.turnId+':'+index}))} previews={{}}/>}
-        {m.text
+        {m.text.trim()
           ? m.role==='assistant'?<Markdown text={m.text} navs={navs}/>:<span style={{whiteSpace:'pre-wrap'}}>{m.text}</span>
           : m.state==='streaming'?(lang()==='zh'?'正在思考…':'Thinking…'):null}
+        {m.role==='assistant'&&m.state==='done'&&!m.text.trim()&&<small className="assistant-reply-status">{lang()==='zh'?'（无回复）':'(no reply)'}</small>}
         {m.state==='stopped'&&<small className="assistant-reply-status">{lang()==='zh'?'已停止':'Stopped'}</small>}
         {m.state==='failed'&&<small className="assistant-reply-status">{lang()==='zh'?'未完成':'Not completed'}</small>}
       </div>)}

@@ -242,6 +242,18 @@ test('PDF explains the step limit on the partial reply and accepts a follow-up',
  expect(reply.querySelector('[role="alert"]')).not.toBeNull()
 })
 
+test.each(['','   '])('PDF shows a completed reply with no visible text',async output=>{
+ const f=fixture()
+ f.stream.mockImplementation((_input,callbacks)=>{
+  if(output)callbacks.onDelta(output)
+  callbacks.onDone()
+  return {cancel(){}}
+ })
+ await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant:f.assistant,lang:'en',preset:{text:'Review',nonce:1}})))
+ expect(f.host.querySelector('.ai-msg-assistant')?.textContent).toBe('(no reply)')
+ expect(f.host.querySelector('.ai-typing')).toBeNull()
+})
+
 test('PDF keeps partial text visible and explains a model output limit',async()=>{
  const f=fixture()
  const onLocalEditDone=vi.fn()

@@ -156,8 +156,9 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
       const last=current.at(-1)
       // Resumed turns render from shared history; their limit notice still belongs in the feed.
       if(last?.role!=='assistant')return notice?[...current,{id:noticeId,role:'assistant',text:'',notice}]:current
-      return [...current.slice(0,-1),{...last,notice,stopped:result.cancelled,
-       text:result.text||last.text,
+      let text=result.text||last.text
+      if(!text.trim()&&!notice&&!result.cancelled&&!result.yielded&&!last.tools?.length)text=pdfStrings[language.current].aiNoReply
+      return [...current.slice(0,-1),{...last,notice,stopped:result.cancelled,text,
        tools:last.tools?.filter(tool=>!tool.running),
       }]
      })

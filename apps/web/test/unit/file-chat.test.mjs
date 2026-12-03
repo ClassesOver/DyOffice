@@ -90,6 +90,17 @@ test('stopped turns retain partial text without entering shared model history',a
   assert.deepEqual(await startFileChat(otherTransport,{text:'New question'},{}).history(),[])
 })
 
+test('a completed blank reply remains visible in file history and is skipped in model history',async t=>{
+  const server=transcript(),transport={}
+  server.add('Empty answer','  \n')
+  server.add('Answered','A real answer')
+  const chat=createFileChat('file',transport,server.request)
+  t.after(()=>chat.dispose())
+  const turn=startFileChat(transport,{text:'Follow up'},{})
+  assert.deepEqual(texts(await turn.history()),['Answered','A real answer'])
+  assert.equal(chat.read().find(m=>m.turnId==='Empty answer'&&m.role==='assistant').state,'done')
+})
+
 test('reset hides earlier turns from the open page and model while preserving file history',async t=>{
   const server=transcript(),transport={}
   server.add('archived','partial','streaming')

@@ -29,6 +29,7 @@ test('native PDF assistant confines wide content and follows streamed replies un
  const finish=reason=>Buffer.from('data: '+JSON.stringify({choices:[{delta:{},finish_reason:reason}],usage:{prompt_tokens:20,completion_tokens:10,prompt_tokens_details:{cached_tokens:5}}})+'\n\ndata: [DONE]\n\n')
  const readPage=Buffer.from('data: '+JSON.stringify({choices:[{delta:{tool_calls:[{index:0,id:'read',type:'function',function:{name:'read_pages',arguments:'{"start":1}'}}]},finish_reason:'tool_calls'}]})+'\n\ndata: [DONE]\n\n')
  mockProviderNetwork(t,()=>++turns===1?Readable.from([delta('Checking the first page'),readPage]):turns===2?Readable.from([delta(content),finish('stop')]):Readable.from((async function*(){
+  if(turns===5){yield delta('   ');yield finish('stop');return}
   if(turns===4){
    yield delta('Partial before stopping')
    await cancel.promise
@@ -117,10 +118,14 @@ test('native PDF assistant confines wide content and follows streamed replies un
   await assistant.getByRole('button',{name:'停止',exact:true}).click()
   await expect(stopped.locator('.assistant-reply-status')).toHaveText('已停止')
  }finally{cancel.resolve()}
+ await assistant.getByRole('textbox',{name:'消息',exact:true}).fill('空回复测试')
+ await assistant.getByRole('button',{name:'发送',exact:true}).click()
+ await expect(assistant.getByText('（无回复）',{exact:true})).toBeVisible()
  await page.reload()
  await expect(editor.locator('html')).toHaveAttribute('data-document-loading','ready')
  if(!await assistant.isVisible())await editor.getByRole('button',{name:'AI 助手',exact:true}).click()
  await expect(stopped.locator('.assistant-reply-status')).toHaveText('已停止')
+ await expect(assistant.getByText('（无回复）',{exact:true})).toBeVisible()
  const restored=assistant.locator('.ai-msg-assistant').filter({hasText:'Review complete'})
  await expect(restored.getByText('Checking the first page',{exact:true})).toBeAttached()
  await expect(assistant.locator('.ai-msg-assistant').filter({hasText:'Final paragraph'})).toContainText('长度上限')

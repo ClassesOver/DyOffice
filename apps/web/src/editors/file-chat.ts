@@ -86,7 +86,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
         const additions:AgentMessage[]=[]
         for(const user of [...records.values()].filter(m=>m.role==='user').sort((a,b)=>a.order-b.order)){
           const answer=records.get(user.turnId+':assistant')
-          if(!seen.has(user.turnId)&&answer?.state==='done'&&answer.text){
+          if(!seen.has(user.turnId)&&answer?.state==='done'&&answer.text.trim()){
             seen.add(user.turnId)
             additions.push({role:'user',text:user.text},{role:'assistant',text:answer.text})
           }
