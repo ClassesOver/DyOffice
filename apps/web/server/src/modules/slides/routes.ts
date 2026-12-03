@@ -1,4 +1,4 @@
-import {PPTX_OPERATION_BYTES, withinPptxBatchLimit} from '../../../../shared/pptx-operation-batch.ts'
+import {MAX_PPTX_IMAGE_BASE64, pictureBulletBase64Length, PPTX_OPERATION_BYTES, withinPptxBatchLimit} from '../../../../shared/pptx-operation-batch.ts'
 import {editorFileToken,authenticateEditorFile} from '../dsh-edit/http.ts'
 import { Readable } from 'node:stream'
 import { createBrotliCompress } from 'node:zlib'
@@ -18,13 +18,12 @@ const revisionBody = { revision: uuidSchema, editorId:uuidSchema, leaseEpoch:{ty
 const generationBody = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
 /** Session routes speak the renderer contract: revision-pinned, generation-fenced JSON with
  * CSRF + session auth, plus bounded media, binary draft export and T06 save preparation. */
-// Ordinary op batches stay small; one analysis picture (addPicture with a data
-// URL, at most 5 MiB like the media route) may ride in the same atomic batch
-// as its provenance text box.
+// The body may also contain embedded picture bullets or an analysis image.
 const SLIDES_APPLY_BODY_LIMIT = PPTX_OPERATION_BYTES + 4096 + 7 * 1024 * 1024
-/** The larger body is only for one analysis picture (plus its provenance text box); ordinary op batches keep the old limit. */
 export function assertApplySize(ops: unknown[], isolation?: 'atomic' | 'per_op'): void {
-  if (Buffer.byteLength(JSON.stringify(ops)) <= PPTX_OPERATION_BYTES) {
+  const bytes = Buffer.byteLength(JSON.stringify(ops))
+  const media = ops.reduce<number>((total, op) => total + pictureBulletBase64Length(op), 0)
+  if (media <= MAX_PPTX_IMAGE_BASE64 && bytes - media <= PPTX_OPERATION_BYTES) {
     if (!withinPptxBatchLimit(ops,isolation)) throw Object.assign(new Error('Too many slide operations'),{statusCode:400})
     return
   }

@@ -1,5 +1,6 @@
 import {AUTO_NUMBER_SCHEMES} from '../../../../../packages/ppt2pptx/src/text-style'
-import {MAX_RENDER_SLIDES, PPTX_OPERATION_BYTES, withinPptxBatchLimit} from '../../../shared/pptx-operation-batch.ts'
+import {webpDimensions} from '../../../shared/webp-dimensions'
+import {MAX_PPTX_IMAGE_BASE64, MAX_PPTX_IMAGE_BYTES, pictureBulletBase64Length, MAX_RENDER_SLIDES, PPTX_OPERATION_BYTES, withinPptxBatchLimit} from '../../../shared/pptx-operation-batch.ts'
 import {isSelfContainedGlb} from '../../../../slides/src/shared/model3d-glb'
 import {decodeInkPayload,encodeInkPayload,INK_NAME_PREFIX,MAX_INK_PAYLOAD_BYTES} from '../../../../slides/src/shared/ink-payload'
 import {WEB_NOTES_TEXT_LIMIT} from '../../../../slides/src/shared/notes-draft'
@@ -97,7 +98,7 @@ export interface PptxSession extends Pick<PptxChildSession, 'copyClipboard'|'med
 const DECK_LINK_PROTOCOLS=['http:','https:','mailto:'] as const
 const MAX_INPUT = 32 * 1024 * 1024
 const MAX_PAYLOAD = PPTX_OPERATION_BYTES
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const MAX_IMAGE_BYTES = MAX_PPTX_IMAGE_BYTES
 const MAX_IMAGE_DATA_URL = 'data:image/jpeg;base64,'.length + Math.ceil(MAX_IMAGE_BYTES / 3) * 4
 const MAX_ANALYSIS_PICTURE_PIXELS = 8 * 1024 * 1024
 const MAX_TIFF_PIXELS = 16 * 1024 * 1024
@@ -319,7 +320,7 @@ const OP_FIELDS: Record<string, readonly string[]> = {
   deleteComment: ['op','target','authorId','idx'],
 }
 const ADDING_SLIDES = new Set(['addBlankSlide','addSlideWithLayout','duplicateSlide','insertSlidePptx'])
-const PARAGRAPH_KEYS = ['runs','align','level','srcPara','bullet','bulletChar','bulletFont','numType','startAt','lineSpacingPct','spaceBeforePt','spaceAfterPt','rtl']
+const PARAGRAPH_KEYS = ['runs','align','level','srcPara','bullet','bulletChar','bulletFont','bulletImage','numType','startAt','lineSpacingPct','spaceBeforePt','spaceAfterPt','rtl']
 const RUN_KEYS = ['text','bold','italic','underline','strike','fontSize','fontFamily','color','baseline','srcRun','link','redact']
 function aborted(signal?: AbortSignal) { if (signal?.aborted) throw new Error('ABORTED') }
 function record(value: unknown): value is Record<string,unknown> {
@@ -403,7 +404,25 @@ function checkRunLink(value: unknown) {
   }
   throw new Error('INVALID_RUN')
 }
-function checkParagraphs(value: unknown) {
+function checkPictureBullet(format: Record<string, unknown>) {
+  if (format.bullet !== 'blip' && format.bulletImage === undefined) return
+  const image = format.bulletImage
+  if (format.bullet !== 'blip' || !record(image) || typeof image.base64 !== 'string' ||
+      typeof image.ext !== 'string' || !image.base64.length || image.base64.length > MAX_PPTX_IMAGE_BASE64) throw Error('INVALID_MEDIA')
+  keys(image, ['base64', 'ext'])
+  const ext = image.ext.toLowerCase()
+  const bytes = Buffer.from(image.base64, 'base64')
+  if (bytes.length > MAX_IMAGE_BYTES || bytes.toString('base64') !== image.base64 ||
+      !['png','jpg','jpeg','gif','webp','bmp','tif','tiff'].includes(ext)) throw Error('INVALID_MEDIA')
+  if (ext === 'webp') {
+    let size: ReturnType<typeof webpDimensions>
+    try { size = webpDimensions(bytes) } catch { throw Error('INVALID_MEDIA') }
+    if (size.width > 100_000 || size.height > 100_000 || size.width * size.height > 100_000_000) throw Error('INVALID_MEDIA')
+  } else {
+    imageContent({bytes, ext})
+  }
+}
+function checkParagraphs(value: unknown, allowPictureBullet = false) {
   if (!Array.isArray(value) || value.length > 1000) throw new Error('INVALID_PARAGRAPHS')
   for (const paragraph of value) {
     if (!record(paragraph)) throw new Error('INVALID_PARAGRAPHS')
@@ -411,7 +430,9 @@ function checkParagraphs(value: unknown) {
     if (paragraph.align !== undefined && !['left','center','right','justify'].includes(paragraph.align as string)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.level !== undefined && (!Number.isSafeInteger(paragraph.level) || (paragraph.level as number) < 0 || (paragraph.level as number) > 8)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.srcPara !== undefined && (!Number.isSafeInteger(paragraph.srcPara) || (paragraph.srcPara as number) < 0)) throw new Error('INVALID_PARAGRAPHS')
-    if (paragraph.bullet !== undefined && !['char','number','none'].some(kind=>kind===paragraph.bullet)) throw new Error('INVALID_PARAGRAPHS')
+    if (allowPictureBullet) checkPictureBullet(paragraph)
+    else if (paragraph.bulletImage !== undefined || paragraph.bullet === 'blip') throw Error('INVALID_PARAGRAPHS')
+    if (paragraph.bullet !== undefined && !['char','number','none','blip'].some(kind=>kind===paragraph.bullet)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.bulletChar !== undefined && (typeof paragraph.bulletChar !== 'string' || Array.from(paragraph.bulletChar).length !== 1)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.bulletFont !== undefined && (typeof paragraph.bulletFont !== 'string' || !paragraph.bulletFont || paragraph.bulletFont.length > 256)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.numType !== undefined && !(AUTO_NUMBER_SCHEMES as readonly unknown[]).includes(paragraph.numType)) throw new Error('INVALID_PARAGRAPHS')
@@ -473,7 +494,9 @@ function captureOps(input: unknown, isolation?: 'atomic' | 'per_op'): Op[] {
   try { json=JSON.stringify(input) } catch { throw new Error('INVALID_OPS') }
   const payloadBytes = Buffer.byteLength(json)
   if (payloadBytes > MAX_PAYLOAD + MAX_IMAGE_DATA_URL) throw new Error('PAYLOAD_LIMIT')
-  if (input.length > 2 && payloadBytes > MAX_PAYLOAD) throw new Error('PAYLOAD_LIMIT')
+  const bulletBytes = input.reduce<number>((total, op) => total + pictureBulletBase64Length(op), 0)
+  if (bulletBytes > MAX_PPTX_IMAGE_BASE64) throw Error('PAYLOAD_LIMIT')
+  if (input.length > 2 && payloadBytes - bulletBytes > MAX_PAYLOAD) throw new Error('PAYLOAD_LIMIT')
   if (!withinPptxBatchLimit(input,isolation)) throw new Error('OPS_LIMIT')
   const captured: unknown[]=JSON.parse(json)
   let pictureBytes = 0
@@ -499,7 +522,7 @@ function captureOps(input: unknown, isolation?: 'atomic' | 'per_op'): Op[] {
         break
       case 'setText':
       case 'setTableCell':
-        checkParagraphs(value.paragraphs)
+        checkParagraphs(value.paragraphs, value.op === 'setText')
         break
       case 'addTable':
         checkTableGrid(value)
@@ -580,6 +603,7 @@ function captureOps(input: unknown, isolation?: 'atomic' | 'per_op'): Op[] {
       case 'setParagraphFormat': {
         const format = value.format
         if (!record(format)) throw new Error('INVALID_FORMAT')
+        checkPictureBullet(format)
         for (const [field, v] of Object.entries(format)) {
           if (['lineSpacingPct','spaceBeforePt','spaceAfterPt','bulletSizePct','bulletHangEmu','startAt'].includes(field)) {
             if (typeof v !== 'number' || !Number.isFinite(v) || (v as number) < -EMU_MAX || (v as number) > EMU_MAX) throw new Error('INVALID_FORMAT')
@@ -598,7 +622,7 @@ function captureOps(input: unknown, isolation?: 'atomic' | 'per_op'): Op[] {
         break
     }
   }
-  if (payloadBytes - pictureBytes > MAX_PAYLOAD) throw new Error('PAYLOAD_LIMIT')
+  if (payloadBytes - pictureBytes - bulletBytes > MAX_PAYLOAD) throw new Error('PAYLOAD_LIMIT')
   return captured as Op[]
 }
 function fitWidth(fitWidthPx?: number): number {
@@ -1058,7 +1082,10 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
           ...(record.created ? {created:record.created} : {}),
           ...(record.op.op==='setCustomShows' ? {after:record.after} : {}),
         }))
-        const records=(result.records??[]).map((record,index)=>record.op.op==='addPicture'?journal[index]!:record)
+        const records=(result.records??[]).map((record,index)=>{
+          if(record.op.op==='addPicture'||pictureBulletBase64Length(record.op)>0)return journal[index]!
+          return record
+        })
         return {generation,stateGeneration,...history(),records,...outlineOf(state),created:createdOf(state,result.records ?? []),transaction:{applied:result.applied,...(result.dryRun ? {dryRun:true} : {}),...(result.plan ? {plan:result.plan} : {}),...(result.failures ? {failures:result.failures.map(({index,error})=>({index,error}))} : {}),...(result.records ? {records:journal} : {})}}
       })
     },

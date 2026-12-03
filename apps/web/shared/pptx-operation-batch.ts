@@ -8,6 +8,23 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+export const MAX_PPTX_IMAGE_BYTES = 5 * 1024 * 1024
+export const MAX_PPTX_IMAGE_BASE64 = Math.ceil(MAX_PPTX_IMAGE_BYTES / 3) * 4
+
+/** Count only media at the fields consumed by picture-bullet operations.
+ * Both the HTTP route and child charge the remaining JSON to the text budget. */
+export function pictureBulletBase64Length(op: unknown): number {
+  if (!record(op)) return 0
+  const formats = op.op === 'setText' && Array.isArray(op.paragraphs) ? op.paragraphs
+    : op.op === 'setParagraphFormat' ? [op.format] : []
+  let total = 0
+  for (const format of formats) {
+    if (record(format) && format.bullet === 'blip' && record(format.bulletImage) &&
+        typeof format.bulletImage.base64 === 'string') total += format.bulletImage.base64.length
+  }
+  return total
+}
+
 /** Deck-wide commands and selection formatting can exceed the ordinary batch count.
  * The complete transaction still shares the request byte budget. */
 export function withinPptxBatchLimit(ops: readonly unknown[], isolation?: 'atomic' | 'per_op'): boolean {

@@ -362,6 +362,11 @@ test('isolated AI ops preserve paragraph, shape and table formatting in the PPTX
    {runs:[{text:'Invalid bullet font'}],bullet:'char',bulletChar:'ü',bulletFont},
   ]}]),{message:'INVALID_PARAGRAPHS'})
  }
+ const webp={ext:'webp',base64:'UklGRhwAAABXRUJQVlA4TA8AAAAvA8AAAAcQ/Y/+ByKi/wEA'}
+ const paragraphWithPicture=bulletImage=>({runs:[{text:'Picture marker'}],bullet:'blip',bulletImage})
+ for(const image of [{ext:'png',base64:webp.base64},{ext:'webp',base64:webp.base64.slice(4)},{ext:'png',base64:'AA'}]){
+  await assert.rejects(session.apply(changed.generation,[{op:'setText',target,paragraphs:[paragraphWithPicture(image)]}]),{message:'INVALID_MEDIA'})
+ }
  const coveredText=await session.apply(changed.generation,[{...edits[3],cells:[['Header','Would be lost'],['A','B']]}])
  assert.equal(coveredText.transaction.applied,false)
  assert.match(coveredText.transaction.failures[0].error,/put text in the merge anchor/)
@@ -378,6 +383,12 @@ test('isolated AI ops preserve paragraph, shape and table formatting in the PPTX
  const savedXml=await saved.file('ppt/slides/slide1.xml').async('string')
  assert.match(savedXml,/<a:buChar char="◇"[^>]*\/>[\s\S]*?Cell item/)
  assert.match(savedXml,/<a:srgbClr val="CC8844"/i)
+ const picture=await session.apply(formatted.generation,[{op:'setParagraphFormat',target,format:{bullet:'blip',bulletImage:webp}}])
+ assert.equal(picture.transaction.applied,true)
+ assert.ok(!JSON.stringify(picture.records).includes(webp.base64))
+ const media=await JSZip.loadAsync((await session.exportBytes(picture.generation)).bytes)
+ const image=media.file(/^ppt\/media\/image[0-9]+\.webp$/)[0]
+ assert.equal(await image.async('base64'),webp.base64)
  assert.match(savedXml,/<a:gridCol w="2000000"\/><a:gridCol w="4000000"/)
 })
 

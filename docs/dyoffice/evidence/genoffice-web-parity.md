@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+PowerPoint 网页版在文本框中使用“开始 → 段落 → 图片”时，可以将本地图片用作当前段落的项目符号。Chromium 在三段正文中仅给中间一段选择超过 256 KiB 的 PNG，保存后按该段的图片关系读取 PPTX 媒体部件，逐字节核对了原图。重开后修改该段文字并再次保存、重开，图片仍随该段显示，两侧均为普通段落。工作区原 PPTX 修订的字节也已核对。[浏览器选择图片与保存重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [媒体校验与成品检查](../../../apps/web/test/native-slides/session-host.test.mjs)
+
 PowerPoint 文本框编辑时可用“开始 → 段落”分别设置各段的项目符号。Chromium 在三段正文中依次给前两段选择空心圆和对勾。保存的 PPTX 将第一段记录为 Courier New 的 `o`、第二段记录为 Wingdings 的 `ü`，第三段保持普通正文。重开后核对了排版使用的字体、对应的符号编码和原修订的字节。横排和竖排的专项回归还验证了符号可单独使用 Courier New 和 75% 字号。[浏览器保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [文本布局](../../../packages/pptx-render/tests/text-layout.test.ts)
 
 PowerPoint 文本框通过“开始”菜单或 Ctrl+V 粘贴网页列表时，可保留项目符号、编号和嵌套层级。Chromium 用起始编号为 3 的大写字母列表复验两种入口。保存后的 PPTX 含三个独立段落，首尾为大写字母自动编号，中间的子项为一级缩进的项目符号。重开时外层显示 C、D，随后修改子项并再次保存、重开，另外两项的文字保留。原 PPTX 修订的字节已核对。[浏览器保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [文本段落提取](../../../apps/slides/tests/edit-fidelity.test.ts) [编号字段校验](../../../apps/web/test/native-slides/session-host.test.mjs)
