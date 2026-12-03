@@ -77,6 +77,8 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 ### 其他定向复验
 
+逐页导出图片时，定向测试为两页输出分别提供一张和三张图片。PowerPoint ZIP 在下载前报告数量不符，文件夹写入报告已保存页数，超出页数的图片没有写入。Chromium 另验证 PowerPoint 与 PDF 在第二页写入失败后可重试，得到完整的 PNG 和 JPEG。[数量异常回归](../../../apps/web/test/unit/page-image-count.test.mjs) [PowerPoint 导出](../../../apps/web/test/native-slides/image-export.test.mjs) [PDF 导出](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
+
 从 `CON.Portfolio.pptx` 导出 PNG 或 JPEG，ZIP 与逐页图片名称使用 `_CON.Portfolio` 前缀。Chromium 在模拟文件夹选择器返回的浏览器目录中核对两个可见页的颜色及尺寸，并逐字节比较 ZIP 内图片与直接写入的文件。第二页写入失败时原有文件可读，重试后两页均完整。[图片导出回归](../../../apps/web/test/native-slides/image-export.test.mjs)
 
 CSV 导出先清理前导句点，再按 UTF-8 字节数保留文件名和扩展名。Chromium 以包含 82 个汉字和一个表情的名称将 CSV 下载到磁盘，另通过模拟的文件选择器将 `CON.history.CSV` 写入浏览器文件系统，实际文件名为 `_CON.history.csv`。两条路径的内容均与活动工作表的预期字节一致。[CSV 下载与另存回归](../../../apps/web/test/local-browser/sheets-csv-export.test.mjs)

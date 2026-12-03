@@ -1,4 +1,4 @@
-import { writePageImageFolder } from './page-image-folder'
+import { namedPageImages,writePageImageFolder } from './page-image-folder'
 import JSZip from 'jszip'
 import {browserFileNameStem, decodeBrowserBase64, downloadBrowserFile} from './browser-download'
 import {exportImageArchiveName, exportImageNames} from '../../../../packages/ui/src/export-image-names'
@@ -13,13 +13,13 @@ export async function downloadSlidesImages(baseName:string,format:ImageFormat,co
   const safeName=browserFileNameStem(baseName,'slides')
   const archive=new JSZip()
   const names=exportImageNames(safeName,count,format)
-  let index=0,encodedChars=0
-  for await(const image of pages){
+  let encodedChars=0
+  for await(const {name,image} of namedPageImages(names,pages)){
     signal.throwIfAborted()
     checkImage(image,format)
     encodedChars+=image.length
     if(encodedChars>64*1024*1024) throw new Error('Slide image export exceeds the download size limit')
-    archive.file(names[index++]!,image,{base64:true})
+    archive.file(name,image,{base64:true})
   }
   const blob=await archive.generateAsync({type:'blob',compression:'STORE'})
   signal.throwIfAborted()
