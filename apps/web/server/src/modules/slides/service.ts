@@ -258,9 +258,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
         orderChanged = true
         if (ADDING.has(name)) {
           const created = rec.created?.[0]
-          let at = created ? view.slideIds.indexOf(created) : -1
-          const after = rec.after as { index?: unknown } | undefined
-          if (at < 0 && typeof after?.index === 'number') at = after.index
+          const at = created ? view.slideIds.indexOf(created) : -1
           if (at >= 0) { index = at; if (!changed.includes(at)) changed.push(at) }
         }
         continue

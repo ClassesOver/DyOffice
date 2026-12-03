@@ -103,7 +103,7 @@ register({
     const slide = duplicateSlide(ctx.opened, index, { clearText: op.clearText === true })
     if (!slide)
       throw new GuidedError(`op "duplicateSlide": slide ${index} could not be duplicated.`)
-    return { op, after: { index: index + 1 } }
+    return { op, created: [slideDurableId(slide)], after: { index: index + 1 } }
   },
 })
 

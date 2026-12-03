@@ -541,12 +541,16 @@ test('PowerPoint duplicates selected thumbnails as a block after the last select
   slide.nodes.flatMap(node=>node.text?.lines.flatMap(line=>line.runs.map(run=>run.text))??[]).join('')))
  const duplicate=async index=>{
   await thumbs.nth(index).click({button:'right'})
+  const applied=page.waitForResponse(r=>r.url().endsWith('/slides/apply'))
   await page.getByText('Duplicate Slide',{exact:true}).click()
+  return (await applied).json()
  }
  await thumbs.nth(1).click()
  await thumbs.nth(4).click({modifiers:['Control']})
  await thumbs.nth(6).click({modifiers:['Control']})
- await duplicate(4)
+ const scattered=await duplicate(4)
+ assert.deepEqual(scattered.changed,[7,8,9])
+ assert.deepEqual(scattered.created,[{slide:9,index:9,id:'s_101'},{slide:7,index:7,id:'s_102'},{slide:8,index:8,id:'s_103'}])
  const ordered=[...originals.slice(0,7),originals[1],originals[4],originals[6],...originals.slice(7)]
  await expect(thumbs).toHaveCount(103)
  await expect.poll(titles).toEqual(ordered)
@@ -561,7 +565,11 @@ test('PowerPoint duplicates selected thumbnails as a block after the last select
  await expect(thumbs).toHaveCount(100)
  await thumbs.first().click()
  await thumbs.last().click({modifiers:['Shift']})
- await duplicate(99)
+ const all=await duplicate(99)
+ const copyIndexes=originals.map((_,i)=>100+i)
+ assert.deepEqual(all.changed,copyIndexes)
+ assert.deepEqual(all.created.map(copy=>copy.slide).sort((a,b)=>a-b),copyIndexes)
+ for(const copy of all.created)assert.equal(all.order[copy.slide],'ppt/slides/slide'+copy.id.slice(2)+'.xml')
  await expect(thumbs).toHaveCount(200,{timeout:45_000})
  await expect(page.locator('.thumb[aria-selected="true"] .thumb-num')).toHaveText(
   originals.map((_,i)=>String(101+i)))
@@ -576,6 +584,12 @@ test('PowerPoint duplicates selected thumbnails as a block after the last select
  await page.getByRole('button',{name:'Redo',exact:true}).click()
  await expect.poll(titles).toEqual(doubled)
  assert.equal((await f.files.openFile(f.alice.token,id)).file.revision,file.file.revision)
+ const tagged=all.created.find(copy=>copy.slide===149)
+ const note='Notes for copy of Source 50'
+ assert.equal(await page.evaluate(async({id,note})=>{
+  const edited=await window.slidesApi.applyTxn({ops:[{op:'setNotes',target:{slide:id},text:note}]})
+  return edited.applied
+ },{id:tagged.id,note}),true)
  await page.keyboard.press('Control+s')
  const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
  await expect.poll(revision).not.toBe(file.file.revision)
@@ -583,6 +597,8 @@ test('PowerPoint duplicates selected thumbnails as a block after the last select
  await page.reload()
  await expect(thumbs).toHaveCount(200,{timeout:30_000})
  await expect.poll(titles).toEqual(doubled)
+ const notes=await page.evaluate(async()=>[await window.slidesApi.getNotes(49),await window.slidesApi.getNotes(149)])
+ assert.deepEqual(notes,['',note])
 })
 
 test('PowerPoint deletes a large thumbnail selection in one undo step and keeps one slide when all are selected',{timeout:180_000},async t=>{

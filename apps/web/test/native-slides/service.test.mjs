@@ -44,6 +44,21 @@ test('slides open is revision-pinned, ownership-checked and returns the full ren
  await assert.rejects(()=>f.service.open(f.alice.token,doc.file.fileId,{...f.authority,revision:doc.file.revision,generation:0}),{statusCode:415})
 })
 
+test('a copy removed in the same transaction does not identify a surviving original as newly created',async t=>{
+ const f=await fixture(t),id=f.file.file.fileId,auth={...f.authority,revision:f.file.file.revision,generation:0}
+ await f.service.open(f.alice.token,id,auth)
+ const result=await f.service.apply(f.alice.token,id,{...auth,ops:[
+  {op:'duplicateSlide',target:{slide:0}},
+  {op:'deleteSlide',target:{slide:1}},
+ ]})
+ assert.equal(result.transaction.applied,true)
+ assert.deepEqual(result.order,['ppt/slides/slide1.xml','ppt/slides/slide2.xml'])
+ assert.deepEqual(result.created,[])
+ assert.deepEqual(result.changed,[])
+ assert.equal(result.index,undefined)
+ assert.deepEqual(result.transaction.records[0].created,['s_3'])
+})
+
 test('apply fences generations and reports changed indices, order and history',async t=>{
  const f=await fixture(t)
  await f.service.open(f.alice.token,f.file.file.fileId,{...f.authority,revision:f.file.file.revision,generation:0})

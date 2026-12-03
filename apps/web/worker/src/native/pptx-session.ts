@@ -821,18 +821,13 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
       return undefined
     }
     for (const rec of records) {
-      const name=typeof rec.op === 'string' ? rec.op : String((rec.op as {op?: unknown}|undefined)?.op ?? '')
       for (const id of rec.created ?? []) {
-        const located=elementAt(id)
-        if (located) { created.push(located); continue }
-        const slideIndex=state.deck.slides.findIndex(slide => slideDurableId(slide)===id)
-        if (slideIndex>=0) created.push({slide:slideIndex,index:slideIndex,id})
-      }
-      if (!rec.created?.length && ADDING_SLIDES.has(name)) {
-        const after=rec.after as {index?: unknown}|undefined
-        if (typeof after?.index === 'number' && state.deck.slides[after.index]) {
-          const id=slideDurableId(state.deck.slides[after.index]!)
-          created.push({slide:after.index,index:after.index,id})
+        if (ADDING_SLIDES.has(rec.op.op)) {
+          const index=state.deck.slides.findIndex(slide=>slideDurableId(slide)===id)
+          if (index>=0) created.push({slide:index,index,id})
+        } else {
+          const located=elementAt(id)
+          if (located) created.push(located)
         }
       }
     }
