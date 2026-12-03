@@ -1363,7 +1363,7 @@ test('one original tool batch is undone together and redo persists through nativ
 })
 
 
-test('second browser editor is read only until explicit takeover',{timeout:90000},async t=>{
+test('second browser editor is read only until explicit takeover and the former editor loses its CSV workbook copy option',{timeout:90000},async t=>{
  const f=await fixture(t),id=f.opened.file.fileId,url=f.origin+'/native-xlsx/?fileId='+id
  await f.page.goto(url)
  await expect.poll(()=>f.page.evaluate(()=>window.__genofficeDebug?.univerAPI.getActiveWorkbook()?.getActiveSheet()?.getRange('A2').getValue()),{timeout:30000}).toBe(12.5)
@@ -1380,6 +1380,10 @@ test('second browser editor is read only until explicit takeover',{timeout:90000
  const rejected=await second.evaluate(()=>{const d=window.__genofficeDebug,s=d.univerAPI.getActiveWorkbook().getActiveSheet().getSheetId();return d.applyOps([{op:'set_cell',sheetId:s,address:'A2',value:99}])})
  assert.equal(rejected.ok,false)
  assert.equal((await f.files.openFile(f.alice.token,id)).file.revision,f.opened.file.revision)
+ await f.page.getByRole('button',{name:'Export active sheet as CSV',exact:true}).click()
+ const exportDialog=f.page.getByRole('dialog',{name:'Export current sheet as CSV'})
+ const workbookCopy=exportDialog.getByRole('button',{name:'Save as .xlsx',exact:true})
+ await expect(workbookCopy).toBeVisible()
  await second.getByRole('button',{name:'Take over editing',exact:true}).click()
  await expect(second.locator('.dyoffice-sheets-download')).toBeEnabled()
  await second.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A2').setValue(99))
@@ -1389,4 +1393,8 @@ test('second browser editor is read only until explicit takeover',{timeout:90000
  await expect(formerAuthority).toHaveCount(1,{timeout:20000})
  await expect(formerAuthority).toContainText('Editing permission expired',{timeout:20000})
  await expect(f.page.locator('.dyoffice-sheets-download')).toBeDisabled()
+ await workbookCopy.click()
+ await expect(f.page.locator('.status-msg')).toHaveText('Saving a workbook copy is no longer available.')
+ await expect(exportDialog).toHaveCount(0)
+ assert.deepEqual((await f.files.listFiles(f.alice.token)).files.map(file=>file.id),[id])
 })
