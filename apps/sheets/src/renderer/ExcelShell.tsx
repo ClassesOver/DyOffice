@@ -2703,7 +2703,7 @@ function Ribbon({
             label={t('appNewComment')}
             detail={t('appAtSelection')}
             symbol="🗨"
-            onClick={() => onCommand('note-open')}
+            onClick={() => onCommand('comment-new')}
           />
         </RibbonGroup>
         <RibbonGroup label={t('appGroupText')}>

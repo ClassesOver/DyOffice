@@ -1741,6 +1741,7 @@ test('native Word saves a styled paragraph and an anchored review comment', {tim
   const archive = await JSZip.loadAsync(bytes)
   const commentsXml = await archive.file('word/comments.xml').async('string')
   assert.ok(commentsXml.includes(comment))
+  assert.match(commentsXml,/w:author="alice"/)
   const commentId = commentsXml.match(/<w:comment\b[^>]*\bw:id="(\d+)"/)?.[1]
   assert.ok(commentId)
   const documentXml = await archive.file('word/document.xml').async('string')

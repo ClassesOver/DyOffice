@@ -9,10 +9,10 @@ export function publishBrowserAuthor(root: HTMLElement, prefs: AuthorPreference)
 
 export function browserEditorAuthor(prefs: AuthorPreference) {
   const root = typeof document === 'undefined' ? undefined : document.documentElement
-  const read = () => root?.dataset.webAuthorName ?? prefs.authorName ?? ''
+  const read = () => (root?.dataset.webAuthorName ?? prefs.authorName)?.trim() || root?.dataset.webAccountName || ''
   return {
     getAuthorName: async () => read(),
     onAuthorNameChanged: (handler: (name: string) => void) =>
-      observeEditorAttribute(root, 'data-web-author-name', read, handler),
+      observeEditorAttribute(root, ['data-web-author-name','data-web-account-name'], read, handler),
   }
 }

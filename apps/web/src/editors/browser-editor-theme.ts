@@ -10,7 +10,7 @@ export function applyBrowserEditorTheme(root: HTMLElement, prefs: Themes): void 
   else root.dataset.docTheme = prefs.documentTheme
 }
 
-export function observeEditorAttribute<T>(root: HTMLElement | undefined, attribute: string, read: () => T, listener: (value: T) => void): () => void {
+export function observeEditorAttribute<T>(root: HTMLElement | undefined, attribute: string | string[], read: () => T, listener: (value: T) => void): () => void {
   if (!root || typeof MutationObserver === 'undefined') return () => {}
   let previous = read()
   const observer = new MutationObserver(() => {
@@ -19,7 +19,7 @@ export function observeEditorAttribute<T>(root: HTMLElement | undefined, attribu
     previous = next
     listener(next)
   })
-  observer.observe(root, {attributeFilter:[attribute]})
+  observer.observe(root, {attributeFilter:typeof attribute === 'string' ? [attribute] : attribute})
   return () => observer.disconnect()
 }
 

@@ -2,12 +2,13 @@ import {expect, test, vi} from 'vitest'
 import {createDocsBridge} from '../../src/editors/docs-bridge'
 import {createSheetsBridge} from '../../src/editors/sheets-bridge'
 import {publishBrowserAuthor} from '../../src/editors/browser-editor-author'
-import {FALLBACK_AUTHOR, ThreadStore} from '../../../sheets/src/renderer/threaded-comments'
+import {ThreadStore} from '../../../sheets/src/renderer/threaded-comments'
 
 test('an open spreadsheet signs replies with the updated author while preserving the original thread author', async () => {
   const prefs = {theme:'light', language:'en', authorName:'Alice'} as const
   const docs = createDocsBridge({getState:()=>({name:'report.docx'})} as never,'word',prefs,()=>{})
   const sheets = createSheetsBridge({} as never,'sheet',prefs)
+  document.documentElement.dataset.webAccountName = 'Account reviewer'
   const store = new ThreadStore()
   store.setAuthor(await sheets.api.getUserDisplayName())
   const stopSheets = sheets.api.onUserDisplayNameChanged(name => store.setAuthor(name))
@@ -26,9 +27,9 @@ test('an open spreadsheet signs replies with the updated author while preserving
     expect(changed).toHaveBeenCalledWith('张三')
     publishBrowserAuthor(document.documentElement,{authorName:''})
     await Promise.resolve()
-    expect(await sheets.api.getUserDisplayName()).toBe('')
-    expect(store.add('tab',1,0,'No configured name').author).toBe(FALLBACK_AUTHOR)
-    expect(changed).toHaveBeenLastCalledWith('')
+    expect(await sheets.api.getUserDisplayName()).toBe('Account reviewer')
+    expect(store.add('tab',1,0,'No configured name').author).toBe('Account reviewer')
+    expect(changed).toHaveBeenLastCalledWith('Account reviewer')
     stopDocs()
     publishBrowserAuthor(document.documentElement,{authorName:'Later'})
     await Promise.resolve()
@@ -36,6 +37,7 @@ test('an open spreadsheet signs replies with the updated author while preserving
   } finally {
     stopSheets()
     stopDocs()
+    delete document.documentElement.dataset.webAccountName
     delete document.documentElement.dataset.webAuthorName
   }
 })

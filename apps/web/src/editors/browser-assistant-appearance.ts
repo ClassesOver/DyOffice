@@ -29,6 +29,7 @@ export function publishBrowserAssistantPreferences(root: HTMLElement, prefs: Bro
 export async function installBrowserAssistantPreferences(prefs: BrowserAssistantPreferences = {}, initial: AiPanelPrefs = DEFAULT_AI_PANEL_PREFS) {
   const root = document.documentElement
   const guest = new URLSearchParams(window.location.search).get('guest') === '1'
+  if (guest) root.dataset.webAccountName = 'DSH'
   const accountWindow = window.parent === window && !guest
   const client = createLocalShellClient()
   let panelPrefs = initial
@@ -39,9 +40,11 @@ export async function installBrowserAssistantPreferences(prefs: BrowserAssistant
   const loadScope = () => pendingScope ??= (async () => {
     const signal = AbortSignal.timeout(4000)
     const binding = accountWindow ? await client.bindSession(undefined,signal) : undefined
-    const {deploymentId,user} = await (binding ?? client).request<{deploymentId:string;user:{id:string}}>('/api/v1/auth/me','GET',undefined,signal)
+    const {deploymentId,user} = await (binding ?? client).request<{deploymentId:string;user:{id:string;username:string;displayName?:string}}>('/api/v1/auth/me','GET',undefined,signal)
     const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
     if (typeof deploymentId !== 'string' || typeof user?.id !== 'string' || !uuid.test(deploymentId) || !uuid.test(user.id)) return
+    const accountName = user.displayName?.trim() || user.username
+    if (accountName) root.dataset.webAccountName = accountName
     scope = `dyoffice:assistant:${deploymentId}:${user.id}:`
     if (binding) {
       standalone = createLocalPreferencesSession(client)

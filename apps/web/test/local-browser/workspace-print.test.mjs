@@ -26,7 +26,7 @@ const built=Boolean(process.env.DYOFFICE_TEST_OFFICE_ASSETS||(
 ))
 
 const workbookImportWasi=process.env.DYOFFICE_TEST_XLSX_WASI_REFRESH_RUNNER
-test('workspace Sheets imports text into a selection with undo and save',{skip:!built,timeout:150000},async t=>{
+test('workspace Sheets imports text into a selection and saves a review thread with both authors',{skip:!built,timeout:150000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+10
  const origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
  await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:false,csvImportLimitMb:64})
@@ -54,6 +54,12 @@ test('workspace Sheets imports text into a selection with undo and save',{skip:!
  const editor=page.frameLocator(`iframe[data-document-id="${file.fileId}"]`),html=editor.locator('html')
  await expect(html).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  assert.equal(await html.evaluate(()=>window.desktopApi.getCsvImportLimit()),64)
+ await editor.getByRole('button',{name:'Insert',exact:true}).click()
+ await editor.getByRole('button',{name:/New Comment/}).click()
+ const pane=editor.locator('.threaded-comments-pane')
+ await pane.getByPlaceholder('Start a conversation').fill('Check the import')
+ await pane.getByRole('button',{name:'Post',exact:true}).click()
+ await expect(pane.locator('.tc-author')).toHaveText('alice')
  const tab=page.getByRole('tab',{name:'text-import.xlsx',exact:true})
  await page.getByRole('tab',{name:'首页',exact:true}).click()
  await accountAction(page,'个人设置')
@@ -69,6 +75,10 @@ test('workspace Sheets imports text into a selection with undo and save',{skip:!
  await tab.click()
  assert.equal(await html.evaluate(()=>window.desktopApi.getCsvImportLimit()),128)
  assert.equal(await html.evaluate(()=>window.desktopApi.getUserDisplayName()),'Workspace reviewer')
+ await pane.getByPlaceholder('Reply…').fill('Import reviewed')
+ await pane.getByRole('button',{name:'Reply',exact:true}).click()
+ await expect(pane.locator('.tc-author')).toHaveText(['alice','Workspace reviewer'])
+ await pane.locator('.tc-close').click()
  await editor.getByRole('button',{name:'Data',exact:true}).click()
  const activate=cell=>html.evaluate((_node,cell)=>{window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange(cell).activate()},cell)
  const values=cells=>html.evaluate((_node,cells)=>{
@@ -110,6 +120,15 @@ test('workspace Sheets imports text into a selection with undo and save',{skip:!
  await page.keyboard.press('ControlOrMeta+s')
  await expect.poll(head,{timeout:30000}).not.toBe(file.revision)
  const zip=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await head()))
+ const persons=await zip.file('xl/persons/person.xml').async('string')
+ const thread=await zip.file('xl/threadedComments/threadedComment1.xml').async('string')
+ const savedAuthors=await page.evaluate(([persons,thread])=>{
+  const elements=(xml,name)=>Array.from(new DOMParser().parseFromString(xml,'application/xml').getElementsByTagNameNS('*',name))
+  const names=new Map(elements(persons,'person').map(el=>[el.getAttribute('id'),el.getAttribute('displayName')]))
+  return Object.fromEntries(elements(thread,'threadedComment').map(el=>[el.textContent.trim(),names.get(el.getAttribute('personId'))]))
+ },[persons,thread])
+ assert.equal(savedAuthors['Check the import'],'alice')
+ assert.equal(savedAuthors['Import reviewed'],'Workspace reviewer')
  const xml=await zip.file('xl/worksheets/sheet1.xml').async('string')
  assert.match(xml,/<c\b[^>]*\br="C3"[^>]*>\s*<v>42<\/v>/)
  assert.match(xml,/<c\b[^>]*\br="K18"[^>]*>\s*<v>57<\/v>/)
