@@ -1257,6 +1257,25 @@ test('local PPTX pictures use native image mutations and reject a stale file sel
   assert.equal(requests.length, 2)
 })
 
+test('Web shape formatting keeps gradient angles, path focus and outline details', async t => {
+  const createSlidesBridge = await bundleBridge(t)
+  const server = createSlidesMockServer({slideCount: 1})
+  const {bridge} = await openBridge(createSlidesBridge, server, t)
+  await bridge.api.openPptx(1280)
+  const target = {slideIndex: 0, sourceId: 'e1-title'}
+  const stops = [{pos: 0, color: '#114477'}, {pos: 1, color: '#FFDDAA'}]
+  const gradient = {from: stops[0].color, to: stops[1].color}
+  await bridge.api.editFill({...target, fill: {gradient: {...gradient, stops: [], angleDeg: 22.5}}})
+  await bridge.api.editFill({...target, fill: {gradient: {...gradient, path: 'rect', center: {x: 0.25, y: 0.75}}}})
+  await bridge.api.editStroke({...target, stroke: {color: '#112233', widthPt: 2, dash: 'dash',
+    cap: 'rnd', join: 'bevel', compound: 'dbl', gradient: {stops, angleDeg: 75}}})
+  const [linear, radial, line] = server.appliedOps()
+  assert.deepEqual(linear.fill, {stops, angle: 1350000})
+  assert.deepEqual(radial.fill, {stops, path: 'rect', fillTo: {l: 0.25, t: 0.75, r: 0.75, b: 0.25}})
+  assert.deepEqual(line.stroke, {color: '#112233', widthEmu: 25400, dash: 'dash', cap: 'rnd',
+    join: 'bevel', compound: 'dbl', gradient: {stops, angle: 4500000}})
+})
+
 test('Web slide resizing requests proportional table grids for single and multi-selection edits', async t => {
   const createSlidesBridge = await bundleBridge(t)
   const server = createSlidesMockServer({slideCount: 1})

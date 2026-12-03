@@ -199,7 +199,6 @@ import type {
   DeleteElementsOp,
   EditBackgroundOp,
   EditFillOp,
-  GradientFillSpec,
   EditFillImageOp,
   EditStrokeOp,
   FlipElementOp,
@@ -336,25 +335,7 @@ export {
   setSlidesShowBleed,
 } from './session-state'
 
-/** IPC gradient → engine stop list (full stop list wins over the two-color from/to form). */
-const gradientStops = (g: GradientFillSpec['gradient']): Array<{ pos: number; color: string }> =>
-  g.stops?.length
-    ? g.stops
-    : [
-        { pos: 0, color: g.from },
-        { pos: 1, color: g.to },
-      ]
-
-/** IPC gradient → path kind (radial is a legacy alias for circle; undefined = linear). */
-const gradientPathKind = (
-  g: GradientFillSpec['gradient'],
-): 'circle' | 'rect' | 'shape' | undefined => g.path ?? (g.radial ? 'circle' : undefined)
-
-/** IPC gradient focus point → <a:fillToRect> insets (undefined when unspecified). */
-const gradientFillTo = (
-  g: GradientFillSpec['gradient'],
-): { l: number; t: number; r: number; b: number } | undefined =>
-  g.center ? { l: g.center.x, t: g.center.y, r: 1 - g.center.x, b: 1 - g.center.y } : undefined
+import { shapeFillPatch, shapeStrokePatch } from '../shared/shape-format'
 export { registerAiIpc } from './ai-ipc'
 
 /** standalone: path queued before window creation (argv/open-file) */
@@ -2207,24 +2188,7 @@ export function registerSlidesIpc(): void {
   ipcMain.handle('slides:edit-stroke', (e, op: EditStrokeOp) => {
     const session = sessions.get(e.sender.id)
     if (!session) return null
-    const patch = op.stroke
-      ? {
-          color: op.stroke.color,
-          widthEmu: Math.round(op.stroke.widthPt * EMU_PER_PT),
-          ...(op.stroke.dash ? { dash: op.stroke.dash } : {}),
-          ...(op.stroke.cap ? { cap: op.stroke.cap } : {}),
-          ...(op.stroke.join ? { join: op.stroke.join } : {}),
-          ...(op.stroke.compound ? { compound: op.stroke.compound } : {}),
-          ...(op.stroke.gradient
-            ? {
-                gradient: {
-                  stops: op.stroke.gradient.stops,
-                  angle: Math.round(op.stroke.gradient.angleDeg * 60000),
-                },
-              }
-            : {}),
-        }
-      : null
+    const patch = shapeStrokePatch(op.stroke)
     pushHistory(session)
     const r = journaledTxn(session, 'edit', {
       ops: [
@@ -2541,21 +2505,7 @@ export function registerSlidesIpc(): void {
   ipcMain.handle('slides:edit-fill', (e, op: EditFillOp) => {
     const session = sessions.get(e.sender.id)
     if (!session) return null
-    const fill =
-      typeof op.fill === 'string'
-        ? op.fill
-        : {
-            stops: gradientStops(op.fill.gradient),
-            ...((pk) =>
-              pk
-                ? {
-                    path: pk,
-                    ...((ft) => (ft ? { fillTo: ft } : {}))(gradientFillTo(op.fill.gradient)),
-                  }
-                : { angle: Math.round((op.fill.gradient.angleDeg ?? 0) * 60000) })(
-              gradientPathKind(op.fill.gradient),
-            ),
-          }
+    const fill = shapeFillPatch(op.fill)
     pushHistory(session)
     const r = journaledTxn(session, 'edit', {
       ops: [
@@ -2896,21 +2846,7 @@ export function registerSlidesIpc(): void {
     const session = sessions.get(e.sender.id)
     const me = session?.masterEdit
     if (!session || !me) return null
-    const fill =
-      typeof op.fill === 'string'
-        ? op.fill
-        : {
-            stops: gradientStops(op.fill.gradient),
-            ...((pk) =>
-              pk
-                ? {
-                    path: pk,
-                    ...((ft) => (ft ? { fillTo: ft } : {}))(gradientFillTo(op.fill.gradient)),
-                  }
-                : { angle: Math.round((op.fill.gradient.angleDeg ?? 0) * 60000) })(
-              gradientPathKind(op.fill.gradient),
-            ),
-          }
+    const fill = shapeFillPatch(op.fill)
     const r = masterTxn(session, me, {
       op: 'setFill',
       target: { part: me.partPath, el: op.sourceId },

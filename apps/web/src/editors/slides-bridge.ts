@@ -1,3 +1,4 @@
+import {shapeFillPatch, shapeStrokePatch} from '../../../slides/src/shared/shape-format'
 import {WEB_EMBEDDED_FONT_LIMITS} from '../../../slides/src/shared/embedded-font-limits'
 import {isSelfContainedGlb,WEB_MODEL3D_MAX_BYTES} from '../../../slides/src/shared/model3d-glb'
 import type {SessionFileHost} from '../../../../packages/browser-host/src/files.ts'
@@ -1366,17 +1367,13 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     audienceReady: async () => null, audienceNav() {}, presenterSync() {}, presenterInk() {},
     // Format edits, shape styles, and table operations mapped to the server op whitelist.
     async editFill(input) {
-      const fill = typeof input.fill === 'string'
-        ? input.fill
-        : {stops: input.fill.gradient.stops ?? [{pos: 0, color: input.fill.gradient.from}, {pos: 1, color: input.fill.gradient.to}], ...(input.fill.gradient.angleDeg !== undefined ? {angle: input.fill.gradient.angleDeg} : {})}
+      const fill = shapeFillPatch(input.fill)
       const raw = await applyOps([op('setFill', {target: {slide: input.slideIndex, el: input.sourceId}, fill, ...(input.groupId ? {group: input.groupId} : {})})])
       if (!raw?.changed?.length) return null
       return await fetchSlide(raw.changed[0]!)
     },
     async editStroke(input) {
-      const stroke = input.stroke === null
-        ? null
-        : {color: input.stroke.color, widthEmu: Math.max(1, Math.round(input.stroke.widthPt * 12700)), ...(input.stroke.gradient ? {gradient: {stops: input.stroke.gradient.stops, angle: input.stroke.gradient.angleDeg}} : {})}
+      const stroke = shapeStrokePatch(input.stroke)
       const raw = await applyOps([op('setStroke', {target: {slide: input.slideIndex, el: input.sourceId}, stroke, ...(input.groupId ? {group: input.groupId} : {})})])
       if (!raw?.changed?.length) return null
       return await fetchSlide(raw.changed[0]!)
@@ -1728,11 +1725,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       return (await editMaster(op('setTransform',{target:{el:input.sourceId},box,rotDeg:input.rotationDeg})))?.slide ?? null
     },
     async masterEditFill(input) {
-      const fill = typeof input.fill === 'string' ? input.fill : {
-        stops:input.fill.gradient.stops ?? [{pos:0,color:input.fill.gradient.from},{pos:1,color:input.fill.gradient.to}],
-        ...(input.fill.gradient.path ? {path:input.fill.gradient.path}
-          : input.fill.gradient.radial ? {path:'circle'} : {angle:Math.round((input.fill.gradient.angleDeg ?? 0)*60000)}),
-      }
+      const fill = shapeFillPatch(input.fill)
       return (await editMaster(op('setFill',{target:{el:input.sourceId},fill})))?.slide ?? null
     },
     async masterEditStroke(input) {

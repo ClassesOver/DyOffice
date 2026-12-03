@@ -423,11 +423,26 @@ test('master edits are lease and generation fenced and exported from the origina
  const inserted = await bridge.api.masterAddElement({kind:'textbox',xPx:20,yPx:40,wPx:375,hPx:60,fitWidthPx:960,paragraphs:[{runs:[{text:'BridgeMasterLayout'}]}]})
  assert.ok(inserted.slide.nodes.some(node=>node.sourceId===inserted.sourceId))
  await bridge.api.masterEditText({sourceId:inserted.sourceId,paragraphs:[{runs:[{text:'StableLayoutElement'}]}]})
+ await bridge.api.masterEditFill({sourceId:inserted.sourceId,fill:{gradient:{
+  from:'#FFCC00',to:'#112233',path:'rect',center:{x:0.25,y:0.75},
+ }}})
  assert.ok((await bridge.api.masterClose()).length)
  assert.equal(await bridge.api.isDirty(),true)
- const savedLayout = await post('export',{generation:2})
+ const savedLayout = await post('export',{generation:3})
  assert.equal(savedLayout.statusCode,200)
- assert.match(await (await JSZip.loadAsync(savedLayout.rawPayload)).file(layout.partPath).async('string'),/StableLayoutElement/)
+ const layoutXml=await (await JSZip.loadAsync(savedLayout.rawPayload)).file(layout.partPath).async('string')
+ assert.match(layoutXml,/StableLayoutElement/)
+ assert.match(layoutXml,/<a:path path="rect"><a:fillToRect l="25000" t="75000" r="75000" b="25000"/)
+ const [slide]=await bridge.api.getRenderSlides()
+ const target={slideIndex:0,sourceId:slide.nodes.find(node=>node.type==='text'&&node.sourceId&&!node.decoration).sourceId}
+ const stops=[{pos:0,color:'#AA1133'},{pos:1,color:'#3399FF'}]
+ await bridge.api.editFill({...target,fill:{gradient:{from:'#AA1133',to:'#3399FF',angleDeg:22.5}}})
+ await bridge.api.editStroke({...target,stroke:{color:'#225588',widthPt:2,dash:'dash',cap:'rnd',join:'bevel',compound:'dbl',gradient:{angleDeg:75,stops}}})
+ const formatted=await post('export',{generation:5})
+ assert.equal(formatted.statusCode,200,formatted.body.slice(0,100))
+ const slideXml=await (await JSZip.loadAsync(formatted.rawPayload)).file(slide.partPath).async('string')
+ for(const pattern of [/<a:lin ang="1350000"/,/<a:lin ang="4500000"/,/<a:prstDash val="dash"/,/cap="rnd"/,/<a:bevel\s*\//,/cmpd="dbl"/])assert.match(slideXml,pattern)
+
 })
 
 test('Web PPTX clipboard pastes editable pages and objects across decks and preserves native undo',async t=>{

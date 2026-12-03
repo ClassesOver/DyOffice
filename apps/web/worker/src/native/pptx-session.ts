@@ -369,11 +369,21 @@ function angle(value: unknown, field: string) {
 function checkFillPatch(value: unknown) {
   if (typeof value === 'string') { if (value !== 'none' && !isHexColor(value)) throw new Error('INVALID_FILL'); return }
   if (!record(value)) throw new Error('INVALID_FILL')
-  keys(value, ['stops','angle','radial','path'])
+  keys(value, ['stops','angle','radial','path','fillTo'])
   gradientStops(value.stops, 'INVALID_FILL')
   if (value.angle !== undefined) angle(value.angle, 'INVALID_FILL')
   if (value.radial !== undefined && typeof value.radial !== 'boolean') throw new Error('INVALID_FILL')
   if (value.path !== undefined && !['circle','rect','shape'].some(path=>path===value.path)) throw new Error('INVALID_FILL')
+  if (value.fillTo !== undefined) {
+    const rect = value.fillTo
+    if (!record(rect)) throw new Error('INVALID_FILL')
+    const edges = ['l','t','r','b']
+    keys(rect, edges)
+    for (const edge of edges) {
+      const inset = rect[edge]
+      if (typeof inset !== 'number' || !Number.isFinite(inset) || inset < 0 || inset > 1) throw new Error('INVALID_FILL')
+    }
+  }
 }
 function checkStrokePatch(value: unknown, allowGradient: boolean) {
   if (value === null) { if (allowGradient) return; throw new Error('INVALID_STROKE') }

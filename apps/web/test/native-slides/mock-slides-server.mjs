@@ -187,7 +187,7 @@ export function createSlidesMockServer({name = 'deck.pptx', slideCount = 3, init
           if (!changed.includes(index)) changed.push(index)
         }
         records.push({op:{op:op.op},slideId:'s_'+session.deck[0].partPath.match(/slide(\d+)\.xml$/)?.[1]})
-      } else if (op.op === 'setBackground' || op.op === 'setPictureSrcRect' || op.op === 'setPictureOpacity' || op.op === 'setConnectorEndpoints' || op.op === 'setShapeCustomGeometry') {
+      } else if (op.op === 'setFill' || op.op === 'setStroke' || op.op === 'setBackground' || op.op === 'setPictureSrcRect' || op.op === 'setPictureOpacity' || op.op === 'setConnectorEndpoints' || op.op === 'setShapeCustomGeometry') {
         const slide = session.deck[slideIndex]
         if (!slide) throw httpError(409, 'CONFLICT', 'slide target')
         if (op.op === 'setBackground') slide.background = {...op}
