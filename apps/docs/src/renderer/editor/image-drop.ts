@@ -5,7 +5,7 @@ import { bytesBase64 } from '../../../../../packages/browser-host/src/analysis-i
 import { imageSize } from '../../../../../packages/cli/src/formats/image-size'
 import { insertImageFromDataUrl } from '../components/ribbon-tabs'
 import { t } from '../i18n/locale'
-import { pendingDocumentOperation } from './pending-document-operation'
+import { pendingDocumentInsertion } from './pending-document-operation'
 
 /** same formats as Insert > Picture and the clipboard lane */
 const IMAGE_MIME: Record<string, string> = {
@@ -52,14 +52,14 @@ export async function insertImageFilesAt(
   pos?: number,
 ): Promise<number> {
   if (editor.isDestroyed) return 0
-  const { current, dispose } = pendingDocumentOperation(editor)
+  if (pos !== undefined) {
+    const sel = nearestTextSelection(editor.state.doc, pos)
+    if (!sel) return 0
+    editor.view.dispatch(editor.state.tr.setSelection(sel))
+  }
+  const { current, atSelection, dispose } = pendingDocumentInsertion(editor)
   let inserted = 0
   try {
-    if (pos !== undefined) {
-      const sel = nearestTextSelection(editor.state.doc, pos)
-      if (!sel) return 0
-      editor.view.dispatch(editor.state.tr.setSelection(sel))
-    }
     for (const file of files) {
       if (!current()) break
       const mime = droppedImageMime(file)
@@ -68,7 +68,7 @@ export async function insertImageFilesAt(
       if (!current()) break
       if (!dataUrl) continue
       if (await insertImageFromDataUrl(
-        editor, dataUrl, t('ribbonPictureLabel', { name: file.name }), current,
+        editor, dataUrl, t('ribbonPictureLabel', { name: file.name }), current, atSelection,
       )) inserted++
     }
     return inserted

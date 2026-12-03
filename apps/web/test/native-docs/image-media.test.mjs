@@ -79,14 +79,14 @@ async function testLocalPictures(t,method){
    assert.ok(route.request().headers()['x-csrf-token'])
    assert.ok(urls.includes(body.url))
    fetched.push(body.url)
-   if(mixed&&body.url===urls[0])await paused
+   if(body.url===urls[0])await paused
    if(body.url===missing)return route.fulfill({status:404})
    const index=fixtures.findIndex(fixture=>body.url.endsWith('/'+fixture.name))
    assert.ok(index>=0)
    await route.fulfill({json:{mime:['image/png','image/jpeg','image/gif'][index],base64:fixtures[index].buffer.toString('base64')}})
   })
   await editor.click()
-  if(mixed)await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.press('ControlOrMeta+End')
   await editor.evaluate((node,{urls,mixed})=>{
    const clipboardData=new DataTransfer()
    const pictures=urls.map(src=>'<img src="'+src+'">').join('')
@@ -97,14 +97,12 @@ async function testLocalPictures(t,method){
    node.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}))
   },{urls,mixed})
   try{
-   if(mixed){
-    await expect.poll(()=>fetched.length).toBe(1)
-    await page.keyboard.press('ControlOrMeta+Home')
-    await page.keyboard.insertText('Typed while the pictures loaded. ')
-   }
+   await expect.poll(()=>fetched.length).toBe(1)
+   await page.keyboard.press('ControlOrMeta+Home')
+   await page.keyboard.insertText('Typed while the pictures loaded. ')
   }finally{resume()}
   await expect(images).toHaveCount(3,{timeout:7000})
-  if(mixed)await page.keyboard.insertText('Continued here. ')
+  await page.keyboard.insertText('Continued here. ')
   assert.deepEqual(fetched,urls)
  }else if(method==='drop'||method==='file-paste'){
   const unsupported={name:'masquerading.png',mimeType:'application/octet-stream',buffer:Buffer.from(webp,'base64')}
@@ -120,7 +118,18 @@ async function testLocalPictures(t,method){
    await page.keyboard.insertText(' ReplacePictures')
    await page.keyboard.press('Control+Shift+ArrowLeft')
    assert.equal(await page.evaluate(()=>getSelection().toString()),'ReplacePictures')
-   await editor.evaluate((node,data)=>node.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true})),transfer)
+   await editor.evaluate((node,data)=>{
+    const file=Array.from(data.files).find(file=>file.name==='photo.PNG')
+    const read=file.arrayBuffer.bind(file)
+    file.arrayBuffer=()=>new Promise(resolve=>{window.finishPictureRead=()=>resolve(read())})
+    node.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+   },transfer)
+   await page.waitForFunction(()=>typeof window.finishPictureRead==='function')
+   await page.keyboard.press('ControlOrMeta+Home')
+   await page.keyboard.insertText('Typing during paste. ')
+   await page.evaluate(()=>window.finishPictureRead())
+   await expect(images).toHaveCount(3)
+   await page.keyboard.insertText('Still here. ')
   }else{
    const target=await editor.locator('p').first().boundingBox()
    assert.ok(target)
@@ -148,6 +157,10 @@ async function testLocalPictures(t,method){
  const parts=await Promise.all(doc.file(/^word\/media\//).map(async part=>({name:part.name,bytes:await part.async('nodebuffer')})))
  assert.equal(parts.length,3)
  for(const fixture of fixtures)assert.ok(parts.some(part=>fixture.extension.test(part.name)&&part.bytes.equals(fixture.buffer)),fixture.name)
+ if(method==='paste'){
+  const xml=await doc.file('word/document.xml').async('string')
+  assert.match(xml.slice(0,xml.indexOf('<w:drawing>')).replace(/<[^>]+>/g,''),/Typed while the pictures loaded\. Continued here\./)
+ }
  if(method==='mixed-paste'){
   const xml=await doc.file('word/document.xml').async('string')
   const before=xml.indexOf('Before the pictures')
@@ -159,7 +172,10 @@ async function testLocalPictures(t,method){
  await page.reload()
  await expect(images).toHaveCount(3,{timeout:18000})
  if(method==='file-paste'){
-  assert.doesNotMatch(await doc.file('word/document.xml').async('string'),/ReplacePictures/)
+  const xml=await doc.file('word/document.xml').async('string')
+  assert.doesNotMatch(xml,/ReplacePictures/)
+  assert.match(xml.replace(/<[^>]+>/g,''),/Typing during paste\. Still here\./)
+  assert.ok(xml.indexOf('Typing during paste')<xml.indexOf('<w:drawing>'))
   const sources=await images.evaluateAll(nodes=>nodes.map(img=>img.getAttribute('src')))
   assert.deepEqual(sources.map(src=>Buffer.from(src.split(',')[1],'base64')),fixtures.map(file=>file.buffer))
  }

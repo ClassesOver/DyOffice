@@ -95,11 +95,16 @@ it('does not paste clipboard read result into replacement document', async () =>
 it('keeps clipboard read valid through ordinary editing', async () => {
   let resolve!: (items: unknown[]) => void
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { read: () => new Promise(r => { resolve = r }) } })
-  const pending = pasteFromClipboard(editor); editor.commands.insertContent('edit')
+  editor.commands.setTextSelection({ from: 5, to: 9 })
+  const pending = pasteFromClipboard(editor)
+  editor.commands.setTextSelection(1)
+  editor.commands.insertContent('edit')
   resolve([{ types: ['image/png'], getType: async () => new Blob(['private']) }])
   expect(await pending).toBe(true)
   const decoding = reader.finish(); await tick(); finishDecode(); await decoding
-  expect(images()).toHaveLength(1); expect(editor.getText()).toContain('edit')
+  expect(images()).toHaveLength(1)
+  editor.commands.insertContent(' again')
+  expect(editor.state.doc.firstChild?.textContent).toBe('edit againorig')
 })
 it('cancels a clipboard read after destroy', async () => {
   let resolve!: (items: unknown[]) => void
