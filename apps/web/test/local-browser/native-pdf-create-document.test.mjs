@@ -154,7 +154,7 @@ test('native PDF assistant creates saved PDF and DOCX separately from the source
    await sourceFrame.getByRole('button',{name:'AI 助手',exact:true}).click()
    await assistant.getByRole('textbox',{name:'消息'}).fill(limitedPrompt)
    const savedCutoff=page.waitForResponse(response=>response.ok()&&new URL(response.url()).pathname===`/api/v1/files/${file.fileId}/assistant-chat`
-    &&response.request().postDataJSON()?.updates?.some(update=>update.role==='assistant'&&update.state==='failed'&&update.text==='这里只完成了开头。'))
+    &&response.request().postDataJSON()?.updates?.some(update=>update.role==='assistant'&&update.state==='failed'&&/^这里只完成了开头。\s+回复达到模型长度上限。请将剩余内容分段继续。$/.test(update.text)))
    await assistant.getByRole('button',{name:'发送',exact:true}).click()
    await expect(assistant.getByText('这里只完成了开头。',{exact:true})).toBeVisible()
    await expect(assistant.getByRole('alert')).toHaveText(/长度上限.*分段/)
