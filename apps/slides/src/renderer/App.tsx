@@ -4643,9 +4643,10 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
                               if (!files.length) return
                               e.preventDefault()
                               const rect = e.currentTarget.getBoundingClientRect()
+                              // Picture and media insertion both take drop coordinates at FIT_WIDTH.
                               const at = {
-                                x: ((e.clientX - rect.left) / rect.width) * slide.widthPx,
-                                y: ((e.clientY - rect.top) / rect.height) * slide.heightPx,
+                                x: ((e.clientX - rect.left) / rect.width) * FIT_WIDTH,
+                                y: ((e.clientY - rect.top) / rect.height) * FIT_WIDTH * (slide.heightPx / slide.widthPx),
                               }
                               const mediaHost = hostRef.current
                               if (mediaHost?.readOnly) return

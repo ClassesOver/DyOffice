@@ -1216,6 +1216,17 @@ test('Web PowerPoint pastes a native clipboard picture when async clipboard read
   })
   const pasted=async()=> (await nodes()).slice(count).map(node=>node.type)
   await expect.poll(pasted).toEqual(['picture','picture'])
+  await page.getByRole('button',{name:'Insert',exact:true}).click()
+  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Pictures',exact:true}).click()])
+  await picker.setFiles({name:'small.png',mimeType:'image/png',buffer:PNG.sync.write(picture)})
+  await expect.poll(pasted).toEqual(['picture','picture','picture'])
+  const frames=()=>page.evaluate(async count=>{
+    const slide=(await window.slidesApi.getRenderSlides())[0]
+    const factor=1280/slide.widthPx
+    return slide.nodes.slice(count).map(({box})=>[box.w,box.h,box.x+box.w/2,box.y+box.h/2].map(value=>Math.round(value*factor*100)/100))
+  },count)
+  const expectedFrames=[[32,24,640,360],[32,24,640,360],[4,3,640,360]]
+  assert.deepEqual(await frames(),expectedFrames,'PowerPoint paste and Insert Pictures use their respective sizes')
   await page.keyboard.press('ControlOrMeta+s')
   const revision=async()=> (await f.files.openFile(f.alice.token,file.fileId)).file.revision
   await expect.poll(revision).not.toBe(file.revision)
@@ -1231,7 +1242,7 @@ test('Web PowerPoint pastes a native clipboard picture when async clipboard read
   }))
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
   await openDeck(f,file.fileId,'light')
-  await expect.poll(pasted).toEqual(['picture','picture'])
+  await expect.poll(frames).toEqual(expectedFrames)
 })
 
 test('PowerPoint menu pastes and saves a bitmap near the 5 MiB limit',{timeout:90000},async t=>{
@@ -2264,6 +2275,17 @@ test('Web drops a mixed batch of pictures and audio on one slide and preserves t
     stage.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer,clientX:rect.left+rect.width/3,clientY:rect.top+rect.height/3}))
   },files.map(({name,type,bytes})=>({name,type,base64:bytes.toString('base64')})))
   await expect.poll(mediaKinds,{timeout:15000}).toEqual(['picture','audio','picture','picture'])
+  const checkDroppedFrames=async()=>{
+    const slide=await page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0])
+    const dropped=slide.nodes.slice(initialNodeCount)
+    const pictures=dropped.filter(node=>node.type==='picture'&&!node.media)
+    assert.deepEqual(pictures.map(({box})=>[box.w,box.h].map(size=>Math.round(size*1280/slide.widthPx))),[[32,24],[40,24],[48,24]])
+    for(const {box} of dropped){
+      assert.ok(Math.abs(box.centerX-slide.widthPx/3)<2,'centered on the horizontal drop position')
+      assert.ok(Math.abs(box.centerY-slide.heightPx/3)<2,'centered on the vertical drop position')
+    }
+  }
+  await checkDroppedFrames()
   await page.keyboard.press('ControlOrMeta+s')
   const revision=async()=> (await f.files.openFile(f.alice.token,file.fileId)).file.revision
   await expect.poll(revision).not.toBe(file.revision)
@@ -2273,6 +2295,7 @@ test('Web drops a mixed batch of pictures and audio on one slide and preserves t
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
   await openDeck(f,file.fileId,'light')
   await expect.poll(mediaKinds).toEqual(['picture','audio','picture','picture'])
+  await checkDroppedFrames()
 })
 
 test('Web inserts embedded video and audio, then reopens and plays the saved deck',{timeout:90000},async t=>{

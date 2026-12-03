@@ -11,7 +11,7 @@ import {deleteSlideOps, duplicateSlideOps, planSlideMoves} from '../../../slides
 import {AUDIO_EXTS,VIDEO_EXTS,WEB_SLIDE_MEDIA_MAX_BYTES,fileExt} from '../../../slides/src/shared/media-kinds.ts'
 import {unplayableAudioCodec} from '../../../slides/src/main/mp4-audio-sniff.ts'
 import {buildPrintDocumentHtml} from '../../../slides/src/shared/print-html.ts'
-import {pictureFrame} from '../../../slides/src/main/picture-frame.ts'
+import {MIN_PASTED_PICTURE_PX, pictureFrame} from '../../../slides/src/main/picture-frame.ts'
 import {sniffImageMime} from '../../../slides/src/main/media-mime.ts'
 import {imageDpiFromBytes, imageSizeFromBytes} from '../../../../packages/pptx-render/src/image-dpi.ts'
 import {normalizeLang} from '@genoffice/i18n'
@@ -29,7 +29,7 @@ import type {
   SlidesApi, OpenResult, SlideUpdate, SectionInfo, CustomShowInfo, UiTheme, ApplyTxnOp, ApplyTxnResult,
   AiSettings, TransitionKind, ShowTiming, GetLayoutsResult, SlideComment, AnimationItem, ShapeKey,
   ApplyEditScriptOp,
-  EditTextOp, AddSlideOp, AddBlankSlideOp, MoveSlideOp, AddElementOp, DeleteElementOp,
+  EditTextOp, AddImageBytesOp, AddSlideOp, AddBlankSlideOp, MoveSlideOp, AddElementOp, DeleteElementOp,
   DeleteElementsOp, EditTransformOp, EditTransformMultiOp, BatchEditTransformOp, ReorderElementOp,
   GroupElementsOp, UngroupElementOp, SetElementFontOp, SetElementParagraphFormatOp,
   FindReplaceOp, SetNotesOp, SetTransitionOp, SetSlideHiddenOp, SetSlideLayoutOp,
@@ -696,7 +696,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     } finally { controllers.delete(controller) }
   }
 
-  const addImageBytes: SlidesApi['addImageBytes'] = async input => {
+  async function addImageBytes(input: AddImageBytesOp, minSidePx = MIN_PASTED_PICTURE_PX): ReturnType<SlidesApi['addImageBytes']> {
     let {base64, ext} = input
     const current = requireSession()
     const stillCurrent = captureImageTarget(current)
@@ -717,8 +717,16 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     const gif = ext === 'gif' && bytes.length >= 10
       ? {width: bytes[6]! + bytes[7]! * 256, height: bytes[8]! + bytes[9]! * 256}
       : null
-    const frame = pictureFrame({width:current.size.cx, height:current.size.cy}, size ? {width:size.w, height:size.h} : gif ?? input.naturalPx, imageDpiFromBytes(bytes), 96,
-      input.centerPx ? {center:{x:input.centerPx.x/scale,y:input.centerPx.y/scale}} : undefined)
+    const frame = pictureFrame(
+      {width: current.size.cx, height: current.size.cy},
+      size ? {width: size.w, height: size.h} : gif ?? input.naturalPx,
+      imageDpiFromBytes(bytes),
+      96,
+      {
+        center: input.centerPx ? {x: input.centerPx.x / scale, y: input.centerPx.y / scale} : undefined,
+        minEmu: Math.round(minSidePx / scale),
+      },
+    )
     return applyImage({mode:'insert', slideIndex:input.slideIndex, fitWidthPx:input.fitWidthPx, base64, ext, xPx:frame.x*scale,yPx:frame.y*scale,wPx:frame.cx*scale,hPx:frame.cy*scale})
   }
   async function copyClipboard(kind:ClipboardMarker['kind'], input:object) {
@@ -848,7 +856,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async insertImage(slideIndex, fitWidthPx) {
       const picture = await pickLocalPicture()
       if (picture?.base64 && picture.ext==='tif') return applyImage({mode:'insert',placement:'natural',...picture,slideIndex})
-      return picture ? addImageBytes({...picture, slideIndex, fitWidthPx, naturalPx:{width:0,height:0}}) : null
+      return picture ? addImageBytes({...picture, slideIndex, fitWidthPx, naturalPx:{width:0,height:0}}, 0) : null
     },
     insertMedia, addMediaBytes,
     async getMediaData(index,sourceId){

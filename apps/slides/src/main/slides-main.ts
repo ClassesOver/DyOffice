@@ -160,7 +160,7 @@ import {
 // From its own electron-utils subpath rather than the package barrel: the
 // barrel drags Electron-only modules into headless bundles.
 import { atomicWriteFile, atomicWriteVia } from '@genoffice/electron-utils/atomic-write'
-import { DEFAULT_PICTURE_DPI, pictureFrame } from './picture-frame'
+import { DEFAULT_PICTURE_DPI, MIN_PASTED_PICTURE_PX, pictureFrame } from './picture-frame'
 import { refineComplexWidths, shapedMetricsReady } from './shaped-metrics'
 import { cfbKind, isCfbHeader } from './cfb-sniff'
 import { unplayableAudioCodec } from './mp4-audio-sniff'
@@ -3874,7 +3874,7 @@ export function registerSlidesIpc(): void {
         DEFAULT_PICTURE_DPI,
         {
           center: op.centerPx ? { x: toEmu(op.centerPx.x), y: toEmu(op.centerPx.y) } : undefined,
-          minEmu: toEmu(24),
+          minEmu: toEmu(MIN_PASTED_PICTURE_PX),
         },
       )
     } else {
