@@ -29,12 +29,13 @@ async function fixture(t,{nodeEngine=false,sheetsQueryFetcher,workspaceShell=fal
   let f, browser, server
   t.after(async () => {
     await browser?.close()
-    if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)) }
     await f?.app.close()
+    if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)) }
     await rm(directory,{ recursive: true,force: true })
   })
   execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(directory,'key.pem'),'-out',join(directory,'cert.pem'),'-days','1','-subj','/CN=localhost'],{ stdio: 'pipe' })
   server = createServer({ key: await readFile(join(directory,'key.pem')),cert: await readFile(join(directory,'cert.pem')) },(req,res) => f.app.routing(req,res))
+  server.on('upgrade',(req,socket,head)=>f.app.server.emit('upgrade',req,socket,head))
   await new Promise(resolve => server.listen(0,'127.0.0.1',resolve))
   const origin = `https://127.0.0.1:${server.address().port}`
   let engine,planWorkbookSave,readWorkbookPackage
@@ -282,9 +283,19 @@ test('native Sheets keeps shared formulas editable after replacing their master 
  archive.file(path,(await archive.file(path).async('string')).replace(/<sheetData>[\s\S]*?<\/sheetData>/,sheetData))
  const source=await archive.generateAsync({type:'nodebuffer'})
  const {file}=await importFile(f,f.alice.token,source,'Shared formulas.xlsx')
+ const connectedHeads=[],notifiedHeads=[]
+ page.on('websocket',socket=>{
+  if(new URL(socket.url()).pathname!=='/realtime')return
+  socket.on('framereceived',({payload})=>{
+   const message=JSON.parse(payload.toString())
+   if(message.type==='state')connectedHeads.push(message.headRevision)
+   if(message.type==='file-event')notifiedHeads.push(message.fileEvent.headRevision)
+  })
+ })
  await page.goto(f.origin+'/native-xlsx/?fileId='+file.fileId)
  const ready=()=>expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
  await ready()
+ await expect.poll(()=>connectedHeads,{timeout:10000}).toContain(file.revision)
  const cells=()=>page.evaluate(()=>{
   const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet()
   return ['B1','B2','B3'].map(address=>{
@@ -304,6 +315,7 @@ test('native Sheets keeps shared formulas editable after replacing their master 
  const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
  await expect.poll(revision,{timeout:30000}).not.toBe(file.revision)
  const firstRevision=await revision()
+ await expect.poll(()=>notifiedHeads,{timeout:10000}).toContain(firstRevision)
  const firstBytes=await f.files.readFile(f.alice.token,file.fileId,firstRevision)
  const saved=await JSZip.loadAsync(firstBytes)
  const xml=await saved.file(path).async('string')
@@ -312,6 +324,7 @@ test('native Sheets keeps shared formulas editable after replacing their master 
  assert.doesNotMatch(xml,/t="shared"/)
  await page.reload()
  await ready()
+ await expect.poll(()=>connectedHeads,{timeout:10000}).toContain(firstRevision)
  await expect.poll(cells).toEqual(expected)
  await page.evaluate(async()=>{
   const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet()
@@ -321,7 +334,9 @@ test('native Sheets keeps shared formulas editable after replacing their master 
  await expect.poll(cells).toEqual(edited)
  await page.locator('.qa-btn').first().click()
  await expect.poll(revision,{timeout:30000}).not.toBe(firstRevision)
- const second=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+ const secondRevision=await revision()
+ await expect.poll(()=>notifiedHeads,{timeout:10000}).toContain(secondRevision)
+ const second=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,secondRevision))
  const stored=await page.evaluate(xml=>{
   const doc=new DOMParser().parseFromString(xml,'application/xml')
   return ['B2','B3'].map(ref=>{

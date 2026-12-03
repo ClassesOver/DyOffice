@@ -17,9 +17,11 @@
 | 格式 | 保存与重开的观察结果 |
 | --- | --- |
 | Word | 模拟模型分段写入正文。生成中触发自动保存时原修订字节保持一致，接受完整正文并手动保存后，在 DOCX 包和重开的编辑器中均能读到最终段落。[写作与保存](../../../apps/web/test/native-docs/writer-draft-save.test.mjs) |
-| Excel | Node 引擎保存被拆开的共享公式。重开后单独把 B2 改为 `=A2+3`，第二次保存并重开得到 23，B3 仍为 `=A3*2`，结果为 84。第二个 XLSX 包内的两条公式与数值缓存也相符，原修订与首次保存修订均保持原字节。此夹具的实时通知 WebSocket 握手返回 404。[共享公式重开与再编辑](../../../apps/web/test/native-sheets/entry.test.mjs) |
+| Excel | Node 引擎保存被拆开的共享公式。重开后单独把 B2 改为 `=A2+3`，第二次保存并重开得到 23，B3 仍为 `=A3*2`，结果为 84。第二个 XLSX 包内的两条公式与数值缓存也相符，原修订与首次保存修订均保持原字节。初次复验时 HTTPS 夹具未转发 WebSocket 升级，握手返回 404。[共享公式重开与再编辑](../../../apps/web/test/native-sheets/entry.test.mjs) |
 | PowerPoint | 通过功能区插入公式、图表、表格和文本框。保存包中的四个对象位置与桌面坐标对应，重开后从原生对象读回的位置和宽度与保存值相差不超过一个像素。[对象插入与坐标](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) |
 | PDF | 旋转后添加墨迹、改书签并移除表单控件。重开后用书签跳转，再将页面转回并保存，墨迹路径保持一致，原修订与首次保存修订的字节均可核对。[旋转与保存](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) |
+
+补上 HTTPS 测试服务器的升级请求转发后，Chromium 打开上述工作簿时从实时网关收到初始修订。两次保存均收到与数据库新修订一致的 `file-event`，中途刷新页面后，新连接报告第一次保存的修订。独立 TLS 集成用例也验证了断线重连后的修订授权。[Excel 浏览器回归](../../../apps/web/test/native-sheets/entry.test.mjs) [TLS 重连回归](../../../apps/web/test/local-integration/realtime-tls.test.mjs)
 
 ### 旋转后的 PDF 墨迹、书签和表单
 
