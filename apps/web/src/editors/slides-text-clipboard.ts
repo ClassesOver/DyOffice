@@ -1,6 +1,6 @@
 import {DECK_LINK_PROTOCOLS, decodeLinkTarget} from '../../../slides/src/shared/run-link'
 
-const textTags = new Set('a b br div em i p s span strike strong sub sup u del'.split(' '))
+const textTags = new Set('a b br div em font i p s span strike strong sub sup u del'.split(' '))
 const textStyles = ['color', 'font-family', 'font-size', 'font-style', 'font-weight', 'text-align',
   'text-decoration-line', 'vertical-align', 'white-space']
 
@@ -20,6 +20,12 @@ function clipboardRuns(html: string): string {
     const source = node as HTMLElement
     for (const property of textStyles) {
       clean.style.setProperty(property, source.style.getPropertyValue(property))
+    }
+    if (tag === 'font') {
+      for (const attribute of ['face', 'color', 'size']) {
+        const value = source.getAttribute(attribute)
+        if (value !== null) clean.setAttribute(attribute, value)
+      }
     }
     if (tag === 'a') {
       const href = source.getAttribute('href')

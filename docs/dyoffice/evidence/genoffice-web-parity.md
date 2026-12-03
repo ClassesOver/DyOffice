@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+PowerPoint 文本框通过右键菜单粘贴旧式 HTML 字体时，保留字体、字号和颜色。Chromium 用同一段文字分别执行 Ctrl+V 和右键粘贴，检查两种方式都显示 24 像素的蓝色 Courier New 粗体。保存后的 PPTX 将该文字记录为 18 磅、颜色 `1268A3`，相邻文字的斜体和超链接也保留。重开后复核字体、颜色和字号，并核对工作区原修订的字节。[浏览器粘贴、保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
+
 Excel 网页版可分别刷新工作簿中的外链。Chromium 在 Node 读取、Rust 计算的混合部署中，用同一份 XLSX 引用正常、密码保护和缺失样式部件的三个来源。点击“更新值”后，仅引用正常来源的 `G3` 从 84 更新为 37，引用受保护来源的 `I3` 保留 96，同时引用正常和损坏来源的 `J3` 保留 109。保存后核对了公式、缓存和外链目标，重开后三格仍显示 37、96 和 109。Rust 回归还验证了替换损坏来源后可重新计算混合公式。服务端按源修订检查保护状态，跳过加密文件的内容读取，普通和加密目标工作簿均复验了访问控制。[浏览器保存与重开](../../../apps/web/test/local-browser/sheets-external-links.test.mjs) [计算引擎回归](../../../apps/sheets/native/xlsx-engine/src/external_links.rs) [源修订读取与访问控制](../../../apps/web/test/native-sheets/service.test.mjs)
 
 Excel 网页版导出当前工作表时可选择“下载 CSV”或“另存为 CSV…”。Chromium 用真实文件句柄代替系统选择窗口，将未保存的数值 `21.25` 和公式结果 `42.5` 写入选定的 CSV。取消选择和模拟磁盘写满后，已有 CSV 的内容均保留。重试成功后，文件包含 UTF-8 BOM，全部字节与下载版本一致；源工作簿的修订和字节也已核对。[CSV 写入与失败重试回归](../../../apps/web/test/native-sheets/save-download-roundtrip.test.mjs)

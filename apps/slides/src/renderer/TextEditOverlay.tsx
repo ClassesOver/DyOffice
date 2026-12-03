@@ -1240,13 +1240,16 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
     // Super/subscript: <sub>/<sup> (execCommand product) or vertical-align (for initial DOM restoration)
     if (el.tagName === 'SUP' || style.verticalAlign === 'super') next.baseline = 30
     else if (el.tagName === 'SUB' || style.verticalAlign === 'sub') next.baseline = -25
-    if (style.color) next.color = rgbToHex(style.color)
-    if (style.fontSize) {
-      const px = parseFloat(style.fontSize)
+    // Pasted HTML can use <font> attributes, which apply to the rendered
+    // text without appearing in the element's inline style.
+    const fontTag = el.tagName === 'FONT'
+    if (style.color || (fontTag && el.hasAttribute('color'))) next.color = rgbToHex(cs.color)
+    if (style.fontSize || (fontTag && el.hasAttribute('size'))) {
+      const px = parseFloat(cs.fontSize)
       if (!Number.isNaN(px)) next.fontSize = pxToPt(px, norm)
     }
-    if (style.fontFamily) {
-      const fam = firstFontFamily(style.fontFamily)
+    if (style.fontFamily || (fontTag && el.hasAttribute('face'))) {
+      const fam = firstFontFamily(cs.fontFamily)
       if (fam) {
         const orig = el.dataset?.font
         const baked = el.dataset?.displayFont

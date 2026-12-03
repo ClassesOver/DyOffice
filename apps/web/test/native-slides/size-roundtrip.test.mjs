@@ -907,12 +907,34 @@ test('PowerPoint edits selected rich text through the browser context clipboard 
  await page.keyboard.press('Control+a')
  let imageRequests=0
  await page.route('**/unused-clipboard-image.png',route=>{imageRequests++;return route.abort()})
- await page.evaluate(()=>navigator.clipboard.write([new ClipboardItem({
-  'text/html':new Blob(['<strong>Budget</strong> <a href="https://example.com/approval"><i>approved</i></a><img src="/unused-clipboard-image.png">'],{type:'text/html'}),
-  'text/plain':new Blob(['Budget approved'],{type:'text/plain'}),
- })]))
+ const writeRichText=withImage=>page.evaluate(withImage=>{
+  const html='<font color="#1268A3" face="Courier New" size="5"><strong>Budget</strong></font> <a href="https://example.com/approval"><i>approved</i></a>'
+  return navigator.clipboard.write([new ClipboardItem({
+   'text/html':new Blob([html+(withImage?'<img src="/unused-clipboard-image.png">':'')],{type:'text/html'}),
+   'text/plain':new Blob(['Budget approved'],{type:'text/plain'}),
+  })])
+ },withImage)
+ await writeRichText(false)
+ const budgetFont=()=>editor.evaluate(el=>{
+  const text=document.createTreeWalker(el,NodeFilter.SHOW_TEXT)
+  while(text.nextNode()){
+   if(text.currentNode.textContent!=='Budget')continue
+   const style=getComputedStyle(text.currentNode.parentElement)
+   return {family:style.fontFamily,color:style.color,size:parseFloat(style.fontSize)}
+  }
+ })
+ await page.keyboard.press('Control+v')
+ await expect(editor).toHaveText('Budget approved')
+ const keyboardFont=await budgetFont()
+ assert.match(keyboardFont.family,/Courier New/)
+ assert.equal(keyboardFont.color,'rgb(18, 104, 163)')
+ await page.keyboard.press('Control+z')
+ await expect(editor).toHaveText('Menu text')
+ await page.keyboard.press('Control+a')
+ await writeRichText(true)
  await menu('Paste')
  await expect(editor).toHaveText('Budget approved')
+ assert.deepEqual(await budgetFont(),keyboardFont)
  await page.keyboard.press('Escape')
  await expect(editor).toHaveCount(0)
  await page.keyboard.press('Control+s')
@@ -922,6 +944,9 @@ test('PowerPoint edits selected rich text through the browser context clipboard 
  const xml=await saved.file('ppt/slides/slide1.xml').async('string')
  const run=text=>[...xml.matchAll(/<a:r>.*?<\/a:r>/gs)].map(m=>m[0]).find(r=>r.includes('>'+text+'<'))
  assert.match(run('Budget'),/\bb="1"/)
+ assert.match(run('Budget'),/\bsz="1800"/)
+ assert.match(run('Budget'),/<a:latin[^>]*typeface="Courier New"/)
+ assert.match(run('Budget'),/<a:srgbClr[^>]*val="1268A3"/)
  assert.match(run('approved'),/\bi="1"/)
  assert.match(run('approved'),/<a:hlinkClick\b/)
  assert.match(await saved.file('ppt/slides/_rels/slide1.xml.rels').async('string'),/https:\/\/example\.com\/approval/)
@@ -931,6 +956,10 @@ test('PowerPoint edits selected rich text through the browser context clipboard 
  await expect(page.locator('.stage-rel')).toBeVisible()
  await page.mouse.dblclick(center.x,center.y)
  await expect(editor).toHaveText('Budget approved')
+ const reopenedFont=await budgetFont()
+ assert.match(reopenedFont.family,/Courier New/)
+ assert.equal(reopenedFont.color,keyboardFont.color)
+ assert.ok(Math.abs(reopenedFont.size-keyboardFont.size)<1,'font size survives rounding to half a point')
  // A clipboard permission prompt can finish after the user has moved the caret.
  await page.keyboard.press('Control+a')
  await page.evaluate(()=>{
