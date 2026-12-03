@@ -77,6 +77,8 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 ### 其他定向复验
 
+从 `CON.Portfolio.pptx` 导出 PNG 或 JPEG，ZIP 与逐页图片名称使用 `_CON.Portfolio` 前缀。Chromium 在模拟文件夹选择器返回的浏览器目录中核对两个可见页的颜色及尺寸，并逐字节比较 ZIP 内图片与直接写入的文件。第二页写入失败时原有文件可读，重试后两页均完整。[图片导出回归](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 CSV 导出先清理前导句点，再按 UTF-8 字节数保留文件名和扩展名。Chromium 以包含 82 个汉字和一个表情的名称将 CSV 下载到磁盘，另通过模拟的文件选择器将 `CON.history.CSV` 写入浏览器文件系统，实际文件名为 `_CON.history.csv`。两条路径的内容均与活动工作表的预期字节一致。[CSV 下载与另存回归](../../../apps/web/test/local-browser/sheets-csv-export.test.mjs)
 
 Chromium 将工作区的 `销售.xlsx` 改名后，从“本月数据”工作表导出 `销售修订.csv`，再用自选名称导出。两次下载的 UTF-8 字节一致，包含计算后的数值、引号及单元格内换行。重新导入 CSV 后可编辑并保存，源 XLSX 的修订和字节保持一致。[活动工作表 CSV 回归](../../../apps/web/test/local-browser/sheets-csv-export.test.mjs)

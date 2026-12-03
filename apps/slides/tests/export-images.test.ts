@@ -57,6 +57,12 @@ describe('buildExportImagePaths', () => {
     ])
   })
 
+  it('includes the prefix for a device name in the page filename byte budget', () => {
+    const stem = 'con.' + '报'.repeat(80)
+    const [path] = buildExportImagePaths('/tmp/out', stem + '📈', 1, 'jpg')
+    expect(path).toBe(join('/tmp/out', '_' + stem + '-01.jpg'))
+  })
+
   it('joins nested directories and yields no paths for an empty deck', () => {
     expect(buildExportImagePaths('/tmp/out', 'a/b', 1, 'png')).toEqual([
       join('/tmp/out', 'a/b-01.png'),

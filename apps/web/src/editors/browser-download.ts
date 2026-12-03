@@ -1,4 +1,4 @@
-import { fitExportStem } from '../../../../packages/ui/src/export-image-names'
+import { fitPortableStem } from '../../../../packages/ui/src/export-image-names'
 
 export function browserFileNameStem(value: string, fallback: string): string {
   return value.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\p{Cs}]/gu, '_').replace(/^[.\s]+|[.\s]+$/g, '') || fallback
@@ -6,11 +6,6 @@ export function browserFileNameStem(value: string, fallback: string): string {
 
 export function browserFileName(value: string, fallback: string): string {
   return browserFileNameStem(value.slice(0, 180), fallback)
-}
-
-function fitPortableStem(stem: string, suffix: string): string {
-  const portable = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(stem) ? '_' + stem : stem
-  return fitExportStem(portable, suffix)
 }
 
 export function browserExportStem(value: string, fallback: string, suffix: string): string {
