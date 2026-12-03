@@ -402,16 +402,27 @@ export function layoutSheetPrint(
       }],
     }
   }
-  const explicitAreas = (options.selectionAreas ?? setup.printAreas).map(parseArea)
-  const dataArea = explicitAreas.length === 0
+  const references = options.selectionAreas ?? setup.printAreas
+  const spans = references.map(parsePrintTitleSpan)
+  const dataArea = references.length === 0 || spans.some(Boolean)
     ? {
         startRow: 0, startColumn: 0,
         endRow: worksheet.getLastRow(), endColumn: worksheet.getLastColumn(),
       }
     : null
-  const areas = dataArea
-    ? [areaWithDrawings(dataArea, drawings, rowHeightPt, columnWidthPt)]
-    : explicitAreas
+  const usedArea = dataArea && areaWithDrawings(dataArea, drawings, rowHeightPt, columnWidthPt)
+  const areas = references.map((reference, index) => {
+    const span = spans[index]
+    if (!span || !usedArea) return parseArea(reference)
+    // Keep an explicitly requested empty band outside the used cells on its own page.
+    if (span.axis === 'row') return {
+      ...usedArea, startRow: span.start, endRow: Math.max(span.start, Math.min(span.end, usedArea.endRow)),
+    }
+    return {
+      ...usedArea, startColumn: span.start, endColumn: Math.max(span.start, Math.min(span.end, usedArea.endColumn)),
+    }
+  })
+  if (areas.length === 0 && usedArea) areas.push(usedArea)
   const titleRows = setup.printTitles ? parseTitleSpan(setup.printTitles, 'row') : null
   const titleColumns = setup.printTitleColumns ? parseTitleSpan(setup.printTitleColumns, 'column') : null
   const headings = setup.printHeadings
@@ -595,7 +606,7 @@ export function layoutSheetPrint(
     const showText = !hideText && !conditionalHidesValue(conditional)
     const horizontalAlign = cellHorizontalAlign(style, raw)
     const gridlines = setup.printGridlines && !worksheetDraft &&
-      (dataArea === null || (row <= dataArea.endRow && column <= dataArea.endColumn))
+      (references.length > 0 || dataArea === null || (row <= dataArea.endRow && column <= dataArea.endColumn))
     const custom = (r: number | null, c: number | null, edge: 't' | 'b' | 'l' | 'r'): boolean =>
       r !== null && c !== null && borderEdge(styleAt(r, c), edge) !== undefined
     const edges = {

@@ -882,6 +882,84 @@ for(const encrypted of [false,true])test(`Web XLSX Save As copies unsaved cells 
  await expect.poll(()=>cell(copyPage),{timeout:30000}).toBe(21.25)
 })
 
+async function capturePrintedWorkbook(page) {
+ await page.evaluate(()=>{
+  const append=document.body.append
+  document.body.append=function(...children){
+   for(const frame of children){
+    if(!(frame instanceof HTMLIFrameElement)||!frame.sandbox.contains('allow-modals'))continue
+    frame.addEventListener('load',()=>{
+     const target=frame.contentWindow
+     const browserPrint=target.print.bind(target)
+     target.print=()=>{
+      window.printedWorkbook={
+       title:target.document.title,
+       pages:target.document.querySelectorAll('.page').length,
+       html:frame.srcdoc,
+      }
+      browserPrint()
+     }
+    },{capture:true,once:true})
+   }
+   return append.apply(this,children)
+  }
+ })
+}
+
+test('Web XLSX preview and PDF honor saved whole-column, whole-row and cell print areas',{timeout:120000},async t=>{
+ const f=await fixture(t,{nodeEngine:true})
+ const zip=await JSZip.loadAsync(f.original)
+ const workbook=await zip.file('xl/workbook.xml').async('string')
+ zip.file('xl/workbook.xml',workbook.replace('</definedNames>',
+  '<definedName name="_xlnm.Print_Area" localSheetId="0">Acceptance!$B:$B,Acceptance!$4:$4,Acceptance!$E$6</definedName></definedNames>'))
+ const worksheet=await zip.file('xl/worksheets/sheet1.xml').async('string')
+ const markers=[['A1','Outside'],['B2','Column'],['B4','Overlap'],['D4','Row'],['E6','Cell']]
+ const rows=[1,2,4,6].map(row=>{
+  const cells=markers.filter(([address])=>Number(address.slice(1))===row)
+   .map(([address,value])=>`<c r="${address}" t="inlineStr"><is><t>${value}</t></is></c>`).join('')
+  return `<row r="${row}">${cells}</row>`
+ }).join('')
+ zip.file('xl/worksheets/sheet1.xml',worksheet.replace('ref="A1:F3"','ref="A1:E6"').replace('width="18"','width="10"')
+  .replace(/<sheetData>.*?<\/sheetData>/s,'<sheetData>'+rows+'</sheetData>').replace(/<drawing [^>]*\/>/,''))
+ const bytes=await zip.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,bytes,'Mixed areas.xlsx')
+ const {page}=f
+ await page.goto(f.origin+'/native-xlsx/?fileId='+file.fileId)
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+ await page.keyboard.press('ControlOrMeta+p')
+ const dialog=page.getByRole('dialog',{name:'Print',exact:true})
+ const pages=dialog.frameLocator('iframe[title="Print"]').locator('.page')
+ const expected=[['Column','Overlap'],['Overlap','Row'],['Cell']]
+ await expect(pages).toHaveCount(expected.length)
+ for(const [index,values] of expected.entries()){
+  for(const [,marker] of markers){
+   await expect(pages.nth(index).getByText(marker,{exact:true})).toHaveCount(values.includes(marker)?1:0)
+  }
+ }
+ await capturePrintedWorkbook(page)
+ await dialog.getByRole('button',{name:'Print to PDF',exact:true}).click()
+ await expect(dialog).toBeHidden()
+ const printed=await page.evaluate(()=>window.printedWorkbook)
+ const pdfPage=await f.context.newPage()
+ await pdfPage.setContent(printed.html)
+ const pdfBytes=await pdfPage.pdf({preferCSSPageSize:true,printBackground:true})
+ const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+ const task=getDocument({data:Uint8Array.from(pdfBytes)})
+ try{
+  const pdf=await task.promise
+  assert.equal(pdf.numPages,expected.length)
+  for(const [index,values] of expected.entries()){
+   const content=await (await pdf.getPage(index+1)).getTextContent()
+   assert.deepEqual(content.items.map(item=>item.str).filter(value=>value.trim()),values)
+  }
+ }finally{
+  await task.destroy()
+  await pdfPage.close()
+ }
+ assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
+})
+
 test('Web XLSX prints and exports a named PDF for the selected pages without saving the workbook',{timeout:120000},async t=>{
  const f=await fixture(t,{nodeEngine:true})
  const original=f.opened.file
@@ -934,27 +1012,7 @@ test('Web XLSX prints and exports a named PDF for the selected pages without sav
  const auditPage=await preview.locator('.page').evaluateAll(pages=>pages.findIndex(page=>page.textContent.includes('Audit120'))+1)
  assert.ok(auditPage>1,'The audit marker must appear after the first rendered page')
  await expect(print).toBeEnabled()
- await f.page.evaluate(()=>{
-  const append=document.body.append
-  document.body.append=function(...children){
-   for(const frame of children){
-    if(!(frame instanceof HTMLIFrameElement)||!frame.sandbox.contains('allow-modals'))continue
-    frame.addEventListener('load',()=>{
-     const target=frame.contentWindow
-     const browserPrint=target.print.bind(target)
-     target.print=()=>{
-      window.printedWorkbook={
-       title:target.document.title,
-       pages:target.document.querySelectorAll('.page').length,
-       html:frame.srcdoc,
-      }
-      browserPrint()
-     }
-    },{capture:true,once:true})
-   }
-   return append.apply(this,children)
-  }
- })
+ await capturePrintedWorkbook(f.page)
  await print.click()
  await expect(dialog).toBeHidden()
  const printed=await f.page.evaluate(()=>window.printedWorkbook)

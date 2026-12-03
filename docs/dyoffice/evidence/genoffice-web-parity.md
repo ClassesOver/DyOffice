@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+Excel 网页版按 XLSX 保存的顺序打印整列、整行和单元格区域。Chromium 导入一份指定 `B:B`、第 4 行和 `E6` 的工作簿，打印预览和生成的三页 PDF 均按页核对了文本。交叉单元格 `B4` 出现在前两页，区域外的 `A1` 在三页中都没有出现。打印后复核了源 XLSX 的修订和字节。[浏览器打印与 PDF 回归](../../../apps/web/test/native-sheets/entry.test.mjs) [打印范围与分页回归](../../../apps/sheets/tests/print-settings.test.ts)
+
 PowerPoint 从名称超过 180 个字符、末尾为 `.pdf.pptx` 的文稿直接导出 PDF 时，下载名保留两段 `.pdf`。Chromium 读取直接导出和可搜索打印生成的两份 PDF，核对了包含中文、emoji 和 `&` 的完整文档标题、可选文字与可见页之间的链接。工作区另存副本使用选定的长名称，首次保存回执丢失后确认原上传，重开的 PDF 标题仍与副本名一致，原 PPTX 历史修订逐字节保留。[浏览器导出和打印回归](../../../apps/web/test/native-slides/image-export.test.mjs) [工作区另存与重开](../../../apps/web/test/local-browser/workspace-print.test.mjs) [桌面导出标题回归](../../../apps/slides/tests/pdf-export.test.ts)
 
 PDF 页图沿用桌面端的原页码，例如第 12 页为 `报告-p12.jpg`。桌面回归按第 12、7 页的顺序写入并读回了各自的文件。Chromium 将一份文件名长 255 个 UTF-8 字节的三页 PDF 旋转后分别导出 PNG 和 JPG，两个 ZIP 及包内六张图片均按实际文件名写入磁盘。核对了旋转后的 A0 页尺寸、第二页颜色和超大页输出尺寸，并逐字节检查了历史 PDF。`comparison.v2..pdf` 导出的第一页保留了原名末尾的点，文件名为 `comparison.v2.-p1.png`。[桌面导出回归](../../../apps/pdf/tests/export-images.test.ts) [浏览器下载与重开回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
