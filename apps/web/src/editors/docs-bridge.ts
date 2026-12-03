@@ -1,5 +1,6 @@
 import {createWebKnowledge} from './web-knowledge'
 import {browserEditorTheme} from './browser-editor-theme'
+import {browserEditorAuthor} from './browser-editor-author'
 import {browserAutoSaveDefault} from './browser-autosave-default'
 import type {SettingsRequest} from '../../../../packages/browser-host/src/preferences'
 import {isRevisionRef} from '../../../../packages/web-contracts/src/api.ts'
@@ -147,12 +148,12 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
     getLanguage: async () => locale,
     getSystemLocale: async () => navigator.language,
     ...browserEditorTheme(prefs),
-    getAuthorName: async () => prefs.authorName ?? '',
+    ...browserEditorAuthor(prefs),
     ...browserAutoSaveDefault(prefs,true),
     getAiPanelPrefs: async () => ({...panelPrefs}),
     setAiPanelPrefs: async (patch: Partial<typeof panelPrefs>) => {panelPrefs={...panelPrefs,...patch};for(const listener of panelListeners)listener({...panelPrefs});return {...panelPrefs}},
     onAiPanelPrefsChanged: (listener:(value:typeof panelPrefs)=>void) => {panelListeners.add(listener);return()=>{panelListeners.delete(listener)}},
-    onLanguageChanged: noEvent,onAuthorNameChanged: noEvent,
+    onLanguageChanged: noEvent,
     onOpenDocx: noEvent,onRenamedDocx: noEvent,onTeardown: noEvent,onViewImage: noEvent,onContextMenuRequest: noEvent,onCloseCheck: noEvent,onCloseSaveRequest: noEvent,
     onMenuCommand(listener:Parameters<DesktopApi['onMenuCommand']>[0]){
       return subscribeBrowserDocumentCommands({print:()=>listener('print'),save:()=>listener('save'),'save-as':()=>listener('save-as'),

@@ -6,6 +6,7 @@ import {createLocalShellClient} from '../shell/local-client'
 import {createLocalPreferencesSession} from '../shell/local-preferences-session'
 import type {WorkspaceOpenFrame} from './browser-document-command'
 import {createAssistantPreferenceSync} from './assistant-preference-sync'
+import {publishBrowserAuthor} from './browser-editor-author'
 import {publishBrowserAutoSaveDefault} from './browser-autosave-default'
 
 type BrowserAssistantPreferences = AssistantPreferences & Pick<PublicSettings,'showAssistant'>
@@ -47,6 +48,7 @@ export async function installBrowserAssistantPreferences(prefs: BrowserAssistant
       sync = createAssistantPreferenceSync([deploymentId,user.id],standalone.preferences.getPreferences,saved => {
         publishBrowserAssistantPreferences(root,saved)
         publishBrowserAutoSaveDefault(root,saved)
+        publishBrowserAuthor(root,saved)
         apply()
       })
       client.onSessionEnded(() => sync?.close())

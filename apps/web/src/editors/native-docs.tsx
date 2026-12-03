@@ -114,7 +114,6 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
   const initiallyUnlocked=!initiallyProtected||!!unlockedBytes
   setModuleLang(locale); document.documentElement.lang = locale
   applyBrowserEditorTheme(document.documentElement, prefs)
-  setAuthorName(prefs.authorName ?? '')
   let wordSync:ReturnType<typeof joinWordCollab>|undefined, syncState:WordSyncState=signed||initiallyProtected?'unavailable':'joining'
   let collabEditor:Editor|null=null, collabProtected=initiallyProtected, resumeCollab=false
   let peerSaveTimer:ReturnType<typeof setTimeout>|undefined
@@ -738,6 +737,8 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
     </div>
   }
   reportDocumentLoading(initiallyUnlocked?'rendering':'ready')
+  const stopAuthor = bridge.api.onAuthorNameChanged(setAuthorName)
+  setAuthorName(await bridge.api.getAuthorName())
   const root = createRoot(element)
   root.render(<LocaleProvider initial={locale}><NativeDocument /></LocaleProvider>)
   const closeState=()=>({dirty:!host.getState(fileId).lease&&syncState==='active'&&wordSync ? wordSync.pending() : !!editorHandle?.isDirty()||bridge.getState().dirty,blocked:exportingImageFolder||unlocking||downloading||copying||mailMergeOutput?.recovery()?.kind==='confirm'||bridge.getState().takingOver||['unknown','saving'].includes(host.getState(fileId).status)||!!bridge.waitForSave()})
@@ -751,7 +752,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
     if (closeState().dirty || closeState().blocked) { event.preventDefault(); event.returnValue = '' }
   }
   window.addEventListener('beforeunload',beforeUnload)
-  const cleanup=()=>{if(disposed)return;disposed=true;unlockedBytes=undefined;if(passwordProtected())void host.closeDocxEdit(fileId).catch(()=>{});clearTimeout(grantExpiry);copyLifetime.abort();clearTimeout(peerSaveTimer);wordSync?.dispose();stopFollowup?.();stopExternalWriting?.();unregisterAnalysis?.();analysisTarget.dispose();window.removeEventListener('beforeunload',beforeUnload);imageAttachments.set([]);assistant?.dispose();realtime.dispose();stop();unsubscribe();root.unmount();bridge.dispose()}
+  const cleanup=()=>{if(disposed)return;disposed=true;stopAuthor();unlockedBytes=undefined;if(passwordProtected())void host.closeDocxEdit(fileId).catch(()=>{});clearTimeout(grantExpiry);copyLifetime.abort();clearTimeout(peerSaveTimer);wordSync?.dispose();stopFollowup?.();stopExternalWriting?.();unregisterAnalysis?.();analysisTarget.dispose();window.removeEventListener('beforeunload',beforeUnload);imageAttachments.set([]);assistant?.dispose();realtime.dispose();stop();unsubscribe();root.unmount();bridge.dispose()}
   const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:bridge.waitForSave,save:()=>editorHandle?.save()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;element.inert=value;if(!value)changed()},confirm:()=>window.confirm('文档有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>window.alert('保存仍在进行或结果待确认，请先在文档中核对后再关闭。')})
   return {
     canClose:lifecycle.canClose,

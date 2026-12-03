@@ -3,6 +3,7 @@ import {isSpreadsheetArchive} from '../../../../packages/web-contracts/src/api.t
 import {hostError} from '../../../../packages/web-contracts/src/errors.ts'
 import {messages} from './messages.ts'
 import {browserEditorTheme} from './browser-editor-theme'
+import {browserEditorAuthor} from './browser-editor-author'
 import {browserAutoSaveDefault} from './browser-autosave-default'
 import {pickLocalFiles} from './pick-local-files.ts'
 import {createAiPdf} from './create-ai-pdf.ts'
@@ -415,6 +416,7 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
       return {...report,links:savedLinks}
     },
   }
+  const author = browserEditorAuthor(prefs)
   const parentWindow = () => typeof window === 'undefined' ? undefined : window.parent as ParentAiWindow
   const api = {
     saveEditsInlineMaxBytes: 4 * 1024 * 1024,
@@ -422,8 +424,8 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
     ...browserEditorTheme(prefs),
     ...browserAutoSaveDefault(prefs),
     getAiPanelPrefs: async () => ({side:'left' as const,fontSize:'default' as const,customFontSize:14,spellcheck:true,openInNewDocs:false,showAiSidebar:false,showAiAskTrigger:true}),
-    getUserDisplayName: async () => prefs.authorName ?? '',
-    onLanguageChanged:noEvent,onAiPanelPrefsChanged:noEvent,onUserDisplayNameChanged:noEvent,
+    getUserDisplayName: author.getAuthorName,
+    onLanguageChanged:noEvent,onAiPanelPrefsChanged:noEvent,onUserDisplayNameChanged:author.onAuthorNameChanged,
     onWorkbookPickArmed:picker?.onArmed??noEvent,onWorkbookPickSelected:picker?.onSelected??noEvent,onWorkbookPickCancelled:picker?.onCancelled??noEvent,
     isCopyEmfAvailable:async()=>false,
     onChromePressed:noEvent,onCloseSaveRequest:noEvent,onRecoveryPrompt:noEvent,onSidecarCrashed:noEvent,

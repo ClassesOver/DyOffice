@@ -62,11 +62,13 @@ test('workspace Sheets imports text into a selection with undo and save',{skip:!
  const limit=settings.getByLabel('CSV 导入上限',{exact:true})
  await expect(limit).toHaveValue('64')
  await limit.selectOption('128')
+ await settings.getByLabel('文档作者',{exact:true}).fill('Workspace reviewer')
  await settings.getByRole('button',{name:'保存个人偏好',exact:true}).click()
  await expect(settings).toContainText('个人偏好已保存')
  await settings.getByRole('button',{name:'关闭个人设置',exact:true}).click()
  await tab.click()
  assert.equal(await html.evaluate(()=>window.desktopApi.getCsvImportLimit()),128)
+ assert.equal(await html.evaluate(()=>window.desktopApi.getUserDisplayName()),'Workspace reviewer')
  await editor.getByRole('button',{name:'Data',exact:true}).click()
  const activate=cell=>html.evaluate((_node,cell)=>{window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange(cell).activate()},cell)
  const values=cells=>html.evaluate((_node,cells)=>{

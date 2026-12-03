@@ -10,6 +10,19 @@ export function applyBrowserEditorTheme(root: HTMLElement, prefs: Themes): void 
   else root.dataset.docTheme = prefs.documentTheme
 }
 
+export function observeEditorAttribute<T>(root: HTMLElement | undefined, attribute: string, read: () => T, listener: (value: T) => void): () => void {
+  if (!root || typeof MutationObserver === 'undefined') return () => {}
+  let previous = read()
+  const observer = new MutationObserver(() => {
+    const next = read()
+    if (previous === next) return
+    previous = next
+    listener(next)
+  })
+  observer.observe(root, {attributeFilter:[attribute]})
+  return () => observer.disconnect()
+}
+
 export function browserEditorTheme(prefs: Themes) {
   const root = typeof document === 'undefined' ? undefined : document.documentElement
   const readTheme = (): Themes['theme'] => {
@@ -22,22 +35,10 @@ export function browserEditorTheme(prefs: Themes) {
     const value = root.dataset.docTheme
     return value === 'light' || value === 'dark' ? value : 'follow'
   }
-  function observe<T>(attribute: string, read: () => T, listener: (value: T) => void): () => void {
-    if (!root || typeof MutationObserver === 'undefined') return () => {}
-    let mode = read()
-    const observer = new MutationObserver(() => {
-      const next = read()
-      if (mode === next) return
-      mode = next
-      listener(next)
-    })
-    observer.observe(root, {attributeFilter:[attribute]})
-    return () => observer.disconnect()
-  }
   return {
     getTheme: async () => readTheme(),
     getDocumentTheme: async () => readDocumentTheme(),
-    onThemeChanged: (listener: (theme: Themes['theme']) => void) => observe('data-theme',readTheme,listener),
-    onDocumentThemeChanged: (listener: (theme: DocumentTheme) => void) => observe('data-doc-theme',readDocumentTheme,listener),
+    onThemeChanged: (listener: (theme: Themes['theme']) => void) => observeEditorAttribute(root,'data-theme',readTheme,listener),
+    onDocumentThemeChanged: (listener: (theme: DocumentTheme) => void) => observeEditorAttribute(root,'data-doc-theme',readDocumentTheme,listener),
   }
 }

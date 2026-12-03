@@ -2,6 +2,7 @@ import {WorkspaceLoading} from './WorkspaceLoading'
 import {applyBrowserEditorTheme} from '../editors/browser-editor-theme'
 import {publishBrowserAssistantPreferences} from '../editors/browser-assistant-appearance'
 import {createAssistantPreferenceSync} from '../editors/assistant-preference-sync'
+import {publishBrowserAuthor} from '../editors/browser-editor-author'
 import {publishBrowserAutoSaveDefault} from '../editors/browser-autosave-default'
 import type {AiPanelSide} from '@genoffice/ui/ai-panel-prefs'
 import {ASSISTANT_PREFERENCES_FIELDS} from '../../../../packages/web-contracts/src/preferences'
@@ -160,6 +161,7 @@ function applyWorkspaceEditorPreferences(saved:Awaited<ReturnType<typeof prefere
   if(root){
    publishBrowserAssistantPreferences(root,saved)
    publishBrowserAutoSaveDefault(root,saved)
+   if(tab.format==='docx'||tab.format==='xlsx')publishBrowserAuthor(root,saved)
   }
  }
 }
@@ -180,7 +182,7 @@ async function saveWorkspacePreferences(patch:Parameters<typeof preferences.upda
    if(tab.format==='docx'||tab.format==='xlsx')applyBrowserEditorTheme(root,saved)
   }
  }
- if(updateAssistantPreferences||patch.autoSave!==undefined){
+ if(updateAssistantPreferences||patch.autoSave!==undefined||patch.authorName!==undefined){
   assistantPreferenceSync?.saved()
   applyWorkspaceEditorPreferences(saved)
  }
