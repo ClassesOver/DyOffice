@@ -1131,7 +1131,13 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
             historyCost(state)
           }
         } catch (error) { restore(state,before); throw error }
-        if (!options.dryRun && result.applied) {
+        const themeChanged = result.records?.some(entry => entry.op.op === 'applyTheme' &&
+          record(entry.after) && (Number(entry.after.patched) > 0 || Number(entry.after.remapped) > 0))
+        const unchangedTheme = captured.length === 1 && captured[0]?.op === 'applyTheme' && !themeChanged
+        if (!options.dryRun && result.applied && unchangedTheme) {
+          // The operation baked pending edits even when its palette already matched.
+          restore(state, before)
+        } else if (!options.dryRun && result.applied) {
           redoStack.length=0; redoBytes=0
           push(undoStack,before)
           generation++
@@ -1152,7 +1158,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
           if(record.op.op==='addPicture'||pictureBulletBase64Length(record.op)>0)return journal[index]!
           return record
         })
-        return {generation,stateGeneration,...history(),records,...outlineOf(state),renumbered:renumberedSlides(before.slides,state.deck.slides),created:createdOf(state,result.records ?? []),transaction:{applied:result.applied,...(result.dryRun ? {dryRun:true} : {}),...(result.plan ? {plan:result.plan} : {}),...(result.failures ? {failures:result.failures.map(({index,error})=>({index,error}))} : {}),...(result.records ? {records:journal} : {})}}
+        return {generation,stateGeneration,...history(),records,themeChanged,...(themeChanged ? {defaultFont:deckFont(state) ?? 'Calibri'} : {}),...outlineOf(state),renumbered:renumberedSlides(before.slides,state.deck.slides),created:createdOf(state,result.records ?? []),transaction:{applied:result.applied,...(result.dryRun ? {dryRun:true} : {}),...(result.plan ? {plan:result.plan} : {}),...(result.failures ? {failures:result.failures.map(({index,error})=>({index,error}))} : {}),...(result.records ? {records:journal} : {})}}
       })
     },
     async editChart(expected,slideIndex,sourceId,patch,signal) {
@@ -1383,7 +1389,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
         redoStack.length=0;redoBytes=0;push(undoStack,current)
         for(const [id,snapshot]of aiSnapshots)if(id>=snapshotId){aiSnapshotBytes-=snapshot.bytes;aiSnapshots.delete(id)}
         generation++
-        return {generation,stateGeneration,...history(),size:{...state.deck.size},slides,sections:getSections(state)}
+        return {generation,stateGeneration,...history(),size:{...state.deck.size},slides,sections:getSections(state),defaultFont:deckFont(state) ?? 'Calibri'}
       })
     },
     undo(expected,signal) {
@@ -1398,7 +1404,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
         undoStack.pop(); undoBytes-=snap.bytes
         push(redoStack,current)
         generation++
-        return {generation,stateGeneration,...history(),size:{...state.deck.size},slides,sections:getSections(state)}
+        return {generation,stateGeneration,...history(),size:{...state.deck.size},slides,sections:getSections(state),defaultFont:deckFont(state) ?? 'Calibri'}
       })
     },
     redo(expected,signal) {
@@ -1413,7 +1419,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
         redoStack.pop(); redoBytes-=snap.bytes
         push(undoStack,current)
         generation++
-        return {generation,stateGeneration,...history(),size:{...state.deck.size},slides,sections:getSections(state)}
+        return {generation,stateGeneration,...history(),size:{...state.deck.size},slides,sections:getSections(state),defaultFont:deckFont(state) ?? 'Calibri'}
       })
     },
     render(expected,slide,width,signal) {

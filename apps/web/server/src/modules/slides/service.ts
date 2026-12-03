@@ -62,10 +62,10 @@ export interface SlidesSaveExportInput extends SlidesAuthority { revision: strin
 type Sections = SlidesApplyView['sections']
 export interface SlidesOpenView { generation: number; dirty: boolean; size: { cx: number; cy: number }; defaultFont: string; slides: SlidesRenderSlideLike[]; sections: Sections; history: { canUndo: boolean; canRedo: boolean }; writeProtected?: true }
 export interface SlidesSlidesView { generation: number; order?:string[]; slides: SlidesRenderSlideLike[] }
-export interface SlidesStepResponse { generation: number; dirty: boolean; size: {cx:number;cy:number}; slides: SlidesRenderSlideLike[] | null; sections: Sections; history: { canUndo: boolean; canRedo: boolean } }
+export interface SlidesStepResponse { defaultFont?: string; generation: number; dirty: boolean; size: {cx:number;cy:number}; slides: SlidesRenderSlideLike[] | null; sections: Sections; history: { canUndo: boolean; canRedo: boolean } }
 type SlidesTransaction = SlidesApplyView['transaction']
 type SlidesTransactionRecord = NonNullable<SlidesTransaction['records']>[number] & {slidePath?: string}
-export interface SlidesApplyResponse { generation: number; dirty: boolean; changed: number[]; replacementCount?: number; created: SlidesCreatedEntryView[]; size: {cx:number;cy:number}; order?: string[]; index?: number; sections: Sections; history: { canUndo: boolean; canRedo: boolean }; transaction: Omit<SlidesTransaction, 'records'> & {records?: SlidesTransactionRecord[]} }
+export interface SlidesApplyResponse { defaultFont?: string; generation: number; dirty: boolean; changed: number[]; replacementCount?: number; created: SlidesCreatedEntryView[]; size: {cx:number;cy:number}; order?: string[]; index?: number; sections: Sections; history: { canUndo: boolean; canRedo: boolean }; transaction: Omit<SlidesTransaction, 'records'> & {records?: SlidesTransactionRecord[]} }
 
 const OP_REJECTED = new Set(['GENERATION_CONFLICT','OP_REJECTED','SESSION_CLOSED','INVALID_SLIDE','HISTORY_BATCH_ACTIVE'])
 const OP_INVALID = new Set(['OPS_LIMIT','PAYLOAD_LIMIT','INVALID_OPS','INVALID_MEDIA','INVALID_ELEMENT','INVALID_GENERATED_PAGE','UNSUPPORTED_OP','UNSUPPORTED_FIELD','INVALID_TARGET','INVALID_PARAGRAPHS','INVALID_RUN','INVALID_FILL','INVALID_STROKE','INVALID_TABLE','INVALID_GEOMETRY','INVALID_KIND','INVALID_ROTATION','INVALID_LAYOUT','INVALID_TEXT','INVALID_FIT_WIDTH','RENDER_LIMIT','INVALID_MASTER_PART','MASTER_EDIT_REJECTED'])
@@ -241,6 +241,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
     entry.generation = view.generation
     entry.stateGeneration = view.stateGeneration
     entry.count = view.count
+    if (view.defaultFont) entry.defaultFont = view.defaultFont
     entry.size = view.size
     entry.sections = view.sections ?? entry.sections
     entry.history = { canUndo: view.canUndo, canRedo: view.canRedo }
@@ -250,7 +251,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
     const replacement = onlyRecord?.op.op === 'findReplace' && view.transaction.applied
       ? onlyRecord.after as {count: number; changedSlides: number[]}
       : undefined
-    const changed: number[] = replacement ? [...replacement.changedSlides] : [...(view.renumbered ?? [])]
+    const changed: number[] = view.themeChanged ? view.paths.map((_, index) => index) : replacement ? [...replacement.changedSlides] : [...(view.renumbered ?? [])]
     let orderChanged = false, index: number | undefined
     for (const rec of view.records) {
       const name = typeof rec.op === 'string' ? rec.op : String(rec.op?.op ?? '')
@@ -274,7 +275,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
       return slidePath ? {...record, slidePath} : record
     })}
     return {
-      generation: view.generation, dirty: dirty(entry), changed, created: view.created ?? [], size: view.size, sections: entry.sections, history: entry.history, transaction,
+      generation: view.generation, dirty: dirty(entry), defaultFont:entry.defaultFont, changed, created: view.created ?? [], size: view.size, sections: entry.sections, history: entry.history, transaction,
       ...(replacement ? { replacementCount: replacement.count } : {}),
       ...(orderChanged ? { order: view.paths } : {}),
       ...(index !== undefined ? { index } : {}),
@@ -284,10 +285,11 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
     if(completeDeck)entry.count=view.slides.length
     entry.generation = view.generation
     entry.stateGeneration = view.stateGeneration
+    if (view.defaultFont) entry.defaultFont = view.defaultFont
     entry.size = view.size
     entry.sections = view.sections ?? entry.sections
     entry.history = { canUndo: view.canUndo, canRedo: view.canRedo }
-    return { generation: view.generation, dirty: dirty(entry), size: view.size, slides: view.slides, sections: entry.sections, history: entry.history }
+    return { generation: view.generation, dirty: dirty(entry), defaultFont:entry.defaultFont, size: view.size, slides: view.slides, sections: entry.sections, history: entry.history }
   }
   const service = {
     async openOutline(token: string, fileId: string, input: SlidesReadInput, signal?: AbortSignal) {

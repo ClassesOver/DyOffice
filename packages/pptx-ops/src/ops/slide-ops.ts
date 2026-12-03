@@ -3,9 +3,7 @@
  * move/layout), backgrounds, transitions/animations/hidden, sections,
  * header-footer, notes/comments, find-replace, and the deck page size.
  * File dialogs, OS clipboard state, and RenderSlide rebuilding stay in the
- * IPC shims. applyTheme's document change (entry surgery) is an op; the
- * whole-deck reparse that refreshes resolved colors afterwards is a derived
- * view rebuild, not an edit, and stays in the shim.
+ * IPC shims. Theme edits refresh the in-memory slides from the edited parts.
  */
 import {
   addPicture,
@@ -791,8 +789,7 @@ register({
 // Theme swap as entry surgery: bake unsaved edits first (dirty slices saved
 // later would overwrite the surgery), patch theme parts + remap explicit
 // colors, then give background-less slides the theme base color so dark
-// themes don't leave white pages. The whole-deck reparse that refreshes
-// resolved colors afterwards is a derived view rebuild and stays in the shim.
+// themes don't leave white pages. Refresh resolved colors from the edited archive.
 register({
   name: 'applyTheme',
   validate(op) {
@@ -823,11 +820,12 @@ register({
     const remapped = remapDeckColors(ctx.opened, spec)
     let backgrounds = 0
     const lt1 = spec.colors.lt1
-    if ((patched > 0 || remapped > 0) && lt1) {
-      // The remap is entry surgery only — refresh the in-memory model from the
-      // remapped bytes first, or materializing a background below would rewrite
-      // exactly those slides from the stale model and undo the remap
-      ctx.opened.deck.slides = reparseDeck(ctx.opened).deck.slides
+    if (!patched && !remapped) return { op, after: { patched, remapped, backgrounds } }
+    // The remap is entry surgery only — refresh the in-memory model from the
+    // remapped bytes first, or materializing a background below would rewrite
+    // exactly those slides from the stale model and undo the remap
+    ctx.opened.deck.slides = reparseDeck(ctx.opened).deck.slides
+    if (lt1) {
       const slides = ctx.opened.deck.slides
       for (let i = 0; i < slides.length; i++) {
         const s = slides[i]!

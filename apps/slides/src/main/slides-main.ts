@@ -128,7 +128,6 @@ import {
   promoteSlideBackground,
   autofitGeneratedTextBoxes,
   parseTheme,
-  reparseDeck,
   savePptx,
   savePptxToFile,
   commitSaved,
@@ -4093,11 +4092,7 @@ export function registerSlidesIpc(): void {
       session.undoStack.pop()
       return null
     }
-    // Reparse so every element's resolved colors/fonts refresh. In-memory
-    // (reparseDeck) instead of savePptx -> openPptx: the zip roundtrip's
-    // contiguous buffer fails on large decks
-    session.opened = reparseDeck(session.opened)
-    // Reopening cleared element-level dirty; the session-level flag preserves the "unsaved" state (reset on save)
+    // The theme op rebuilt the slide models, clearing their element-level dirty flags.
     markMetaDirty(session)
     session.fitWidthPx = op.fitWidthPx
     return buildAllRenderSlides(session.opened, op.fitWidthPx)

@@ -26,7 +26,7 @@ export interface SlidesMasterEditResult {
   slide:SlidesRenderSlideLike; sourceId?:string
 }
 export interface PptxChildBinding { fileId: string; revision: string }
-export interface SlidesStepView { generation: number; stateGeneration: number; canUndo: boolean; canRedo: boolean; size: {cx:number;cy:number}; slides: SlidesRenderSlideLike[]; sections: SectionInfo[] }
+export interface SlidesStepView { defaultFont?: string; generation: number; stateGeneration: number; canUndo: boolean; canRedo: boolean; size: {cx:number;cy:number}; slides: SlidesRenderSlideLike[]; sections: SectionInfo[] }
 /** The child's apply result: the applied transaction records plus the post-transaction deck
  * outline (durable slide ids and part paths) that drives changed/order reporting. Records
  * carry the original op object (`op.op` is the op name) per the executor journal. */
@@ -38,6 +38,8 @@ export interface SlidesApplyOptions {
   requireRenderableDeck?: boolean
 }
 export interface SlidesApplyView {
+  defaultFont?: string
+  themeChanged?: boolean
   renumbered?: number[]
   generation: number; stateGeneration: number; canUndo: boolean; canRedo: boolean
   records: Array<{ op: { op: string }; slideId?: string; created?: string[]; after?: unknown }>

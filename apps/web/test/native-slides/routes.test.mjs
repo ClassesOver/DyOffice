@@ -101,6 +101,41 @@ test('Web replacement renders only matching pages and retains deck order after u
 
 })
 
+test('Web theme changes refresh scheme colors, survive export and undo in one step',async t=>{
+ const loadDeck=async()=>{
+  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+  const deck=new PptxGenJS()
+  for(let i=0;i<2;i++)deck.addSlide().addShape('rect',{x:1,y:1,w:2,h:1,fill:{color:'ABCDEF'}})
+  const zip=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer'}))
+  for(const path of ['ppt/slides/slide1.xml','ppt/slides/slide2.xml']){
+   const xml=await zip.file(path).async('string')
+   zip.file(path,xml.replace('<a:srgbClr val="ABCDEF"/>','<a:schemeClr val="accent1"/>'))
+  }
+  return zip.generateAsync({type:'nodebuffer'})
+ }
+ const {bridge,app,fileId,revision,editorId}=await nativeSlidesBridge(t,undefined,loadDeck)
+ const {api}=bridge
+ const colors=slides=>slides.map(slide=>slide.nodes.find(n=>n.type==='shape'&&!n.decoration).fill.color.toUpperCase())
+ const original=await api.openPptx(960)
+ const before=colors(original.slides)
+ const theme={name:'Ocean',colors:{accent1:'#0066CC'},minorFont:'Georgia',fitWidthPx:960}
+ const updated=await api.applyTheme(theme)
+ assert.ok(Array.isArray(updated))
+ assert.deepEqual(colors(updated),['#0066CC','#0066CC'])
+ const saved=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/export`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:1}})
+ assert.equal(saved.statusCode,200)
+ const reopened=await nativeSlidesBridge(t,undefined,()=>saved.rawPayload)
+ assert.deepEqual(colors((await reopened.bridge.api.openPptx(960)).slides),colors(updated))
+ assert.equal((await api.openPptx(960)).defaultFont,'Georgia')
+ assert.equal(await api.applyTheme(theme),null)
+ assert.deepEqual(colors(await api.undo()),before)
+ assert.equal((await api.openPptx(960)).defaultFont,original.defaultFont)
+ assert.equal(await api.isDirty(),false)
+ const invalid=await api.applyTheme({...theme,colors:{accent1:'invalid'}})
+ assert.match(invalid.error,/accent1/)
+ assert.deepEqual(colors(await api.redo()),colors(updated))
+})
+
 test('Web applies transitions and rehearsal timings without rendering the deck',async t=>{
  const {bridge,app}=await nativeSlidesBridge(t)
  const reads=[]

@@ -411,6 +411,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       // 先采用代数再唤醒排队读取；写操作仍使用调用时捕获的代数，绝不自动重试。
       if (!readOnly && method !== 'open' && method !== 'unlock-editing' && !disposed && epoch === openEpoch && session === captured && captured?.revision === revision && typeof result?.generation === 'number') {
         captured.generation = result.generation
+        if (typeof result.defaultFont === 'string') captured.defaultFont = result.defaultFont
         if (Array.isArray(result.sections)) sections = result.sections
       }
       return result
@@ -1692,7 +1693,9 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async applyTheme(input) {
       const current = requireSession()
       const {fitWidthPx: _fitWidthPx, ...theme} = input
-      const raw = await applyOps([op('applyTheme', theme)])
+      const raw = await runTransaction([op('applyTheme', theme)])
+      const failure = raw?.transaction?.failures?.[0]
+      if (failure && session === current) return {error: failure.error}
       if (!raw?.changed?.length || session !== current) return null
       return (await fetchDeck()).slides
     },
