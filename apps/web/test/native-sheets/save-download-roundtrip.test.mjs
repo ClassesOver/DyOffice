@@ -178,14 +178,43 @@ async function verifyAssistant(t, replay, live) {
   const openAssistant = page.getByRole('button', {name: 'Open AI assistant', exact: true})
   if (await openAssistant.isVisible()) await openAssistant.click()
   await expect(page.getByRole('button', {name: 'Model: ' + (live?.model ?? 'synthetic'), exact: true})).toBeVisible()
-  await page.locator('.ai-plus-btn').click()
-  const skills = page.getByRole('menuitem', {name: 'Skills', exact: true})
-  if (await skills.isVisible()) await skills.click()
-  await page.getByRole('menuitemcheckbox', {name: /alice-workbook/}).click()
-  await expect(page.getByText('bob-workbook', {exact: true})).toHaveCount(0)
+  async function selectWorkbookSkill() {
+    await page.locator('.ai-plus-btn').click()
+    const skills = page.getByRole('menuitem', {name: 'Skills', exact: true})
+    if (await skills.isVisible()) await skills.click()
+    await page.getByRole('menuitemcheckbox', {name: /alice-workbook/}).click()
+    await expect(page.getByText('bob-workbook', {exact: true})).toHaveCount(0)
+  }
+  await selectWorkbookSkill()
   const composer = page.getByRole('textbox', {name: 'AI instruction', exact: true})
-  await composer.fill(live ? 'What is the value of cell A2 on the Acceptance sheet? Return only the number.' : 'Summarize this workbook')
-  await composer.press('Enter')
+  if (net) {
+    const skillUrl = '**/api/v1/skills/alice-workbook'
+    const draft = '  Summarize this workbook  '
+    for (const nextDraft of ['A new question', '']) {
+      const reached = Promise.withResolvers(), release = Promise.withResolvers()
+      await page.route(skillUrl, async route => {
+        reached.resolve()
+        await release.promise
+        await route.continue()
+      }, {times: 1})
+      try {
+        await composer.fill(draft)
+        await composer.press('Enter')
+        await reached.promise
+        if (nextDraft) await composer.fill(nextDraft)
+        await page.locator('.copilot .ai-stop-btn').click()
+        await expect(composer).toHaveValue(nextDraft || draft)
+        assert.equal(net.writes, 0)
+        if (!nextDraft) await composer.press('Enter')
+      } finally {
+        release.resolve()
+      }
+      if (nextDraft) await selectWorkbookSkill()
+    }
+  } else {
+    await composer.fill('What is the value of cell A2 on the Acceptance sheet? Return only the number.')
+    await composer.press('Enter')
+  }
   await expect(page.locator('.copilot').getByText(live ? '12.5' : 'Verified workbook reply', {exact: true})).toBeVisible({timeout: 65_000})
   if (net) {
     const request = JSON.parse(net.wire)

@@ -28,6 +28,10 @@ PowerPoint 助手在发送前会先为本轮编辑打开撤销批次。Chromium 
 
 Chromium 在读取私有技能正文时暂缓 HTTP 响应。点击「停止」后，在放行响应之前，输入框已恢复原文，停止按钮已消失。取消的请求未调用上游模型。随后发送时，已恢复的技能随消息到达 Provider Gateway，下一轮普通消息也成功结算。此回归使用模拟上游模型。组件测试另覆盖等待长文档加载时立即重试，以及保留用户在等待期间另写的草稿。[浏览器回归](../../../apps/web/test/native-docs/assistant.test.mjs) [Word 面板回归](../../../apps/docs/tests/ai-panel-collapse.test.ts)
 
+### Excel 助手在读取技能时停止
+
+Chromium 在技能正文请求仍挂起时点击「停止」。若用户已另写问题，输入框保留新文字；若输入框为空，则恢复原草稿（含首尾空格）和已选技能。两次取消均未调用模拟上游模型。直接重试后，网关收到当前用户的技能指令并完成一次结算。此用例使用录制的工作簿读取结果，核对了原修订的 XLSX 字节。[Excel 助手浏览器回归](../../../apps/web/test/native-sheets/save-download-roundtrip.test.mjs)
+
 ### PDF 跨窗口新对话与未发送草稿
 
 在两个独立登录的 Chromium 窗口中打开同一 PDF，分别使用 1440 和 390 像素宽的视口。窄窗口输入草稿后，宽窗口新建对话。窄窗口清空旧消息并保留原草稿，模型请求数仍为两次。用户随后发送保留的草稿，模型请求包含新会话的上一条回答。刷新后两个窗口都只显示新会话的四条消息。此用例使用真实 PostgreSQL 和模拟模型。[跨窗口浏览器回归](../../../apps/web/test/local-browser/file-assistant-thread.test.mjs)

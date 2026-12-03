@@ -2106,13 +2106,7 @@ export function App({
         },
         onError: (error) => {
           hostRef.current?.setImageAttachments?.([])
-          const draft = recoverableDraftRef.current
-          recoverableDraftRef.current = undefined
-          if (draft && !composerTextRef.current && !attachmentsRef.current.length && !attachedSkillsRef.current.length) {
-            setPrompt(draft.text)
-            setAttachments(draft.attachments)
-            setAttachedSkills(draft.skills)
-          }
+          restoreRecoverableDraft()
           const runToken = assistantRunTokenRef.current
           assistantRunTokenRef.current = undefined
           if (runToken) host?.assistant?.control?.endRun?.(runToken, {text: error, cancelled: false, failed: true})
@@ -2314,6 +2308,16 @@ export function App({
     )
   }
 
+  function restoreRecoverableDraft(): void {
+    const draft = recoverableDraftRef.current
+    recoverableDraftRef.current = undefined
+    if (draft && !composerTextRef.current && !attachmentsRef.current.length && !attachedSkillsRef.current.length) {
+      setPrompt(draft.text)
+      setAttachments(draft.attachments)
+      setAttachedSkills(draft.skills)
+    }
+  }
+
   function runAgent(
     instruction: string,
     sentAttachments: readonly AttachmentMeta[],
@@ -2327,6 +2331,9 @@ export function App({
     if (!instruction.trim() || !loop || loop.busy || runStartingRef.current || harnessResumeRef.current) return
     const pending = {}
     runStartingRef.current = pending
+    recoverableDraftRef.current = host?.assistant && composerDraft !== undefined
+      ? { text: composerDraft, attachments: sentAttachments, skills: sentSkills }
+      : undefined
     // Freeze the selection scope for the whole run: users go on clicking around
     // while the AI works, so a live read would retarget "this column" mid-run.
     // Released in onDone/onError, which own the rest of the run teardown.
@@ -2346,16 +2353,13 @@ export function App({
         runStartingRef.current = null
         const runToken = assistantControl?.beginRun?.(instruction, continuationToken)
         if (assistantControl?.beginRun && !runToken) {
+          restoreRecoverableDraft()
           setAiBusy(false)
           setAiRunScope(undefined)
           patchLastAssistant(entry => ({...entry, streaming: false}))
           return
         }
         assistantRunTokenRef.current = runToken
-        const draft = composerDraft
-        recoverableDraftRef.current = host?.assistant && draft !== undefined
-          ? { text: draft, attachments: sentAttachments, skills: sentSkills }
-          : undefined
         if(handoff)return loop.runDocumentHandoff(withSkills,handoff)
         const imageContext = hostRef.current?.setImageAttachments?.(attachments)
         const modelInstruction = imageContext ? withSkills + '\n\n' + imageContext : withSkills
@@ -2407,6 +2411,7 @@ export function App({
     }
     if (runStartingRef.current) {
       runStartingRef.current = null
+      restoreRecoverableDraft()
       setAiRunScope(undefined)
       setAiBusy(false)
       setMessage(t('appAiStopped'))
@@ -2433,6 +2438,7 @@ export function App({
     assistantRunTokenRef.current = undefined
     pendingContinuationsRef.current = []
     runStartingRef.current = null
+    recoverableDraftRef.current = undefined
     hostRef.current?.setImageAttachments?.([])
     agentLoopRef.current?.reset()
     setAiRunScope(undefined)
