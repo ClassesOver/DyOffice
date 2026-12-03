@@ -1257,6 +1257,23 @@ test('local PPTX pictures use native image mutations and reject a stale file sel
   assert.equal(requests.length, 2)
 })
 
+test('Web slide resizing requests proportional table grids for single and multi-selection edits', async t => {
+  const createSlidesBridge = await bundleBridge(t)
+  const server = createSlidesMockServer({slideCount: 1})
+  const {bridge} = await openBridge(createSlidesBridge, server, t)
+  await bridge.api.openPptx(1280)
+
+  const page = {slideIndex: 0, fitWidthPx: 1280}
+  const item = {sourceId: 'e1-title', xPx: 20, yPx: 30, wPx: 300, hPx: 80, rotationDeg: 0}
+  await bridge.api.editTransform({...page, ...item})
+  await bridge.api.editTransformMulti({...page, items: [item, {...item, groupId: 'group'}]})
+  await bridge.api.batchEditTransform({...page, items: [item]})
+
+  assert.deepEqual(server.appliedOps().map(op => [op.group, op.resizeTableGrid]), [
+    [undefined, true], [undefined, true], ['group', undefined], [undefined, undefined],
+  ])
+})
+
 test('Web slides commits Edit Points and connector endpoints in slide EMUs',async t=>{
  const createSlidesBridge=await bundleBridge(t)
  const server=createSlidesMockServer({slideCount:1})

@@ -533,6 +533,14 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     const scale = current.size.cx / Math.max(1, fitWidthPx)
     return {x: Math.round(xPx * scale), y: Math.round(yPx * scale), cx: Math.round(wPx * scale), cy: Math.round(hPx * scale)}
   }
+  function transformOp(current: Session, slide: number, fitWidthPx: number, item: EditTransformMultiOp['items'][number]) {
+    return op('setTransform', {
+      target: {slide, el: item.sourceId},
+      box: emuBox(current, fitWidthPx, item.xPx, item.yPx, item.wPx, item.hPx),
+      rotDeg: item.rotationDeg,
+      ...(item.groupId ? {group: item.groupId} : {resizeTableGrid: true}),
+    })
+  }
   function createdId(raw:ApplyResponse){const value=raw.created?.[0];return typeof value==='string'?value:value?.id??''}
   async function imageBytes(input:{url?:string;base64?:string;ext?:string}){
     let base64=input.base64, mime=''
@@ -1098,14 +1106,14 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       // Drag previews stay local (each server transaction is an undo step); the release commit lands as one transaction.
       if (input.preview) return null
       const current = requireSession()
-      const payload = op('setTransform', {target: {slide: input.slideIndex, el: input.sourceId}, box: emuBox(current, input.fitWidthPx, input.xPx, input.yPx, input.wPx, input.hPx), rotDeg: input.rotationDeg, ...(input.groupId ? {group: input.groupId} : {})})
+      const payload = transformOp(current, input.slideIndex, input.fitWidthPx, input)
       const raw = await applyOps([payload])
       if (!raw?.changed?.length) return null
       return await fetchSlide(raw.changed[0]!)
     },
     async editTransformMulti(input: EditTransformMultiOp) {
       const current = requireSession()
-      const ops = input.items.map(item => op('setTransform', {target: {slide: input.slideIndex, el: item.sourceId}, box: emuBox(current, input.fitWidthPx, item.xPx, item.yPx, item.wPx, item.hPx), rotDeg: item.rotationDeg, ...(item.groupId ? {group: item.groupId} : {})}))
+      const ops = input.items.map(item => transformOp(current, input.slideIndex, input.fitWidthPx, item))
       const raw = await applyOps(ops)
       if (!raw?.changed?.length) return null
       return await fetchSlide(raw.changed[0]!)

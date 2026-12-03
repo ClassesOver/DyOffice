@@ -486,6 +486,8 @@ test('isolated AI ops preserve paragraph, shape and table formatting in the PPTX
  const image=media.file(/^ppt\/media\/image[0-9]+\.webp$/)[0]
  assert.equal(await image.async('base64'),webp.base64)
  assert.match(savedXml,/<a:gridCol w="2000000"\/><a:gridCol w="4000000"/)
+ assert.match(savedXml,/<a:tr h="900000"/)
+ assert.match(savedXml,/<a:tr h="1500000"/)
 })
 
 test('isolated session accepts GenOffice link, timing, animation and connector operations',async t=>{
