@@ -45,9 +45,18 @@ async function testLocalPictures(t,method){
   const canvas=document.createElement('canvas');canvas.width=4;canvas.height=3
   return canvas.toDataURL('image/jpeg').split(',')[1]
  }),'base64')
+ // JPEG markers may have extra 0xff fill bytes before the marker code.
+ const paddedJpeg=Buffer.concat([jpeg.subarray(0,2),Buffer.from([0xff,0xff]),jpeg.subarray(2)])
+ const dimensions=await page.evaluate(async base64=>{
+  const picture=new Image()
+  picture.src='data:image/jpeg;base64,'+base64
+  await picture.decode()
+  return [picture.naturalWidth,picture.naturalHeight]
+ },paddedJpeg.toString('base64'))
+ assert.deepEqual(dimensions,[4,3])
  const fixtures=[
   {name:'photo.PNG',mimeType:'application/octet-stream',buffer:PNG.sync.write(png),extension:/\.png$/},
-  {name:'camera.JPG',mimeType:'',buffer:jpeg,extension:/\.jpe?g$/},
+  {name:'camera.JPG',mimeType:'',buffer:paddedJpeg,extension:/\.jpe?g$/},
   {name:'animation.gif',mimeType:'application/octet-stream',buffer:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64'),extension:/\.gif$/},
  ]
  async function choose(file){
