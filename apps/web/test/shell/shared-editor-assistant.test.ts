@@ -29,6 +29,28 @@ test('Office messages stream through the shared assistant transport',async()=>{
  expect(f.stream).toHaveBeenCalledOnce();expect(f.host.textContent).toContain('流式回答')
 })
 
+test('PDF assistant announces model and tool phases throughout the turn',async()=>{
+ const f=fixture(),gate=Promise.withResolvers<{summary:string;output:string}>()
+ const assistant={...(f.assistant as object),extraSkills:[{
+  id:'pdf',systemPrompt:'Read the PDF',tools:[{name:'read_pdf',description:'Read',inputSchema:{type:'object'}}],
+  executeTool:()=>gate.promise,
+ }]} as never
+ f.stream.mockImplementation(()=>({cancel(){}}))
+ await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant,lang:'en',preset:{text:'Read this PDF',nonce:1}})))
+ const status=()=>f.host.querySelector('.ai-typing')?.getAttribute('aria-label')
+ expect(status()).toBe('Thinking')
+ const first=f.stream.mock.calls[0]![1]
+ await act(async()=>{first.onToolCall({id:'read',name:'read_pdf',input:{}});first.onDone()})
+ expect(status()).toBe('Working')
+ await act(async()=>gate.resolve({summary:'Read PDF',output:'Page one'}))
+ expect(status()).toBe('Thinking')
+ const second=f.stream.mock.calls[1]![1]
+ await act(async()=>second.onDelta('Partial reply'))
+ expect(status()).toBe('Replying')
+ await act(async()=>second.onDone())
+ expect(status()).toBeUndefined()
+})
+
 test('PDF assistant shows the attached picture before and after sending the message',async()=>{
  const f=fixture()
  const file=new File(['image'],'diagram.png',{type:'image/png'})

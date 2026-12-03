@@ -79,6 +79,8 @@ test('native PDF assistant confines wide content and follows streamed replies un
  await assistant.getByRole('button',{name:'发送',exact:true}).click()
  try{
   await expect(assistant.getByText('Paragraph 54',{exact:true})).toBeAttached()
+  const replying=assistant.getByRole('status',{name:'正在回复',exact:true})
+  await expect(replying).toBeVisible()
   const bottomGap=()=>chat.evaluate(node=>node.scrollHeight-node.clientHeight-node.scrollTop)
   await expect.poll(bottomGap).toBeLessThan(2)
   await chat.evaluate(node=>new Promise(resolve=>{node.addEventListener('scroll',resolve,{once:true});node.scrollTop=100}))
@@ -90,6 +92,7 @@ test('native PDF assistant confines wide content and follows streamed replies un
   await expect.poll(bottomGap).toBeLessThan(2)
   last.resolve()
   await expect(assistant.getByText('Final paragraph',{exact:true})).toBeAttached()
+  await expect(replying).toHaveCount(0)
   await expect.poll(bottomGap).toBeLessThan(2)
  }finally{middle.resolve();last.resolve()}
  assert.equal((await f.files.openFile(f.alice.token,source.fileId)).file.revision,source.revision)

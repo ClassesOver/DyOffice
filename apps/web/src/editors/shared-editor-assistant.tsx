@@ -2,8 +2,9 @@ import {bindDocumentHandoff,createAttachmentsSkill,withAttachedSkills,ATTACHMENT
 import {useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
 import {AgentLoop,composeSkills} from '../../../../packages/agent-core/src/index'
 import type {AiPanelPrefs,AiPanelSide} from '@genoffice/ui/ai-panel-prefs'
-import {AI_QUEUE_LABELS,AiQueueStrip,useChatRunQueue,AiComposer,AiScopeQuote,type AiScopeQuoteData,AiPanelSideButton,AiSkillChips,AiSkillsMenu,Markdown,SentAttachments,useAiPanelResize,useAiPanelPrefs,useAssistantFileHistory,useAssistantFocusRoot,type MarkdownNav,type AiAttachmentLike} from '@genoffice/ui'
+import {AI_QUEUE_LABELS,AiQueueStrip,AiTypingIndicator,useChatRunQueue,AiComposer,AiScopeQuote,type AiScopeQuoteData,AiPanelSideButton,AiSkillChips,AiSkillsMenu,Markdown,SentAttachments,useAiPanelResize,useAiPanelPrefs,useAssistantFileHistory,useAssistantFocusRoot,type MarkdownNav,type AiAttachmentLike} from '@genoffice/ui'
 import {GensparkMark,IconNewChat} from '../../../docs/src/renderer/components/icons'
+import {strings as pdfStrings} from '../../../pdf/src/renderer/i18n/strings'
 import {ToolChipList,type ToolActivity} from '../../../pdf/src/renderer/ai/AiPanel'
 import type {createEditorAssistant} from './assistant'
 import '@genoffice/ui/ai-model-picker.css'
@@ -27,6 +28,7 @@ export function resolveTurnImageAttachment(reference:string,signal?:AbortSignal)
 
 export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActions,selectionHint,getSelectionQuote,preset,onPresetHandled,widthKey,onMovePanel,onLocalEditDone,assistantNav,imageAttachmentReferences=false}:{assistant:Assistant;lang:'zh'|'en';context?:string;emptyActions?:ReactNode;selectionHint?:ReactNode;getSelectionQuote?:()=>AiScopeQuoteData|undefined;dock?:{collapsed:boolean;setCollapsed(value:boolean):void};preset?:AssistantPreset|null;onPresetHandled?:(preset:AssistantPreset)=>void;widthKey?:string;onMovePanel?:(side:AiPanelSide)=>Promise<AiPanelPrefs>;onLocalEditDone?:()=>void;assistantNav?:MarkdownNav;imageAttachmentReferences?:boolean}){
  const [items,setItems]=useState<ChatItem[]>([]),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
+ const [phase,setPhase]=useState<'aiThinking'|'aiWorking'|'aiReplying'>('aiThinking')
  const [files,setFiles]=useState<DraftFile[]>([]),[attaching,setAttaching]=useState(false)
  const [dragOver,setDragOver]=useState(false)
  const [skills,setSkills]=useState<string[]>([]),[readingSkills,setReadingSkills]=useState(false)
@@ -95,8 +97,10 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
    // Browser-local attachment handles cannot be recovered after a refresh.
    canCheckpointHarness:()=>!activeFiles.current.length,
    events:{
-    onText:text=>{if(text){recoverableDraft.current=undefined;patchReply(()=>({text}))}},
+    onTurnEnd:()=>setPhase('aiThinking'),
+    onText:text=>{if(text){setPhase('aiReplying');recoverableDraft.current=undefined;patchReply(()=>({text}))}},
     onToolStart:call=>{
+     setPhase('aiWorking')
      recoverableDraft.current=undefined
      patchReply(last=>({tools:[...(last.tools??[]),{name:call.name,summary:call.name.replace(/[_-]+/g,' '),running:true}]}))
     },
@@ -164,7 +168,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
    if(!task)return
    attempted.add(task.id)
    const observer=new AbortController()
-   resuming.current=observer;setBusy(true);setError('')
+   resuming.current=observer;setPhase('aiThinking');setBusy(true);setError('')
    void (async()=>{
     let started=false
     try{
@@ -206,7 +210,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
   localEdit.current=handoff?undefined:'local'
   const previews=Object.fromEntries(attachments.flatMap(file=>file.image?[[file.path,imagePreview(file.image)]]:[]))
   const scope=handoff||continuationToken?undefined:getSelectionQuote?.()
-  runToken.current=token;setError('');setItems(current=>[...current,{id:seq.current++,role:'user',text:instruction,scope,previews,files:attachments.map(({path,name,ext,sizeBytes})=>({path,name,ext,sizeBytes})),skills:composerDraft?.skills,...(handoff&&{sender:'dsh' as const})},{id:seq.current++,role:'assistant',text:''}]);setBusy(true)
+  runToken.current=token;setPhase('aiThinking');setError('');setItems(current=>[...current,{id:seq.current++,role:'user',text:instruction,scope,previews,files:attachments.map(({path,name,ext,sizeBytes})=>({path,name,ext,sizeBytes})),skills:composerDraft?.skills,...(handoff&&{sender:'dsh' as const})},{id:seq.current++,role:'assistant',text:''}]);setBusy(true)
   try{
    if(handoff)return loop.runDocumentHandoff(instruction,handoff)
    if(imageAttachmentReferences){
@@ -352,13 +356,14 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
  const messages:ReactNode=<>
   {items.map((item,index)=><div data-sender={item.sender} className={`ai-msg ai-msg-${item.role}`} key={item.id}>
    {!!item.tools?.length&&<ToolChipList tools={item.tools} requestRunning={busy&&index===items.length-1}/>}
-   {item.text?<>
+   {item.text&&<>
     {item.scope&&<AiScopeQuote scope={item.scope}/>}
     {!!item.files?.length&&<SentAttachments atts={item.files} previews={item.previews??{}}/>}
     {item.role==='user'?<span dir="auto" style={{whiteSpace:'pre-wrap'}}>{item.text}</span>:<Markdown text={item.text} nav={assistantNav}/>}
     <AiSkillChips lang={lang} names={item.skills??[]}/>
-   </>:busy&&item.role==='assistant'&&index===items.length-1&&!item.tools?.length?<span role="status">{lang==='zh'?'正在思考…':'Thinking…'}</span>:null}
+   </>}
   </div>)}
+  {busy&&<AiTypingIndicator label={pdfStrings[lang][phase]}/>}
   {error&&<p role="alert">{error}</p>}
  </>
  return <div ref={focusRoot} className={`ai-dock shared-assistant-dock${collapsed?' collapsed':''}${collapsed&&!railEnabled?' ai-dock-off':''}${resizing?' ai-panel-resizing':''}`} style={widthKey?{'--ai-panel-width':`${width}px`} as CSSProperties:undefined}>
