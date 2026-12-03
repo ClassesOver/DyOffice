@@ -491,13 +491,14 @@ type WritePageRewrite = () => Promise<SavePdfResult>
 type PreparePageRewrite = () => WritePageRewrite | Promise<WritePageRewrite | null>
 type PageRewriteRun = { write: WritePageRewrite; afterReload?: () => void; restore?: boolean }
 
-export default function App({ hostReadOnly = false, hostInspectDocument, hostLastZoomStorage, hostSave, hostSaveCopy, hostOpenFile, hostAssistant, hostAssistantOpenState, hostLifecycle, hostDownloadUrl, hostReview, hostPageOverlay, hostFindSensitive, hostRedact, hostRedactionPending, hostImageBakePreview, hostOcr, hostMergePdf, hostProtectCopy, hostPageLimits, hostConvertOffice, hostReduceFileSize, hostCertificateWorkspaceIntro, hostImageFolder, hostSavePrintSelection }: {
+export default function App({ hostReadOnly = false, hostInspectDocument, hostReadingStorage, hostViewStateKey, hostSave, hostSaveCopy, hostOpenFile, hostAssistant, hostAssistantOpenState, hostLifecycle, hostDownloadUrl, hostReview, hostPageOverlay, hostFindSensitive, hostRedact, hostRedactionPending, hostImageBakePreview, hostOcr, hostMergePdf, hostProtectCopy, hostPageLimits, hostConvertOffice, hostReduceFileSize, hostCertificateWorkspaceIntro, hostImageFolder, hostSavePrintSelection }: {
   hostReadOnly?: boolean
   hostInspectDocument?: (bytes: Uint8Array, encrypted: boolean) => Promise<{
     restriction: string | null
     staticFormFills: StaticFormFillRecord[]
   }>
-  hostLastZoomStorage?: Pick<Storage, 'getItem' | 'setItem'>
+  hostReadingStorage?: Pick<Storage, 'getItem' | 'setItem'>
+  hostViewStateKey?: string
   hostLifecycle?: (editor: PdfHostLifecycle | null) => void
   hostAssistantOpenState?: boolean
   hostAssistant?: (view: PdfAssistantView) => ReactNode
@@ -1876,13 +1877,13 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
         // Silently restore the last reading position (WPS-style). A saved custom
         // zoom (fitMode null) must be applied before 'ready', or the initial
         // fit-width recompute would take over; fit modes are recomputed anyway.
-        const savedView = loadViewState(path)
+        const savedView = loadViewState(hostViewStateKey ?? path, hostReadingStorage)
         if (savedView) {
           pendingViewRestoreRef.current = savedView
           applyOpeningZoom(savedView)
         } else {
           const pref = await window.pdfApi.getDefaultZoom().catch(() => 'width' as const)
-          const zoom = pref === 'last' ? loadLastZoom(hostLastZoomStorage) : null
+          const zoom = pref === 'last' ? loadLastZoom(hostReadingStorage) : null
           applyOpeningZoom(zoom ?? { scale: 1, fitMode: pref === 'page' ? 'page' : 'width' })
         }
         setStatus('ready')
@@ -1913,7 +1914,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
         setStatus('error')
       }
     },
-    [loadDoc, applyOpeningZoom, hostLastZoomStorage],
+    [loadDoc, applyOpeningZoom, hostReadingStorage, hostViewStateKey],
   )
 
   useEffect(() => {
@@ -2115,9 +2116,9 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
       scale,
       fitMode: fitModeRef.current,
     })
-    saveViewState(filePath, zoom ? { ...current, ...zoom } : current)
-    saveLastZoom(zoom ?? { scale, fitMode: fitModeRef.current }, hostLastZoomStorage)
-  }, [status, filePath, rows, rowSize, visList, scale, hostLastZoomStorage])
+    saveViewState(hostViewStateKey ?? filePath, zoom ? { ...current, ...zoom } : current, hostReadingStorage)
+    saveLastZoom(zoom ?? { scale, fitMode: fitModeRef.current }, hostReadingStorage)
+  }, [status, filePath, rows, rowSize, visList, scale, hostReadingStorage, hostViewStateKey])
 
   /** Persist the reading position after scrolling, and flush on page close. */
   useEffect(() => {

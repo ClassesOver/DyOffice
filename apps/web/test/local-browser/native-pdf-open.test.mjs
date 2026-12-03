@@ -116,6 +116,7 @@ test('workspace PDF zoom follows personal settings and keeps the last zoom withi
  for(const account of [f.alice,f.bob])await f.preferences.update(account.token,{language:'en',restoreSession:false,showAssistant:false})
  const doc=await PDFDocument.create()
  doc.addPage([400,1200]).drawText('PDF zoom fixture',{x:50,y:1100})
+ doc.addPage([400,1200])
  const bytes=Buffer.from(await doc.save())
  const files=[]
  for(const [index,account] of [f.alice,f.alice,f.alice,f.bob].entries()){
@@ -155,6 +156,12 @@ test('workspace PDF zoom follows personal settings and keeps the last zoom withi
  await page.locator('.status-bar').getByRole('button',{name:'Zoom in',exact:true}).click()
  await expect.poll(zoom).toBeGreaterThan(pageZoom)
  const custom=await zoom()
+ const scroll=page.locator('.pdf-scroll')
+ await scroll.evaluate(el=>{el.scrollTop=420})
+ await expect.poll(()=>page.evaluate(id=>{
+  const key=Object.keys(localStorage).find(key=>key.startsWith('genoffice-pdf-view-state:'))
+  return key?JSON.parse(localStorage.getItem(key))[id]?.frac:0
+ },files[0].fileId)).toBeGreaterThan(0.1)
  await setDefault('last')
  await open(1)
  await expect.poll(zoom).toBe(custom)
@@ -162,12 +169,20 @@ test('workspace PDF zoom follows personal settings and keeps the last zoom withi
  await open(2)
  await expect.poll(zoom).toBeGreaterThan(100)
  const widthZoom=await zoom()
+ await f.files.renameFile(f.alice.token,files[0].fileId,'Renamed.pdf')
  await open(0)
  await expect.poll(zoom).toBe(custom)
+ await expect.poll(()=>scroll.evaluate(el=>Math.abs(el.scrollTop-420))).toBeLessThan(4)
  await page.goto('about:blank')
  await page.context().clearCookies()
  await login('bob')
  await setDefault('last')
+ // Older web versions kept every account's reading positions in one browser-wide map.
+ await page.evaluate(id=>{
+  localStorage.setItem('genoffice-pdf-view-state',JSON.stringify({
+   ['/web-pdf/'+id+'/zoom-3.pdf']:{page:2,frac:0.5,scale:0.4,fitMode:null,at:Date.now()},
+  }))
+ },files[3].fileId)
  await open(3)
  await expect.poll(zoom).toBe(widthZoom)
  assert.equal((await f.preferences.get(f.alice.token)).pdfDefaultZoom,'width')
