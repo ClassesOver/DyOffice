@@ -130,7 +130,7 @@ export function SlideShowView({
   const keysRef = useRef<ShapeKey[][]>([])
   const curIdx = order[pos]
   const slide = slides[curIdx!]
-  const pageData = useShowPageData(slides, curIdx, readShowPage)
+  const pageData = useShowPageData(slides, curIdx, readShowPage).get(curIdx!)
   const pageReady = covered && pageData !== undefined
   /** Morph tween in progress: previous/target page original indexes + replay nonce */
   const [morph, setMorph] = useState<{ fromIdx: number; toIdx: number; nonce: number } | null>(null)

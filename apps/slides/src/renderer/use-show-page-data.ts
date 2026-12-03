@@ -7,7 +7,7 @@ export function useShowPageData<T>(
   slides: readonly RenderSlide[],
   index: number | undefined,
   read: (index: number) => Promise<T>,
-): T | undefined {
+): ReadonlyMap<number, T> {
   const cache = useMemo(() => {
     const pages = new Map<number, T>()
     const pending = new Map<number, Promise<void>>()
@@ -39,5 +39,5 @@ export function useShowPageData<T>(
       window.clearTimeout(timer)
     }
   }, [slides, cache])
-  return page
+  return cache.pages
 }

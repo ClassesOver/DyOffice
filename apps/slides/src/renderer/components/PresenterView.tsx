@@ -17,6 +17,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RenderSlide } from '@genoffice/pptx-render'
 import type { ShowSyncState } from '../../shared/ipc'
+import type { BrowserAudienceDeck } from './AudienceView'
 import { AnimatedSlideStage, useAnimPlayer } from './AnimatedSlide'
 import { ShowMediaLayer } from './ShowMediaLayer'
 import { useI18n } from '../i18n/locale'
@@ -46,6 +47,7 @@ const PEN_COLOR = '#e53935'
 
 export interface PresenterBrowserAudience {
   active: boolean
+  render?: (deck: BrowserAudienceDeck) => React.ReactNode
   openLabel: string
   blockedMessage: string
   open: () => boolean
@@ -145,7 +147,8 @@ export function PresenterView({
   const laserSentAtRef = useRef(0)
 
   const currentSlideIndex = order[pos]!
-  const pageData = useShowPageData(slides, currentSlideIndex, readPresenterPage)
+  const pages = useShowPageData(slides, currentSlideIndex, readPresenterPage)
+  const pageData = pages.get(currentSlideIndex)
   const [narration, setNarration] = useState<{index:number;ids:Set<string>}>()
   useEffect(() => {
     if (externalAudio) return
@@ -670,6 +673,7 @@ export function PresenterView({
           </div>
         ))}
       </div>
+      {browserAudience?.render?.({ slides, images, animationsForSlide: index => pages.get(index)?.animations })}
     </div>
   )
 }

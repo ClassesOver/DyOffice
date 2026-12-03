@@ -1979,10 +1979,12 @@ test('Web presenter plays the current slide while later notes and animations loa
     await route.continue()
   })
   const label=page.locator('.pv-nav-label')
-  const color=()=>page.locator('.pv-stagebox canvas').first().evaluate(canvas=>{
+  const color=canvas=>canvas.first().evaluate(canvas=>{
     const x=Math.floor(250*canvas.width/960),y=Math.floor(185*canvas.height/540)
     return Array.from(canvas.getContext('2d').getImageData(x,y,1,1).data)
   })
+  const presenterCanvas=page.locator('.pv-stagebox canvas')
+  let audience
   try {
     await page.getByRole('button',{name:'Presenter View',exact:true}).click()
     await started[0].promise
@@ -1992,29 +1994,36 @@ test('Web presenter plays the current slide while later notes and animations loa
     gates[0].resolve()
     await started[1].promise
     await expect(page.locator('.pv-notes')).toHaveText('Opening remarks')
-    await expect.poll(color).not.toEqual([255,0,0,255])
+    const popup=page.waitForEvent('popup')
+    await page.getByRole('button',{name:'Open Audience Window',exact:true}).click()
+    audience=await popup
+    const audienceCanvas=audience.locator('.ss-frame canvas')
+    await expect(audienceCanvas.first()).toBeVisible()
+    await expect(audience.locator('body')).not.toContainText('Opening remarks')
+    await expect.poll(()=>color(audienceCanvas)).not.toEqual([255,0,0,255])
+    await expect.poll(()=>color(presenterCanvas)).not.toEqual([255,0,0,255])
     await page.keyboard.press('ArrowRight')
-    await expect.poll(color).toEqual([255,0,0,255])
+    await expect.poll(()=>color(presenterCanvas)).toEqual([255,0,0,255])
+    await expect.poll(()=>color(audienceCanvas)).toEqual([255,0,0,255])
     await expect(label).toHaveText('Slide 1 of 2')
     await page.keyboard.press('ArrowRight')
     await expect(label).toHaveText('Slide 2 of 2')
     await expect.poll(()=>page.evaluate(async()=>(await window.slidesApi.audienceReady())?.idx)).toBe(0)
     await page.keyboard.press('ArrowRight')
     await expect(page.locator('.pv-end')).toHaveCount(0)
+    await expect.poll(()=>color(audienceCanvas)).toEqual([255,0,0,255])
     await page.keyboard.press('b')
+    await expect(audience.locator('.ss-black')).toBeVisible()
     await expect.poll(()=>page.evaluate(async()=>(await window.slidesApi.audienceReady())?.black)).toBe(true)
     await page.keyboard.press('b')
   } finally { for(const gate of gates)gate.resolve() }
   await expect(page.locator('.pv-notes')).toHaveText('Closing remarks')
   await expect.poll(()=>page.evaluate(async()=>(await window.slidesApi.audienceReady())?.idx)).toBe(1)
-  const [audience]=await Promise.all([
-    page.waitForEvent('popup'),
-    page.getByRole('button',{name:'Open Audience Window',exact:true}).click(),
-  ])
-  await expect(audience.locator('.ss-frame canvas').first()).toBeVisible()
+  await expect.poll(()=>color(audience.locator('.ss-frame canvas'))).not.toEqual([255,0,0,255])
   await audience.keyboard.press('ArrowLeft')
   await expect(page.locator('.pv-notes')).toHaveText('Opening remarks')
-  await expect.poll(color).toEqual([255,0,0,255])
+  await expect.poll(()=>color(presenterCanvas)).toEqual([255,0,0,255])
+  await expect.poll(()=>color(audience.locator('.ss-frame canvas'))).toEqual([255,0,0,255])
 })
 
 test('Web presenter opens and exits without a second display or an unhandled error',{timeout:90000},async t=>{

@@ -27,7 +27,7 @@ import {createPdfExtraction,MAX_WORKSPACE_COPY_BYTES} from './pdf-extraction'
 import type {RevisionRef} from '../../../../packages/web-contracts/src/api'
 import {ASSISTANT_FORMAT_TOOLS} from '../../../../packages/web-contracts/src/assistant.ts'
 import {App, type SlidesAppHost, type SlidesEditorHandle} from '../../../slides/src/renderer/App'
-import {AudienceView} from '../../../slides/src/renderer/components/AudienceView'
+import {BrowserAudienceView} from '../../../slides/src/renderer/components/AudienceView'
 import {LocaleProvider, setModuleLang} from '../../../slides/src/renderer/i18n/locale'
 import {installCanvasKerning} from '../../../slides/src/renderer/canvas-kerning'
 import type {SlidesApi} from '../../../slides/src/shared/ipc'
@@ -410,6 +410,12 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       blockedMessage:chinese?'无法打开观众窗口，请允许弹出窗口后重试。':'Allow pop-ups to open the audience window.',
       open:()=>!disposed&&!closing&&host.getState(fileId).status!=='unauthorized'&&audience.open(),
       end:audience.end,
+      render:deck=>audienceWindow&&createPortal(<>
+        <BrowserAudienceView target={audienceWindow} deck={deck}/>
+        <button type="button" className="dyoffice-audience-fullscreen" onClick={()=>{
+          void audienceWindow.document.documentElement.requestFullscreen?.().catch(()=>{})
+        }}>{chinese?'全屏放映':'Enter Full Screen'}</button>
+      </>,audienceWindow.document.body),
     }
     hostProps.browserPdfExport=exportPdf
     hostProps.searchablePdf=searchablePdf
@@ -479,12 +485,6 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
             ?(chinese?'确认演示文稿副本':'Confirm PowerPoint copy'):(chinese?'确认 PDF 保存':'Confirm PDF save')}</button>,
         }] : []),
       ]} />
-      {audienceWindow&&createPortal(<>
-        <AudienceView target={audienceWindow}/>
-        <button type="button" className="dyoffice-audience-fullscreen" onClick={()=>{
-          void audienceWindow.document.documentElement.requestFullscreen?.().catch(()=>{})
-        }}>{chinese?'全屏放映':'Enter Full Screen'}</button>
-      </>,audienceWindow.document.body)}
       {editorMounted ? <App host={hostProps} /> : showAssistant && sharedAssistant &&
         <section className="ai-chat" aria-label={locale==='zh'?'Office 助手对话':'Office assistant conversation'}>
           {sharedAssistant.workspace.conversation(null)}
