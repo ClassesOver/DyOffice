@@ -2,11 +2,12 @@ import {bindDocumentHandoff,createAttachmentsSkill,withAttachedSkills,ATTACHMENT
 import {useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
 import {AgentLoop,composeSkills} from '../../../../packages/agent-core/src/index'
 import type {AiPanelPrefs,AiPanelSide} from '@genoffice/ui/ai-panel-prefs'
-import {AiComposer,AiPanelSideButton,AiSkillChips,AiSkillsMenu,Markdown,SentAttachments,useAiPanelResize,useAiPanelPrefs,useAssistantFileHistory,useAssistantFocusRoot,type MarkdownNav,type AiAttachmentLike} from '@genoffice/ui'
+import {AI_QUEUE_LABELS,AiQueueStrip,useChatRunQueue,AiComposer,AiPanelSideButton,AiSkillChips,AiSkillsMenu,Markdown,SentAttachments,useAiPanelResize,useAiPanelPrefs,useAssistantFileHistory,useAssistantFocusRoot,type MarkdownNav,type AiAttachmentLike} from '@genoffice/ui'
 import {GensparkMark,IconNewChat} from '../../../docs/src/renderer/components/icons'
 import {ToolChipList,type ToolActivity} from '../../../pdf/src/renderer/ai/AiPanel'
 import type {createEditorAssistant} from './assistant'
 import '@genoffice/ui/ai-model-picker.css'
+import '@genoffice/ui/ai-queue-strip.css'
 import './shared-editor-assistant.css'
 import './ai-dock-theme.css'
 
@@ -262,11 +263,16 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
   draftVersion.current++
   setSkills(current=>current.includes(name)?current.filter(item=>item!==name):[...current,name])
  }
- async function send(){
+ const queue=useChatRunQueue<{draft:ComposerDraft;bodies:AttachedSkill[]}>({
+  busy:busy||readingSkills||attaching,
+  submit:(text,entry)=>assistant.workspace.isOffice()&&runOffice(text,undefined,undefined,{...entry.draft,text},entry.bodies)===true,
+ })
+ async function send(enqueue=false){
   const text=draft.trim()
-  if(!text||busy||loop.busy||resuming.current||addingFiles.current||pendingSkills.current)return
+  if(!text||(!enqueue&&(busy||loop.busy))||resuming.current||addingFiles.current||pendingSkills.current)return
   setError('')
   if(!assistant.workspace.isOffice()){
+   if(enqueue)return
    const hasExtras=files.length>0||skills.length>0
    if(hasExtras){await assistant.workspace.submit(text,true);return}
    const id=seq.current++, version=draftVersion.current
@@ -294,6 +300,10 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
    if(preparation.signal.aborted||draftVersion.current!==original.version)return
   }
   setDraft('');setFiles([]);setSkills([])
+  if(enqueue){
+   queue.enqueue(text,{draft:{...original,version:++draftVersion.current},bodies})
+   return
+  }
   if(!runOffice(text,undefined,undefined,original,bodies)){
    recoverableDraft.current=undefined
    setDraft(draft);setFiles(files);setSkills(skills)
@@ -311,13 +321,14 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
  })
  useEffect(()=>{if(preset)sendPreset(preset)},[preset])
  function stop(){
+  queue.hold()
   if(pendingSkills.current){
    pendingSkills.current.abort();pendingSkills.current=undefined;setReadingSkills(false)
-   return
   }
   resuming.current?.abort();loop.cancel()
  }
  function newChat(){
+  queue.clear()
   chatVersion.current++;draftVersion.current++
   pendingSkills.current?.abort();pendingSkills.current=undefined;setReadingSkills(false)
   resuming.current?.abort();resuming.current=undefined
@@ -363,7 +374,10 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
   {assistant.workspace.panel}
   <div className="shared-assistant-feed ai-chat">{!items.length&&!hasFileHistory&&<div className="ai-chat-empty"><div className="ai-chat-empty-title">{lang==='zh'?'可以帮你做什么？':'How can I help?'}</div><div className="ai-chat-empty-body">{lang==='zh'?'总结内容、核对信息，或描述需要完成的修改。':'Summarize content, check details, or describe a change.'}</div></div>}{conversation?conversation(messages,assistantNav?[assistantNav]:[]):messages}</div>
   <div className="shared-editor-assistant-composer ai-composer">
-   <AiComposer value={draft} busy={busy||readingSkills} sendDisabled={attaching} textareaRef={inputRef} ariaLabel={lang==='zh'?'消息':'Message'} placeholder={lang==='zh'?'描述你想完成的事…':'Describe what you want done…'} hintIdle="" hintBusy="" sendLabel={lang==='zh'?'发送':'Send'} stopLabel={lang==='zh'?'停止':'Stop'} iconOnly header={<>
+   <AiComposer queueStrip={<AiQueueStrip items={queue.queued} labels={AI_QUEUE_LABELS[lang]} paused={queue.paused}
+    onTogglePause={queue.togglePaused} onUpdate={queue.update} onRemove={queue.remove} onClear={queue.clear} onMove={queue.move}/>}
+    onQueue={busy&&!readingSkills&&!resuming.current&&assistant.workspace.isOffice()?()=>void send(true):undefined}
+    queuePlaceholder={AI_QUEUE_LABELS[lang].queuePlaceholder} value={draft} busy={busy||readingSkills} sendDisabled={attaching} textareaRef={inputRef} ariaLabel={lang==='zh'?'消息':'Message'} placeholder={lang==='zh'?'描述你想完成的事…':'Describe what you want done…'} hintIdle="" hintBusy="" sendLabel={lang==='zh'?'发送':'Send'} stopLabel={lang==='zh'?'停止':'Stop'} iconOnly header={<>
    <AiSkillChips lang={lang} names={skills} onRemove={toggleSkill}/>
    {readingSkills&&<span role="status">{lang==='zh'?'正在读取技能…':'Reading skills…'}</span>}
    {(files.length>0||attaching)&&<div className="shared-assistant-file-list">

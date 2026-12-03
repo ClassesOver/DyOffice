@@ -98,6 +98,41 @@ test.each([true,false])('PDF composer waits for the attachment result before sen
  expect(f.stream).toHaveBeenCalledOnce()
 })
 
+test.each(['finish','stop','reset'])('PDF handles a queued follow-up when the current run ends with %s',async action=>{
+ const f=fixture()
+ let finish!:()=>void
+ f.stream.mockImplementation((_input,callbacks)=>{
+  finish=()=>{callbacks.onDelta('Done');callbacks.onDone()}
+  return {cancel(){callbacks.onDone()}}
+ })
+ await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant:f.assistant,lang:'en'})))
+ const input=f.host.querySelector('textarea')!
+ const type=(text:string)=>act(async()=>{
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,text)
+  input.dispatchEvent(new Event('input',{bubbles:true}))
+ })
+ const enter=()=>act(async()=>{input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))})
+ await type('First question');await enter()
+ await type('Follow up');await enter()
+ expect(f.stream).toHaveBeenCalledTimes(1)
+ expect(input.value).toBe('')
+ expect(f.host.querySelector('.ai-queue-toggle')?.textContent).toContain('1')
+ await type('Unsent draft')
+ if(action==='reset')await act(async()=>f.host.querySelector<HTMLButtonElement>('[aria-label="New chat"]')!.click())
+ else if(action==='stop'){
+  await act(async()=>f.host.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
+  expect(f.stream).toHaveBeenCalledTimes(1)
+  await act(async()=>f.host.querySelector<HTMLButtonElement>('[aria-label="Resume the queue"]')!.click())
+ }else await act(async()=>finish())
+ expect(f.host.querySelector('.ai-queue-toggle')).toBeNull()
+ expect(f.stream).toHaveBeenCalledTimes(action==='reset'?1:2)
+ if(action!=='reset'){
+  expect(f.stream.mock.calls[1]![0].messages.at(-1).text).toContain('Follow up')
+  await act(async()=>finish())
+ }
+ expect(input.value).toBe('Unsent draft')
+})
+
 test('shared chat shows the final reply without an execution card and preserves tool results',async()=>{
  const f=fixture(),onLocalEditDone=vi.fn()
  const output=JSON.stringify({items:[
