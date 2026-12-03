@@ -1,5 +1,5 @@
 import type { PdfHostImageFolder } from '../../../pdf/src/renderer/page-image-export'
-import { exportPdfPageImageName, pdfImageExportStem } from '../../../../packages/ui/src/export-image-names'
+import { exportPdfPageImageName, fitExportStem, pdfImageExportStem } from '../../../../packages/ui/src/export-image-names'
 import { imageDirectoryPicker, writePageImageFolder } from './page-image-folder'
 import {mountDocumentHandoff} from './document-handoff'
 import {createRoot} from 'react-dom/client'
@@ -38,7 +38,7 @@ import {createNativePdfPageCopies} from './native-pdf-page-copies'
 import {messages} from './messages'
 import {pdfWorkspaceCopyStrings} from './pdf-workspace-copy-strings'
 import type {PdfRedactionReview} from './pdf-redactions'
-import {browserFileName,decodeBrowserBase64,downloadBrowserFile} from './browser-download'
+import {browserAttachmentFileName,browserFileNameStem,decodeBrowserBase64,downloadBrowserFile} from './browser-download'
 import {confirmWorkspaceCopy} from './web-ai-naming'
 import {MAX_WORKSPACE_COPY_BYTES,type PdfCopyDestination,type PdfRedactedCopy} from './pdf-extraction'
 import {printInBrowser} from './browser-print'
@@ -132,11 +132,9 @@ async function mount(){
  const copyName=(value:string|undefined,fallback:string,extension='pdf',qualifier='')=>{
   const suffix='.'+extension
   const stem=value?.toLowerCase().endsWith(suffix)?value.slice(0,-suffix.length):value
-  const points=Array.from(browserFileName(stem??'',fallback).replace(/[\p{Cs}\u202a-\u202e\u2066-\u2069]/gu,'_'))
-  const encoder=new TextEncoder()
   const ending=qualifier+suffix
-  while(encoder.encode(points.join('')+ending).length>255)points.pop()
-  return points.join('')+ending
+  const clean=browserFileNameStem((stem??'').replace(/[\u202a-\u202e\u2066-\u2069]/gu,'_'),fallback)
+  return fitExportStem(clean,ending)+ending
  }
  const api={
   ...grant.api,...certificate,...createBrowserPdfSavedSignatures(grant.accountIdentity,browserActions.signal),
@@ -237,7 +235,7 @@ async function mount(){
     const format=(['pdf','docx','xlsx','xlsm','pptx','csv'] as const).find(extension=>name.toLowerCase().endsWith('.'+extension))
     const publisher=workspaceCopies
     if(!publisher||!format||bytes.byteLength>MAX_WORKSPACE_COPY_BYTES||(!bytes.byteLength&&format!=='csv')){
-     return download(browserFileName(name,'attachment'))
+     return download(browserAttachmentFileName(name))
     }
     if(ribbonBusy||ribbonPending||redacting||publisher.hasPending()){
      throw Error(zh?'请先完成待处理的 PDF 操作。':'Finish the pending PDF operation first.')
@@ -1273,7 +1271,7 @@ async function mount(){
    const chosen=await confirmWorkspaceCopy(grant.path.split('/').pop()??'document.pdf',{locale,signal,request:grant.workspaceRequest,fileId})
    if(!chosen)return null
    if(disposed||base!==grant.current())throw Error('PDF copy authorization changed.')
-   const name=browserFileName(chosen.name.replace(/\.pdf$/i,''),'document')+'.pdf'
+   const name=copyName(chosen.name,'document')
    const result=await grant.writer.saveCopy(draft,count,name,modified,stamps,imageBakes,signal,chosen.folderId)
    if(result.ok)saveCopyNotice=locale==='zh'?`已保存副本：${name}`:`Saved copy: ${name}`
    return result

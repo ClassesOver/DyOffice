@@ -872,10 +872,11 @@ test('native Web PDF Save As creates a workspace copy of unsaved page changes',{
   await expect(name).toHaveValue('manual-save-as.pdf')
  }
  await openSaveAs()
- await name.fill('Unedited copy')
+ const uneditedName='Report-'+'x'.repeat(240)+'📈.pdf'
+ await name.fill(uneditedName)
  await dialog.getByRole('button',{name:'Save copy',exact:true}).click()
- await expect(page.getByText('Saved copy: Unedited copy.pdf',{exact:true})).toBeVisible({timeout:15000})
- const unedited=(await f.files.listFiles(f.alice.token)).files.find(item=>item.name==='Unedited copy.pdf')
+ await expect(page.getByText('Saved copy: '+uneditedName,{exact:true})).toBeVisible({timeout:15000})
+ const unedited=(await f.files.listFiles(f.alice.token)).files.find(item=>item.name===uneditedName)
  assert.ok(unedited)
  assert.deepEqual(await f.files.readFile(f.alice.token,unedited.id,unedited.revision),original)
  await page.getByRole('button',{name:'Pages',exact:true}).click()
@@ -888,12 +889,14 @@ test('native Web PDF Save As creates a workspace copy of unsaved page changes',{
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,2)
  await workspace.moveFile(f.alice.token,file.fileId,{folderId:pdfFolder.id})
  await page.keyboard.press('ControlOrMeta+Shift+s')
- await name.fill('Rotated copy')
+ const rotatedStem='图'.repeat(82)+'📈'
+ const rotatedName=rotatedStem+'.pdf'
+ await name.fill(rotatedStem+'📈中文.PDF')
  await expect(dialog.getByRole('combobox',{name:'Folder',exact:true})).toHaveValue(pdfFolder.id)
  await dialog.getByRole('button',{name:'Save copy',exact:true}).click()
- await expect(page.getByText('Saved copy: Rotated copy.pdf',{exact:true})).toBeVisible({timeout:15000})
+ await expect(page.getByText('Saved copy: '+rotatedName,{exact:true})).toBeVisible({timeout:15000})
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,3)
- const copy=(await f.files.listFiles(f.alice.token)).files.find(item=>item.name==='Rotated copy.pdf')
+ const copy=(await f.files.listFiles(f.alice.token)).files.find(item=>item.name===rotatedName)
  assert.ok(copy)
  assert.ok((await workspace.listFiles(f.alice.token,{folderId:pdfFolder.id})).files.some(item=>item.id===copy.id))
  const stored=await PDFDocument.load(await f.files.readFile(f.alice.token,copy.id,copy.revision))
@@ -2508,6 +2511,13 @@ test('native Web PDF saves exported attachments to a workspace folder and recove
  pdf.addPage().drawText('Attachment export fixture')
  await pdf.attach(evidence,'evidence.docx')
  await pdf.attach(Buffer.alloc(0),'blank.csv')
+ const longAttachment='notes-'+'x'.repeat(200)+'.txt'
+ const unicodeStem='报'.repeat(81)+'📈'
+ const textAttachments=[
+  [longAttachment,longAttachment,Buffer.from('Meeting notes')],
+  [unicodeStem+'🧾归档.资料',unicodeStem+'.资料',Buffer.from('附件正文')],
+ ]
+ for(const [name,,bytes] of textAttachments)await pdf.attach(bytes,name)
  const original=Buffer.from(await pdf.save())
  const {file}=await importFile(f,f.alice.token,original,'attachments-source.pdf')
  await workspace.moveFile(f.alice.token,file.fileId,{folderId:sourceFolder.id})
@@ -2528,6 +2538,11 @@ test('native Web PDF saves exported attachments to a workspace folder and recove
  const dialog=frame.getByRole('dialog',{name:'Save a copy to your workspace',exact:true})
  const name=dialog.getByRole('textbox',{name:'File name',exact:true})
  const folder=dialog.getByRole('combobox',{name:'Folder',exact:true})
+ for(const [originalName,downloadName,bytes] of textAttachments){
+  const [textFile]=await Promise.all([page.waitForEvent('download'),exportButton(originalName).click()])
+  assert.equal(textFile.suggestedFilename(),downloadName)
+  assert.deepEqual(await readFile(await textFile.path()),bytes)
+ }
  await exportButton('evidence.docx').click()
  await expect(name).toHaveValue('evidence.docx',{timeout:5000})
  await expect(folder).toHaveValue(sourceFolder.id)

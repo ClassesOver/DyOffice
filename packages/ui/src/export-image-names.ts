@@ -1,7 +1,8 @@
 /** Fit one filesystem component, reserving the extension or directory suffix. */
-export function fitExportStem(baseName: string, asciiSuffix: string): string {
-  const budget = new Uint8Array(255 - asciiSuffix.length)
-  const {read} = new TextEncoder().encodeInto(baseName, budget)
+export function fitExportStem(baseName: string, suffix: string): string {
+  const encoder = new TextEncoder()
+  const budget = new Uint8Array(Math.max(0, 255 - encoder.encode(suffix).length))
+  const {read} = encoder.encodeInto(baseName, budget)
   return baseName.slice(0, read)
 }
 
