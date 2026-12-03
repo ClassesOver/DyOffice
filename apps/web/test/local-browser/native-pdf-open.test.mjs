@@ -2533,8 +2533,7 @@ test('GenOffice PDF assistant and ribbon edits preview and save, including recov
  )
  const imageReadbackStart=readback.length
  await entry.click()
- await assistant.getByRole('textbox',{name:'消息'}).fill('先用 list_page_images 列出第 1 页的内嵌图片。按位置找出横向居中的图片，只用 flip_image 水平翻转这张图片一次。保留两侧的待保存编辑与表单。我会手动保存。')
- await assistant.getByRole('button',{name:'发送',exact:true}).click()
+ await submitPdfAssistantPrompt(page,assistant,'先用 list_page_images 列出第 1 页的内嵌图片。按位置找出横向居中的图片，只用 flip_image 水平翻转这张图片一次。保留两侧的待保存编辑与表单。我会手动保存。')
  const readImageTurn=()=>readback.slice(imageReadbackStart)
  await expect.poll(()=>readImageTurn().some(wire=>wire.includes('Image 2 on page 1 has a pending flip_image edit.')),{timeout:liveImageConfig?90000:20000}).toBe(true)
  const imageList=readImageTurn().flatMap(wire=>JSON.parse(wire).request.messages.flatMap(message=>message.results??[]))

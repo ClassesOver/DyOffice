@@ -212,7 +212,17 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
   await expect(composer.or(rail)).toBeVisible()
   if(await rail.isVisible())await rail.click()
   await composer.fill(message)
-  await panel.getByRole('button',{name:'Send',exact:true}).click()
+  const submit=panel.getByRole('button',{name:'Send',exact:true})
+  await expect(submit).toBeEnabled()
+  await Promise.all([
+   page.waitForRequest(request=>{
+    if(request.method()!=='POST'||new URL(request.url()).pathname!=='/api/v1/ai/turns')return false
+    const turn=request.postDataJSON()?.request
+    const last=turn?.messages?.at(-1)
+    return turn?.format==='pptx'&&last?.role==='user'&&last.text.includes(message)
+   }),
+   submit.click(),
+  ])
  }
  const renderedText=()=>page.evaluate(async()=>{
   const slides=await window.slidesApi.getRenderSlides()
@@ -344,11 +354,7 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
 
   acceptedTools.clear()
   const redoInstruction='用 regenerate_slide 只重做第 2 页。标题必须是 Cobalt Review，请在正文要求评审人核对发布清单。第 1 页保持原样。'
-  await Promise.all([
-   page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/ai/turns'&&
-    request.postDataJSON()?.request?.messages.some(message=>message.role==='user'&&message.text?.includes(redoInstruction)),{timeout:30000}),
-   send(redoInstruction),
-  ])
+  await send(redoInstruction)
   await waitForPage(1,redoTitle,270000)
   await settled()
   assert.ok(acceptedTools.has('regenerate_slide'),'The real model requested regeneration and received a successful result')
