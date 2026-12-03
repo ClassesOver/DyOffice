@@ -41,6 +41,7 @@ test('Office browser client and external CLI complete a bidirectional read throu
  const nativeDraft={text:'Private unsent draft',attachments:['private-unshared-attachment']}
  const beforeDraft=structuredClone(nativeDraft),modelRequests=[]
  const documentText='Quarterly revenue is 42. All amounts are in USD.'
+ const findings='The document reports quarterly revenue of 42 USD. '+ '经营情况📈'.repeat(2500)
  let rounds=0,reads=0,writes=0,nativeEvents=0,scopedExecutions=0,contexts=0
  const loop=new AgentLoop({
   transport:{stream(modelRequest,callbacks){
@@ -51,7 +52,7 @@ test('Office browser client and external CLI complete a bidirectional read throu
      // document executor. Both calls are handled by the real AgentLoop.
      callbacks.onToolCall({id:'forbidden-write',name:'write_document',input:{text:'Overwrite document'}})
      callbacks.onToolCall({id:'read-current-document',name:'read_blocks',input:{}})
-    }else callbacks.onDelta('The document reports quarterly revenue of 42 USD.')
+    }else callbacks.onDelta(findings)
     callbacks.onDone()
    })
    return {cancel(){queueMicrotask(()=>callbacks.onDone())}}
@@ -92,6 +93,9 @@ test('Office browser client and external CLI complete a bidirectional read throu
  const childResult=await eventually(()=>external.request('GET',prefix+'/tasks/'+child.taskId,member.memberToken),task=>task.state==='succeeded')
  assert.equal(childResult.parentTaskId,parent.taskId)
  assert.match(childResult.summary,/42 USD/)
+ assert.ok(childResult.summary.endsWith('…'))
+ assert.ok(findings.startsWith(childResult.summary.slice(0,-1)))
+ assert.ok(Buffer.byteLength(childResult.summary)<=32768)
  assert.equal(reads,1);assert.equal(writes,0);assert.equal(scopedExecutions,1)
  assert.equal(contexts,0);assert.equal(nativeEvents,0)
  assert.deepEqual(loop.messages,beforeHistory);assert.deepEqual(nativeDraft,beforeDraft)

@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg'
-import { assertRuntimePool } from './roles.ts'
+import { createRuntimePoolCheck } from './roles.ts'
 import { tokenHash, authError } from '../modules/auth/sessions.ts'
 import type { McpExternalCredential } from '../modules/mcp-server/credential.ts'
 import type { Principal } from '../../../../../packages/web-contracts/src/api.ts'
@@ -25,12 +25,12 @@ export interface SessionCredential { kind: 'session'; token: string }
 export function createPrincipalTransactions({ pool, deploymentId, idleMs = 8 * 3600_000, sessionCredentials }: { pool: Pool; deploymentId: string; idleMs?: number; sessionCredentials?: { verify: (token: string) => void } }) {
   if (!Number.isSafeInteger(idleMs) || idleMs < 1 || idleMs > 2592000000) throw new Error('Invalid session idle lifetime')
   deploymentId = deploymentId.toLowerCase()
-  let admitted: ReturnType<typeof assertRuntimePool> | undefined
+  const checkPool = createRuntimePoolCheck(pool, 'business')
   async function transact<T>(input: TransactionCredential, operation: (connection: PoolClient, principal: BusinessPrincipal) => Promise<T>, { signal, grantMode = 'read' }: { signal?: AbortSignal; grantMode?: 'read' | 'publish' | 'cancel' } = {}): Promise<T> {
     // Capture before the first await: callers cannot switch capabilities
     // between initial authorization and the final commit recheck.
     const credential = Object.freeze({ ...input })
-    await (admitted ??= assertRuntimePool(pool, 'business'))
+    await checkPool()
     if (!credential || !['session','job','external-token','dsh-edit'].includes(credential.kind) || typeof credential.token !== 'string') throw authError()
     if (credential.kind==='session' && sessionCredentials) sessionCredentials.verify(credential.token)
     else if (!/^[A-Za-z0-9_-]{43}$/.test(credential.token)) throw authError()
@@ -108,7 +108,7 @@ export function createPrincipalTransactions({ pool, deploymentId, idleMs = 8 * 3
     },
     async redeemDshEditTicket(ticket:string,replacement:string) {
       if (![ticket,replacement].every(token=>/^[A-Za-z0-9_-]{43}$/.test(token))) throw authError()
-      await (admitted ??= assertRuntimePool(pool, 'business'))
+      await checkPool()
       try {
         const {rows:[row]} = await pool.query('SELECT * FROM lock_dsh_edit_grant($1::uuid,$2::text,$3::bigint,$4::text)',[deploymentId,tokenHash(ticket),idleMs,tokenHash(replacement)])
         return {fileId:row.file_id as string,editorId:row.editor_id as string,format:row.format as string}
