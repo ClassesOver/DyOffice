@@ -323,6 +323,23 @@ describe('rebuildXlsx', () => {
     expect(warnings).toEqual([])
   })
 
+  it('keeps reading direction separate from alignment, wrapping, and numeric formats', async () => {
+    const table = sampleTable()
+    const anchor = table.rows[0]![0]!
+    anchor.blocks = [textBlock('المجموع', anchor.box, { dir: 'rtl', align: 'center' }), textBlock('25', anchor.box)]
+    const { xlsx } = await rebuildXlsx([page({ blocks: [table] })])
+    const parts = await unzip(xlsx)
+    const sheet = parts.get('xl/worksheets/sheet1.xml')!
+    const cellXfs = parts.get('xl/styles.xml')!.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)![1]!
+    const styles = cellXfs.match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g)!
+    const styleFor = (cell: string) => styles[Number(sheet.match(new RegExp('<c r="' + cell + '" s="(\\d+)"'))![1])]!
+    expect(styleFor('A1')).toContain('readingOrder="2"')
+    expect(styleFor('A1')).toContain('horizontal="center"')
+    expect(styleFor('A1')).toContain('wrapText="1"')
+    expect(styleFor('B1')).not.toContain('readingOrder')
+    expect(sheet).toContain('<v>1234.56</v>')
+  })
+
   it('keeps stream tables borderless and leading zeros as text', async () => {
     const table = sampleTable({ confidence: 0.9 })
     table.rows[0]![1] = cell('007', { x0: 172, x1: 272, y0: 620, y1: 640 })

@@ -61,15 +61,17 @@ Chromium 中在空白 Word 文档首段输入含文字方向控制符 U+2066 和
 
 Chromium 通过已登录的工作区生成 XLSX，在服务端写入完成后丢弃响应。“个人文件”自动出现新文件，用户点击即可打开，表格编辑器读到 B2 为 42，全程只发出一次创建请求。再次主动生成同名工作簿后，助手接口返回带 `-2.xlsx` 的实际名称，新标签页 B2 为 75。同一场景验证了 CSV 创建响应丢失后的文件列表刷新、文件数量和 UTF-8 BOM 字节。[生成文件的工作区恢复回归](../../../apps/web/test/local-browser/sheets-generated-workbook.test.mjs)
 
-### PDF 转 Office 时保留阿拉伯语句内数字
+### PDF 转 Office 时保留阿拉伯语和希伯来语的阅读方向
 
 在 Linux 上，PDFium 读出的阿拉伯语原句为 `رقم 25 هنا`，旧转换器将它拆成两个段落，先输出 `25 هنا`。修复后，Web 转换 worker 写出的 Word 段落、Excel 单元格和 PowerPoint 段落都保留完整原句和数字顺序。原先按系统字体路径跳过的七项用例也已实际运行，覆盖中文续行、中英混排、日文、韩文词间空格、阿拉伯语和希伯来语。夹具按字符覆盖范围选择字体并嵌入子集，以区分源 PDF 的字符映射与转换结果。[三格式导出](../../../apps/web/test/pdf-office-convert.test.mjs) [多语种转换](../../../packages/pdf2docx/tests/integration.test.ts)
+
+希伯来语测试页包含 `סכום 25 כאן`。Chromium 在转换后的第三张工作表把 A1 加粗并保存，XLSX 成品引用的单元格样式包含 `readingOrder="2"`。重新打开工作簿并切换到第三张表后，A1 仍为原文、靠右且加粗。重开的 PowerPoint 幻灯片中，该段落靠右、基准方向从右向左，两个希伯来语词按 RTL 排列，中间数字仍显示为 25。表格专项另验证居中的阿拉伯语合并单元格保留阅读方向与换行，同表数值单元格保留数字格式。[浏览器保存与重开](../../../apps/web/test/local-browser/workspace-print.test.mjs) [XLSX 样式回归](../../../packages/pdf2docx/tests/rebuild-xlsx.test.ts)
 
 ### PDF 转为 Office 副本后的编辑与重开
 
 Chromium 在指定文件夹中生成 DOCX、XLSX 和 PPTX 副本，分别在 Word 追加正文、在 Excel 的 D4 写入 517、在 PowerPoint 添加演讲者备注。逐份按 Ctrl+S 后，测试从新修订的 OOXML 中核对编辑内容，再关闭工作区并在新页面打开三份文件，读回相同结果。PPTX 的原 PDF 页面以图片保留，三份副本的初始修订和源 PDF 的历史字节均通过比对。此定向用例使用 PostgreSQL 和服务端默认限额。[工作区转换回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
 
-两页 PDF 的第二页包含一个横跨两列的表格单元格。转换后，在 Word 表格内追加文字，在 Excel 的第二张工作表修改 B3，在 PowerPoint 第二张幻灯片双击合并单元格并替换原文。保存后的 DOCX 和 PPTX 仍记录两列跨度，XLSX 的合并范围仍为 B3:C3。关闭工作区并重新打开三个副本后，分别读回修改后的表格文字。PowerPoint 同时保留了第一页旋转后的页面图片。[三格式表格编辑回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
+测试 PDF 的第二页包含一个横跨两列的表格单元格。转换后，在 Word 表格内追加文字，在 Excel 的第二张工作表修改 B3，在 PowerPoint 第二张幻灯片双击合并单元格并替换原文。保存后的 DOCX 和 PPTX 仍记录两列跨度，XLSX 的合并范围仍为 B3:C3。关闭工作区并重新打开三个副本后，分别读回修改后的表格文字。PowerPoint 同时保留了第一页旋转后的页面图片。[三格式表格编辑回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
 
 此前在默认限额下，Word 重开时读取正文返回 HTTP 429。浏览器在此之前已完成 274 次会话校验。现在每个客户端 IP 的会话校验与常规 API 分别计数，各自默认每分钟 600 次。集成测试将两类限额均设为 2，按两种顺序分别用尽配额，确认各自第三次请求返回 429，匿名校验仍返回 401。[限额集成回归](../../../apps/web/test/local-integration/files.test.mjs)
 

@@ -6,7 +6,8 @@ import {fileURLToPath} from 'node:url'
 import {join} from 'node:path'
 import {expect} from '@playwright/test'
 import {PDFDocument} from 'pdf-lib'
-import {buildTablePdf} from '../../../../packages/pdf2docx/tests/helpers/fixtures.ts'
+import {loadPdfium} from '../../../../packages/pdf2docx/tests/helpers/wasm.ts'
+import {buildMultilingualPdf,buildTablePdf} from '../../../../packages/pdf2docx/tests/helpers/fixtures.ts'
 import * as CFB from 'cfb'
 import JSZip from 'jszip'
 import {launchTestBrowser} from '../helpers/browser.mjs'
@@ -1034,6 +1035,11 @@ test('workspace converts a PDF into named editable Office copies in the selected
  pdf.addPage([600,800]).drawText('Quarterly revenue example',{x:65,y:710,size:18})
  const [tablePage]=await pdf.copyPages(await PDFDocument.load(await buildTablePdf()),[0])
  pdf.addPage(tablePage)
+ const hebrewFont=await readFile(new URL('../../../docs/src/renderer/fonts/DavidGO-Regular.ttf',import.meta.url))
+ // The PDF fixture positions glyphs left to right, including the two digits.
+ const hebrewPdf=await buildMultilingualPdf(await loadPdfium(),hebrewFont,[{text:'ןאכ 25 םוכס',x:300,y:700}])
+ const [hebrewPage]=await pdf.copyPages(await PDFDocument.load(hebrewPdf),[0])
+ pdf.addPage(hebrewPage)
  const original=Buffer.from(await pdf.save()),{file}=await importFile(f,token,original,'Quarterly report.pdf')
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const context=await browser.newContext({viewport:{width:1440,height:1000}})
@@ -1128,7 +1134,15 @@ test('workspace converts a PDF into named editable Office copies in the selected
     const workbook=window.__genofficeDebug.univerAPI.getActiveWorkbook()
     workbook.getActiveSheet().getRange('D4').setValue(517)
     workbook.getSheetByName('Page 2').getRange('B3').setValue('Verified total')
+    workbook.setActiveSheet(workbook.getSheetByName('Page 3'))
    })
+   const thirdCell=()=>html.evaluate(()=>{
+    const cell=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A1')
+    return [cell.getValue(),cell.getHorizontalAlignment()]
+   })
+   // Univer's facade calls HorizontalAlign.RIGHT 'normal'.
+   await expect.poll(thirdCell).toEqual(['סכום 25 כאן','normal'])
+   await html.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A1').setFontWeight('bold'))
   }else{
    const thumbs=editor.locator('.thumb')
    await thumbs.nth(1).click()
@@ -1164,6 +1178,12 @@ test('workspace converts a PDF into named editable Office copies in the selected
    assert.ok(xml.includes('wide merged cell verified'))
   }else if(format==='xlsx'){
    const tableSheet=await edited.file('xl/worksheets/sheet2.xml').async('string')
+   const rtlSheet=await edited.file('xl/worksheets/sheet3.xml').async('string')
+   assert.match(rtlSheet,/סכום 25 כאן/)
+   const styleIndex=Number(rtlSheet.match(/<c\b[^>]*\br="A1"[^>]*\bs="(\d+)"/)[1])
+   const styles=await edited.file('xl/styles.xml').async('string')
+   const cellXfs=styles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)[1]
+   assert.match(cellXfs.match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g)[styleIndex],/readingOrder="2"/)
    assert.match(tableSheet,/<mergeCell ref="B3:C3"\s*\/>/)
    assert.match(xml,/<c\b[^>]*\br="D4"[^>]*>\s*<v>517<\/v>/)
   }else{
@@ -1190,10 +1210,24 @@ test('workspace converts a PDF into named editable Office copies in the selected
    await expect(copy.locator('.tiptap.doc-page').first()).toContainText(marker)
    await expect(copy.locator('td[colspan="2"]').filter({hasText:'wide merged cell verified'})).toHaveCount(1)
   }else if(format==='xlsx'){
-   await expect.poll(()=>copy.locator('html').evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('D4').getValue())).toBe(517)
+   await expect.poll(()=>copy.locator('html').evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getSheetByName('Page 1').getRange('D4').getValue())).toBe(517)
    await expect.poll(()=>copy.locator('html').evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getSheetByName('Page 2').getRange('B3').getValue())).toBe('Verified total')
+   await copy.locator('html').evaluate(()=>{
+    const workbook=window.__genofficeDebug.univerAPI.getActiveWorkbook()
+    workbook.setActiveSheet(workbook.getSheetByName('Page 3'))
+   })
+   await expect.poll(()=>copy.locator('html').evaluate(()=>{
+    const cell=window.__genofficeDebug.univerAPI.getActiveWorkbook().getSheetByName('Page 3').getRange('A1')
+    return [cell.getValue(),cell.getHorizontalAlignment(),cell.getCellStyleData()?.bl]
+   })).toEqual(['סכום 25 כאן','normal',1])
   }else{
    await expect(copy.locator(notes)).toHaveValue(marker)
+   const rtl=await copy.locator('html').evaluate(async()=>{
+    const slides=await window.slidesApi.getRenderSlides()
+    const line=slides[2].nodes.find(node=>node.text?.lines.length).text.lines[0]
+    return {direction:line.rtl,alignment:line.align,runs:line.runs.filter(run=>run.text.trim()).map(run=>[run.text,!!run.rtl])}
+   })
+   assert.deepEqual(rtl,{direction:true,alignment:'right',runs:[['כאן',true],['25',false],['סכום',true]]})
    const cells=await copy.locator('html').evaluate(async()=>{
     const slides=await window.slidesApi.getRenderSlides()
     return slides[1].nodes.find(node=>node.type==='table').cells.map(cell=>cell.text?.lines.flatMap(line=>line.runs.map(run=>run.text)).join(''))
