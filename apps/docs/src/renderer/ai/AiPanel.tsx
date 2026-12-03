@@ -1,6 +1,6 @@
 import {DRAFT_META} from './doc-writer'
 import type { OfficeHandoffFailure, OfficeHandoffRunner } from '../file-actions'
-import { AssistantConversation, useAssistantFileHistory, useAssistantFocusRoot, useAiPanelResize } from '@genoffice/ui'
+import { AssistantConversation, useAssistantFileHistory, useAssistantThreadChange, useAssistantFocusRoot, useAiPanelResize } from '@genoffice/ui'
 import { AssistantParticipants, DelegatedAgentResultCard, delegatedAgentResult, compactDelegatedTranscript, type AssistantParticipant, type DelegatedAgentResult } from '@genoffice/ui'
 import { showToast } from '../components/toast-bus'
 import {
@@ -1520,7 +1520,7 @@ export function AiPanel({
     setInput('')
   }
 
-  const newChat = () => {
+  const newChat = (local: boolean) => {
     setImageAttachments?.([])
     recoveryAllowed.current = false
     recovering.current?.abort()
@@ -1528,7 +1528,7 @@ export function AiPanel({
     resumedRun.current = false
     setRecoveryNotice(undefined)
     runImagesRef.current = new Map()
-    assistantWorkspace?.fileHistory?.reset()
+    if (local) assistantWorkspace?.fileHistory?.reset()
     assistantControl?.resetConversation?.()
     assistantRunTokenRef.current = undefined
     msgQueue.clear()
@@ -1550,8 +1550,10 @@ export function AiPanel({
     setAttachedSkills([])
     setAttachNotice(null)
     sentAttachmentsRef.current = []
-    inputRef.current?.focus()
+    if (local) inputRef.current?.focus()
   }
+
+  useAssistantThreadChange(assistantWorkspace, () => newChat(false))
 
   const copyMessage = (text: string, idx: number) => {
     void navigator.clipboard.writeText(text)
@@ -1670,7 +1672,7 @@ export function AiPanel({
           {(chat.length > 0 || historicChat.length > 0 || hasFileHistory) && (
             <button
               className="ai-header-btn"
-              onClick={newChat}
+              onClick={() => newChat(true)}
               data-tip={t('aiNewChatTitle')}
               aria-label={t('aiNewChatTitle')}
             >

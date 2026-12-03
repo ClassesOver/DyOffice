@@ -1,4 +1,5 @@
 import {createFileChat} from './file-chat'
+import {FileChatComposer} from './file-chat-composer'
 import {DocumentHandoffMessages,hasDocumentHandoffMessages,resetDocumentHandoffMessages,subscribeDocumentHandoff} from './document-handoff'
 import {Children,Fragment,isValidElement,useCallback,useEffect,useState,useSyncExternalStore,type ReactNode} from 'react'
 import {createAnalysisDocumentRegistry} from '../../../../packages/browser-host/src/analysis-document-registry.ts'
@@ -37,7 +38,8 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
     const visible=(nodes:ReactNode):ReactNode[]=>Children.toArray(nodes).flatMap(node=>
       isValidElement<{children?:ReactNode;className?:string}>(node)&&node.type===Fragment?visible(node.props.children):
       (messages.length>0||hasHandoff)&&isValidElement<{className?:string}>(node)&&node.props.className?.includes('ai-chat-empty')?[]:[node])
-    return <AssistantTeamConversation client={workspace} lang={lang()} accountName={name}>
+    // Native rows reuse their indices after a switch. Reset the feed's ordering with the thread.
+    return <AssistantTeamConversation key={fileChat?.viewKey()} client={workspace} lang={lang()} accountName={name}>
       {messages.map(m=><div key={m.turnId+':'+m.role} data-sender={m.sender} className={'ai-msg ai-msg-'+m.role} dir="auto">
         {!!m.attachments?.length&&<SentAttachments atts={m.attachments.map((attachment,index)=>({...attachment,path:m.turnId+':'+index}))} previews={{}}/>}
         {m.text
@@ -145,20 +147,30 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
     return <AssistantWorkspacePanel client={workspace} lang={language} channelConnection={channel&&<ChannelConnection/>}
       deliveries={(!!assistant.catalog.agents?.length||assistant.catalog.assistantChannels&&channelOptions)&&<AnalysisDeliveryPanel client={deliveries} documents={documents} lang={language}/>}/>
   }
+  function resetRelatedHistory(){
+    workspace.resetConversationTasks()
+    if(channelOptions)resetDocumentHandoffMessages(channelOptions.fileId)
+  }
+  fileChat?.onThreadChange(resetRelatedHistory)
   const fileHistory=channelOptions&&fileChat&&{
     subscribe(listener:()=>void){
       const offChat=fileChat.subscribe(listener),offTasks=workspace.subscribe(listener),offHandoff=subscribeDocumentHandoff(listener)
       return ()=>{offChat();offTasks();offHandoff()}
     },
     hasMessages:()=>fileChat.read().length>0||workspace.hasConversationTasks()||hasDocumentHandoffMessages(channelOptions.fileId),
-    reset(){workspace.resetConversationTasks();resetDocumentHandoffMessages(channelOptions.fileId);fileChat.reset()},
+    onThreadChange:fileChat.onThreadChange,
+    reset(){resetRelatedHistory();fileChat.reset()},
   }
+  const editorWorkspace={...(fileHistory?{fileHistory}:{}),
+      conversation:(children:ReactNode,navs:readonly MarkdownNav[]=[])=><Conversation navs={navs}>{children}</Conversation>,isOffice:workspace.isOffice,submit:workspace.submit,panel:<WorkspacePanel/>}
+  const readOnlyWorkspace={...editorWorkspace,...(fileChat&&assistant.available&&{
+    composer:<FileChatComposer chat={fileChat} transport={assistant.transport} workspace={editorWorkspace} getLanguage={lang}/>,
+  })}
   const noEvent = () => () => {}
   return {
     request:bound.request,sessionProof:bound.proof,
     ...assistant,agents:assistant.catalog.agents??[],modelPicker:<ModelPicker/>,fileChat,continuationRevision:channelOptions?.continuationRevision,
-    workspace:{...(fileHistory?{fileHistory}:{}),
-      conversation:(children:ReactNode,navs:readonly MarkdownNav[]=[])=><Conversation navs={navs}>{children}</Conversation>,isOffice:workspace.isOffice,submit:workspace.submit,panel:<WorkspacePanel/>},
+    workspace:editorWorkspace,readOnlyWorkspace,
     documents,channel,searchApi,mediaApi,mediaCapabilities:{imageGeneration:configuredTools.has('generate_image'),mediaAnalysis:configuredTools.has('analyze_media'),imageAnalysis:mediaAnalysis.image},control:channel?.control,extraSkills:[...assistant.extraSkills,...additionalSkills,...(pdfMediaSkill?[pdfMediaSkill]:[]),...(analysisInsert?[analysisInsert]:[]),...(channel?[channel.skill]:[])],
     api: {
       // Local compatibility projection only. Full desktop settings and global

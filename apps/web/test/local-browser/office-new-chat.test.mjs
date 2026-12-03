@@ -44,13 +44,23 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
   return Readable.from([Buffer.from('data: '+JSON.stringify({choices:[{delta:{content:report},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n')])
  })
  const page=await browser.newPage({viewport:{width:1440,height:1000}})
- await page.addInitScript(()=>{window.__genofficeDebugHooks=true})
- await stubHomeHero(page)
- await page.goto(origin)
- await page.getByLabel('用户名',{exact:true}).fill('alice')
- await page.getByLabel('密码',{exact:true}).fill(password)
- await page.getByRole('button',{name:'登录',exact:true}).click()
- await expect(page.locator('.home')).toBeVisible()
+ const peer=await browser.newPage({viewport:{width:1280,height:900}})
+ const peerRequests=[]
+ peer.on('request',request=>{
+  if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/ai/turns'){
+   const turn=request.postDataJSON()?.request
+   if(turn?.format)peerRequests.push(turn)
+  }
+ })
+ await page.addInitScript(()=>{globalThis.window.__genofficeDebugHooks=true})
+ for(const tab of [page,peer]){
+  await stubHomeHero(tab)
+  await tab.goto(origin)
+  await tab.getByLabel('用户名',{exact:true}).fill('alice')
+  await tab.getByLabel('密码',{exact:true}).fill(password)
+  await tab.getByRole('button',{name:'登录',exact:true}).click()
+  await expect(tab.locator('.home')).toBeVisible()
+ }
  for(const [format,bytes] of [['docx',await docxBytes()],['xlsx',await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url))],['pptx',await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url))]]){
   await t.test(format,async()=>{
    const {file}=await importFile(f,f.alice.token,bytes,'new-chat.'+format)
@@ -65,6 +75,15 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
    const history=updates=>syncFileAssistantChat(f.transactions,f.alice.token,file.fileId,{updates})
    await history([{turnId,role:'user',state:'done',seq:0,text:'OLD-QUESTION'},{turnId,role:'assistant',state:'done',seq:1,text:'OLD-REPLY'}])
    await expect(panel.getByText('OLD-REPLY',{exact:true})).toBeVisible()
+   await peer.goto(page.url())
+   await expect(peer.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+   const peerRail=peer.locator(format==='xlsx'?'.expand-copilot':'.ai-rail').first()
+   if(await peerRail.isVisible())await peerRail.click()
+   const peerPanel=peer.locator(format==='xlsx'?'.copilot:not(.collapsed)':'.ai-panel, [aria-label="Office 助手对话"]')
+   await expect(peerPanel.getByText('OLD-REPLY',{exact:true})).toBeVisible()
+   await peerPanel.locator('textarea').fill('OLD-PEER-'+format)
+   await peerPanel.getByRole('button',{name:'发送',exact:true}).click()
+   await expect(panel.getByText('FRESH-REPLY',{exact:true})).toBeVisible()
    await composer.fill('FRESH-QUESTION-'+format)
    await reset.click({timeout:5000})
    await expect(reset).toHaveCount(0)
@@ -77,19 +96,33 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
    assert.match(JSON.stringify(observed.at(-1)),new RegExp('FRESH-QUESTION-'+format))
    assert.doesNotMatch(JSON.stringify(observed.at(-1)),/OLD-QUESTION|OLD-REPLY/)
    await expect(reset).toBeVisible()
-   await expect.poll(async()=>(await history([])).messages.map(m=>m.text)).toEqual(['OLD-QUESTION','OLD-REPLY','FRESH-QUESTION-'+format,report])
+   await expect.poll(async()=>(await syncFileAssistantChat(f.transactions,f.alice.token,file.fileId,{thread:null})).messages.map(m=>m.text)).toEqual(['FRESH-QUESTION-'+format,report])
+   assert.deepEqual((await history([])).messages.map(m=>m.text),['OLD-QUESTION','OLD-REPLY','OLD-PEER-'+format,report])
+   await expect(peerPanel.locator('.ai-msg-user')).toHaveText(['FRESH-QUESTION-'+format])
+   await peerPanel.locator('textarea').fill('PEER-FOLLOWUP-'+format)
+   await peerPanel.getByRole('button',{name:'发送',exact:true}).click()
+   await expect(panel.locator('.ai-msg-assistant')).toHaveCount(2)
+   await expect.poll(async()=>(await syncFileAssistantChat(f.transactions,f.alice.token,file.fileId,{thread:null})).messages.at(-1)?.state).toBe('done')
+   for(const target of [peerPanel,panel])await expect(target.locator('.ai-msg-user')).toHaveText(['FRESH-QUESTION-'+format,'PEER-FOLLOWUP-'+format])
+   assert.match(JSON.stringify(observed.at(-1)),new RegExp('FRESH-QUESTION-'+format))
+   assert.doesNotMatch(JSON.stringify(observed.at(-1)),/OLD-QUESTION|OLD-REPLY|OLD-PEER/)
+   if(format!=='docx'){
+    const readOnlyTurns=peerRequests.filter(turn=>turn.format===format)
+    assert.equal(readOnlyTurns.length,2)
+    assert.ok(readOnlyTurns.every(turn=>turn.tools.length===0))
+   }
    await page.reload()
    await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
    if(await rail.isVisible())await rail.click()
-   const restored=panel.locator('.ai-msg-assistant').filter({hasText:'FRESH-REPLY'})
+   const restored=panel.locator('.ai-msg-assistant').filter({hasText:'FRESH-REPLY'}).first()
    await expect(restored.locator('.ai-md-h2')).toHaveText('FRESH-REPLY')
    await expect(restored.locator('table td strong')).toHaveText('+13.5%')
    await expect(restored.locator('ol li')).toHaveCount(1)
    if(format==='xlsx'){
     await restored.getByRole('link',{name:'查看明细'}).click()
-    await expect.poll(()=>page.evaluate(()=>{const range=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveRange();return [range.getRow(),range.getColumn()]})).toEqual([11,1])
+    await expect.poll(()=>page.evaluate(()=>{const range=globalThis.window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveRange();return [range.getRow(),range.getColumn()]})).toEqual([11,1])
    }
-   assert.equal(observed.length,count+1,'restoring a reply does not call the model again')
+   assert.equal(observed.length,count+2,'restoring a reply does not call the model again')
    assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
   })
  }

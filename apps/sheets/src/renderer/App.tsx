@@ -2,7 +2,7 @@ import {bindDocumentHandoff} from '@genoffice/agent-core'
 import {createAnalysisSaveConsent} from '../../../../packages/browser-host/src/analysis-save-consent'
 import {captureSheetAnalysis,invalidatesAnalysisCapture} from './analysis-insert'
 import {journalFingerprint} from './edit-journal'
-import { delegatedAgentResult, compactDelegatedTranscript } from '@genoffice/ui'
+import { delegatedAgentResult, compactDelegatedTranscript, useAssistantThreadChange } from '@genoffice/ui'
 import { ICommandService } from '@univerjs/core'
 import { vetoUniverCommand } from './very-hidden-sheets'
 import { admitMutation, blocksSaveWrite, installMutationInputAdmission, mutationAdmission, MUTATION_SAVE_MESSAGE, type MutationLease, type MutationPhase } from './mutation-admission'
@@ -2450,6 +2450,8 @@ export function App({
     lazyPreviewRef.current = null
     setMessage(t('appNewConversation'))
   }
+
+  useAssistantThreadChange(host?.assistant?.workspace, handleNewChat)
 
   /** DSL context the AgentSkill reads/writes through — reuses the exact same
    * preview-then-apply path handlePlan/handleLazyPlan already exercise. */

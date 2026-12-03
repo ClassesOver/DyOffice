@@ -383,7 +383,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       {loaded && !failed && state.status !== 'unauthorized' && <a className="dyoffice-slides-download-saved"
         href={`/api/v1/files/${fileId}/content?revision=${state.revision.revision}&download=1`} download={state.name}>{text.download}</a>}
     </>
-    const hostProps: SlidesAppHost = {openWorkspaceFile,saveDownload,hasGeneratedName:bridge.hasGeneratedName,analysisGeneration:bridge.getAnalysisGeneration,runAnalysis:(ops,check,adopt)=>bridge.guardedApply(check,async()=>{if(!check())return false;const result=await bridge.api.applyTxn({ops,isolation:'atomic'});if(!result?.applied||!result.slides)return false;adopt(result.slides);return true}),readOnly, inPlaceSave: true, presenterAudienceAvailable:false, documentStorageScope:`workspace:${fileId}`, assistantAvailable:Boolean(sharedAssistant?.available),...(sharedAssistant?{assistant:{...sharedAssistant,mediaCapabilities:sharedAssistant.mediaCapabilities,supportsVision,continuation:assistantContinuation}}:{}), onDeckOpened: () => {documentLoaded=true;setLoaded(true)}, onOpenFailed: () => {documentLoaded=false;setFailed(true);reportOpenFailure()}, onEditorReady: handle => { editor = handle }}
+    const hostProps: SlidesAppHost = {openWorkspaceFile,saveDownload,hasGeneratedName:bridge.hasGeneratedName,analysisGeneration:bridge.getAnalysisGeneration,runAnalysis:(ops,check,adopt)=>bridge.guardedApply(check,async()=>{if(!check())return false;const result=await bridge.api.applyTxn({ops,isolation:'atomic'});if(!result?.applied||!result.slides)return false;adopt(result.slides);return true}),readOnly, inPlaceSave: true, presenterAudienceAvailable:false, documentStorageScope:`workspace:${fileId}`, assistantAvailable:Boolean(sharedAssistant?.available),...(sharedAssistant?{assistant:{...sharedAssistant,workspace:historical&&!signed?sharedAssistant.readOnlyWorkspace:sharedAssistant.workspace,mediaCapabilities:sharedAssistant.mediaCapabilities,supportsVision,continuation:assistantContinuation}}:{}), onDeckOpened: () => {documentLoaded=true;setLoaded(true)}, onOpenFailed: () => {documentLoaded=false;setFailed(true);reportOpenFailure()}, onEditorReady: handle => { editor = handle }}
     const audienceWindow=audience.current()
     hostProps.presenterBrowserAudience={
       active:!!audienceWindow,
@@ -447,6 +447,10 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       {editorMounted ? <App host={hostProps} /> : showAssistant && sharedAssistant &&
         <section className="ai-chat" aria-label={locale==='zh'?'Office 助手对话':'Office assistant conversation'}>
           {sharedAssistant.workspace.conversation(null)}
+          {historical&&!signed&&sharedAssistant.readOnlyWorkspace.composer&&<>
+            <button type="button" onClick={()=>sharedAssistant?.workspace.fileHistory?.reset()}>{chinese?'新对话':'New chat'}</button>
+            {sharedAssistant.readOnlyWorkspace.composer}
+          </>}
         </section>}
     </div>
   }
