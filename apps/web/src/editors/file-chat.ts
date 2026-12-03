@@ -63,7 +63,15 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
   function attach(turnId:string,loop:object,seq=0,last=''):FileChatTurn {
     const seen=consumed.get(loop)??new Set<string>()
     consumed.set(loop,seen);seen.add(turnId)
-    const update=(text:string,state:Message['state'])=>put({turnId,role:'assistant',text:bounded(text),state,seq:++seq})
+    let earlier=''
+    function transcript(text:string){
+      if(!earlier||!text)return bounded(text||earlier)
+      // Prioritize the current answer when the file transcript reaches its storage limit.
+      const current=bounded(text)
+      const prefix=bounded(earlier.slice(0,Math.max(0,24000-current.length-2)))
+      return prefix?prefix+'\n\n'+current:current
+    }
+    const update=(text:string,state:Message['state'])=>put({turnId,role:'assistant',text:transcript(text),state,seq:++seq})
     return {
       turnId,
       consumedTurns:()=>[...seen],
@@ -82,6 +90,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
         return additions
       },
       text(text){if(text!==last){last=text;update(text,'streaming')}},
+      endSegment(){earlier=transcript(last);last=''},
       finish(text,failed){update(text||last,failed?'failed':'done');void refresh()},
     }
   }

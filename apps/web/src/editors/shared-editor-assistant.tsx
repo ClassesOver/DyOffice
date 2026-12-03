@@ -102,7 +102,16 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
      setSessionUsage(previous=>addTokenUsage(previous,usage))
      patchReply(last=>({usage:addTokenUsage(last.usage,usage)}))
     },
-    onTurnEnd:()=>setPhase('aiThinking'),
+    onTurnEnd:()=>{
+     setPhase('aiThinking')
+     const id=seq.current++
+     setItems(current=>{
+      const last=current.at(-1)
+      if(last?.role!=='assistant'||!last.text)return current
+      const {usage,...completed}=last
+      return [...current.slice(0,-1),completed,{id,role:'assistant',text:'',...(usage&&{usage})}]
+     })
+    },
     onText:text=>{if(text){setPhase('aiReplying');recoverableDraft.current=undefined;patchReply(()=>({text}))}},
     onToolStart:call=>{
      setPhase('aiWorking')

@@ -8,6 +8,7 @@ export interface FileChatTurn {
   restoreConsumedTurns?(ids: readonly string[]): void
   history():Promise<AgentMessage[]>
   text(text:string):void
+  endSegment?():void
   finish(text:string,failed:boolean):void
 }
 type Start=(message:VisibleChatMessage,loop:object)=>FileChatTurn

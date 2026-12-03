@@ -39,6 +39,22 @@ test('reopening file chat restores empty text attachments alongside nonempty fil
   assert.deepEqual(reopened.read().find(message=>message.role==='user').attachments,attachments)
 })
 
+test('bounded file history keeps the final answer after a long tool preamble',async t=>{
+  const server=transcript(),transport={}
+  const chat=createFileChat('file',transport,server.request)
+  t.after(()=>chat.dispose())
+  const turn=startFileChat(transport,{text:'Review'},{})
+  turn.text('a'.repeat(23990)+'😀'.repeat(10))
+  turn.endSegment()
+  turn.text('Final')
+  turn.finish('Final answer',false)
+  const next=startFileChat(transport,{text:'Continue'},{})
+  const answer=(await next.history()).at(-1).text
+  assert.ok(answer.length<=24000)
+  assert.ok(answer.isWellFormed())
+  assert.ok(answer.endsWith('\n\nFinal answer'))
+})
+
 test('reset hides earlier turns from the open page and model while preserving file history',async t=>{
   const server=transcript(),transport={}
   server.add('archived','partial','streaming')

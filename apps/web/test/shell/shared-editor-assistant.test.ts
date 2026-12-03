@@ -41,7 +41,7 @@ test('PDF assistant announces model and tool phases throughout the turn',async()
  const status=()=>f.host.querySelector('.ai-typing')?.getAttribute('aria-label')
  expect(status()).toBe('Thinking')
  const first=f.stream.mock.calls[0]![1]
- await act(async()=>{first.onToolCall({id:'read',name:'read_pdf',input:{}});first.onDone()})
+ await act(async()=>{first.onDelta('Checking the PDF');first.onToolCall({id:'read',name:'read_pdf',input:{}});first.onDone()})
  expect(status()).toBe('Working')
  await act(async()=>gate.resolve({summary:'Read PDF',output:'Page one'}))
  expect(status()).toBe('Thinking')
@@ -50,6 +50,7 @@ test('PDF assistant announces model and tool phases throughout the turn',async()
  expect(status()).toBe('Replying')
  await act(async()=>second.onDone())
  expect(status()).toBeUndefined()
+ expect(Array.from(f.host.querySelectorAll('.ai-msg-assistant .ai-md'),node=>node.textContent)).toEqual(['Checking the PDF','Partial reply'])
 })
 
 test('PDF assistant totals reported usage per reply and across new chats',async()=>{

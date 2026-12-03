@@ -27,7 +27,8 @@ test('native PDF assistant confines wide content and follows streamed replies un
  let turns=0
  const delta=text=>Buffer.from('data: '+JSON.stringify({choices:[{delta:{content:text}}]})+'\n\n')
  const done=Buffer.from('data: '+JSON.stringify({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:20,completion_tokens:10,prompt_tokens_details:{cached_tokens:5}}})+'\n\ndata: [DONE]\n\n')
- mockProviderNetwork(t,()=>++turns===1?Readable.from([delta(content),done]):Readable.from((async function*(){
+ const readPage=Buffer.from('data: '+JSON.stringify({choices:[{delta:{tool_calls:[{index:0,id:'read',type:'function',function:{name:'read_pages',arguments:'{"start":1}'}}]},finish_reason:'tool_calls'}]})+'\n\ndata: [DONE]\n\n')
+ mockProviderNetwork(t,()=>++turns===1?Readable.from([delta('Checking the first page'),readPage]):turns===2?Readable.from([delta(content),done]):Readable.from((async function*(){
   yield delta(Array.from({length:55},(_,i)=>'Paragraph '+i).join('\n\n'))
   await middle.promise;yield delta('\n\nReading position marker')
   await last.promise;yield delta('\n\nFinal paragraph');yield done
@@ -55,6 +56,7 @@ test('native PDF assistant confines wide content and follows streamed replies un
  await expect(assistant.locator('.ai-message-usage')).toHaveText('↑20 ↓10')
  await expect(assistant.locator('.ai-composer .ai-usage-chip')).toHaveText('Σ ↑20 ↓10')
  await expect(assistant.locator('.ai-message-usage .ai-usage-chip')).toHaveAttribute('title',/缓存命中 25%/)
+ await expect(assistant.getByText('Checking the first page',{exact:true})).toBeAttached()
  const userMessage=assistant.locator('.ai-msg-user').filter({hasText:'展示核对结果'}).last()
  await expect.poll(()=>userMessage.innerText()).toBe(prompt)
  await expect(userMessage.locator('h1,strong,a,code')).toHaveCount(0)
@@ -99,5 +101,10 @@ test('native PDF assistant confines wide content and follows streamed replies un
   await expect(assistant.locator('.ai-composer .ai-usage-chip')).toHaveText('Σ ↑40 ↓20')
   await expect.poll(bottomGap).toBeLessThan(2)
  }finally{middle.resolve();last.resolve()}
+ await page.reload()
+ await expect(editor.locator('html')).toHaveAttribute('data-document-loading','ready')
+ if(!await assistant.isVisible())await editor.getByRole('button',{name:'AI 助手',exact:true}).click()
+ const restored=assistant.locator('.ai-msg-assistant').filter({hasText:'Review complete'})
+ await expect(restored.getByText('Checking the first page',{exact:true})).toBeAttached()
  assert.equal((await f.files.openFile(f.alice.token,source.fileId)).file.revision,source.revision)
 })

@@ -591,6 +591,7 @@ export class AgentLoop<TSnapshot = unknown> {
     const events=options.events
     this.options={...options,events:{...events,
       onText:text=>{this.fileTurn?.text(text);events?.onText?.(text)},
+      onTurnEnd:()=>{this.fileTurn?.endSegment?.();events?.onTurnEnd?.()},
       onDone:result=>{this.fileTurn?.finish(result.text,result.cancelled||result.turnLimit||!!result.truncated);this.fileTurn=undefined;events?.onDone?.(result)},
       onError:error=>{this.fileTurn?.finish('',true);this.fileTurn=undefined;events?.onError?.(error)},
     }}
@@ -617,6 +618,7 @@ export class AgentLoop<TSnapshot = unknown> {
     const history = structuredClone([...messages])
     this.prepareRun()
     this.fileTurn = options?.chat
+    this.fileTurn?.endSegment?.()
     if(checkpoint.consumedChatTurnIds)this.fileTurn?.restoreConsumedTurns?.(checkpoint.consumedChatTurnIds)
     this.resumedHarness = true
     this.resumeGuard = options?.canContinue
