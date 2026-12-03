@@ -62,7 +62,7 @@ export function PrintDialog({
   const [layout, setLayout] = useState<PrintLayout>('full')
   const [rangeMode, setRangeMode] = useState<RangeMode>('all')
   const [customRange, setCustomRange] = useState('')
-  const [pdfName, setPdfName] = useState(documentName)
+  const [pdfName, setPdfName] = useState(documentName + '.pdf')
   const [orientation, setOrientation] = useState<PrintOrientation>('portrait')
   const [order, setOrder] = useState<PrintOrder>('horizontal')
   const [frame, setFrame] = useState(false)

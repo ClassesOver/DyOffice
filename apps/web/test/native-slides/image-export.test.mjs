@@ -1239,7 +1239,7 @@ test('full slide and handout printing work independently of failed notes reads',
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light',autoSave:false})
   const original=await readFile(deckFixture)
-  const {file}=await importFile(f,f.alice.token,original,'Print layouts.pptx')
+  const {file}=await importFile(f,f.alice.token,original,'Print layouts.pdf.pptx')
   await openDeck(f,file.fileId,'light')
   await page.evaluate(()=>window.slidesApi.setNotes({slideIndex:1,text:'Second slide notes'}))
   let offline=true, holdNext=false, release, reads=0
@@ -1256,6 +1256,7 @@ test('full slide and handout printing work independently of failed notes reads',
   await page.getByRole('button',{name:/^Print…/}).click()
   const dialog=page.getByRole('dialog',{name:'Print',exact:true}),preview=dialog.frameLocator('iframe')
   await expect(preview.locator('.page img')).toHaveCount(2)
+  await expect(dialog.getByRole('textbox',{name:'File name'})).toHaveValue('Print layouts.pdf.pdf')
   assert.equal(reads,0)
   const notes=dialog.getByRole('radio',{name:'Notes Pages',exact:true})
   const handouts=dialog.getByRole('radio',{name:'Handouts (2 per page)',exact:true})
@@ -1283,7 +1284,7 @@ test('full slide and handout printing work independently of failed notes reads',
   await captureSlidePrint(page)
   await handouts.check()
   await print.click()
-  await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title)).toBe('Print layouts')
+  await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title)).toBe('Print layouts.pdf')
   assert.doesNotMatch(await page.evaluate(()=>window.printedSlides.html),/Second slide notes/)
   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
 })
@@ -1340,7 +1341,7 @@ test('PPTX prints named PDF notes for a selected hidden slide',{timeout:120000},
         if(!(frame instanceof HTMLIFrameElement)||!frame.sandbox.contains('allow-modals'))continue
         frame.addEventListener('load',()=>{
           const target=frame.contentWindow
-          target.print=()=>{window.printedNotes={title:target.document.title,html:frame.srcdoc}}
+          target.print=()=>{window.printedNotes={title:target.document.title,html:target.document.documentElement.outerHTML}}
         },{capture:true,once:true})
       }
       return append.apply(this,children)
@@ -1355,7 +1356,7 @@ test('PPTX prints named PDF notes for a selected hidden slide',{timeout:120000},
   await dialog.getByPlaceholder('e.g. 1,3,5-8').fill('2')
   const exportPdf=dialog.getByRole('button',{name:'Export as PDF…',exact:true})
   const name=dialog.getByRole('textbox',{name:'File name',exact:true})
-  await expect(name).toHaveValue('Review deck')
+  await expect(name).toHaveValue('Review deck.pdf')
   await expect(exportPdf).toBeDisabled()
   await dialog.getByRole('checkbox',{name:'Print hidden slides',exact:true}).check()
   await name.fill('   ')
@@ -1376,6 +1377,7 @@ test('PPTX prints named PDF notes for a selected hidden slide',{timeout:120000},
       assert.equal(pdf.numPages,1)
       const first=await pdf.getPage(1)
       assert.ok(Math.abs(first.view[2]-842)<2)
+      assert.equal((await pdf.getMetadata()).info.Title,'Board review notes')
       assert.ok(Math.abs(first.view[3]-595)<2)
       const text=(await first.getTextContent()).items.map(item=>item.str??'').join(' ')
       assert.match(text,/Review comments for the hidden slide/)
@@ -1433,7 +1435,8 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
   await replace(first,'<a:rPr/><a:t></a:t>',`<a:rPr><a:hlinkClick r:id="rId21" action="ppaction://hlinksldjump"/></a:rPr><a:t>${label}</a:t>`)
   await replace(rels,'</Relationships>',`<Relationship Id="rId20" Type="${relType}hyperlink" Target="${url}" TargetMode="External"/><Relationship Id="rId21" Type="${relType}slide" Target="slide3.xml"/></Relationships>`)
   const original=await deck.generateAsync({type:'nodebuffer'})
-  const {file}=await importFile(f,f.alice.token,original,'Linked appendix.pptx')
+  const title='a'.repeat(182)+' & 附录📈.pdf'
+  const {file}=await importFile(f,f.alice.token,original,title+'.pptx')
   await openDeck(f,file.fileId,'light',3)
   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
   async function verify(bytes){
@@ -1443,6 +1446,7 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
       assert.equal(pdf.numPages,2)
       const first=await pdf.getPage(1)
       const items=(await first.getTextContent()).items
+      assert.equal((await pdf.getMetadata()).info.Title,title)
       const text=items.find(item=>item.str===label)
       assert.ok(text,'linked text must be selectable')
       const links=await first.getAnnotations()
@@ -1471,6 +1475,7 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
   await page.route('**/slides/links',unavailable,{times:1})
   await page.locator('.ribbon-tab-file').click()
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
+  assert.equal(download.suggestedFilename(),title+'.pdf')
   await verify(await readFile(await download.path()))
   assert.equal(temporaryFailures,1)
   await captureSlidePrint(page)
@@ -1492,7 +1497,7 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
   await page.route('**/slides/run-links',unavailable,{times:1})
   await page.locator('.ribbon-tab-file').click()
   await page.getByRole('button',{name:'Save as searchable PDF…',exact:true}).click()
-  await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title)).toBe('Linked appendix')
+  await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title)).toBe(title)
   const preview=await page.context().newPage()
   try{
     await preview.setContent(await page.evaluate(()=>window.printedSlides.html))

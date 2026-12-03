@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+PowerPoint 从名称超过 180 个字符、末尾为 `.pdf.pptx` 的文稿直接导出 PDF 时，下载名保留两段 `.pdf`。Chromium 读取直接导出和可搜索打印生成的两份 PDF，核对了包含中文、emoji 和 `&` 的完整文档标题、可选文字与可见页之间的链接。工作区另存副本使用选定的长名称，首次保存回执丢失后确认原上传，重开的 PDF 标题仍与副本名一致，原 PPTX 历史修订逐字节保留。[浏览器导出和打印回归](../../../apps/web/test/native-slides/image-export.test.mjs) [工作区另存与重开](../../../apps/web/test/local-browser/workspace-print.test.mjs) [桌面导出标题回归](../../../apps/slides/tests/pdf-export.test.ts)
+
 PDF 页图沿用桌面端的原页码，例如第 12 页为 `报告-p12.jpg`。桌面回归按第 12、7 页的顺序写入并读回了各自的文件。Chromium 将一份文件名长 255 个 UTF-8 字节的三页 PDF 旋转后分别导出 PNG 和 JPG，两个 ZIP 及包内六张图片均按实际文件名写入磁盘。核对了旋转后的 A0 页尺寸、第二页颜色和超大页输出尺寸，并逐字节检查了历史 PDF。`comparison.v2..pdf` 导出的第一页保留了原名末尾的点，文件名为 `comparison.v2.-p1.png`。[桌面导出回归](../../../apps/pdf/tests/export-images.test.ts) [浏览器下载与重开回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
 
 Word 邮件合并中，第一封信封已保存但回执丢失，确认原上传后第二封的内容上传又返回 503。Chromium 显示两份文档中已保存一份。此时修改模板并继续，目标文件夹只新增第二封，两封的收件人代码和正文均来自原批次。另一次按收件人分别保存时，在相同的中断位置停止，已完成的第一份保留，随后可用修改后的模板生成标签。[浏览器邮件合并回归](../../../apps/web/test/native-docs/roundtrip.test.mjs)

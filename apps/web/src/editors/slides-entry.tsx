@@ -21,7 +21,7 @@ import {editorAssistantNotice,loadEditorAssistant} from './editor-assistant-stat
 import {createWebAiMediaApi} from './web-ai-media-api'
 import {confirmWorkspaceCopy,suggestWebFileName} from './web-ai-naming'
 import {printInBrowser} from './browser-print'
-import {browserFileName} from './browser-download'
+import {browserPdfFileName} from './browser-download'
 import {createPdfExtraction,MAX_WORKSPACE_COPY_BYTES} from './pdf-extraction'
 import type {RevisionRef} from '../../../../packages/web-contracts/src/api'
 import {ASSISTANT_FORMAT_TOOLS} from '../../../../packages/web-contracts/src/assistant.ts'
@@ -248,8 +248,8 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     if(pdfCopies?.hasPending())throw Error(chinese?'请先确认待保存的 PDF。':'Confirm the pending PDF save first.')
     exportingPdf=true;changed()
     try{
-      const {buildSlidesPdf,downloadSlidesPdf,slidesPdfFileName}=await import('./slides-pdf-download')
-      const suggested=slidesPdfFileName(baseName)
+      const {buildSlidesPdf,downloadSlidesPdf}=await import('./slides-pdf-download')
+      const suggested=browserPdfFileName(baseName+'.pdf','slides')
       const source=host.getState(fileId)
       const active=()=>{
         if(signal.aborted||!canCopy())return false
@@ -265,10 +265,10 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       if(publisher&&!destination)return null
       if(publisher&&(!active()||!await copyAuthority?.verify()))throw expired()
       const pages=await render()
-      const bytes=await buildSlidesPdf(pages,signal)
+      const filename=destination?browserPdfFileName(destination.name,'slides'):suggested
+      const bytes=await buildSlidesPdf({...pages,title:filename.slice(0,-4)},signal)
       signal.throwIfAborted()
       if(host.getState(fileId).status==='unauthorized'||(publisher&&!active()))throw expired()
-      const filename=slidesPdfFileName(destination?.name??suggested)
       if(!publisher||!destination||destination.download)return downloadSlidesPdf(filename,bytes)
       if(bytes.byteLength>MAX_WORKSPACE_COPY_BYTES){
         const message=chinese?'PDF 超过工作区 32 MiB 的文件上限。要改为下载吗？':'The PDF exceeds the 32 MiB workspace file limit. Download it instead?'
@@ -300,8 +300,9 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       exportingPdf=true;changed()
       try{
         const paper=printPageSizeIn('full',undefined,widthPx/heightPx)
-        const html=buildPdfExportHtml(pages,paper.width,paper.height,links,fontCss)
-        await printInBrowser(html,browserFileName(baseName,'Presentation'),{decodeSvgImages:true})
+        const filename=browserPdfFileName(baseName+'.pdf','Presentation')
+        const html=buildPdfExportHtml(pages,paper.width,paper.height,links,fontCss,filename.slice(0,-4))
+        await printInBrowser(html,filename,{decodeSvgImages:true})
       }finally{exportingPdf=false;if(!disposed)changed()}
     },
   }

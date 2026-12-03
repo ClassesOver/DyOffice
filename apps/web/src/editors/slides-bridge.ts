@@ -17,7 +17,7 @@ import {imageDpiFromBytes, imageSizeFromBytes} from '../../../../packages/pptx-r
 import {normalizeLang} from '@genoffice/i18n'
 import {tMain} from '../../../slides/src/main/i18n-main.ts'
 import {messages} from './messages.ts'
-import {browserFileName, decodeBrowserBase64, downloadBrowserFile} from './browser-download'
+import {browserFileName, browserPdfFileName, decodeBrowserBase64, downloadBrowserFile} from './browser-download'
 import {fetchClipboardImage, type ClipboardImageFetcher} from './docs-image-clipboard'
 import {printInBrowser} from './browser-print.ts'
 import {pasteSlideText} from './slides-text-clipboard'
@@ -891,8 +891,8 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
           srcs:pngsBase64.map(data=>`data:image/png;base64,${data}`),
           ratio:widthPx/heightPx,layout,notes,orientation,order,frame,
         })
-        const name=pdfName?.replace(/\.pdf$/i,'') ?? state.name.replace(/\.pptx$/i,'')
-        await printInBrowser(html,browserFileName(name,'Presentation'))
+        const name=pdfName ?? state.name.replace(/\.pptx$/i,'')+'.pdf'
+        await printInBrowser(html,browserPdfFileName(name,'Presentation'))
         return {ok:true}
       } catch {
         return {ok:false,error:text.unavailable}

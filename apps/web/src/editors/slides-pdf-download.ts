@@ -2,7 +2,7 @@ import {PDFDocument, PDFHexString} from 'pdf-lib'
 import type {BrowserPdfNodeRaster, SlidePdfPages} from '../../../slides/src/renderer/file-actions'
 import {printPageSizeIn} from '../../../slides/src/shared/print-html'
 import {DECK_LINK_PROTOCOLS} from '../../../slides/src/shared/run-link'
-import {browserFileName, decodeBrowserBase64, downloadBrowserFile} from './browser-download'
+import {decodeBrowserBase64, downloadBrowserFile} from './browser-download'
 
 function externalPdfUri(href: string): PDFHexString | undefined {
   let url: URL
@@ -14,11 +14,12 @@ function externalPdfUri(href: string): PDFHexString | undefined {
 }
 
 export async function buildSlidesPdf(
-  input: SlidePdfPages & {rasterNode?: BrowserPdfNodeRaster; rasterPage?: (index: number, signal: AbortSignal) => Promise<string>},
+  input: SlidePdfPages & {title:string; rasterNode?: BrowserPdfNodeRaster; rasterPage?: (index: number, signal: AbortSignal) => Promise<string>},
   signal: AbortSignal,
 ): Promise<Uint8Array<ArrayBuffer>> {
   const {pages, widthPx, heightPx, links} = input
   const pdf = await PDFDocument.create()
+  pdf.setTitle(input.title)
   const paper = printPageSizeIn('full', undefined, heightPx > 0 ? widthPx / heightPx : NaN)
   const width = paper.width * 72, height = paper.height * 72
   let renderVector: ReturnType<typeof import('./slides-vector-pdf').createSlideVectorWriter> | undefined
@@ -74,14 +75,6 @@ export async function buildSlidesPdf(
     }
   }
   return Uint8Array.from(await pdf.save())
-}
-
-export function slidesPdfFileName(value:string): string {
-  const stem=browserFileName(value.replace(/\.pdf$/i,''),'slides')
-  const characters=Array.from(stem.replace(/[\p{Cs}\u202a-\u202e\u2066-\u2069]/gu,'_'))
-  const encoder=new TextEncoder()
-  while(encoder.encode(characters.join('')+'.pdf').length>255)characters.pop()
-  return characters.join('')+'.pdf'
 }
 
 export function downloadSlidesPdf(filename:string,bytes:Uint8Array<ArrayBuffer>): string {

@@ -18,10 +18,10 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
-async function outputPath(): Promise<string> {
+async function outputPath(name = 'export.pdf'): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'genoffice-slides-pdf-test-'))
   roots.push(root)
-  return join(root, 'export.pdf')
+  return join(root, name)
 }
 
 function singlePixelPngBase64(): string {
@@ -88,7 +88,7 @@ class TestPdfWindow implements PdfExportWindow {
 describe('slides PDF export', () => {
   it('loads a temporary HTML file containing all PNGs, writes the PDF, then removes the directory', async () => {
     const win = new TestPdfWindow()
-    const filePath = await outputPath()
+    const filePath = await outputPath('Roadmap & 附录.pdf.pdf')
     const opened: string[] = []
     const chromiumDataUrlLimit = 2 * 1024 * 1024
     const firstPng = singlePixelPngBase64()
@@ -109,6 +109,7 @@ describe('slides PDF export', () => {
 
     expect(result).toEqual({ ok: true, path: filePath })
     expect(basename(win.loadedPath!)).toBe('slides.html')
+    expect(win.loadedHtml).toContain('<title>Roadmap &amp; 附录.pdf</title>')
     expect(basename(dirname(win.loadedPath!))).toMatch(/^genoffice-slides-pdf-/)
     expect(win.loadedHtml).toContain(`data:image/png;base64,${firstPng}`)
     expect(win.loadedHtml.length).toBeGreaterThan(chromiumDataUrlLimit)
