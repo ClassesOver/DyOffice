@@ -1352,6 +1352,42 @@ test('PowerPoint previews a Bezier control drag on an imported freeform without 
  await expect.poll(pixel).toEqual([0,136,68])
 })
 
+test('PowerPoint canvas edit fits a right-aligned nowrap title and saves its anchored bounds',{timeout:90_000},async t=>{
+ const zip=await JSZip.loadAsync(await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)))
+ const part='ppt/slides/slide1.xml',xml=await zip.file(part).async('string')
+ zip.file(part,xml.replace('wrap="square"','wrap="none"').replace('<a:p><a:r>','<a:p><a:pPr algn="r"/><a:r>'))
+ const {page,f,id,file,original}=await openPresentation(t,await zip.generateAsync({type:'nodebuffer'}))
+ await expect(page.locator('.stage-rel')).toBeVisible()
+ const readSlide=()=>page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0])
+ const title=slide=>slide.nodes.find(node=>node.durableId==='e_904989a1')
+ const slide=await readSlide(),before=title(slide).box
+ const {point}=await shapeCanvas(page,slide,before),inside=point(.9,.2)
+ const editor=page.locator('.slide-text-editor')
+ await page.mouse.dblclick(inside.x,inside.y)
+ await expect(editor).toBeFocused()
+ await page.keyboard.press('Control+a')
+ await page.keyboard.type('Net sales')
+ await page.keyboard.press('Escape')
+ await expect(editor).toHaveCount(0)
+ await expect.poll(async()=>title(await readSlide()).box.w).toBeLessThan(before.w/2)
+ const after=title(await readSlide()).box
+ assert.ok(Math.abs(before.x+before.w-after.x-after.w)<1)
+ assert.ok(after.h<before.h)
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ const edited=await saved.file(part).async('string'),shape=edited.match(/<p:sp>.*?<\/p:sp>/s)[0]
+ assert.match(shape,/<a:t>Net sales<\/a:t>/)
+ const [x,w,h]=/<a:off x="(-?\d+)" y="\d+"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/.exec(shape).slice(1).map(Number)
+ assert.equal(x+w,838200+5486400)
+ assert.ok(h<914400)
+ await page.reload()
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30_000})
+ assert.deepEqual(title(await readSlide()).box,after)
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+})
+
 test('PowerPoint edits selected rich text through the browser context clipboard menu',{timeout:120_000},async t=>{
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
  const deck=new PptxGenJS()

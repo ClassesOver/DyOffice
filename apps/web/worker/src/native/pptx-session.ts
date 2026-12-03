@@ -6,18 +6,19 @@ import {decodeInkPayload,encodeInkPayload,INK_NAME_PREFIX,MAX_INK_PAYLOAD_BYTES}
 import {WEB_NOTES_TEXT_LIMIT} from '../../../../slides/src/shared/notes-draft'
 import {safeExternalUrl} from '../../../../../packages/electron-utils/src/safe-external-url'
 import {sniffImageMime} from '../../../../slides/src/main/media-mime.ts'
+import {writeEditedTextAutofit} from '../../../../slides/src/main/text-autofit'
 import {pictureFrame} from '../../../../slides/src/main/picture-frame.ts'
 import {tiffToPng} from '../../../../slides/src/main/tiff-decode.ts'
 import type {CustomShowInfo} from '@genoffice/pptx-engine'
 import type {AnimationItem,RunLink,SlidePresentationInfo} from './pptx-session-host'
 import {getCustomShows,getRunLinks,getSlideTransition,getSlideAdvanceTime,getSlideShapeKeys,getSections,narrationSpids,readHeaderFooter,MAX_INSERT_TABLE_DIM,NAMED_ACTIONS} from '@genoffice/pptx-engine'
 import type {LinkTarget as LinkTargetOp} from '@genoffice/pptx-engine'
-import { openPptx, savePptx, getChartElementData, getSlideLinks, getSlideAnimations, elementSpid, parseTheme, getSlideNotes, getSlideComments, materializeSlide, listSlideLayouts, builtinLayoutInfos, builtinLayoutKey, shouldOfferBuiltinLayouts, type OpenedPptx, type SectionInfo, type Slide, type SlideSize, type SlideComment } from '@genoffice/pptx-engine'
+import { openPptx, savePptx, getChartElementData, getSlideLinks, getSlideAnimations, elementSpid, parseTheme, getSlideNotes, getSlideComments, materializeSlide, listSlideLayouts, builtinLayoutInfos, builtinLayoutKey, shouldOfferBuiltinLayouts, type OpenedPptx, type SectionInfo, type Slide, type TextElement, type SlideSize, type SlideComment } from '@genoffice/pptx-engine'
 import { matchesElementRef } from '@genoffice/pptx-engine/identity'
 import { runTxn, elementDurableId, slideDurableId, type Op, type OpRecord } from '@genoffice/pptx-ops'
 import { markChartEditable } from '@genoffice/pptx-engine'
 import { listMasterParts, parseMasterPart, type MasterPartInfo } from '@genoffice/pptx-engine'
-import { buildRenderSlide, imageDpiFromBytes, imageSizeFromBytes, type RenderSlide } from '@genoffice/pptx-render'
+import { buildRenderSlide, makeViewport, imageDpiFromBytes, imageSizeFromBytes, type RenderSlide } from '@genoffice/pptx-render'
 import { coverCropFractions } from '@genoffice/pipelines/slides'
 import { buildPagePptx, parsePageSpec } from '@genoffice/pipelines/slides'
 import { extractMergeSlideSource, type MergeSlideSource } from '@genoffice/pptx-engine'
@@ -861,6 +862,40 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
     }
     return fontCache.fonts
   }
+  function refitEditedText(state: OpenedPptx, records: OpRecord[]) {
+    const targets = new Map<string, Set<string>>()
+    for (const {op, after, slideId} of records) {
+      if (!slideId || !op.target?.el || op.group) continue
+      if (op.op !== 'setText' && op.op !== 'setFont' && op.op !== 'setParagraphFormat' && op.op !== 'setTextBodyProps') continue
+      if (op.op === 'setText' && record(after) && after.levelDirty) continue
+      if (op.op === 'setParagraphFormat' && record(op.format) && op.format.indentDelta) continue
+      const ids = targets.get(slideId) ?? new Set<string>()
+      ids.add(op.target.el)
+      targets.set(slideId, ids)
+    }
+    if (!targets.size) return
+    const vp = makeViewport(state.deck.size, DEFAULT_FIT_WIDTH_PX)
+    for (const [index, slide] of state.deck.slides.entries()) {
+      const ids = targets.get(slideDurableId(slide))
+      if (!ids) continue
+      const elements = new Map<string, TextElement>()
+      for (const id of ids) {
+        const el = slide.elements.find(el => matchesElementRef(el, id))
+        if (el && (el.type === 'text' || el.type === 'shape') &&
+            (el.text?.autofit === 'resize' || el.text?.autofit === 'shrink')) elements.set(el.id, el)
+      }
+      if (!elements.size) continue
+      // Layout only the surviving edited boxes. Each uses its final slide number and the
+      // same presentation font metrics as the canvas, even after a move within the batch.
+      const metrics = presentationFonts(state).metrics
+      const measured = buildRenderSlide({...slide, elements: [...elements.values()], decorations: []},
+        state.deck.size, {fitWidthPx: vp.widthPx, slideNo: index + 1, metrics, media: mediaResolver(state)})
+      for (const node of measured.nodes) {
+        const el = elements.get(node.sourceId)
+        if (el) writeEditedTextAutofit(slide, el, node, vp, metrics)
+      }
+    }
+  }
   function renderSlides(state: OpenedPptx, width: number): RenderSlide[] {
     if (state.deck.slides.length>MAX_RENDER_SLIDES) throw new Error('RENDER_LIMIT')
     const media = mediaResolver(state)
@@ -1073,6 +1108,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
           result=runTxn(state,{isolation: options.isolation ?? 'atomic', dryRun: options.dryRun, ops:captured})
           if (!options.dryRun && result.applied) {
             if (options.requireRenderableDeck && state.deck.slides.length > MAX_RENDER_SLIDES) throw new Error('RENDER_LIMIT')
+            refitEditedText(state, result.records ?? [])
             historyCost(state)
           }
         } catch (error) { restore(state,before); throw error }

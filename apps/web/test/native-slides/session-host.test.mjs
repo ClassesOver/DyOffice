@@ -66,6 +66,45 @@ test('native analysis picture and provenance commit atomically with bounded imag
  assert.equal((await session.apply(undone.generation,[asJpeg(jpeg),provenance])).transaction.applied,true)
 })
 
+test('text autofit writes the final shape bounds and shrink scale to the moved slide in one undo step',async t=>{
+ const open=async data=>{
+  const session=await openIsolatedPptxSession({fileId:'autofit',revision:'r1',bytes:data},{timeoutMs:60000,unsafeTestOnly:true})
+  t.after(()=>session.close())
+  return session
+ }
+ const original=await bytes(),session=await open(original)
+ const before=await session.renderAll(0)
+ const title=slide=>slide.nodes.find(node=>node.durableId==='e_904989a1')
+ const label=slide=>slide.nodes.find(node=>node.durableId==='e_eb117e0a')
+ const target={slide:0,el:'e_904989a1'},second={slide:0,el:'e_eb117e0a'}
+ const paragraphs=Array.from({length:9},(_,i)=>({runs:[{text:'Quarterly results '+i,fontSize:28}]}))
+ const ops=[{op:'setText',target,paragraphs},{op:'setText',target:second,paragraphs},
+  {op:'setTextBodyProps',target:second,props:{autofit:'shrink'}},{op:'moveSlide',target:{slide:0},to:1}]
+ assert.equal((await session.apply(0,ops,undefined,{dryRun:true})).generation,0)
+ assert.deepEqual(await session.renderAll(0),before)
+ const applied=await session.apply(0,ops)
+ assert.equal(applied.transaction.applied,true)
+ const edited=await session.render(1,1)
+ assert.ok(title(edited).box.h>title(before[0]).box.h)
+ assert.ok(Math.abs(title(edited).box.h-title(edited).text.contentHeight-title(edited).text.insets.t-title(edited).text.insets.b)<1)
+ assert.equal(title(edited).box.w,title(before[0]).box.w)
+ assert.deepEqual(label(edited).box,label(before[0]).box)
+ const exported=await session.exportBytes(1),zip=await JSZip.loadAsync(exported.bytes)
+ const xml=await zip.file('ppt/slides/slide1.xml').async('string')
+ const scale=Number(xml.match(/<a:normAutofit[^>]* fontScale="(\d+)"/)?.[1])
+ assert.ok(scale>0&&scale<100000)
+ assert.equal(scale,Math.round(label(edited).text.fontScale*100000))
+ const source=await JSZip.loadAsync(original)
+ assert.equal(await zip.file('ppt/slides/slide2.xml').async('string'),await source.file('ppt/slides/slide2.xml').async('string'))
+ const reopened=await (await open(exported.bytes)).render(0,1)
+ assert.equal(title(reopened).box.h,title(edited).box.h)
+ assert.equal(label(reopened).text.fontScale,label(edited).text.fontScale)
+ const undone=await session.undo(1)
+ assert.deepEqual(undone.slides,before)
+ const redone=await session.redo(undone.generation)
+ assert.deepEqual(redone.slides[1],edited)
+})
+
 test('isolated AI history batches restore the exact pre-run deck and remain undoable',async t=>{
  const session=await openIsolatedPptxSession({fileId:'f-ai-history',revision:'r-1',bytes:await bytes()},{timeoutMs:60000,unsafeTestOnly:true})
  t.after(()=>session.close())

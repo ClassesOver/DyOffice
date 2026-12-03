@@ -40,7 +40,7 @@ vi.mock('../src/main/shaped-metrics', () => ({
   shapedMeasure: () => ({ width: 0 }),
 }))
 
-import { createBlankPptx, openPptx } from '@genoffice/pptx-engine'
+import { addElement, createBlankPptx, openPptx, savePptx } from '@genoffice/pptx-engine'
 import { registerSlidesIpc, slidesIsDirty } from '../src/main/slides-main'
 import { sessions, type Session } from '../src/main/session-state'
 
@@ -125,4 +125,28 @@ describe('slide lifecycle marks the session dirty', () => {
     expect(session.opened.deck.slides).toHaveLength(1)
     expect(dirty()).toBe(true)
   })
+})
+
+it('keeps a right-aligned autofit title anchored across edit, save and undo', async () => {
+  const bounds = { x: 838200, y: 914400, cx: 5486400, cy: 914400 }
+  addElement(session.opened.deck.slides[0]!, {
+    kind: 'textbox',
+    offset: bounds,
+    bodyPr: { autoFit: 'resize', wrap: 'none' },
+    paragraphs: [{ align: 'right', runs: [{ text: 'Original title', fontSize: 18 }] }],
+  })
+  session.opened = await openPptx(await savePptx(session.opened))
+  const title = session.opened.deck.slides[0]!.elements[0]!
+  call('slides:edit-text', {
+    slideIndex: 0, sourceId: title.id,
+    paragraphs: [{ align: 'right', runs: [{ text: 'Net sales', fontSize: 18 }] }],
+  })
+  const fitted = title.transform.offset
+  expect(fitted.cx).toBeLessThan(bounds.cx)
+  expect(fitted.cy).toBeLessThan(bounds.cy)
+  expect(fitted.x + fitted.cx).toBe(bounds.x + bounds.cx)
+  const reopened = await openPptx(await savePptx(session.opened))
+  expect(reopened.deck.slides[0]!.elements[0]!.transform.offset).toEqual(fitted)
+  call('slides:undo')
+  expect(session.opened.deck.slides[0]!.elements[0]!.transform.offset).toEqual(bounds)
 })
