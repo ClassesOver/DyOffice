@@ -147,6 +147,13 @@ async function clipboardPicture(blob: Blob) {
 }
 
 async function readSystemClipboard(readPicture?:ReadClipboardPicture):ReturnType<SlidesApi['clipboardExternal']> {
+  const clipboard = globalThis.navigator?.clipboard
+  if (!clipboard?.read && clipboard?.readText) {
+    try {
+      const text = (await clipboard.readText()).slice(0, 4 * 1024 * 1024)
+      if (text) return text.trim() ? {kind:'text', text} : {kind:'none'}
+    } catch { /* A locally copied slide or object may still be available. */ }
+  }
   const {marker,items}=await readClipboard()
   if(marker?.kind==='slides')return {kind:'slide'}
   if(marker?.kind==='elements')return {kind:'internal',elementReference:marker.id}

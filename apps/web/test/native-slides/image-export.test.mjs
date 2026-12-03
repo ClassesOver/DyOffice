@@ -1245,6 +1245,37 @@ test('Web PowerPoint pastes a native clipboard picture when async clipboard read
   await expect.poll(frames).toEqual(expectedFrames)
 })
 
+test('PowerPoint menu pastes current text with only the readText clipboard API',{timeout:90000},async t=>{
+  const f=await fixture(t),{page,origin}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const {file}=await importFile(f,f.alice.token,await readFile(deckFixture),'Plain text clipboard.pptx')
+  await openDeck(f,file.fileId,'light')
+  await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin})
+  await page.bringToFront()
+  await page.locator('.thumb').first().click({button:'right'})
+  await page.getByText('Copy Slide',{exact:true}).click()
+  await expect.poll(()=>page.evaluate(async()=> (await window.slidesApi.clipboardExternal()).kind)).toBe('slide')
+  const text='Quarterly update 季度报告'
+  const blank=await page.evaluate(async()=>{
+    await navigator.clipboard.writeText('   ')
+    Object.defineProperty(navigator.clipboard,'read',{value:undefined})
+    return window.slidesApi.clipboardExternal()
+  })
+  assert.deepEqual(blank,{kind:'none'})
+  await page.evaluate(text=>navigator.clipboard.writeText(text),text)
+  const paste=page.getByRole('button',{name:'Paste',exact:true})
+  if(!await paste.isVisible())await page.getByRole('button',{name:'Home',exact:true}).click()
+  await paste.click()
+  const texts=()=>page.evaluate(async()=> (await window.slidesApi.getRenderSlides())[0].nodes
+    .map(node=>node.text?.lines.flatMap(line=>line.runs.map(run=>run.text)).join('')))
+  await expect.poll(texts).toContain(text)
+  await expect(page.locator('.thumb')).toHaveCount(2)
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect.poll(async()=> (await f.files.openFile(f.alice.token,file.fileId)).file.revision).not.toBe(file.revision)
+  await openDeck(f,file.fileId,'light')
+  await expect.poll(texts).toContain(text)
+})
+
 test('PowerPoint menu pastes and saves a bitmap near the 5 MiB limit',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light'})
