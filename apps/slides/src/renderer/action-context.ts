@@ -150,6 +150,7 @@ export interface ActionCtx {
   /** slides[current] */
   slide: RenderSlide | undefined
   path: string | null
+  getDocumentName?: () => string
   setPath: Set<string | null>
   setDirty: Set<boolean>
   setStatus: Set<string>

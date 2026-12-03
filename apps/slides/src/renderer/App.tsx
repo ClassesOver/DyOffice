@@ -398,6 +398,7 @@ export interface SlidesEditorHandle {
 
 /** Optional host seam: everything keeps desktop-IPC behavior when absent. */
 export interface SlidesAppHost {
+  getDocumentName?: () => string
   openWorkspaceFile?: () => boolean
   saveDownload?: React.ReactNode
   downloadImages?: fileActions.SlideImageDownload
@@ -3642,6 +3643,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
   // Refresh the action-module context every render so extracted actions never see stale state
   ctxRef.current = {
+    ...(host?.getDocumentName && { getDocumentName: host.getDocumentName }),
     slides,
     setSlides,
     current,

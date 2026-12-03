@@ -7,7 +7,7 @@ import {mountDocumentHandoff} from './document-handoff'
 import {createAnalysisDocumentTarget} from '../../../../packages/browser-host/src/analysis-document-target.ts'
 import {reportDocumentOpenError,reportDocumentLoading,registerDisplayedRevision} from './document-loading-state'
 import {DocumentNotifications} from './document-notifications'
-import {editorCloseDialogs,createEditorCloseLifecycle,installEditorCloseLifecycle} from './editor-close-lifecycle'
+import {editorDocumentName,editorCloseDialogs,createEditorCloseLifecycle,installEditorCloseLifecycle} from './editor-close-lifecycle'
 import ReactDOM from 'react-dom/client'
 import {createPortal} from 'react-dom'
 import {useEffect,useState} from 'react'
@@ -61,6 +61,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
   // Captured once: listeners and teardown must reach the mounting window even
   // if the embedding test harness has already restored the global.
   const stage = window
+  const getDocumentName=()=>editorDocumentName(stage,()=>host.getState(fileId).name)
   container.textContent = messages.zh.opening
   const guest=new URLSearchParams(stage.location.search).get('guest')==='1'
   const copyAuthority=guest||citationMode?undefined:await createDraftCopyAuthority(()=>draftCopyParentActive(stage))
@@ -168,7 +169,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       // old head or a fallback link while there are unsaved/unknown changes.
       const anchor = document.createElement('a')
       anchor.href = `/api/v1/files/${fileId}/content?revision=${receipt.revision}&download=1`
-      anchor.download = host.getState(fileId).name
+      anchor.download = getDocumentName()
       anchor.hidden = true; container.append(anchor); anchor.click(); anchor.remove()
     } catch { if (!disposed) actionError = text.saveFailed }
     finally { downloading = false; if (!disposed) changed() }
@@ -181,7 +182,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       copyLifetime.signal.throwIfAborted()
       const url=URL.createObjectURL(bytes),link=stage.document.createElement('a')
       try{
-        link.href=url;link.download=host.getState(fileId).name.replace(/\.pptx$/i,'')+'-draft.pptx'
+        link.href=url;link.download=getDocumentName().replace(/\.pptx$/i,'')+'-draft.pptx'
         container.append(link);link.click();recoveryDownload='sent'
       }finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
     }catch{recoveryDownload='failed'}
@@ -404,9 +405,9 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
         title={text.saveDownloadVersionHint} disabled={writeProtected || !loaded || failed || !editor || !state.lease || state.status === 'conflict' || state.status === 'unauthorized' || downloading || takingOver}
         onClick={() => { void saveAndDownload() }}>{text.saveDownload}</button>
       {loaded && !failed && state.status !== 'unauthorized' && <a className="dyoffice-slides-download-saved"
-        href={`/api/v1/files/${fileId}/content?revision=${state.revision.revision}&download=1`} download={state.name}>{text.download}</a>}
+        href={`/api/v1/files/${fileId}/content?revision=${state.revision.revision}&download=1`} download={getDocumentName()}>{text.download}</a>}
     </>
-    const hostProps: SlidesAppHost = {openWorkspaceFile,saveDownload,...(bridge.pickVideoSaveFile ? {pickVideoSaveFile:bridge.pickVideoSaveFile} : {}),hasGeneratedName:bridge.hasGeneratedName,analysisGeneration:bridge.getAnalysisGeneration,runAnalysis:(ops,check,adopt)=>bridge.guardedApply(check,async()=>{if(!check())return false;const result=await bridge.api.applyTxn({ops,isolation:'atomic'});if(!result?.applied||!result.slides)return false;adopt(result.slides);return true}),readOnly, inPlaceSave: true, localAdjustPreview: true, presenterAudienceAvailable:false, documentStorageScope:`workspace:${fileId}`, assistantAvailable:Boolean(sharedAssistant?.available),...(sharedAssistant?{assistant:{...sharedAssistant,mediaCapabilities:sharedAssistant.mediaCapabilities,supportsVision,continuation:assistantContinuation}}:{}), onDeckOpened: () => {documentLoaded=true;setLoaded(true)}, onOpenFailed: () => {documentLoaded=false;setFailed(true);reportOpenFailure()}, onEditorReady: handle => { editor = handle }}
+    const hostProps: SlidesAppHost = {getDocumentName,openWorkspaceFile,saveDownload,...(bridge.pickVideoSaveFile ? {pickVideoSaveFile:bridge.pickVideoSaveFile} : {}),hasGeneratedName:bridge.hasGeneratedName,analysisGeneration:bridge.getAnalysisGeneration,runAnalysis:(ops,check,adopt)=>bridge.guardedApply(check,async()=>{if(!check())return false;const result=await bridge.api.applyTxn({ops,isolation:'atomic'});if(!result?.applied||!result.slides)return false;adopt(result.slides);return true}),readOnly, inPlaceSave: true, localAdjustPreview: true, presenterAudienceAvailable:false, documentStorageScope:`workspace:${fileId}`, assistantAvailable:Boolean(sharedAssistant?.available),...(sharedAssistant?{assistant:{...sharedAssistant,mediaCapabilities:sharedAssistant.mediaCapabilities,supportsVision,continuation:assistantContinuation}}:{}), onDeckOpened: () => {documentLoaded=true;setLoaded(true)}, onOpenFailed: () => {documentLoaded=false;setFailed(true);reportOpenFailure()}, onEditorReady: handle => { editor = handle }}
     const audienceWindow=audience.current()
     hostProps.presenterBrowserAudience={
       active:!!audienceWindow,
@@ -475,7 +476,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
         ...(warning ? [{id:'document-state',level:'error' as const,title:locale === 'zh' ? '文档需要处理' : 'Document needs attention',message:lostDraft?recoveryHint:warning,actions:<>{lostDraft&&<>
           <button type="button" className="dyoffice-slides-recover" disabled={downloading} onClick={()=>{void downloadLostDraft()}}>{locale==='zh'?'下载 PPTX 草稿':'Download PPTX draft'}</button>
           {recoveryDownload==='sent'&&<button type="button" onClick={()=>{if(stage.confirm(locale==='zh'?'已核对下载的草稿并保留未提交的输入？重新打开会替换当前页面。':'Have you checked the downloaded draft and preserved unsubmitted input? Reopening will replace this view.'))stage.location.reload()}}>{locale==='zh'?'重新打开最新版本':'Reopen latest version'}</button>}
-        </>}{!lostDraft&&!signed && !state.lease && (!editorMounted || !failed) && state.status !== 'unauthorized' && <button className="dyoffice-slides-takeover" disabled={(editorMounted && (!loaded || !editor)) || downloading || takingOver || dirty() || state.status === 'unknown' || bridge.needsConfirmation()} onClick={() => { void takeOver() }}>{text.takeover}</button>}{historical && <a href={`/api/v1/files/${fileId}/content?revision=${state.revision.revision}&download=1`} download={state.name}>{text.downloadReadOnly}</a>}{bridge.needsConfirmation() && <button data-save-fence-allow="confirm" disabled={confirming} onClick={() => { void confirmSave() }}>{text.retry}</button>}</>}] : []),
+        </>}{!lostDraft&&!signed && !state.lease && (!editorMounted || !failed) && state.status !== 'unauthorized' && <button className="dyoffice-slides-takeover" disabled={(editorMounted && (!loaded || !editor)) || downloading || takingOver || dirty() || state.status === 'unknown' || bridge.needsConfirmation()} onClick={() => { void takeOver() }}>{text.takeover}</button>}{historical && <a href={`/api/v1/files/${fileId}/content?revision=${state.revision.revision}&download=1`} download={getDocumentName()}>{text.downloadReadOnly}</a>}{bridge.needsConfirmation() && <button data-save-fence-allow="confirm" disabled={confirming} onClick={() => { void confirmSave() }}>{text.retry}</button>}</>}] : []),
         ...(notice ? [{id:'version',level:'info' as const,title:locale === 'zh' ? '版本同步' : 'Version updates',message:notice}] : []),
         ...(assistantNotice ? [{id:'assistant',level:'warning' as const,title:locale==='zh'?'AI 助手':'AI Assistant',message:assistantNotice}] : []),
         ...(copyNotice ? [{id:'named-copy',level:'info' as const,title:locale==='zh'?'副本已保存':'Copy saved',message:copyNotice}] : []),

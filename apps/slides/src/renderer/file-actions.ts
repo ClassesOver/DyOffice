@@ -194,7 +194,7 @@ export async function saveAsWithName(
     const ctx = getCtx()
     if (!await flushActiveEdit(ctx)) return
     if (!await flushNotesForSave(ctx)) return
-    const target = name ?? (baseName(ctx.path ?? '') || 'presentation.pptx')
+    const target = name ?? (currentDocumentName(ctx) || 'presentation.pptx')
     if (copy) {
       await copy(target.replace(/\.pptx$/i, ''))
       return
@@ -221,9 +221,13 @@ export async function saveAsWithName(
   })
 }
 
+function currentDocumentName(ctx: ActionCtx): string {
+  return ctx.getDocumentName?.() || baseName(ctx.path ?? '')
+}
+
 /** Export base name: file name without the .pptx extension */
 export function exportBaseName(ctx: ActionCtx): string {
-  return (baseName(ctx.path ?? '') || t('appUntitledPresentation')).replace(/\.pptx$/i, '')
+  return (currentDocumentName(ctx) || t('appUntitledPresentation')).replace(/\.pptx$/i, '')
 }
 
 export type SlideImageDownload = (baseName: string, format: 'png' | 'jpg', count: number, pages: AsyncIterable<string>) => Promise<string>
