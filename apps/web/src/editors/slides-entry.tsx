@@ -108,7 +108,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     fetchImage: (url:string) => sharedAssistant?.mediaApi.fetchImage(url) ?? Promise.resolve(null),
   }
   const bridge = createSlidesBridge(host, fileId, prefs, {
-    onChange: () => changed(), searchApi, mediaApi,
+    guest, onChange: () => changed(), searchApi, mediaApi,
     onTextClipboardUnavailable(op) {
       const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
       const shortcut = modifier + ({copy:'C', cut:'X', paste:'V'}[op])

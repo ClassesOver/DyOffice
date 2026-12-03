@@ -239,7 +239,7 @@ function chooseLocalFile(signal: AbortSignal,accept:string): Promise<File | null
 }
 const choosePicture=(signal:AbortSignal)=>chooseLocalFile(signal,'.png,.jpg,.jpeg,.gif,.bmp,.webp,.tif,.tiff')
 
-export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs: Preferences, {fetchImpl = fetch, onChange = () => {}, onTextClipboardUnavailable, searchApi, mediaApi, clipboardImageFetcher, skillsApi, pickPicture = choosePicture, confirmImportedChart = () => typeof window !== 'undefined' && window.confirm('Editing this imported chart may remove number formats, trendlines, error bars, and per-point styles. Continue?')}: {fetchImpl?: typeof fetch; onChange?: () => void; onTextClipboardUnavailable?: (op:'cut'|'copy'|'paste')=>void; searchApi?: {webSearch: (query: string, maxResults?: number) => Promise<Awaited<ReturnType<SlidesApi['webSearch']>>>; imageSearch: (query: string, maxResults?: number) => Promise<Awaited<ReturnType<SlidesApi['imageSearch']>>>}; mediaApi?: {generateImage: SlidesApi['generateImage']; analyzeMedia: SlidesApi['analyzeMedia'];fetchImage?:(url:string)=>Promise<{base64:string;mime:string}|null>}; clipboardImageFetcher?: ClipboardImageFetcher; skillsApi?: Pick<SlidesApi, 'skillsList' | 'skillText'>; pickPicture?: (signal: AbortSignal) => Promise<File|null>; confirmImportedChart?:()=>boolean} = {}) {
+export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs: Preferences, {guest = false, fetchImpl = fetch, onChange = () => {}, onTextClipboardUnavailable, searchApi, mediaApi, clipboardImageFetcher, skillsApi, pickPicture = choosePicture, confirmImportedChart = () => typeof window !== 'undefined' && window.confirm('Editing this imported chart may remove number formats, trendlines, error bars, and per-point styles. Continue?')}: {guest?: boolean; fetchImpl?: typeof fetch; onChange?: () => void; onTextClipboardUnavailable?: (op:'cut'|'copy'|'paste')=>void; searchApi?: {webSearch: (query: string, maxResults?: number) => Promise<Awaited<ReturnType<SlidesApi['webSearch']>>>; imageSearch: (query: string, maxResults?: number) => Promise<Awaited<ReturnType<SlidesApi['imageSearch']>>>}; mediaApi?: {generateImage: SlidesApi['generateImage']; analyzeMedia: SlidesApi['analyzeMedia'];fetchImage?:(url:string)=>Promise<{base64:string;mime:string}|null>}; clipboardImageFetcher?: ClipboardImageFetcher; skillsApi?: Pick<SlidesApi, 'skillsList' | 'skillText'>; pickPicture?: (signal: AbortSignal) => Promise<File|null>; confirmImportedChart?:()=>boolean} = {}) {
   let saveFence:(()=>boolean)|null=null,applyFence:(()=>boolean)|null=null
   let committed:import('../../../../packages/web-contracts/src/api').RevisionRef|null=null
   async function guardedSave(check:()=>boolean,action:()=>Promise<boolean>){
@@ -1640,9 +1640,9 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       const current = requireSession()
       const stillCurrent = captureEditTarget(current)
       if (!stillCurrent()) return null
-      const preferences = await host.getPreferences()
+      const name = guest ? 'DSH' : (await host.getPreferences()).authorName?.trim() || await host.getAccountName()
       if (!stillCurrent()) return null
-      const author = preferences.authorName?.trim() || 'Web User'
+      const author = name.trim().replace(/\s+/g, ' ').slice(0, 120)
       const result = await applyOps([op('addComment', {target:{slide:input.slideIndex},author,text:input.text})])
       if (!result?.changed?.includes(input.slideIndex) || session !== current) return null
       return fetchComments(input.slideIndex)

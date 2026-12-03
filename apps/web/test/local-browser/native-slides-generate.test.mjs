@@ -503,3 +503,50 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
  await expect.poll(renderedText).toEqual([...revisedDeck,followUp])
  recordVerifiedOfficeEffect('pptx','list_style_templates')
 })
+
+test('PPTX comments retain the workspace account and configured author after saving',{skip:!nativeSlidesDirectory,timeout:90000},async t=>{
+ const port=43686,origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
+ const original=await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url))
+ const {file}=await importFile(f,f.alice.token,original,'Review.pptx')
+ await f.preferences.update(f.alice.token,{language:'en',showAssistant:false,autoSave:false,authorName:''})
+ const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,
+  origin,csrfKey:f.csrfKey,objectStore:f.objects,nativeSlidesDirectory,
+  slidesHost:{openSession:input=>openIsolatedPptxSession(input,{timeoutMs:60000,unsafeTestOnly:true})}})
+ f.cleanup.unshift(()=>app.close())
+ await app.listen({port,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage({viewport:{width:1440,height:1000}})
+ const {csrfToken}=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
+ assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrfToken},data:{username:'alice',password}})).status(),200)
+ const {user}=await(await page.request.get(origin+'/api/v1/auth/me')).json(),account=user.displayName||user.username
+ await page.goto(origin+'/native-pptx/?fileId='+file.fileId)
+ async function openComments(){
+  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:25000})
+  await page.getByRole('button',{name:'Insert',exact:true}).click()
+  await page.getByRole('button',{name:'Comment',exact:true}).click()
+ }
+ const author=text=>page.locator('.comment-card').filter({hasText:text}).locator('.comment-author')
+ async function post(text,name){
+  await page.locator('.comment-new textarea').fill(text)
+  await page.getByRole('button',{name:'Post',exact:true}).click()
+  await expect(author(text)).toHaveText(name)
+ }
+ await openComments()
+ await post('Account review',account)
+ await f.preferences.update(f.alice.token,{authorName:'Editorial Team'})
+ await post('Team review','Editorial Team')
+ await page.keyboard.press('Control+s')
+ const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await expect.poll(head,{timeout:20000}).not.toBe(file.revision)
+ const zip=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await head()))
+ const xml=new JSDOM(await zip.file('ppt/commentAuthors.xml').async('string'),{contentType:'text/xml'})
+ try{
+  const authors=[...xml.window.document.getElementsByTagNameNS('*','cmAuthor')].map(el=>el.getAttribute('name'))
+  assert.ok(authors.includes(account)&&authors.includes('Editorial Team'))
+ }finally{xml.window.close()}
+ await page.reload()
+ await openComments()
+ await expect(author('Account review')).toHaveText(account)
+ await expect(author('Team review')).toHaveText('Editorial Team')
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+})

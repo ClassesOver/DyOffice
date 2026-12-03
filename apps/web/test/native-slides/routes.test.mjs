@@ -25,12 +25,12 @@ const bytes=()=>readFile(new URL('../fixtures/slides/acceptance.pptx',import.met
 const mockSessionHeaders={cookie:'__Host-dyoffice-session='+'s'.repeat(43)}
 const slidesHost={openSession(input,_signal){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}}
 
-async function nativeSlidesBridge(t,onChange,loadDeck=bytes,getPreferences=async()=>({language:'en'})){
+async function nativeSlidesBridge(t,onChange,loadDeck=bytes,getPreferences=async()=>({language:'en'}),guest=false){
  const app=await createApiShell(),fileId=randomUUID(),revision=randomUUID(),editorId=randomUUID(),deck=await loadDeck()
  const slides=createSlidesService({files:{openFile:async()=>({format:'pptx',file:{revision}}),download:async()=>({format:'pptx',bytes:deck})},leases:{renewLease:async()=>{}},revisions:{},host:slidesHost})
  t.after(async()=>{slides.closeAll();await app.close()})
  registerSlidesRoutes(app,slides,{authenticate:async()=>{}},{originCheck(){},requireSession(){}})
- const bridge=createSlidesBridge({getPreferences,getState:()=>({revision:{revision},name:'deck.pptx',lease:{editorId,leaseEpoch:1}})},fileId,{language:'en'},{onChange,fetchImpl:async(url,init)=>{
+ const bridge=createSlidesBridge({getPreferences,getAccountName:async()=>'Reviewer Account',getState:()=>({revision:{revision},name:'deck.pptx',lease:{editorId,leaseEpoch:1}})},fileId,{language:'en'},{guest,onChange,fetchImpl:async(url,init)=>{
   if(url==='/api/v1/auth/csrf')return Response.json({csrfToken:'a'.repeat(43)})
   const res=await app.inject({method:init.method,url,headers:mockSessionHeaders,payload:JSON.parse(init.body)})
   return new Response(res.body,{status:res.statusCode,headers:{'content-type':'application/json'}})
@@ -120,13 +120,20 @@ test('Web comments use the current workspace author without reopening the presen
  await api.undo()
  assert.deepEqual((await api.getComments(0)).slice(-2),[first,second])
  authorName=' '
- assert.equal((await api.addComment({slideIndex:0,text:'Review'})).at(-1).author,'Web User')
+ assert.equal((await api.addComment({slideIndex:0,text:'Review'})).at(-1).author,'Reviewer Account')
  pendingRead=Promise.withResolvers()
  const stale=api.addComment({slideIndex:0,text:'Delayed review'})
  await api.moveSlide({fromIndex:0,toIndex:1})
  pendingRead.resolve()
  assert.equal(await stale,null)
  assert.ok(!(await api.getComments(0)).some(comment=>comment.text==='Delayed review'))
+})
+
+test('delegated slide comments use the DSH identity',async t=>{
+ const {bridge}=await nativeSlidesBridge(t,undefined,bytes,async()=>{throw Error('Unexpected account preference read')},true)
+ await bridge.api.openPptx(960)
+ const comments=await bridge.api.addComment({slideIndex:0,text:'Delegated review'})
+ assert.equal(comments.at(-1).author,'DSH')
 })
 
 test('Web preserves literal XML references in imported speaker notes across edit, export and undo',async t=>{
