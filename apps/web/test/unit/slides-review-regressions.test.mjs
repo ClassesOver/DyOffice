@@ -161,6 +161,18 @@ test('large text selections share one format, slide and group; unrelated edits k
  assert.throws(()=>assertApplySize(oversized,'per_op'),{statusCode:413})
 })
 
+test('large background batches apply the same setting once per page in one transaction',async()=>{
+ const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
+ for(const patch of [{kind:'solid',color:'#FF9988'},{kind:'gradient',from:'#112233',to:'#FFEEDD',angleDeg:45},{kind:'reset'},{kind:'graphics',hidden:true}]){
+  const ops=Array.from({length:200},(_,slide)=>({op:'setBackground',target:{slide},...patch}))
+  assert.doesNotThrow(()=>assertApplySize(ops))
+  for(const last of [ops[0],{...ops.at(-1),kind:'image'},{...ops.at(-1),op:'setNotes'}])
+   assert.throws(()=>assertApplySize([...ops.slice(0,-1),last]),{statusCode:400})
+  assert.throws(()=>assertApplySize([...ops,ops[0]]),{statusCode:400})
+  assert.throws(()=>assertApplySize(ops,'per_op'),{statusCode:400})
+ }
+})
+
 test('whole-deck visibility batches address up to 200 distinct slides with one visibility setting',async()=>{
  const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
  const hide=Array.from({length:200},(_,slide)=>({op:'setHidden',target:{slide},hidden:true}))

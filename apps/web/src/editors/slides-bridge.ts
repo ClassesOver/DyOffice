@@ -1409,10 +1409,13 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
         }
         const raw=await editPictureMedia(current,{mode:'background',slide:input.slideIndex,tile:input.mode==='tile',...source})
         if(!raw?.changed?.length)return null
-        const {slides}=await fetchDeck()
-        return {order:slides.map(slide=>slide.partPath??''),slides:raw.changed.map(index=>slides[index]!).filter(Boolean)}
+        return fetchSlideUpdate(raw.changed, raw.generation)
       }
-      const slides = input.slideIndex === -1 ? (await fetchDeck()).slides.map((_, index) => index) : [input.slideIndex]
+      const generation = current.generation
+      const slides = input.slideIndex === -1
+        ? (await fetchSlideUpdate([], generation)).order.map((_, index) => index)
+        : [input.slideIndex]
+      if (!slides.length || session !== current || current.generation !== generation) return null
       const ops = slides.map(slide => input.kind === 'hideGraphics'
         ? op('setBackground', {target: {slide}, kind: 'graphics', hidden: input.hidden})
         : input.kind === 'solid'
@@ -1422,8 +1425,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
             : op('setBackground', {target: {slide}, kind: 'reset'}))
       const raw = await applyOps(ops)
       if (!raw?.changed?.length) return null
-      const deck = await fetchDeck()
-      return {order: deck.slides.map(slide => slide.partPath ?? ''), slides: await Promise.all(raw.changed.map(fetchSlide))}
+      return fetchSlideUpdate(raw.changed, raw.generation)
     },
     async editImageFill(input) {
       if(!input.targets.length)return null

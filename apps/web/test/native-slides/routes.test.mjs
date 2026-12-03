@@ -1,3 +1,4 @@
+import {createRequire} from 'node:module'
 import {createApiShell} from '../../server/src/framework.ts'
 import {registerSlidesRoutes} from '../../server/src/modules/slides/routes.ts'
 import {createSlidesService} from '../../server/src/modules/slides/service.ts'
@@ -24,8 +25,8 @@ const bytes=()=>readFile(new URL('../fixtures/slides/acceptance.pptx',import.met
 const mockSessionHeaders={cookie:'__Host-dyoffice-session='+'s'.repeat(43)}
 const slidesHost={openSession(input,_signal){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}}
 
-async function nativeSlidesBridge(t,onChange){
- const app=await createApiShell(),fileId=randomUUID(),revision=randomUUID(),editorId=randomUUID(),deck=await bytes()
+async function nativeSlidesBridge(t,onChange,loadDeck=bytes){
+ const app=await createApiShell(),fileId=randomUUID(),revision=randomUUID(),editorId=randomUUID(),deck=await loadDeck()
  const slides=createSlidesService({files:{openFile:async()=>({format:'pptx',file:{revision}}),download:async()=>({format:'pptx',bytes:deck})},leases:{renewLease:async()=>{}},revisions:{},host:slidesHost})
  t.after(async()=>{slides.closeAll();await app.close()})
  registerSlidesRoutes(app,slides,{authenticate:async()=>{}},{originCheck(){},requireSession(){}})
@@ -37,6 +38,34 @@ async function nativeSlidesBridge(t,onChange){
  t.after(()=>bridge.dispose())
  return {bridge,app,fileId,revision,editorId}
 }
+
+test('Web applies one background to 101 slides in one undo step',async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+ const deck=new PptxGenJS()
+ for(let i=0;i<101;i++)deck.addSlide()
+ const {bridge,app,fileId,revision,editorId}=await nativeSlidesBridge(t,undefined,()=>deck.write({outputType:'nodebuffer'}))
+ const reads=[]
+ app.addHook('preHandler',async req=>{
+  if(req.url.endsWith('/slides/slides'))reads.push(req.body.indexes)
+ })
+ const {api}=bridge
+ const opened=await api.openPptx(960)
+ const order=opened.slides.map(slide=>slide.partPath)
+ const background={kind:'solid',color:'#119955',fitWidthPx:960}
+ const one=await api.editBackground({...background,color:'#AA3300',slideIndex:90})
+ assert.deepEqual(one.slides.map(slide=>slide.partPath),[order[90]])
+ const all=await api.editBackground({...background,slideIndex:-1})
+ assert.deepEqual(all.order,order)
+ assert.deepEqual(all.slides.map(slide=>slide.background.color.toUpperCase()),Array(101).fill(background.color))
+ assert.deepEqual(reads,[[90],[],Array.from({length:101},(_,i)=>i)])
+ const saved=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/export`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:2}})
+ assert.equal(saved.statusCode,200)
+ const zip=await JSZip.loadAsync(saved.rawPayload)
+ for(const path of order)assert.match(await zip.file(path).async('string'),/<p:bg>[\s\S]*?val="119955"/)
+ const undone=await api.undo()
+ assert.equal(undone[90].background.color.toUpperCase(),'#AA3300')
+ assert.deepEqual(undone[100].background,opened.slides[100].background)
+})
 
 test('Web replacement renders only matching pages and retains deck order after undo',async t=>{
  const {bridge,app,fileId,revision,editorId}=await nativeSlidesBridge(t)

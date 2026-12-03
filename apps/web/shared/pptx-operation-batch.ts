@@ -32,6 +32,10 @@ export function withinPptxBatchLimit(ops: readonly unknown[], isolation?: 'atomi
   if (ops.length <= MAX_RENDER_SLIDES && ops.every(op => record(op) && (op.op === 'setTransition' || op.op === 'setAdvanceTime'))) return true
 
   const first = ops[0]
+  if (ops.length <= MAX_RENDER_SLIDES && isolation !== 'per_op' && record(first) && first.op === 'setBackground' &&
+      ['solid','gradient','reset','graphics'].includes(String(first.kind))) {
+    return ops.every((op, slide) => isDeepStrictEqual(op, {...first, target:{slide}}))
+  }
   // The desktop reorder plan fills successive positions using pages later in the deck.
   if (ops.length < MAX_RENDER_SLIDES && isolation !== 'per_op' && record(first) && first.op === 'moveSlide') {
     let previousTo = -1
