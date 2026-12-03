@@ -1529,6 +1529,17 @@ test('native PDF OCR reads a real scan and saves a searchable layer without chan
  await page.getByRole('button',{name:'搜索',exact:true}).click()
  await page.getByPlaceholder('搜索',{exact:true}).fill('文件识别测试')
  await expect(page.locator('.pdf-search-count')).toHaveText(/\/\s*2$/)
+ await page.getByRole('button',{name:'PDF 转换',exact:true}).click()
+ const [exported]=await Promise.all([page.waitForEvent('download',{timeout:30000}),page.getByRole('button',{name:'PDF 转 Excel',exact:true}).click()])
+ assert.equal(exported.suggestedFilename(),'scan.xlsx')
+ const workbook=await JSZip.loadAsync(await readFile(await exported.path()))
+ const styles=await workbook.file('xl/styles.xml').async('string')
+ const fonts=styles.match(/<fonts\b[^>]*>[\s\S]*?<\/fonts>/)[0]
+ assert.doesNotMatch(fonts,/<color\b[^>]*rgb="(?:FF)?FFFFFF"/i)
+ for(const [pageNumber,text] of [[1,'OCR Smoke Fixture'],[2,'Digital second page'],[3,'文件识别测试'],[4,'扫描文件识别测试']]){
+  const sheet=await workbook.file('xl/worksheets/sheet'+pageNumber+'.xml').async('string')
+  assert.ok(sheet.replace(/<[^>]+>/g,'').replace(/\s/g,'').includes(text.replace(/\s/g,'')),'Page '+pageNumber+' '+sheet)
+ }
  assert.equal(await head(),savedRevision)
 })
 

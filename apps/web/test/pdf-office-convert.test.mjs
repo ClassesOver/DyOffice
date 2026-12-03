@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
-import {PDFDocument} from 'pdf-lib'
+import {beginMarkedContent,endMarkedContent,PDFDocument,setTextRenderingMode} from 'pdf-lib'
 import JSZip from 'jszip'
 import {PNG} from 'pngjs'
 import {encryptDocument} from '../../pdf/src/main/pdf-crypt.ts'
@@ -91,4 +91,27 @@ test('PDF to Excel reports when an image-only scan needs OCR',async()=>{
  const job=createIsolatedPdfOfficeConversionJob()
  await assert.rejects(job.execute(Buffer.from(await pdf.save()),
   JSON.stringify({version:1,action:'convertOffice',operation:{format:'xlsx'}})),{code:'PDF_CONVERSION_NEEDS_OCR'})
+})
+
+test('Excel conversion recovers only explicitly marked short OCR layers on scans',async()=>{
+ const pdf=await PDFDocument.create()
+ const png=new PNG({width:120,height:80})
+ png.data.fill(255)
+ const paper=await pdf.embedPng(PNG.sync.write(png))
+ for(const kind of ['marked','unmarked','mixed']){
+  const page=pdf.addPage([120,80])
+  page.drawImage(paper,{x:0,y:0,width:120,height:80})
+  page.pushOperators(setTextRenderingMode(3))
+  if(kind!=='unmarked')page.pushOperators(beginMarkedContent('GenOfficeOCR'))
+  page.drawText('Title',{x:12,y:52,size:14})
+  if(kind!=='unmarked')page.pushOperators(endMarkedContent())
+  if(kind==='mixed')page.drawText('Hidden',{x:12,y:24,size:14})
+ }
+ const job=createIsolatedPdfOfficeConversionJob()
+ const {bytes}=await job.execute(Buffer.from(await pdf.save()),JSON.stringify({version:1,action:'convertOffice',operation:{format:'xlsx'}}))
+ const workbook=await JSZip.loadAsync(bytes)
+ const sheet=index=>workbook.file('xl/worksheets/sheet'+index+'.xml').async('string')
+ assert.match(await sheet(1),/Title/)
+ assert.doesNotMatch(await sheet(2),/Title/)
+ assert.doesNotMatch(await sheet(3),/Title|Hidden/)
 })

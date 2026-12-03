@@ -26,6 +26,8 @@ Chromium 打开一份带彩色背景和英文正文的 2048 × 2048 扫描页时
 
 从 `1c9cfed8d` 重建 PDF 前端及编辑 worker，确认启动器选择 `dist-pdf-worker/pdf-edit-worker.mjs`。Chromium 和 PostgreSQL 下的四项复验通过：逐页保存 PNG/JPEG 并重试写入失败的页；同时保存旋转、墨迹、书签和表单控件删除；修改文字字体后重开并检查字体；对中英文扫描页运行 Tesseract，保存后验证文字可提取、四页渲染像素逐页一致。OCR 场景的助手使用模拟模型。[浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
 
+OCR 保存后的四页 PDF 在 Chromium 中可搜索中文标题，但早期导出的 Excel 第三张工作表为空。PDF 编辑器现在给新保存的 OCR 文字添加标记。对于少于 20 个字符的扫描页，转换器在整页底图之上只有已标记的隐藏文字时恢复单元格文本，并将近白色 OCR 文字转换为可读的黑色。未标记的短隐藏层继续按原规则处理。回归用真实 Tesseract 识别中英文，保存并重开 PDF 后从工具栏下载 XLSX，逐页核对两页中文标题、英文识别结果和原生文本页，同时比对源 PDF 保存前后的页面像素。[浏览器 OCR 与导出](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) [标记及混合隐藏层回归](../../../apps/web/test/pdf-office-convert.test.mjs)
+
 首次运行时，中文表单字段因缺少覆盖“张三”的字体返回 `PDF_TEXT_FONT_UNAVAILABLE`。安装 Web CI 所用的 `fonts-noto-cjk` 后，原用例在预编译 worker 中保存成功，重开读回字段值。表单、图片、文字、旋转及混合编辑等服务端定向用例共 42 项通过。[子进程表单回归](../../../apps/web/test/pdf-form-fields-isolated.test.mjs) [混合编辑回归](../../../apps/web/test/pdf-apply-ops-isolated.test.mjs)
 
 ### 首次保存时按所在文件夹分配标题

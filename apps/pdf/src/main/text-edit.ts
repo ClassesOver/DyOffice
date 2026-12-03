@@ -1,3 +1,4 @@
+import { addOcrMark } from '../../../../packages/pdf2docx/src/ocr-mark'
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib'
@@ -97,6 +98,7 @@ export interface Pdfium {
   _FPDFPageObj_CreateNewRect(x: number, y: number, width: number, height: number): number
   _FPDFPath_SetDrawMode(path: number, fillMode: number, stroke: number): number
   _FPDFTextObj_GetTextRenderMode(obj: number): number
+  _FPDFPageObj_AddMark(obj: number, name: number): number
   _FPDFTextObj_SetTextRenderMode(obj: number, mode: number): number
   _FPDFPageObj_CreateTextObj(doc: number, font: number, size: number): number
   _FPDFTextObj_GetText(obj: number, textPage: number, buf: number, len: number): number
@@ -2411,6 +2413,7 @@ export function applyTextInserts(
                     // White fill still shows on grey paper, photos and dark
                     // headers, and lights up under selection.
                     m._FPDFTextObj_SetTextRenderMode(obj, 3)
+                    addOcrMark(m, obj)
                   }
                   if (face.syntheticBold && !input.invisible)
                     strokeObject(

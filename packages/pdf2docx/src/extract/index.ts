@@ -19,6 +19,7 @@ import type { PdfChar, PageRender, RawPath, RawSubpath } from '../ir'
 import { pageAnchorName } from '../ir'
 import { isEastAsianScript, scriptOf } from '../script'
 import type { PdfiumModule } from './pdfium'
+import { hasOcrMark } from '../ocr-mark'
 import {
   BITMAP_FORMAT_BGR,
   BITMAP_FORMAT_BGRA,
@@ -1301,6 +1302,18 @@ function pageCoveringImageStats(
   })
 }
 
+/** The editor marks OCR text when saving. For a short title, require a
+ * single underlying image followed only by explicitly marked text objects. */
+function isMarkedScan(m: PdfiumModule, page: number): boolean {
+  const count = m._FPDFPage_CountObjects(page)
+  if (count < 2 || m._FPDFPageObj_GetType(m._FPDFPage_GetObject(page, 0)) !== FPDF_PAGEOBJ_IMAGE) return false
+  for (let i = 1; i < count; i++) {
+    const obj = m._FPDFPage_GetObject(page, i)
+    if (m._FPDFPageObj_GetType(obj) !== FPDF_PAGEOBJ_TEXT || !hasOcrMark(m, obj)) return false
+  }
+  return true
+}
+
 /**
  * Flip a searchable scan's OCR layer visible. OCR geometry is sloppy in both
  * directions — pr-136-style zero-height boxes next to sane font sizes, and
@@ -1316,13 +1329,21 @@ function recoverOcrOverlay(
   heightPt: number,
 ): boolean {
   const body = chars.filter((c) => !c.isGenerated && !isWhitespaceCode(c.code))
-  if (body.length < OCR_OVERLAY_MIN_CHARS) return false
+  if (!body.length) return false
   const invisible = body.filter((c) => c.invisible).length
   if (invisible / body.length < OCR_OVERLAY_MIN_SHARE) return false
-  if (pageCoveringImageStats(m, page, widthPt, heightPt).count === 0) return false
+  const covering = pageCoveringImageStats(m, page, widthPt, heightPt)
+  if (covering.count === 0) return false
+  if (body.length < OCR_OVERLAY_MIN_CHARS &&
+      (invisible !== body.length || covering.count !== 1 || !isMarkedScan(m, page))) return false
 
   for (const c of chars) {
-    if (c.invisible) delete c.invisible
+    if (c.invisible) {
+      delete c.invisible
+      // The OCR overlay never painted its fill. White OCR text would disappear
+      // on the plain page once the scan image is removed.
+      if (luminanceOfHex(c.color) > 0.9) c.color = '000000'
+    }
     if (isWhitespaceCode(c.code)) continue
     const boxH = c.box.y1 - c.box.y0
     if (c.fontSize < OCR_MIN_FONT_SIZE && boxH >= OCR_MIN_FONT_SIZE) {
