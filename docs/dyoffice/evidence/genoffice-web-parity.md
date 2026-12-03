@@ -77,6 +77,8 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 ### 其他定向复验
 
+Chromium 从 Excel 标签页的“下载已保存文件”取得 CSV 和 XLSM。修改 CSV 后、保存前，下载仍保留原分隔符与 `007`；保存并刷新后，下载内容与新修订逐字节一致。XLSM 下载保留大写扩展名，字节与含修改后单元格和原 VBA 部件的保存修订一致。[两种格式的下载回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
+
 未启用原生 PDF 编辑器的工作区会提示从首页文件菜单下载原件。Chromium 从“个人文件”下载 PDF，核对请求携带保存修订、下载文件名与原始字节一致，工作区没有新增 PDF 页签。引用修订已过期时，入口先报告引用失效。[下载成品回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [引用版本回归](../../../apps/web/test/shell/workspace-entry-navigation.test.ts)
 
 Word 只读预览保留表格跨行、跨列关系。Chromium 从 DOCX 打开跨两行两列的 Q4 total 单元格，核对 HTML 跨度，并测量右侧 Budget 和 Actual 单元格的左边缘一致。组件回归另覆盖旧式横向合并、行首尾空列、修订内的行及嵌套表格。[浏览器布局回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [表格结构回归](../../../apps/web/test/shell/document-preview-retry.test.ts)

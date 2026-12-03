@@ -148,6 +148,16 @@ test('workspace Sheets imports text into a selection and saves a review thread w
  await expect.poll(()=>values(['J18','K18'])).toEqual(['A, B, C, D, E',57])
 })
 
+async function checkSavedTabDownload(page,tab,name,expected){
+ await tab.click({button:'right'})
+ const [download]=await Promise.all([
+  page.waitForEvent('download',{timeout:10000}),
+  page.getByRole('menuitem',{name:'下载已保存文件',exact:true}).click(),
+ ])
+ assert.equal(download.suggestedFilename(),name)
+ assert.deepEqual(await readFile(await download.path()),expected)
+}
+
 test('workspace opens and saves CSV with its original name and supports XLSX copies and AI CSV creation',{skip:!built,timeout:210000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+11
  const origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
@@ -195,6 +205,7 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  await expect.poll(values).toEqual(['Name','Alpha','007'])
  await workbook.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A2').setValue('Beta'))
  await expect.poll(values).toEqual(['Name','Beta','007'])
+ await checkSavedTabDownload(page,tab,file.name,original)
  const head=async()=>(await f.files.openFile(token,file.id)).file.revision
  const workspace=createWorkspaceService(f.transactions)
  const exports=await workspace.createFolder(token,{name:'Exports',parentId:null})
@@ -268,6 +279,7 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  await page.reload()
  await expect(workbook).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  await expect.poll(values).toEqual(['Name','Beta','007'])
+ await checkSavedTabDownload(page,tab,file.name,await f.files.readFile(token,file.id,await head()))
 
  await page.getByRole('tab',{name:'首页',exact:true}).click()
  await page.getByRole('button',{name:/^(打开本地文件|Open local files?)/i}).click()
@@ -358,6 +370,7 @@ test('workspace opens XLSM, writes cell edits and saves XLSM copies with the ori
   assert.match(await zip.file('[Content_Types].xml').async('string'),/sheet\.macroEnabled\.main\+xml/)
   assert.match(await zip.file('xl/worksheets/sheet1.xml').async('string'),/<c\b[^>]*r="A2"[^>]*>\s*<v>58<\/v>/)
  }
+ await checkSavedTabDownload(page,tab,file.name,await f.files.readFile(token,file.id,await head()))
  await verify(file.id,await head())
  assert.deepEqual(await f.files.readFile(token,file.id,file.revision),original)
  const workspace=createWorkspaceService(f.transactions)

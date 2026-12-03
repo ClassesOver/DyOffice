@@ -67,7 +67,7 @@ import zhCN from 'antd/locale/zh_CN'
 const workspacePages={channels:'频道分享',tasks:'后台任务',settings:'个人设置',trash:'回收站',results:'数据结果',documentResults:'文档数据结果',sources:'数据连接',global:'全局配置',users:'用户管理'} as const
 type WorkspacePage=keyof typeof workspacePages
 import {AccountMenu} from './AccountMenu'
-import {CitationTabUnverified,createDocumentTabs,tabCloseTargets,tabMoveIndex,type DocumentFormat,type TabBulkClose} from './document-tabs'
+import {CitationTabUnverified,createDocumentTabs,tabCloseTargets,tabMoveIndex,type DocumentTab,type TabBulkClose} from './document-tabs'
 import {resolvedDocument,readOpenDocument} from './document-entry-reader'
 import {CitedRevisionChanged} from '../../../../packages/browser-host/src/session-files'
 import {createEntryNavigator} from './workspace-entry-navigation'
@@ -743,13 +743,13 @@ function Shell({recovery=false}:{recovery?:boolean}){
   const file=documentTabs.documents().find(document=>document.id===id)
   if(file)await downloadWorkspaceFile(id,file)
  }
- async function downloadWorkspaceFile(id:string,file?:{format:DocumentFormat;sourceRevision?:string}){
+ async function downloadWorkspaceFile(id:string,file?:DocumentTab){
   const workspace=sourceWorkspace
   if(recoveryBlocked.current||!workspace)return
   const path=`/api/v1/files/${encodeURIComponent(id)}`
   const metadata=await workspace.bound.request<OpenFileResult>(path)
   if(recoveryBlocked.current||workspace!==sourceWorkspace)return
-  if(!isRevisionRef(metadata?.file)||metadata.file.fileId!==id||(file&&metadata.format!==file.format)||typeof metadata.name!=='string'||!metadata.name){
+  if(!isRevisionRef(metadata?.file)||metadata.file.fileId!==id||(file&&metadata.format!==(file.sourceFormat??file.format))||typeof metadata.name!=='string'||!metadata.name){
    throw new Error('无法核对下载文件的信息。')
   }
   if(file?.sourceRevision&&file.sourceRevision!==metadata.file.revision){
