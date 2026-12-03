@@ -60,7 +60,7 @@ type ParentTabsWindow = Window & {
   dyofficeOpenEditorSettings?: (target: 'models' | 'skills', caller: Window) => void
   dyofficeCompleteAiDocContent?: (fileId:string,result:AiDocCreationResult) => void
   dyofficeConsumeAiDocContent?: (fileId: string) => Promise<{title:string;html:string}|null>
-  dyofficeCreateAiDoc?: (request:{type:'docx'|'pdf';title:string;content:string;file?:Blob}) => Promise<void>
+  dyofficeCreateAiDoc?: (request:{type:'docx'|'pdf';title:string;content:string;file?:Blob}) => Promise<{name?:string}|void>
 }
 
 /** A narrow compatibility bridge for the existing renderer. Opaque paths are
@@ -188,14 +188,16 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
       try {
         const create=createInWorkspace()
         if(typeof create!=='function')throw new Error(text.unavailable)
+        let file:Blob|undefined
         if(type==='pdf'){
           const response=await fetch(new URL('../../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2',import.meta.url))
           if(!response.ok)throw new Error(text.unavailable)
           const bytes=await createAiPdf(request.title,request.content,new Uint8Array(await response.arrayBuffer()))
           const data=new Uint8Array(bytes).buffer as ArrayBuffer
-          await create({type,title:request.title,content:request.content,file:new Blob([data],{type:'application/pdf'})})
-        }else await create({type,title:request.title,content:request.content})
-        return {ok:true,destination:'workspace'}
+          file=new Blob([data],{type:'application/pdf'})
+        }
+        const receipt=await create({type,title:request.title,content:request.content,...(file?{file}:{})})
+        return {ok:true,destination:'workspace',...(receipt?.name?{name:receipt.name}:{})}
       }
       catch(error){return {ok:false,error:error&&typeof error==='object'&&'message' in error&&typeof error.message==='string'?error.message:text.unavailable}}
     },

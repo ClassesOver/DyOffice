@@ -12,9 +12,11 @@
 
 ## 四格式核心保存与重开复验
 
-### Word 和 PDF 助手创建文档时丢失回执
+### Word 和 PDF 助手创建同名文档及恢复回执
 
-Chromium 回归在服务器发布 DOCX 模板后丢弃首次响应。Web 使用原上传 ID 再次确认修订，随后写入并保存正文。测试核对工作区中仅有一份文件，按助手返回的修订下载后，在 `word/document.xml` 和重新打开的 Word 编辑器中都读到了生成的段落。PDF 用例连续丢弃两次发布响应，确认提示指向“个人文件”，工作区仅有一份 PDF，已保存的字节与输入一致。[创建与重开回归](../../../apps/web/test/native-docs/create-document.test.mjs)
+在已有 `Recovered report.DOCX` 的工作区创建同名 Word 文档，服务器发布模板后丢弃首次响应。Web 用原上传 ID 再次确认，随后写入正文。文件列表和保存回执均为 `Recovered report-2.docx`，原文件修订不变。下载后检查 `word/document.xml`，并在 Word 编辑器中重开核对正文。另用 90 个表情字符作为 PDF 标题，在已有同名文件的情况下连续丢弃两次发布响应，确认“个人文件”中只新增一份带 `-2` 后缀的 PDF，成品字节与输入一致。[创建与重开回归](../../../apps/web/test/native-docs/create-document.test.mjs)
+
+在 PDF 助手中使用模拟模型生成独立报告，源文件为 `Report pdf.PDF`。工具返回工作区实际保存的名称 `Report pdf-2.pdf`、文件 ID 和修订。读取成品确认包含报告正文及附件摘录，源文件字节与修订保持一致。[PDF 助手回归](../../../apps/web/test/local-browser/native-pdf-create-document.test.mjs)
 
 ### 同一候选的编辑、下载与界面主题复验
 

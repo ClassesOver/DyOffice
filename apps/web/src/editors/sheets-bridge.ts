@@ -35,7 +35,7 @@ type ParentAiWindow = Window & {
   dyofficeRegisterWorkbookPicker?:RegisterWorkbookPicker
   dyofficeCreateAiCsv?: (request:{title:string;content:string}) => Promise<string>
   dyofficeCreateAiXlsx?: (request:{title:string;sheetName?:string;content:string;layout?:import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout})=>Promise<string|void>
-  dyofficeCreateAiDoc?: (request:{type?:'docx'|'pdf';title:string;content:string;file?:Blob})=>Promise<void>
+  dyofficeCreateAiDoc?: (request:{type?:'docx'|'pdf';title:string;content:string;file?:Blob})=>Promise<{name?:string}|void>
 }
 type SaveResult = {canceled: false; file: WorkbookFile; touchedEntries: string[]}
 type SavedWorkbook = Awaited<ReturnType<SessionFileHost['saveSheets']>>
@@ -545,14 +545,17 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
           const name=await parent.dyofficeCreateAiXlsx({title:input.title,...(input.sheetName?{sheetName:input.sheetName,...(getExportLayout?{layout:getExportLayout(input.sheetName)}:{})}:{}),content:input.content})
           return typeof name==='string'?{ok:true,name}:{ok:true}
         }
-        if(input.type==='docx'&&docxCreationAvailable&&typeof parent?.dyofficeCreateAiDoc==='function'){await parent.dyofficeCreateAiDoc({title:input.title,content:input.content});return {ok:true}}
+        if(input.type==='docx'&&docxCreationAvailable&&typeof parent?.dyofficeCreateAiDoc==='function'){
+          const receipt=await parent.dyofficeCreateAiDoc({title:input.title,content:input.content})
+          return receipt?.name?{ok:true,name:receipt.name}:{ok:true}
+        }
         if(input.type==='pdf'&&typeof parent?.dyofficeCreateAiDoc==='function'){
           const response=await fetchImpl(new URL('../../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2',import.meta.url))
           if(!response.ok)throw new Error(text.unavailable)
           const bytes=await createAiPdf(input.title,input.content,new Uint8Array(await response.arrayBuffer()))
           if(disposed)throw new Error(text.unavailable)
-          await parent.dyofficeCreateAiDoc({type:'pdf',title:input.title,content:input.content,file:new Blob([new Uint8Array(bytes).buffer as ArrayBuffer],{type:'application/pdf'})})
-          return {ok:true}
+          const receipt=await parent.dyofficeCreateAiDoc({type:'pdf',title:input.title,content:input.content,file:new Blob([new Uint8Array(bytes).buffer as ArrayBuffer],{type:'application/pdf'})})
+          return receipt?.name?{ok:true,name:receipt.name}:{ok:true}
         }
         return {ok:false,error:text.unavailable}
       }catch(error){return {ok:false,error:error&&typeof error==='object'&&'message'in error&&typeof error.message==='string'?error.message:text.unavailable}}

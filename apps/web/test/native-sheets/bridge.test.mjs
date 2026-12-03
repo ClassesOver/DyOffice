@@ -171,14 +171,14 @@ test('AI XLSX create_document generates a real PDF before uploading it through t
  const {createSheetsBridge}=await import(pathToFileURL(outfile).href)
  const {JSDOM}=await import('jsdom'),{PDFDocument}=await import('pdf-lib')
  const previous=globalThis.window,previousParser=globalThis.DOMParser,received=[]
- globalThis.window={parent:{dyofficeCreateAiDoc:async input=>received.push(input)}}
+ globalThis.window={parent:{dyofficeCreateAiDoc:async input=>{received.push(input);return {name:"季度报告-2.pdf"}}}}
  globalThis.DOMParser=new JSDOM('').window.DOMParser
  t.after(()=>{globalThis.window=previous;if(previousParser===undefined)delete globalThis.DOMParser;else globalThis.DOMParser=previousParser})
  const font=await readFile(new URL('../../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2',import.meta.url))
  const fetchImpl=async()=>new Response(font)
  const bridge=createSheetsBridge({},'unused',{language:'en',theme:'light'},{fetchImpl});t.after(()=>bridge.dispose())
  const result=await bridge.api.createDocument({type:'pdf',title:'季度报告',content:'<h1>经营结果</h1><p>收入增长 12%。</p>'})
- assert.deepEqual(result,{ok:true})
+ assert.deepEqual(result,{ok:true,name:'季度报告-2.pdf'})
  assert.deepEqual(bridge.supportedCreateDocumentTypes,['csv','pdf'])
  assert.equal((await bridge.api.createDocument({type:'docx',title:'Unsupported report',content:'<p>Do not write</p>'})).ok,false)
  assert.equal(received.length,1)
