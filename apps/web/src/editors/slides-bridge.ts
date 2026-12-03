@@ -83,16 +83,20 @@ async function writeSystemClipboard(marker:ClipboardMarker,png?:string):Promise<
   }catch{return false}
 }
 
-async function readClipboard(allowPermissionPrompt=true):Promise<{marker:ClipboardMarker|null;items:ClipboardItem[];markerItem?:ClipboardItem}> {
+async function readClipboard(allowPermissionPrompt=true):Promise<{marker:ClipboardMarker|null;items:ClipboardItem[];markerItem?:ClipboardItem;text?:string}> {
   const local=clipboardMarker()
   const clipboard=globalThis.navigator?.clipboard
   let items:ClipboardItem[]
   try {
-    if(!clipboard?.read)return {marker:local,items:[]}
+    if(!clipboard?.read && (!clipboard?.readText || (!allowPermissionPrompt && !local)))return {marker:local,items:[]}
     if(!allowPermissionPrompt){
       // Chromium keeps read() pending while the site permission prompt is open.
       const permission=await navigator.permissions?.query({name:'clipboard-read' as PermissionName}).catch(()=>null)
       if(permission?.state!=='granted')return {marker:local,items:[]}
+    }
+    if (!clipboard.read) {
+      const text = (await clipboard.readText()).slice(0, 4 * 1024 * 1024)
+      return {marker:text ? null : local, items:[], text}
     }
     items=await clipboard.read()
   }catch{return {marker:local,items:[]}}
@@ -147,14 +151,8 @@ async function clipboardPicture(blob: Blob) {
 }
 
 async function readSystemClipboard(readPicture?:ReadClipboardPicture):ReturnType<SlidesApi['clipboardExternal']> {
-  const clipboard = globalThis.navigator?.clipboard
-  if (!clipboard?.read && clipboard?.readText) {
-    try {
-      const text = (await clipboard.readText()).slice(0, 4 * 1024 * 1024)
-      if (text) return text.trim() ? {kind:'text', text} : {kind:'none'}
-    } catch { /* A locally copied slide or object may still be available. */ }
-  }
-  const {marker,items}=await readClipboard()
+  const {marker,items,text}=await readClipboard()
+  if (text) return text.trim() ? {kind:'text', text} : {kind:'none'}
   if(marker?.kind==='slides')return {kind:'slide'}
   if(marker?.kind==='elements')return {kind:'internal',elementReference:marker.id}
   // Match the desktop paste order across all clipboard items.
