@@ -832,7 +832,7 @@ test('workspace converts a PDF into named editable Office copies in the selected
  assert.deepEqual(await f.files.readFile(token,file.fileId,file.revision),original)
 })
 
-test('workspace PowerPoint exports a named PDF to a folder and reopens it',{skip:!built,timeout:120000},async t=>{
+test('workspace PowerPoint exports a named PDF to a folder and confirms a separate PPTX copy',{skip:!built,timeout:120000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+17
  const origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
  const token=f.alice.token,workspace=createWorkspaceService(f.transactions)
@@ -928,6 +928,9 @@ test('workspace PowerPoint exports a named PDF to a folder and reopens it',{skip
  await destination.getByRole('button',{name:'Save copy',exact:true}).click()
  const confirm=source.getByRole('button',{name:'Confirm PDF save',exact:true})
  await expect(confirm).toBeVisible({timeout:25000})
+ await confirm.focus()
+ await page.keyboard.press('ControlOrMeta+Shift+s')
+ await expect(destination).toHaveCount(0)
  await confirm.click()
  await expect(page).toHaveURL(origin+'/#/file/'+committed.fileId)
  await expect(frame(committed.fileId).locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
@@ -947,6 +950,21 @@ test('workspace PowerPoint exports a named PDF to a folder and reopens it',{skip
  await page.getByRole('tab',{name:'Board review.pptx',exact:true}).click()
  await expect(notes).toHaveValue('Unsaved review note')
  await expect(source.locator('button.qa-btn[aria-label^="Save"]')).toBeEnabled()
+ committed=undefined
+ await notes.focus()
+ await page.keyboard.press('ControlOrMeta+Shift+s')
+ await name.fill('Board working copy')
+ await location.selectOption(folder.id)
+ await destination.getByRole('button',{name:'Save copy',exact:true}).click()
+ await source.getByRole('button',{name:'Confirm PowerPoint copy',exact:true}).click()
+ await expect(source.getByText('Saved copy: Board working copy.pptx',{exact:true})).toBeVisible()
+ await expect(page.getByRole('tab',{name:'Board review.pptx',exact:true})).toHaveAttribute('aria-selected','true')
+ assert.deepEqual(finishes,[finishes[0],finishes[0],finishes[2],finishes[2]])
+ assert.notEqual(finishes[0],finishes[2])
+ const workingCopy=(await workspace.listFiles(token,{folderId:folder.id})).files.find(item=>item.id===committed.fileId)
+ assert.equal(workingCopy?.name,'Board working copy.pptx')
+ const savedDeck=await JSZip.loadAsync(await f.files.readFile(token,committed.fileId,committed.revision))
+ assert.match(await savedDeck.file('ppt/notesSlides/notesSlide1.xml').async('string'),/Unsaved review note/)
  assert.equal((await f.files.openFile(token,file.fileId)).file.revision,file.revision)
  assert.deepEqual(await f.files.readFile(token,file.fileId,file.revision),original)
 })

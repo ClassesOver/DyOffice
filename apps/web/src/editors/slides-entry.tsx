@@ -244,15 +244,17 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       }).dyofficeOpenPdfCopy
     }catch{return undefined}
   })()
-  const pdfCopies=request&&proof&&openPdfCopy?createPdfExtraction({
+  const copies=request&&proof?createPdfExtraction({
     fileId,name:host.getState(fileId).name,request,getRevision:()=>host.getState(fileId).revision.revision,
-    onCreated:(receipt,signal)=>openPdfCopy(receipt,proof,signal),
+    language:locale,onCreated:openPdfCopy?(receipt,signal)=>openPdfCopy(receipt,proof,signal):undefined,
   }):undefined
-  let exportingPdf=false
+  let pendingPresentationName='',exportingPdf=false
   const exportPdf:NonNullable<SlidesAppHost['browserPdfExport']>=async(baseName,render)=>{
     const signal=copyLifetime.signal
     if(disposed||closing||copying||exportingPdf)return null
-    if(pdfCopies?.hasPending())throw Error(chinese?'请先确认待保存的 PDF。':'Confirm the pending PDF save first.')
+    if(copies?.hasPending())throw Error(pendingPresentationName
+      ?(chinese?'请先确认演示文稿副本的保存结果。':'Confirm the PowerPoint copy first.')
+      :(chinese?'请先确认待保存的 PDF。':'Confirm the pending PDF save first.'))
     exportingPdf=true;changed()
     try{
       const {buildSlidesPdf,downloadSlidesPdf}=await import('./slides-pdf-download')
@@ -265,7 +267,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       }
       const expired=()=>Error(chinese?'演示文稿会话已变更，请重试。':'The presentation session changed. Try exporting again.')
       if(source.status==='unauthorized')throw expired()
-      const publisher=pdfCopies&&request&&active()?pdfCopies:undefined
+      const publisher=openPdfCopy&&request&&active()?copies:undefined
       const destination=publisher&&request
         ? await confirmWorkspaceCopy(suggested,{locale,signal,request,fileId,document:stage.document,downloadLabel:chinese?'下载 PDF':'Download PDF'})
         : undefined
@@ -285,20 +287,28 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       if(!await publisher.publish(bytes,{name:filename,folderId:destination.folderId},active,signal))throw Error(chinese?'无法保存 PDF。':'Could not save the PDF.')
       return filename
     }catch(error){
-      if(pdfCopies?.hasPending())return null
+      if(copies?.hasPending())return null
       throw error
     }finally{exportingPdf=false;if(!disposed)changed()}
   }
-  async function confirmPdfExport(){
-    if(!pdfCopies?.hasPending()||exportingPdf||disposed||closing)return
-    exportingPdf=true;changed()
+  async function confirmCopy(){
+    if(!copies?.hasPending()||copying||exportingPdf||disposed||closing)return
+    copying=true;actionError='';changed()
     try{
-      if(!await copyAuthority?.verify()||!await pdfCopies.confirm(copyLifetime.signal))throw Error('PDF save confirmation failed')
-      copyNotice=chinese?'已确认 PDF 副本。':'PDF copy confirmed.'
+      if(!await copyAuthority?.verify()||!await copies.confirm(copyLifetime.signal))throw Error('Copy confirmation failed')
+      copyNotice=pendingPresentationName
+        ?(chinese?`已保存副本：${pendingPresentationName}`:`Saved copy: ${pendingPresentationName}`)
+        :(chinese?'已确认 PDF 副本。':'PDF copy confirmed.')
     }catch{
-      if(!pdfCopies.hasPending()&&!copyLifetime.signal.aborted)actionError=chinese?'PDF 保存请求已过期，请重新导出。':'The PDF save expired. Export it again.'
+      if(copyLifetime.signal.aborted)return
+      if(copies.hasPending())actionError=chinese?'暂时无法确认保存结果，请保留此页签并重试。':'Could not confirm the save yet. Keep this tab open and retry.'
+      else actionError=pendingPresentationName
+        ?(chinese?'副本保存请求已过期，请重新另存为。':'The copy save expired. Use Save As again.')
+        :(chinese?'PDF 保存请求已过期，请重新导出。':'The PDF save expired. Export it again.')
+    }finally{
+      if(!copies.hasPending())pendingPresentationName=''
+      copying=false;if(!disposed)changed()
     }
-    finally{exportingPdf=false;if(!disposed)changed()}
   }
   const searchablePdf:NonNullable<SlidesAppHost['searchablePdf']>={
     label:chinese?'另存为可搜索的 PDF…':'Save as searchable PDF…',
@@ -315,9 +325,8 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
   }
   async function saveAsCopy(stem:string) {
     const signal=copyLifetime.signal
-    if(!request||!proof||copying||exportingPdf||signal.aborted||!canCopy())return
+    if(!request||!proof||!copies||copies.hasPending()||copying||exportingPdf||signal.aborted||!canCopy())return
     copying=true;copyNotice='';actionError='';changed()
-    let upload:string|undefined,finishStarted=false
     try{
       if(!await copyAuthority?.verify()||!canCopy())throw Error('Draft session ended')
       const chosen=await confirmWorkspaceCopy(stem+'.pptx',{locale,signal,request,fileId,document:stage.document})
@@ -326,25 +335,21 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       if(!await copyAuthority?.verify()||!canCopy())throw Error('Draft session ended')
       const blob=await bridge.exportDraftCopy(proof,signal)
       if(!canCopy())throw Error('Draft session ended')
-      const {uploadId}=await request<{uploadId:string}>('/api/v1/files/uploads','POST',{name,size:blob.size,folderId:chosen.folderId},signal)
-      upload='/api/v1/uploads/'+encodeURIComponent(uploadId)
-      if(!canCopy())throw Error('Draft session ended')
-      await request(upload+'/content','PUT',blob,signal)
-      if(!canCopy())throw Error('Draft session ended')
-      finishStarted=true
-      await request(upload+'/finish','POST',undefined,signal)
-      copyNotice=locale==='zh'?`已保存副本：${name}`:`Saved copy: ${name}`
+      const bytes=new Uint8Array(await blob.arrayBuffer())
+      pendingPresentationName=name
+      if(!await copies.publish(bytes,{name,folderId:chosen.folderId,format:'pptx'},canCopy,signal,'save'))throw Error('Copy unavailable')
+      copyNotice=chinese?`已保存副本：${name}`:`Saved copy: ${name}`
     }catch{
-      if(upload&&!finishStarted&&!signal.aborted)await request(upload,'DELETE',undefined,signal).catch(()=>{})
-      if(!signal.aborted)actionError=finishStarted
-        ?(locale==='zh'?'无法确认副本是否已保存。请先在工作区核对，再决定是否重试。':'Could not confirm the copy. Check your workspace before retrying.')
-        :(locale==='zh'?'无法保存副本。原演示文稿和未保存的修改仍保留。':'Could not save the copy. The source presentation and its unsaved changes are still intact.')
-    }finally{copying=false;if(!disposed)changed()}
+      if(!copies.hasPending()&&!signal.aborted)actionError=chinese?'无法保存副本。原演示文稿和未保存的修改仍保留。':'Could not save the copy. The source presentation and its unsaved changes are still intact.'
+    }finally{
+      if(!copies.hasPending())pendingPresentationName=''
+      copying=false;if(!disposed)changed()
+    }
   }
   const namedCopy:NonNullable<SlidesAppHost['namedCopy']>={
     async suggest({content}){
       const assistant=sharedAssistant,modelId=assistant?.selected()
-      if(!assistant?.available||!modelId||naming||copying||!canCopy())return ''
+      if(!assistant?.available||!modelId||naming||copying||copies?.hasPending()||!canCopy())return ''
       naming=true
       try{return await suggestWebFileName(content,{modelId,proof:assistant.sessionProof,format:'pptx',locale,signal:copyLifetime.signal})}
       finally{naming=false}
@@ -435,7 +440,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       },
     }
     hostProps.saveAsCopy=saveAsCopy
-    hostProps.canSaveAsCopy=loaded&&!readOnly&&!copying&&!!request&&!!proof&&canCopy()
+    hostProps.canSaveAsCopy=loaded&&!readOnly&&!copying&&!exportingPdf&&!copies?.hasPending()&&!!request&&!!proof&&canCopy()
     hostProps.namedCopy=signed||writeProtected?undefined:namedCopy
     return <div className="dyoffice-native-slides">
       <DocumentNotifications locale={locale} items={[
@@ -464,10 +469,14 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
         ...(notice ? [{id:'version',level:'info' as const,title:locale === 'zh' ? '版本同步' : 'Version updates',message:notice}] : []),
         ...(assistantNotice ? [{id:'assistant',level:'warning' as const,title:locale==='zh'?'AI 助手':'AI Assistant',message:assistantNotice}] : []),
         ...(copyNotice ? [{id:'named-copy',level:'info' as const,title:locale==='zh'?'副本已保存':'Copy saved',message:copyNotice}] : []),
-        ...(pdfCopies?.hasPending() ? [{
-          id:'pdf-copy',level:'warning' as const,title:chinese?'确认 PDF 保存结果':'PDF save unconfirmed',
-          message:chinese?'请确认原保存请求，以打开同一份 PDF。':'Confirm the original save to open the same PDF.',
-          actions:<button type="button" disabled={exportingPdf} onClick={()=>{void confirmPdfExport()}}>{chinese?'确认 PDF 保存':'Confirm PDF save'}</button>,
+        ...(copies?.hasPending() ? [{
+          id:'workspace-copy',level:'warning' as const,title:pendingPresentationName
+            ?(chinese?'确认演示文稿副本':'PowerPoint copy unconfirmed'):(chinese?'确认 PDF 保存结果':'PDF save unconfirmed'),
+          message:pendingPresentationName
+            ?(chinese?`请确认“${pendingPresentationName}”的保存结果。`:`Confirm the save outcome for “${pendingPresentationName}”.`)
+            :(chinese?'请确认原保存请求，以打开同一份 PDF。':'Confirm the original save to open the same PDF.'),
+          actions:<button type="button" disabled={copying||exportingPdf} onClick={()=>{void confirmCopy()}}>{pendingPresentationName
+            ?(chinese?'确认演示文稿副本':'Confirm PowerPoint copy'):(chinese?'确认 PDF 保存':'Confirm PDF save')}</button>,
         }] : []),
       ]} />
       {audienceWindow&&createPortal(<>
@@ -497,7 +506,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     Object.defineProperty(stage,'desktop',{value:desktop,configurable:true,writable:true})
     installedDesktop=desktop
   }).catch(()=>{}).finally(()=>{assistantLoadFinished=true;if(!disposed){appearance.updatePanelPrefs({showAiSidebar:sharedAssistant?.available===true});changed()}})
-  const closeState=()=>({dirty:dirty()||bridge.isDirty(),blocked:copying||exportingPdf||exportingImageFolder||!!pdfCopies?.hasPending()||downloading||takingOver||confirming||bridge.needsConfirmation()||['unknown','saving'].includes(host.getState(fileId).status)})
+  const closeState=()=>({dirty:dirty()||bridge.isDirty(),blocked:copying||exportingPdf||exportingImageFolder||!!copies?.hasPending()||downloading||takingOver||confirming||bridge.needsConfirmation()||['unknown','saving'].includes(host.getState(fileId).status)})
   registerDisplayedRevision(()=>{
     const state=closeState(),current=host.getState(fileId)
     const revision=current.revision.revision
@@ -531,7 +540,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     sharedAssistant?.dispose();realtime.dispose();stop();unsubscribe();root.unmount();bridge.dispose()
   }
   const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:()=>editor?.waitForSave()??bridge.waitForSave(),save:()=>editor?.saveAndWait()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;container.inert=value;if(!value)changed()},confirm:()=>stage.confirm('演示文稿有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>stage.alert('保存仍在进行或结果待确认，请先在演示文稿中核对后再关闭。')})
-  return {save:()=>editor?.saveAndWait()??Promise.resolve(false),canClose:lifecycle.canClose,canSleep:()=>!screenRecordingActive&&!audience.current()&&!bridge.videoExportActive()&&!exportingImageFolder&&!exportingPdf&&!pdfCopies?.hasPending(),dispose:lifecycle.dispose,unload(){void host.releaseLease(fileId,true).catch(()=>{});cleanup()}}
+  return {save:()=>editor?.saveAndWait()??Promise.resolve(false),canClose:lifecycle.canClose,canSleep:()=>!screenRecordingActive&&!audience.current()&&!bridge.videoExportActive()&&!exportingImageFolder&&!exportingPdf&&!copying&&!copies?.hasPending(),dispose:lifecycle.dispose,unload(){void host.releaseLease(fileId,true).catch(()=>{});cleanup()}}
 }
 async function bootstrap() {
   const params=new URLSearchParams(location.search),fileId=params.get('fileId')??''
