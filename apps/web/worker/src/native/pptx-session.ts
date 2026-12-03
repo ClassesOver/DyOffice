@@ -259,7 +259,7 @@ const OP_FIELDS: Record<string, readonly string[]> = {
   addElement: ['op','target','offset','kind','paragraphs','fill','stroke','bodyPr','adjustments'],
   addPicture: ['op','target','offset','bytes','ext','descr'],
   deleteElement: ['op','target'],
-  setTransform: ['op','target','box','absBox','rotDeg','group','resizeTableGrid'],
+  setTransform: ['op','target','box','absBox','groupLocalBox','rotDeg','group','resizeTableGrid'],
   reorderElement: ['op','target','dir'],
   groupElements: ['op','target','els'],
   ungroupElement: ['op','target'],
@@ -579,9 +579,9 @@ function captureOps(input: unknown, isolation?: 'atomic' | 'per_op'): Op[] {
         break
       case 'setTransform':
         if(value.resizeTableGrid!==undefined&&typeof value.resizeTableGrid!=='boolean')throw new Error('INVALID_GEOMETRY')
-        if (value.absBox !== undefined) {
-          if (!value.group || value.box !== undefined) throw new Error('UNSUPPORTED_FIELD')
-          geometry(value.absBox, 'INVALID_GEOMETRY')
+        if (value.absBox !== undefined || value.groupLocalBox !== undefined) {
+          if (!value.group || value.box !== undefined || (value.absBox !== undefined && value.groupLocalBox !== undefined)) throw new Error('UNSUPPORTED_FIELD')
+          geometry(value.absBox ?? value.groupLocalBox, 'INVALID_GEOMETRY')
         } else geometry(value.box, 'INVALID_GEOMETRY')
         if (value.rotDeg !== undefined && (typeof value.rotDeg !== 'number' || !Number.isFinite(value.rotDeg) || Math.abs(value.rotDeg as number) > ROT_DEG_MAX)) throw new Error('INVALID_ROTATION')
         break

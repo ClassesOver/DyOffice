@@ -534,11 +534,11 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     return {x: Math.round(xPx * scale), y: Math.round(yPx * scale), cx: Math.round(wPx * scale), cy: Math.round(hPx * scale)}
   }
   function transformOp(current: Session, slide: number, fitWidthPx: number, item: EditTransformMultiOp['items'][number]) {
+    const box = emuBox(current, fitWidthPx, item.xPx, item.yPx, item.wPx, item.hPx)
     return op('setTransform', {
       target: {slide, el: item.sourceId},
-      box: emuBox(current, fitWidthPx, item.xPx, item.yPx, item.wPx, item.hPx),
       rotDeg: item.rotationDeg,
-      ...(item.groupId ? {group: item.groupId} : {resizeTableGrid: true}),
+      ...(item.groupId ? {group: item.groupId, groupLocalBox: box} : {box, resizeTableGrid: true}),
     })
   }
   function createdId(raw:ApplyResponse){const value=raw.created?.[0];return typeof value==='string'?value:value?.id??''}

@@ -350,6 +350,41 @@ test('isolated session moves a grouped child in rendered slide coordinates',asyn
  assert.ok(Math.abs(savedBox.w-w)<0.1,JSON.stringify(savedBox))
 })
 
+test('interactive transforms preserve a resized group child frame after export and reopen',async t=>{
+ const session=await openIsolatedPptxSession({fileId:'f-script-group',revision:'r1',bytes:await bytes()},{timeoutMs:60000,unsafeTestOnly:true})
+ t.after(()=>session.close())
+ const inserted=await session.apply(0,[{
+  op:'addSmartArt',target:{slide:0},layout:'process',items:['Plan','Build','Ship'],
+  offset:{x:5486400,y:914400,cx:3657600,cy:1828800},
+ }])
+ const before=await session.render(inserted.generation,0)
+ const group=before.nodes.find(node=>node.type==='group'&&node.sourceId&&node.children.some(child=>child.sourceId&&child.type==='shape'))
+ assert.ok(group)
+ const child=group.children.find(child=>child.sourceId&&child.type==='shape')
+ const scale=inserted.size.cx/before.widthPx
+ const parentBox={x:5486400,y:914400,cx:5486400,cy:1463040}
+ const scaled=await session.apply(inserted.generation,[{op:'setTransform',target:{slide:0,el:group.sourceId},box:parentBox}])
+ const scaledPage=await session.render(scaled.generation,0)
+ const groupIndex=before.nodes.indexOf(group),childIndex=group.children.indexOf(child)
+ const frame=scaledPage.nodes[groupIndex].children[childIndex].box
+ assert.ok(Math.abs(frame.w-child.box.w*1.5)<0.1)
+ const target={x:frame.x+15,y:frame.y+12,w:frame.w-8,h:frame.h+7}
+ const groupLocalBox={x:Math.round(target.x*scale),y:Math.round(target.y*scale),cx:Math.round(target.w*scale),cy:Math.round(target.h*scale)}
+ const edit={op:'setTransform',target:{slide:0,el:child.sourceId},group:group.sourceId,groupLocalBox,rotDeg:12}
+ for(const invalid of [{...edit,group:undefined},{...edit,absBox:groupLocalBox},{...edit,box:groupLocalBox}]){
+  await assert.rejects(session.apply(scaled.generation,[invalid]),{message:'UNSUPPORTED_FIELD'})
+ }
+ const committed=await session.apply(scaled.generation,[edit])
+ assert.equal(committed.transaction.applied,true,JSON.stringify(committed.transaction))
+ const saved=await session.exportBytes(committed.generation)
+ const reopened=await openIsolatedPptxSession({fileId:'f-script-group',revision:'r2',bytes:saved.bytes},{timeoutMs:60000,unsafeTestOnly:true})
+ t.after(()=>reopened.close())
+ const resized=await reopened.render(0,0)
+ const savedBox=resized.nodes[groupIndex].children[childIndex].box
+ for(const key of ['x','y','w','h'])assert.ok(Math.abs(savedBox[key]-target[key])<0.1,JSON.stringify({savedBox,target}))
+ assert.equal(savedBox.rotationDeg,12)
+})
+
 test('isolated session edits a chart atomically after import confirmation',async t=>{
  const source=await openIsolatedPptxSession({fileId:'f-chart-source',revision:'r-source',bytes:await bytes()},{timeoutMs:60000,unsafeTestOnly:true})
  t.after(()=>source.close())

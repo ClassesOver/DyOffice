@@ -1269,6 +1269,8 @@ test('Web slide resizing requests proportional table grids for single and multi-
   await bridge.api.editTransformMulti({...page, items: [item, {...item, groupId: 'group'}]})
   await bridge.api.batchEditTransform({...page, items: [item]})
 
+  assert.deepEqual(server.appliedOps()[2].groupLocalBox, {x: 190500, y: 285750, cx: 2857500, cy: 762000})
+  assert.equal(server.appliedOps()[2].box, undefined)
   assert.deepEqual(server.appliedOps().map(op => [op.group, op.resizeTableGrid]), [
     [undefined, true], [undefined, true], ['group', undefined], [undefined, undefined],
   ])
