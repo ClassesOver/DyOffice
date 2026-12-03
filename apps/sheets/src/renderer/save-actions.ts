@@ -81,6 +81,7 @@ export interface SaveContext {
   saveCsvContent?: (sessionId: string, text: string) => Promise<{ file: WorkbookFile }>
   /** Await debounced chart reads after formulas settle, before snapshotting. */
   flushPendingChanges?: () => Promise<void>
+  isCellEditing?: () => boolean
   onMutationPhase?: (phase: MutationPhase) => void
   /** pending-edit badge; the reopen resets it to 0 before late edits are carried over */
   setPendingEdits?: (count: number) => void
@@ -544,7 +545,8 @@ async function handleSaveOrExport(
   if (!state) return handlePreparedSave(ctx, mode, quiet, explicitTarget, defaultName, false)
   await settleFormulas(ctx.univerRef.current)
   await ctx.flushPendingChanges?.()
-  if (ctx.lazyWorkbookRef.current !== state) return { ok: false }
+  // A new in-cell edit may have started while calculation was pending.
+  if (ctx.lazyWorkbookRef.current !== state || ctx.isCellEditing?.()) return { ok: false }
   // Recovery never replaces a runtime; ordinary in-place saves retain late edits.
   if (!exportCopy && (mode === 'recovery' || !ctx.applySavedWorkbook || canSaveInPlace(ctx, state))) {
     return handlePreparedSave(ctx, mode, quiet, explicitTarget, defaultName, Boolean(ctx.applySavedWorkbook) && mode !== 'recovery')
