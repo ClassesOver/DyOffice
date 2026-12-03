@@ -2,7 +2,7 @@ import {takeOfficeImportUnlock,workspaceOpenAction} from './browser-document-com
 import {applyBrowserEditorTheme} from './browser-editor-theme'
 import {installBrowserAssistantPreferences} from './browser-assistant-appearance'
 import { officeSignatureNotice } from './office-signature-notice'
-import {createDraftCopyAuthority,draftCopyParentActive} from './draft-copy-authority'
+import {confirmDraftCopy,createDraftCopyAuthority,draftCopyParentActive,type PendingDraftCopy} from './draft-copy-authority'
 import {mountDocumentHandoff} from './document-handoff'
 import './zod-csp'
 import {reportDocumentOpenError,reportDocumentLoading,registerDisplayedRevision} from './document-loading-state'
@@ -77,6 +77,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   setModuleLang(locale); document.documentElement.lang = locale
   applyBrowserEditorTheme(document.documentElement, prefs)
   let naming = false, copying = false, copyNotice = ''
+  let pendingCopy:PendingDraftCopy|undefined
   const copyLifetime = new AbortController()
   const clipboardMedia=copyAuthority?.request&&!isCsv?createWebAiMediaApi(copyAuthority.request):undefined
   const fetchClipboardPicture=clipboardMedia?async(source:string)=>{
@@ -172,6 +173,26 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   const canCopy = () => documentLoaded && !signed && !!copyAuthority?.current() && !disposed && !closing && !downloading && !takingOver && !confirming &&
     host.getState(fileId).status === 'idle' && !!host.getState(fileId).lease && !bridge.needsConfirmation()
   const request=copyAuthority?.request,proof=copyAuthority?.proof
+  async function completeCopy(){
+    if(!pendingCopy||!copyAuthority)throw Error('No pending workbook copy')
+    try{await confirmDraftCopy(pendingCopy,fileId,copyAuthority,copyLifetime.signal)}
+    catch(error){
+      if(!pendingCopy.receipt&&(error as {status?:number}).status===410)pendingCopy=undefined
+      throw error
+    }
+    copyNotice=locale==='zh'?`已保存副本：${pendingCopy.name}`:`Saved copy: ${pendingCopy.name}`
+    pendingCopy=undefined
+    actionError=''
+  }
+  async function retryCopy(){
+    if(!pendingCopy||copying||closing||disposed)return
+    copying=true;changed()
+    try{
+      if(!await copyAuthority?.verify())throw Error('Draft session ended')
+      await completeCopy()
+    }catch{actionError=locale==='zh'?'未能确认副本，请到“个人文件”中核对。':'Could not confirm the copy. Check My files.'}
+    finally{copying=false;if(!disposed)changed()}
+  }
   const workspaceCopy: SheetsEditorHost['workspaceCopy'] = request && proof ? {
     ...(!passwordProtected && assistant && assistantAvailable ? {async suggest(content: string) {
       const modelId = assistant.selected()
@@ -181,21 +202,23 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
       finally { naming = false }
     }} : {}),
     async save(stem,capture,captureCsv) {
-      if (copying || !canCopy()) return
+      if (pendingCopy || copying || !canCopy()) return
       const signal = copyLifetime.signal
       copying = true; changed()
-      let upload: string | undefined, finishStarted = false
+      let upload: string | undefined, copyId:string|undefined, finishStarted = false
       const uploadBlob = async (name:string,blob:Blob,folderId?:string) => {
         if (!canCopy()) throw Error('Draft session ended')
-        const {uploadId} = await request<{uploadId:string}>('/api/v1/files/uploads','POST',{name,size:blob.size,folderId},signal)
-        upload = '/api/v1/uploads/'+encodeURIComponent(uploadId)
+        const staged = await request<{uploadId:string;fileId:string}>('/api/v1/files/uploads','POST',{name,size:blob.size,folderId},signal)
+        upload = '/api/v1/uploads/'+encodeURIComponent(staged.uploadId)
+        copyId=staged.fileId
         if (!canCopy()) throw Error('Draft session ended')
         await request(upload+'/content','PUT',blob,signal)
       }
-      const finishCopy = async () => {
-        if (!upload || !canCopy()) throw Error('Draft session ended')
+      const finishCopy = async (name:string) => {
+        if (!upload || !copyId || copyId===fileId || !canCopy()) throw Error('Draft session ended')
         finishStarted = true
-        await request(upload+'/finish','POST',undefined,signal)
+        pendingCopy={upload,name,fileId:copyId}
+        await completeCopy()
       }
       try {
         if (!await copyAuthority?.verify() || !canCopy()) throw Error('Draft session ended')
@@ -217,20 +240,20 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
           if (content === null) return
           if (!await copyAuthority?.verify() || !canCopy()) throw Error('Draft session ended')
           await uploadBlob(name,new Blob(['\ufeff',content]),chosen.folderId)
-          await finishCopy()
+          await finishCopy(name)
         } else {
           const result = await capture(async (sessionId,phases) => {
             if (!await copyAuthority?.verify() || !canCopy()) throw Error('Draft session ended')
             const draft = await bridge.prepareDraftCopy(sessionId,phases,name,proof,signal,chosen.folderId)
             if ('uploadId' in draft) {
               upload = '/api/v1/uploads/'+encodeURIComponent(draft.uploadId)
+              copyId=draft.fileId
               draft.check()
             } else await uploadBlob(name,draft.blob,chosen.folderId)
-            await finishCopy()
+            await finishCopy(name)
           })
           if (!result.ok) throw new Error('Copy failed')
         }
-        copyNotice = locale==='zh'?`已保存副本：${name}`:`Saved copy: ${name}`
       } catch {
         if (upload && !finishStarted && !signal.aborted) await request(upload,'DELETE',undefined,signal).catch(()=>{})
         if (!signal.aborted) actionError = finishStarted
@@ -292,7 +315,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
           openWorkspaceFile()
         }}>{locale==='zh'?'打开…':'Open…'}</button>}
         <button type="button" disabled={downloadDisabled} title={text.saveDownloadVersionHint} onClick={()=>{setFileOpen(false);fileButton.current?.focus();void saveAndDownload()}}>{text.saveDownload}</button>
-        <button type="button" disabled={!loaded || !editor || !workspaceCopy || readOnly || copying || !canCopy()} onClick={() => {
+        <button type="button" disabled={!loaded || !editor || !workspaceCopy || !!pendingCopy || readOnly || copying || !canCopy()} onClick={() => {
           setFileOpen(false)
           fileButton.current?.focus()
           editor?.saveAsCopy()
@@ -303,7 +326,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
           editor?.openPrintPreview()
         }}>{tFor(locale,'dlgPrintButton')}</button>
         <button type="button" disabled={csvDisabled} onClick={()=>{setFileOpen(false);fileButton.current?.focus();void exportCsv()}}>{exportCsvLabel}</button>
-        {workspaceCopy?.suggest&&<button type="button" disabled={!loaded||!canCopy()||readOnly||copying} onClick={()=>{setFileOpen(false);void editor?.nameWithAi()}}>{locale==='zh'?'用 AI 命名副本…':'Name a copy with AI…'}</button>}
+        {workspaceCopy?.suggest&&!pendingCopy&&<button type="button" disabled={!loaded||!canCopy()||readOnly||copying} onClick={()=>{setFileOpen(false);void editor?.nameWithAi()}}>{locale==='zh'?'用 AI 命名副本…':'Name a copy with AI…'}</button>}
         {lockedToViewing&&historical&&<a href={originalDownload} download={state.name}>{text.download}</a>}
       </div>}
     </div>
@@ -320,13 +343,14 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
         ...(assistantNotice ? [{id:'assistant',level:'warning' as const,title:locale === 'zh' ? 'AI 助手' : 'AI Assistant',message:assistantNotice}] : []),
         ...(warning ? [{id:'document-state',level:'error' as const,title:locale === 'zh' ? '文档需要处理' : 'Document needs attention',message:warning,actions:<>{!lockedToViewing && !state.lease && !failed && state.status!=='unauthorized' && <button disabled={!loaded || !editor || downloading || takingOver || dirty() || state.status==='unknown' || bridge.needsConfirmation()} onClick={()=>{void takeOver()}}>{text.takeover}</button>}{historical && <a href={originalDownload} download={state.name}>{text.downloadReadOnly}</a>}{bridge.needsConfirmation() && <button data-save-fence-allow="confirm" disabled={confirming} onClick={()=>{void confirmSave()}}>{text.retry}</button>}</>}] : []),
         ...(notice ? [{id:'version',level:'info' as const,title:locale === 'zh' ? '版本同步' : 'Version updates',message:notice}] : []),
+        ...(pendingCopy ? [{id:'pending-copy',level:'warning' as const,title:locale==='zh'?'副本待确认':'Copy unconfirmed',message:pendingCopy.name,actions:<button disabled={copying} onClick={()=>void retryCopy()}>{locale==='zh'?'确认副本保存结果':'Confirm copy save'}</button>}] : []),
         ...(copyNotice ? [{id:'named-copy',level:'info' as const,title:locale==='zh'?'副本已保存':'Copy saved',message:copyNotice}] : []),
       ]} />
       <App queuedWorkbookAtBoot host={{readOnly,saveDownload,fileMenu,documentStorageScope:`workspace:${fileId}`,
         ...(fetchClipboardPicture?{fetchClipboardPicture}:{}),
         ...(passwordProtected?{workbookPasswordLimit:255}:{}),
         ...(passwordProtected&&bridge.needsConfirmation()?{confirmWorkbookPasswordSave:{label:text.retry,busy:confirming,...(actionError?{error:actionError}:{}),run:()=>{void confirmSave()}}}:{}),
-        getSupportedCreateDocumentTypes:()=>bridge.supportedCreateDocumentTypes,...(workbookImages?{setImageAttachments:workbookImages.setImageAttachments}:{}),supportedMergeExtensions:bridge.supportedMergeExtensions,workspaceCopy:loaded&&!copying&&canCopy()?workspaceCopy:undefined,inPlaceSave:true,...(isCsv?{saveCsvContent:bridge.saveCsv}:{}),workspaceLinks:bridge.workspaceLinks,assistantAvailable,...(assistant?{assistant}:{}),...(harnessRecovery?{harnessRecovery}:{}),onWorkbookOpened:()=>{documentLoaded=true;setLoaded(true)},onOpenFailed:()=>{documentLoaded=false;setFailed(true);reportDocumentLoading('error')},onEditorReady:handle=>{editor=handle}}} />
+        getSupportedCreateDocumentTypes:()=>bridge.supportedCreateDocumentTypes,...(workbookImages?{setImageAttachments:workbookImages.setImageAttachments}:{}),supportedMergeExtensions:bridge.supportedMergeExtensions,workspaceCopy:loaded&&!copying&&!pendingCopy&&canCopy()?workspaceCopy:undefined,inPlaceSave:true,...(isCsv?{saveCsvContent:bridge.saveCsv}:{}),workspaceLinks:bridge.workspaceLinks,assistantAvailable,...(assistant?{assistant}:{}),...(harnessRecovery?{harnessRecovery}:{}),onWorkbookOpened:()=>{documentLoaded=true;setLoaded(true)},onOpenFailed:()=>{documentLoaded=false;setFailed(true);reportDocumentLoading('error')},onEditorReady:handle=>{editor=handle}}} />
     </div>
   }
   reportDocumentLoading(initiallyUnlocked?'rendering':'ready')
@@ -342,7 +366,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   window.addEventListener('beforeunload',beforeUnload)
   const cleanup=()=>{if(disposed)return;closeHandoff();unregisterAnalysis?.();analysisTarget.dispose();disposed=true;copyLifetime.abort();workbookImages?.dispose();assistant?.dispose();realtime.dispose();changed=()=>{};window.removeEventListener('beforeunload',beforeUnload);stop();unsubscribe();root.unmount();bridge.dispose()}
   const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:()=>editor?.waitForSave()??bridge.waitForSave(),save:()=>editor?.saveAndWait()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;container.inert=value;if(!value)changed()},confirm:()=>window.confirm('工作簿有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>window.alert('保存仍在进行或结果待确认，请先在工作簿中核对后再关闭。')})
-  return {save:()=>editor?.saveAndWait()??Promise.resolve(false),canClose:lifecycle.canClose,canSleep:()=>!exportingCsv,dispose:lifecycle.dispose,unload(){void host.releaseLease(fileId,true).catch(()=>{});cleanup()}}
+  return {save:()=>editor?.saveAndWait()??Promise.resolve(false),canClose:lifecycle.canClose,canSleep:()=>!exportingCsv&&!copying&&!pendingCopy,dispose:lifecycle.dispose,unload(){void host.releaseLease(fileId,true).catch(()=>{});cleanup()}}
 }
 async function bootstrap() {
   const params=new URLSearchParams(location.search),fileId=params.get('fileId')??''

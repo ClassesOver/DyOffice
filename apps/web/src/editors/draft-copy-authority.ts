@@ -1,3 +1,4 @@
+import {isRevisionRef,type OpenFileResult,type RevisionRef} from '../../../../packages/web-contracts/src/api'
 import {createLocalShellClient} from '../shell/local-client'
 type BoundRequest=Awaited<ReturnType<ReturnType<typeof createLocalShellClient>['bindSession']>>['request']
 export type DraftCopyAuthority={current():boolean;verify():Promise<boolean>;request?:BoundRequest;proof?:string}
@@ -29,4 +30,24 @@ export async function createDraftCopyAuthority(active:()=>boolean,send:typeof fe
    }
   }}
  }catch{valid=false;return {current,verify:async()=>false}}
+}
+
+export type PendingDraftCopy={upload:string;fileId:string;name:string;receipt?:RevisionRef}
+
+export async function confirmDraftCopy(copy:PendingDraftCopy,sourceId:string,authority:DraftCopyAuthority,signal:AbortSignal){
+ const {request,proof}=authority
+ if(!request||!proof||!authority.current())throw Error('Draft session ended')
+ if(!copy.receipt){
+  const result=await request<OpenFileResult>(copy.upload+'/finish','POST',undefined,signal)
+  if(!isRevisionRef(result?.file)||result.file.fileId===sourceId||result.file.fileId!==copy.fileId||result.format!==copy.name.split('.').at(-1)?.toLowerCase())throw Error('Invalid copy receipt')
+  copy.receipt=result.file
+ }
+ const receipt=copy.receipt
+ const revision=await request<RevisionRef>(`/api/v1/files/${encodeURIComponent(receipt.fileId)}/revisions/${encodeURIComponent(receipt.revision)}`,'GET',undefined,signal)
+ if(!isRevisionRef(revision)||revision.fileId!==receipt.fileId||revision.revision!==receipt.revision||revision.sha256!==receipt.sha256||revision.size!==receipt.size)throw Error('Unconfirmed copy revision')
+ signal.throwIfAborted()
+ if(window.parent!==window){
+  const parent=window.parent as Window&{dyofficePdfCopySaved?:(receipt:RevisionRef,proof:string,signal:AbortSignal)=>Promise<void>}
+  await parent.dyofficePdfCopySaved?.(receipt,proof,signal)
+ }
 }

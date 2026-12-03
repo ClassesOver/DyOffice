@@ -431,7 +431,7 @@ export function createSessionFileHost({ fetchImpl = fetch, editorId = crypto.ran
       const unlockId=ctx.docxUnlockId
       try{
         const draft=await uploadDocxDraft(id,ctx,lease,'copy/uploads',bytes.slice(),name,ctx.docxPasswordChange,folderId)
-        return {uploadId:uuid(draft?.uploadId)}
+        return {uploadId:uuid(draft?.uploadId),fileId:uuid(draft?.fileId)}
       }catch(error){
         if((error as {status?:number}).status===423&&ctx.docxUnlockId===unlockId){
           delete ctx.docxUnlockId

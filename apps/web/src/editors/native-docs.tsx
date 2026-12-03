@@ -9,7 +9,7 @@ import type {Editor} from '@tiptap/core'
 import {documentHandoffPeer} from './document-handoff-peer'
 import {reportDocumentLoading,registerDisplayedRevision} from './document-loading-state'
 import {LocalDraftCopy} from './local-draft-copy'
-import type {DraftCopyAuthority} from './draft-copy-authority'
+import {confirmDraftCopy,type PendingDraftCopy,type DraftCopyAuthority} from './draft-copy-authority'
 import {DocumentNotifications} from './document-notifications'
 import {createEditorCloseLifecycle} from './editor-close-lifecycle'
 import {createAnalysisDocumentTarget} from '../../../../packages/browser-host/src/analysis-document-target.ts'
@@ -259,7 +259,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
   const assistantAvailable = Boolean(assistant?.available)
   const copyLifetime = new AbortController()
   let copying = false, copyNotice: {message:string;failed:boolean} | undefined
-  let pendingCopy: {upload:string;name:string}|undefined
+  let pendingCopy: PendingDraftCopy|undefined
   let mailMergeOutput: ReturnType<typeof createMailMergeWorkspaceOutput> | undefined
   let mailMergeNotice: {message:string;failed:boolean} | undefined
   const confirmMergeMessage=locale==='en'
@@ -349,14 +349,14 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
     copyNotice = undefined
     changed()
     const en = locale === 'en'
-    let upload: string | undefined, name: string
+    let upload: string | undefined, name: string, copyId:string
     try {
       if (!await draftAuthority.verify()) {
         if (!signal.aborted) copyNotice = {message:en?'Could not verify this workspace session. Your draft is still open.':'无法验证当前工作区会话，草稿仍保留在此页。',failed:true}
         return false
       }
       if(retry){
-        ({name,upload}=retry)
+        ({name,upload,fileId:copyId}=retry)
       }else{
         if(!editor||!active())return false
         const chosen = await selectDestination?.(request,signal)
@@ -371,23 +371,24 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         if(managedCopy)source=host.getState(fileId)
         const bytes = await editor.serialize()
         if (!bytes?.byteLength || bytes.byteLength > 32*1024*1024 || !await draftAuthority.verify() || !active()) throw Error('Draft snapshot unavailable')
-        const {uploadId} = managedCopy
+        const staged = managedCopy
           ? await host.stageDocxDraftCopy(fileId,name,bytes,chosen.folderId)
-          : await request<{uploadId:string}>('/api/v1/files/uploads','POST',{name,size:bytes.byteLength,folderId:chosen.folderId},signal)
-        upload = '/api/v1/uploads/'+encodeURIComponent(uploadId)
+          : await request<{uploadId:string;fileId:string}>('/api/v1/files/uploads','POST',{name,size:bytes.byteLength,folderId:chosen.folderId},signal)
+        copyId=staged.fileId
+        upload = '/api/v1/uploads/'+encodeURIComponent(staged.uploadId)
         if (!active()) throw Error('Draft session ended')
         if(!managedCopy)await request(upload+'/content','PUT',new Blob([bytes.slice().buffer as ArrayBuffer]),signal)
         if (!active()) throw Error('Draft session ended')
       }
       // A finish retry addresses the same upload and returns the original file.
-      pendingCopy = {upload,name}
-      await request(upload+'/finish','POST',undefined,signal)
+      pendingCopy = retry??{upload,name,fileId:copyId}
+      await confirmDraftCopy(pendingCopy,fileId,draftAuthority,signal)
       pendingCopy=undefined
       copyNotice = {message:en?`Saved copy: ${name}`:`已保存副本：${name}`,failed:false}
       return true
     } catch(error) {
       const status=(error as {status?:number}).status
-      if(pendingCopy&&status&&status>=400&&status<500&&status!==408&&status!==429)pendingCopy=undefined
+      if(pendingCopy&&!pendingCopy.receipt&&status===410)pendingCopy=undefined
       if (upload && !pendingCopy && !signal.aborted) await request(upload,'DELETE',undefined,signal).catch(()=>{})
       if (!signal.aborted) copyNotice = {message:pendingCopy
         ? (en?`The save of “${pendingCopy.name}” is unconfirmed. Confirm the original request with its original password setting.`:`“${pendingCopy.name}”的保存结果尚未确认。确认原请求时会沿用当时的密码设置。`)
@@ -756,6 +757,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
   const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:bridge.waitForSave,save:()=>editorHandle?.save()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;element.inert=value;if(!value)changed()},confirm:()=>window.confirm('文档有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>window.alert('保存仍在进行或结果待确认，请先在文档中核对后再关闭。')})
   return {
     canClose:lifecycle.canClose,
+    canSleep:()=>!copying&&!pendingCopy&&!mailMergeOutput?.recovery(),
     dispose:lifecycle.dispose,
     unload(){void host.releaseLease(fileId,true).catch(()=>{});cleanup()},
     getSelection: () => editorHandle?.getSelection() ?? null,

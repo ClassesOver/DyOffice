@@ -67,6 +67,12 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 另测副本上传期间继续编辑的情形。Chromium 在备注框输入第一版，按 Ctrl+Shift+S 另存，挂起副本内容上传，再在原备注框输入第二版并按 Ctrl+S。释放上传后，观察到副本完成请求先于原件提交。解包两份 PPTX 并分别在 Web 编辑器重开，副本只含第一版，原件的新修订只含第二版，历史原件字节保持一致。[保存排队与重开回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
 
+### Word 和 Excel 另存副本的确认与重开
+
+在“个人文件”打开 DOCX，编辑正文并另存。Chromium 验证了原稿标签仍被选中时，文件列表已出现副本。点开副本可以读到刚输入的文字，原稿仍指向原修订。[Word 另存与重开回归](../../../apps/web/test/native-docs/roundtrip.test.mjs)
+
+在 CSV 草稿中修改单元格，另存到指定文件夹。测试在服务器完成保存后丢弃回执，又在首次确认时返回错误的修订哈希。再次确认后，目标文件夹中只有一个副本，下载字节包含修改后的单元格；两次完成请求使用同一上传地址，获知回执后仅重读修订。随后另存为 XLSX，原稿标签仍被选中时，文件列表已显示工作簿副本。[CSV 与 XLSX 工作区回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
+
 ### 其他定向复验
 
 Word 和 PowerPoint 的“重新生成”沿用上一条问题的技能和附件。Chromium 先发送带文件和技能的问题，再为下一条草稿选择另一项技能。点击重新生成后，模拟模型收到原问题和原技能正文，消息显示原附件名称，输入框内的草稿及其技能保留，文件修订号保持一致。[Word 和 PowerPoint 重新生成回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)
