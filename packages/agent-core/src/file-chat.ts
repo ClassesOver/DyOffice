@@ -9,7 +9,7 @@ export interface FileChatTurn {
   history():Promise<AgentMessage[]>
   text(text:string):void
   endSegment?():void
-  finish(text:string,failed:boolean):void
+  finish(text:string,failed:boolean,notice?:string):void
 }
 type Start=(message:VisibleChatMessage,loop:object)=>FileChatTurn
 const chats=new WeakMap<AgentTransport,Start>()

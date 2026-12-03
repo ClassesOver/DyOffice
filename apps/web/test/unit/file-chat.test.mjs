@@ -55,6 +55,22 @@ test('bounded file history keeps the final answer after a long tool preamble',as
   assert.ok(answer.endsWith('\n\nFinal answer'))
 })
 
+test('an incomplete reply retains its completion notice at the transcript limit',async t=>{
+  const server=transcript(),transport={}
+  const chat=createFileChat('file',transport,server.request)
+  t.after(()=>chat.dispose())
+  const turn=startFileChat(transport,{text:'Review'},{})
+  turn.finish('😀'.repeat(13000),true,'Step limit reached.')
+  await turn.history()
+  const reopened=createFileChat('file',{},server.request)
+  t.after(()=>reopened.dispose())
+  await reopened.resume(turn.turnId,{})
+  const answer=reopened.read().find(message=>message.role==='assistant')
+  assert.equal(answer.state,'failed')
+  assert.ok(answer.text.length<=24000&&answer.text.isWellFormed())
+  assert.ok(answer.text.endsWith('\n\nStep limit reached.'))
+})
+
 test('reset hides earlier turns from the open page and model while preserving file history',async t=>{
   const server=transcript(),transport={}
   server.add('archived','partial','streaming')

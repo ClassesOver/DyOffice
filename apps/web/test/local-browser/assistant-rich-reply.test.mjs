@@ -26,12 +26,12 @@ test('native PDF assistant confines wide content and follows streamed replies un
  t.after(()=>{middle.resolve();last.resolve()})
  let turns=0
  const delta=text=>Buffer.from('data: '+JSON.stringify({choices:[{delta:{content:text}}]})+'\n\n')
- const done=Buffer.from('data: '+JSON.stringify({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:20,completion_tokens:10,prompt_tokens_details:{cached_tokens:5}}})+'\n\ndata: [DONE]\n\n')
+ const finish=reason=>Buffer.from('data: '+JSON.stringify({choices:[{delta:{},finish_reason:reason}],usage:{prompt_tokens:20,completion_tokens:10,prompt_tokens_details:{cached_tokens:5}}})+'\n\ndata: [DONE]\n\n')
  const readPage=Buffer.from('data: '+JSON.stringify({choices:[{delta:{tool_calls:[{index:0,id:'read',type:'function',function:{name:'read_pages',arguments:'{"start":1}'}}]},finish_reason:'tool_calls'}]})+'\n\ndata: [DONE]\n\n')
- mockProviderNetwork(t,()=>++turns===1?Readable.from([delta('Checking the first page'),readPage]):turns===2?Readable.from([delta(content),done]):Readable.from((async function*(){
+ mockProviderNetwork(t,()=>++turns===1?Readable.from([delta('Checking the first page'),readPage]):turns===2?Readable.from([delta(content),finish('stop')]):Readable.from((async function*(){
   yield delta(Array.from({length:55},(_,i)=>'Paragraph '+i).join('\n\n'))
   await middle.promise;yield delta('\n\nReading position marker')
-  await last.promise;yield delta('\n\nFinal paragraph');yield done
+  await last.promise;yield delta('\n\nFinal paragraph');yield finish('length')
  })()))
  await createGlobalConfigService({transactions:f.transactions,keyring}).saveGlobalConfig(f.adminSigned.token,0,{upserts:[{id:'chat',kind:'chat',providerId:'deepseek',label:'Test model',model:'synthetic',baseUrl:'https://provider.example/v1/chat/completions',enabled:true,apiKey:'synthetic-key'}],defaults:{chat:'chat'}})
  const pdf=await PDFDocument.create();pdf.addPage([400,300]).drawText('Rich reply layout')
@@ -98,6 +98,8 @@ test('native PDF assistant confines wide content and follows streamed replies un
   last.resolve()
   await expect(assistant.getByText('Final paragraph',{exact:true})).toBeAttached()
   await expect(replying).toHaveCount(0)
+  const partial=assistant.locator('.ai-msg-assistant').filter({hasText:'Final paragraph'})
+  await expect(partial.getByRole('alert')).toContainText('长度上限')
   await expect(assistant.locator('.ai-composer .ai-usage-chip')).toHaveText('Σ ↑40 ↓20')
   await expect.poll(bottomGap).toBeLessThan(2)
  }finally{middle.resolve();last.resolve()}
@@ -106,5 +108,6 @@ test('native PDF assistant confines wide content and follows streamed replies un
  if(!await assistant.isVisible())await editor.getByRole('button',{name:'AI 助手',exact:true}).click()
  const restored=assistant.locator('.ai-msg-assistant').filter({hasText:'Review complete'})
  await expect(restored.getByText('Checking the first page',{exact:true})).toBeAttached()
+ await expect(assistant.locator('.ai-msg-assistant').filter({hasText:'Final paragraph'})).toContainText('长度上限')
  assert.equal((await f.files.openFile(f.alice.token,source.fileId)).file.revision,source.revision)
 })

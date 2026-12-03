@@ -73,6 +73,8 @@ export interface AgentLoopOptions<TSnapshot = unknown> {
   transport: AgentTransport
   skill: AgentSkill
   events?: AgentLoopEvents<TSnapshot>
+  /** Visible completion notice appended to the stored file transcript. */
+  fileChatNotice?(result: AgentRunResult): string
   /** hard cap on model round-trips per run (default DEFAULT_MAX_TURNS) */
   maxTurns?: number
   /** Allow explicitly delegated runs to stop after their tool results are recorded. Defaults to false. */
@@ -592,7 +594,13 @@ export class AgentLoop<TSnapshot = unknown> {
     this.options={...options,events:{...events,
       onText:text=>{this.fileTurn?.text(text);events?.onText?.(text)},
       onTurnEnd:()=>{this.fileTurn?.endSegment?.();events?.onTurnEnd?.()},
-      onDone:result=>{this.fileTurn?.finish(result.text,result.cancelled||result.turnLimit||!!result.truncated);this.fileTurn=undefined;events?.onDone?.(result)},
+      onDone:result=>{
+        if(this.fileTurn){
+          this.fileTurn.finish(result.text,result.cancelled||result.turnLimit||!!result.truncated,options.fileChatNotice?.(result))
+          this.fileTurn=undefined
+        }
+        events?.onDone?.(result)
+      },
       onError:error=>{this.fileTurn?.finish('',true);this.fileTurn=undefined;events?.onError?.(error)},
     }}
   }

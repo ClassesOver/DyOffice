@@ -6,7 +6,7 @@ type Stored=Message&{order:number}
 type Batch={cursor:number;messages:Stored[];hasMore:boolean}
 type Request=<T>(path:string,method:string,body:unknown,signal:AbortSignal)=>Promise<T>
 const key=(m:Message)=>m.turnId+':'+m.role
-const bounded=(text:string)=>text.replace(/\0/g,'').slice(0,24000).replace(/[\uD800-\uDBFF]$/u,'')
+const bounded=(text:string,limit=24000)=>text.replace(/\0/g,'').slice(0,limit).replace(/[\uD800-\uDBFF]$/u,'')
 
 /** The server owns the transcript. Only explicit foreground chat messages are
  * published; receiving messages never submits them to an editor or model. */
@@ -64,14 +64,18 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     const seen=consumed.get(loop)??new Set<string>()
     consumed.set(loop,seen);seen.add(turnId)
     let earlier=''
-    function transcript(text:string){
-      if(!earlier||!text)return bounded(text||earlier)
+    function transcript(text:string,limit:number){
+      if(!earlier||!text)return bounded(text||earlier,limit)
       // Prioritize the current answer when the file transcript reaches its storage limit.
-      const current=bounded(text)
-      const prefix=bounded(earlier.slice(0,Math.max(0,24000-current.length-2)))
+      const current=bounded(text,limit)
+      const prefix=bounded(earlier,Math.max(0,limit-current.length-2))
       return prefix?prefix+'\n\n'+current:current
     }
-    const update=(text:string,state:Message['state'])=>put({turnId,role:'assistant',text:transcript(text),state,seq:++seq})
+    function update(text:string,state:Message['state'],notice=''){
+      const suffix=bounded(notice)
+      const answer=transcript(text,suffix?Math.max(0,24000-suffix.length-2):24000)
+      put({turnId,role:'assistant',text:[answer,suffix].filter(Boolean).join('\n\n'),state,seq:++seq})
+    }
     return {
       turnId,
       consumedTurns:()=>[...seen],
@@ -90,8 +94,8 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
         return additions
       },
       text(text){if(text!==last){last=text;update(text,'streaming')}},
-      endSegment(){earlier=transcript(last);last=''},
-      finish(text,failed){update(text||last,failed?'failed':'done');void refresh()},
+      endSegment(){earlier=transcript(last,24000);last=''},
+      finish(text,failed,notice){update(text||last,failed?'failed':'done',notice);void refresh()},
     }
   }
   function start(message:VisibleChatMessage,loop:object):FileChatTurn {

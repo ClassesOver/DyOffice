@@ -1,4 +1,4 @@
-import {addTokenUsage,type AgentTokenUsage,bindDocumentHandoff,createAttachmentsSkill,withAttachedSkills,ATTACHMENT_IMAGE_EXTS,type AgentImage,type AttachedSkill} from '@genoffice/agent-core'
+import {addTokenUsage,type AgentTokenUsage,type AgentRunResult,bindDocumentHandoff,createAttachmentsSkill,withAttachedSkills,ATTACHMENT_IMAGE_EXTS,type AgentImage,type AttachedSkill} from '@genoffice/agent-core'
 import {useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
 import {AgentLoop,composeSkills} from '../../../../packages/agent-core/src/index'
 import type {AiPanelPrefs,AiPanelSide} from '@genoffice/ui/ai-panel-prefs'
@@ -16,7 +16,7 @@ type Assistant=Awaited<ReturnType<typeof createEditorAssistant>>
 type DraftFile=AiAttachmentLike&{image?:AgentImage}
 type ComposerDraft={text:string;files:DraftFile[];skills:string[];version:number}
 type AssistantPreset={text:string;nonce:number}
-type ChatItem={id:number;role:'user'|'assistant';text:string;sender?:'dsh';scope?:AiScopeQuoteData|undefined;files?:AiAttachmentLike[];previews?:Record<string,string>;skills?:string[];usage?:AgentTokenUsage;tools?:ToolActivity[]}
+type ChatItem={id:number;role:'user'|'assistant';text:string;sender?:'dsh';scope?:AiScopeQuoteData|undefined;files?:AiAttachmentLike[];previews?:Record<string,string>;skills?:string[];usage?:AgentTokenUsage;notice?:string;tools?:ToolActivity[]}
 type ImageAttachments=ReadonlyMap<string,{name:string;image:AgentImage}>
 const toolImageAttachments=new WeakMap<AbortSignal,ImageAttachments>()
 function imagePreview(image:AgentImage){
@@ -90,7 +90,13 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
    toolImageAttachments.set(signal,images)
    try{return await executeTool(call,signal)}finally{toolImageAttachments.delete(signal)}
   }
+  function completionNotice(result:AgentRunResult){
+   const lang=language.current
+   const lengthNotice=result.truncated?(lang==='zh'?'回复达到模型长度上限。请将剩余内容分段继续。':'The reply reached the model’s length limit. Continue with smaller requests.'):''
+   return [result.turnLimit&&pdfStrings[lang].aiTurnLimit,lengthNotice].filter(Boolean).join(' ')
+  }
   return new AgentLoop({
+   fileChatNotice:completionNotice,
    transport:assistant.transport,
    skill,
    allowDelegationYield:true,
@@ -134,14 +140,19 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
      localEdit.current=undefined
      const token=runToken.current
      runToken.current=undefined
-     const notice=result.truncated?(language.current==='zh'?'回复达到模型长度上限。请将剩余内容分段继续。':'The reply reached the model’s length limit. Continue with smaller requests.'):''
-     if(notice)setError(notice)
+     const notice=completionNotice(result)
      if(token)assistant.control?.endRun?.(token,{text:[result.text,notice].filter(Boolean).join('\n\n'),cancelled:result.cancelled,failed:result.turnLimit||result.truncated,yielded:result.yielded})
      else if(result.yielded)assistant.control?.reportYield(result.yielded.taskIds)
-     patchReply(last=>({
-      text:result.text||(result.cancelled?(language.current==='zh'?'（已停止）':'(Stopped)'):last.text),
-      tools:last.tools?.filter(tool=>!tool.running),
-     }))
+     const noticeId=seq.current++
+     setItems(current=>{
+      const last=current.at(-1)
+      // Resumed turns render from shared history; their limit notice still belongs in the feed.
+      if(last?.role!=='assistant')return notice?[...current,{id:noticeId,role:'assistant',text:'',notice}]:current
+      return [...current.slice(0,-1),{...last,notice,
+       text:result.text||(result.cancelled?(language.current==='zh'?'（已停止）':'(Stopped)'):last.text),
+       tools:last.tools?.filter(tool=>!tool.running),
+      }]
+     })
      setBusy(false)
      if(edited&&!result.cancelled&&!result.turnLimit&&!result.truncated&&!result.yielded)editDone.current?.()
     },
@@ -377,6 +388,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
     {item.role==='user'?<span dir="auto" style={{whiteSpace:'pre-wrap'}}>{item.text}</span>:<Markdown text={item.text} nav={assistantNav}/>}
     <AiSkillChips lang={lang} names={item.skills??[]}/>
    </>}
+   {item.notice&&<p role="alert">{item.notice}</p>}
   </div>)}
   {busy&&<AiTypingIndicator label={pdfStrings[lang][phase]}/>}
   {error&&<p role="alert">{error}</p>}

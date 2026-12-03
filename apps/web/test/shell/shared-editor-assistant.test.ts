@@ -1,6 +1,7 @@
 import {act,createElement as h} from 'react'
 import {createRoot} from 'react-dom/client'
 import {afterEach,expect,test,vi} from 'vitest'
+import {DEFAULT_MAX_TURNS} from '../../../../packages/agent-core/src/loop'
 import {createCodingSkill} from '../../../../packages/agent-core/src/coding-skill'
 import {createAssistantWorkspace} from '../../../../packages/browser-host/src/assistant-workspace'
 import {SharedEditorAssistant} from '../../src/editors/shared-editor-assistant'
@@ -212,6 +213,29 @@ test('shared chat shows the final reply without an execution card and preserves 
  expect(modelResults[0].output).toBe(output)
  expect(f.stream).toHaveBeenCalledTimes(3)
  expect(onLocalEditDone).toHaveBeenCalledOnce()
+})
+
+test('PDF explains the step limit on the partial reply and accepts a follow-up',async()=>{
+ const f=fixture()
+ const assistant={...(f.assistant as object),extraSkills:[{
+  id:'pdf',systemPrompt:'Read pages',tools:[{name:'read_page',description:'Read',inputSchema:{type:'object'}}],
+  executeTool:({input}:{input:{page:number}})=>({output:String(input.page),summary:'Read page '+input.page}),
+ }]} as never
+ f.stream.mockImplementation((request,callbacks)=>{
+  const turn=f.stream.mock.calls.length
+  if(turn<=DEFAULT_MAX_TURNS)callbacks.onToolCall({id:'read'+turn,name:'read_page',input:{page:turn}})
+  else if(!request.tools.length)callbacks.onDelta('Reviewed the first batch.')
+  else callbacks.onDelta('Review complete.')
+  callbacks.onDone();return {cancel(){}}
+ })
+ const send=(text:string,nonce:number)=>act(async()=>f.root.render(h(SharedEditorAssistant,{assistant,lang:'en',preset:{text,nonce}})))
+ await send('Review the PDF',1)
+ const reply=f.host.querySelector('.ai-msg-assistant')!
+ expect(reply.textContent).toContain('Reviewed the first batch.')
+ expect(reply.querySelector('[role="alert"]')?.textContent).toMatch(/step limit.*continue/)
+ await send('continue',2)
+ expect(f.host.querySelectorAll('.ai-msg-assistant')[1]?.textContent).toContain('Review complete.')
+ expect(reply.querySelector('[role="alert"]')).not.toBeNull()
 })
 
 test('PDF keeps partial text visible and explains a model output limit',async()=>{
