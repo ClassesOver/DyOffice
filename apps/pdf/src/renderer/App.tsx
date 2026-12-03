@@ -473,6 +473,7 @@ export type PdfHostLifecycle = {
   state(): { dirty: boolean; blocked: boolean }
   waitForSave?(): Promise<void>|undefined
   save(): Promise<boolean>
+  saveGeneratedBlank(check: () => boolean): Promise<boolean>
   saveForClose(): Promise<boolean>
   saveFromToolbar(): Promise<boolean>
   saveAsCopy(): Promise<void>
@@ -4884,7 +4885,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
 
   // flushAll also writes the field whose card is open: callers that treat success as
   // "everything is in the file" (close-tab Save, flushThen) must not leave it behind
-  const save = (autosave = false, flushAll = false, check?: () => boolean, rewrite?: PageRewriteRun, manualSave = false): Promise<boolean> => {
+  const save = (autosave = false, flushAll = false, check?: () => boolean, rewrite?: PageRewriteRun, initiator?: 'manual' | 'generatedBlank'): Promise<boolean> => {
     if (hostSaveCopy && saveAsFlowRef.current) return Promise.resolve(false)
     if (editRestriction || redactionRequestInFlightRef.current) return Promise.resolve(false)
     if (check && (!check() || saveInFlightRef.current || confirmSaveRef.current)) return Promise.resolve(false)
@@ -4895,7 +4896,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
     // still reads 'idle' for both.
     if (saveInFlightRef.current !== null) {
       return new Promise<boolean>((resolve) =>
-        queuedSavesRef.current.push({ autosave, flushAll, manualSave, resolve }),
+        queuedSavesRef.current.push({ autosave, flushAll, manualSave: initiator === 'manual', resolve }),
       )
     }
     if (confirmSaveRef.current) {
@@ -4912,7 +4913,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
     const pending = formFieldsRef.current
     const fields =
       flushAll || !heldFormFieldId ? pending : pending.filter((f) => f.id !== heldFormFieldId)
-    const bakeOcr = !hostOcr || (canSaveOcr && manualSave)
+    const bakeOcr = !hostOcr || (canSaveOcr && initiator === 'manual')
     const anythingToSave =
       (flushAll ? ordinaryDirty : savableDirty) ||
       edits !== textEdits ||
@@ -4973,8 +4974,8 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
         opFailed(result.error)
         return false
       }
-      // Workspace autosave starts after a manual save has a confirmed receipt.
-      if (hostSave && manualSave) savedOnceRef.current = true
+      // A confirmed user save or the first generated blank PDF enables later autosaves.
+      if (hostSave && initiator) savedOnceRef.current = true
       if (result.skippedTextEdits && result.skippedTextEdits.length > 0) {
         noticeSkippedEdits(result.skippedTextEdits)
       }
@@ -5036,7 +5037,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
     return trackSave(run())
   }
 
-  const saveFromToolbar = () => save(false, false, undefined, undefined, true)
+  const saveFromToolbar = () => save(false, false, undefined, undefined, 'manual')
   const [finishCloseSave, setFinishCloseSave] = useState<(() => void) | null>(null)
 
   useLayoutEffect(() => {
@@ -5048,6 +5049,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
       }),
       waitForSave:()=>confirmSaveRef.current?undefined:saveInFlightRef.current?.then(()=>undefined,()=>undefined),
       save: () => save(false, true),
+      saveGeneratedBlank: check => save(true, true, check, undefined, 'generatedBlank'),
       saveForClose: async () => {
         if (!await save(false, true)) return false
         // The close guard checks the rendered dirty state after save returns.
@@ -5073,7 +5075,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
     // One explicit request makes the whole drained batch explicit (autosave opt-in)
     const autosaveOnly = queued.every((q) => q.autosave)
     const flushAll = queued.some((q) => q.flushAll)
-    void save(autosaveOnly, flushAll, undefined, undefined, queued.some((q) => q.manualSave)).then((ok) => {
+    void save(autosaveOnly, flushAll, undefined, undefined, queued.some((q) => q.manualSave) ? 'manual' : undefined).then((ok) => {
       for (const q of queued) q.resolve(ok)
     })
   })

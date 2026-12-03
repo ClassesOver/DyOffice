@@ -1165,9 +1165,10 @@ async function mount(){
  }
  async function autoSaveBlank(){
   const base=grant.current().revision
-  const check=()=>!disposed&&editor?.status==='ready'&&!editor.state().blocked&&grant.current().revision===base
-  if(!check()||!view?.textInsertApi.textInserts().length)return
-  try{if(await grant.canAutoSave()&&check()&&view?.textInsertApi.textInserts().length)await editor?.save()}
+  const check=()=>allowAutosave()&&grant.current().revision===base
+  const pending=()=>editor?.status==='ready'&&editor.state().dirty&&!editor.state().blocked
+  if(!check()||!pending())return
+  try{if(await grant.canAutoSave()&&check()&&pending())await editor?.saveGeneratedBlank(check)}
   catch{/* Keep the dirty draft available for manual save if authority changed. */}
  }
  let notice=''
