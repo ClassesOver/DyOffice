@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+Excel 助手发送失败后，点击失败消息的“重试”会沿用原消息的选区。Chromium 分别在选中 A2:B3 和无范围引用时发送消息，模拟连接失败，再改选 A1:B2 并重试。两次重试的模型请求分别保留 A2:B3 和无范围引用，文件修订号保持一致。[Excel 选区重试回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)
+
 Word、Excel 和 PowerPoint 的文件聊天记录可恢复发送消息时的选区。Chromium 分别选中 Word 正文、Excel 的 A2:B3 和幻灯片上的圆角矩形，发送消息后逐项核对服务器记录，以及刷新前后用户消息上的引用。Word 保留选区标签和文字摘录，Excel 与 PowerPoint 保留范围或对象标签。三个文件的修订号均保持一致。[三格式聊天记录回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)
 
 PowerPoint 演示者视图按 PPTX 保存的页面时长翻页，观众窗口同步。Chromium 用两份三页文稿核对：启用计时的文稿在第二页仍有点击动画时按时进入第三页，并在末页计时结束后显示放映结束；手动返回第一页后保持停留。关闭计时的文稿在普通放映和演示者视图中均等待手动操作，原有页面时长和文件修订均保留。[定时放映与观众窗口回归](../../../apps/web/test/native-slides/image-export.test.mjs)

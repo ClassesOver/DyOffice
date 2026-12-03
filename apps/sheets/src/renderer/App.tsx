@@ -2315,7 +2315,7 @@ export function App({
     continuationToken?: string,
     handoff?: import('@genoffice/agent-core').DocumentHandoffOptions,
     composerDraft?: string,
-    scope?: AiScopeQuoteData,
+    target?: Pick<AiChatMessage, 'scope' | 'selection'>,
   ) {
     const loop = agentLoopRef.current
     if (!instruction.trim() || !loop || loop.busy || runStartingRef.current || harnessResumeRef.current) return
@@ -2324,7 +2324,7 @@ export function App({
     // Freeze the selection scope for the whole run: users go on clicking around
     // while the AI works, so a live read would retarget "this column" mid-run.
     // Released in onDone/onError, which own the rest of the run teardown.
-    setAiRunScope(aiScopeDismissed ? null : aiScope)
+    setAiRunScope(target ? target.selection ?? null : aiScopeDismissed ? null : aiScope)
     aiApplyPromisesRef.current = []
     runLastTextRef.current = ''
     runMutatedRef.current = false
@@ -2353,7 +2353,7 @@ export function App({
         if(handoff)return loop.runDocumentHandoff(withSkills,handoff)
         const imageContext = hostRef.current?.setImageAttachments?.(attachments)
         const modelInstruction = imageContext ? withSkills + '\n\n' + imageContext : withSkills
-        loop.run(modelInstruction, attachments.map(({image}) => image), modelInstruction !== instruction && host?.assistant ? instruction : undefined,continuationToken?undefined:{text:instruction,attachments:sentAttachments,...(scope&&{scope})})
+        loop.run(modelInstruction, attachments.map(({image}) => image), modelInstruction !== instruction && host?.assistant ? instruction : undefined,continuationToken?undefined:{text:instruction,attachments:sentAttachments,...(target?.scope&&{scope:target.scope})})
       })
   }
 
@@ -4541,12 +4541,9 @@ export function App({
     // write is skipped while the chat refs are still resolving, so re-issue it
     // then instead of dropping the question from the stored transcript.
     // a retry quotes what the failed message quoted; a fresh send the live scope runAgent freezes for the run
-    const scope =
-      retryIndex !== undefined
-        ? chat[retryIndex]?.scope
-        : aiScope && !aiScopeDismissed
-          ? { label: scopeLabel(aiScope.a1, aiScope.columns ?? null, t) }
-          : undefined
+    const selection = retryIndex !== undefined ? chat[retryIndex]?.selection ?? null : aiScopeDismissed ? null : aiScope
+    const scope = retryIndex !== undefined ? chat[retryIndex]?.scope :
+      selection ? { label: scopeLabel(selection.a1, selection.columns ?? null, t) } : undefined
     const persisted =
       alreadyPersisted || persistChatMessage('user', instruction, undefined, sentAtts, scope)
     appendChat({
@@ -4554,6 +4551,7 @@ export function App({
       text: instruction,
       tools: [],
       persisted,
+      selection,
       ...(sentAtts.length > 0 ? { attachments: sentAtts } : {}),
       ...(sentSkills.length > 0 ? { skills: sentSkills } : {}),
       ...(scope ? { scope } : {}),
@@ -4572,7 +4570,7 @@ export function App({
     // otherwise fall back to the local, deterministic regex planner
     // (kept for offline use and for the fixed micro-DSL it still supports).
     if (agentConfigured) {
-      runAgent(instruction, sentAtts, sentSkills, undefined, undefined, overrideInstruction === undefined ? prompt : undefined, scope)
+      runAgent(instruction, sentAtts, sentSkills, undefined, undefined, overrideInstruction === undefined ? prompt : undefined, {selection,scope})
       return
     }
     const outcome = runDeterministicPlan(instruction)

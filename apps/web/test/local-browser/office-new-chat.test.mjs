@@ -19,6 +19,16 @@ import {officeBrowserAsset as dist} from '../helpers/office-browser-assets.mjs'
 import {mockProviderNetwork} from '../helpers/provider-network.mjs'
 import {sheetsGateway} from '../helpers/sheets-gateway.mjs'
 
+function selectGridRange(page,address){
+ return page.evaluate(address=>{
+  const api=window.__genofficeDebug.univerAPI,workbook=api.getActiveWorkbook(),worksheet=workbook.getActiveSheet()
+  const range=worksheet.getRange(address)
+  workbook.setActiveRange(range)
+  // Facade selection does not reliably emit the event dispatched by a grid gesture.
+  api.fireEvent(api.Event.SelectionChanged,{workbook,worksheet,selections:[range.getRange()]})
+ },address)
+}
+
 test('Word, Sheets and Slides can start a fresh chat after restoring file history',{timeout:120000},async t=>{
  const origin='http://127.0.0.1:43691',f=await fileFixture(t,{origin,buildApp:false})
  const keyring={activeKeyId:'fixture',keys:{fixture:new Uint8Array(32).fill(42)}}
@@ -84,10 +94,8 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
    if(format==='docx'){
     await page.locator('.tiptap.doc-page').first().evaluate(node=>node.editor.commands.setTextSelection({from:1,to:5}))
    }else if(format==='xlsx'){
-    await page.evaluate(()=>{
-     const book=window.__genofficeDebug.univerAPI.getActiveWorkbook()
-     book.setActiveRange(book.getActiveSheet().getRange('A2:B3'))
-    })
+    await selectGridRange(page,'A2:B3')
+    await expect(panel.locator('.ai-scope-hint')).toContainText('A2:B3')
    }else{
     const {box,width}=await page.evaluate(async()=>{
      const slide=(await window.slidesApi.getRenderSlides())[0]
@@ -119,11 +127,40 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
    await expect(restored.locator('.ai-md-h2')).toHaveText('FRESH-REPLY')
    await expect(restored.locator('table td strong')).toHaveText('+13.5%')
    await expect(restored.locator('ol li')).toHaveCount(1)
+   assert.equal(observed.length,count+1,'restoring a reply does not call the model again')
    if(format==='xlsx'){
     await restored.getByRole('link',{name:'查看明细'}).click()
     await expect.poll(()=>page.evaluate(()=>{const range=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveRange();return [range.getRow(),range.getColumn()]})).toEqual([11,1])
+    for(const original of ['A2:B3',null]){
+     await selectGridRange(page,original??'A1')
+     const hint=panel.locator('.ai-scope-hint')
+     if(original)await expect(hint).toContainText(original)
+     else await expect(hint).toHaveCount(0)
+     const requests=[]
+     const simulate=route=>{
+      requests.push(route.request().postDataJSON().request.messages.findLast(m=>m.role==='user').text)
+      const body=requests.length===1?'event: error\ndata: {"message":"Temporary failure"}':'event: delta\ndata: {"text":"Recovered"}'
+      return route.fulfill({contentType:'text/event-stream',body:body+'\n\nevent: done\ndata: {}\n\n'})
+     }
+     await page.route('**/api/v1/ai/turns',simulate)
+     try{
+      await composer.fill('Retry '+(original??'unscoped'))
+      await panel.getByRole('button',{name:'发送',exact:true}).click()
+      const retry=panel.locator('.ai-retry-btn')
+      await expect(retry).toBeVisible()
+      await selectGridRange(page,'A1:B2')
+      await expect(hint).toContainText('A1:B2')
+      await retry.click()
+      await expect.poll(()=>requests.length).toBe(2)
+      for(const request of requests){
+       if(original)assert.match(request,/User selection: A2:B3/)
+       else assert.doesNotMatch(request,/User selection:/)
+       assert.doesNotMatch(request,/User selection: A1:B2/)
+      }
+      await expect(retry).toHaveCount(0)
+     }finally{await page.unroute('**/api/v1/ai/turns',simulate)}
+    }
    }
-   assert.equal(observed.length,count+1,'restoring a reply does not call the model again')
    assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
   })
  }

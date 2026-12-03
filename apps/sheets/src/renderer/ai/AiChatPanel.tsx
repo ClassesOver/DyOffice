@@ -29,6 +29,7 @@ import {
 } from '@genoffice/ui'
 import { useI18n, type TFunc } from '../i18n/locale'
 import { AiSkillChips, AiSkillsMenu, createFileNav, Markdown } from '@genoffice/ui'
+import type { FrozenSelection } from './tools'
 import { SHEET_NAV_SCHEME } from './sheet-nav'
 
 export function scopeLabel(range: string, columns: readonly string[] | null, t: TFunc): string {
@@ -87,6 +88,7 @@ export interface AiChatMessage {
   /** skills the user attached to this message from the composer menu */
   readonly skills?: readonly string[] | undefined
   /** the range this user message targeted, frozen at send */
+  readonly selection?: FrozenSelection | null
   readonly scope?: AiScopeQuoteData | undefined
   /** tokens the provider billed for this reply, summed across its turns (absent when unreported) */
   readonly usage?: AiTokenUsageView | undefined
