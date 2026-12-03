@@ -104,12 +104,24 @@ for(const live of [false,true])test(`PPTX ${live?'saves real Codex artifacts wit
   await expect(composer).toBeVisible({timeout:30000})
  }
  await openAssistant()
- const nextTask=()=>page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/agents/tasks'&&response.request().method()==='POST',{timeout:60000})
+ async function dispatchTask(instruction,phase){
+  try{
+   await composer.fill(instruction)
+   const [response]=await Promise.all([
+    page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/agents/tasks'&&response.request().method()==='POST',{timeout:60000}),
+    panel.getByRole('button',{name:'发送',exact:true}).click(),
+   ])
+   return response
+  }catch(cause){
+   const tools=network?.wire?JSON.parse(network.wire.toString('utf8')).tools:[]
+   const fixture=network?`, fixture requests: ${network.writes}, last request offered delegation: ${tools?.some(tool=>tool.function?.name==='delegate_agent_task')??false}`:''
+   throw Error(`PowerPoint task dispatch failed during ${phase} (browser errors: ${errors.length}${fixture}): ${cause.message.split('\n')[0]}`,{cause})
+  }
+ }
  const deliveries=page.locator('.analysis-deliveries')
  if(network){
-  const firstDispatch=nextTask()
-  await composer.fill('委派一个等待取消的测试任务');await panel.getByRole('button',{name:'发送',exact:true}).click()
-  const first=await firstDispatch,turnId=first.request().postDataJSON().turnId
+  const first=await dispatchTask('委派一个等待取消的测试任务','cancellation')
+  const turnId=first.request().postDataJSON().turnId
   assert.equal(first.status(),200)
   const card=panel.locator('.assistant-task-message:visible').filter({hasText:'Wait for the user to cancel this test task'})
   try {
@@ -127,10 +139,7 @@ for(const live of [false,true])test(`PPTX ${live?'saves real Codex artifacts wit
   await expect(deliveries.locator('summary')).toContainText('(0)')
   assert.deepEqual(artifactOperations,[])
  }
- const dispatched=nextTask()
- await composer.fill('请只委派一次 delegate_agent_task 给内置 Codex，传 dataInputs={sourceIds:[],resultIds:[]}。把以下 Python 脚本完整传给 Codex，请它用一次命令运行，不读取数据源，不下载依赖，不调用幻灯片编辑工具。Codex 只需在脚本开头声明 helper 为其任务说明里给出的两个绝对路径（Node 可执行文件和 Office data helper 脚本）的 Python 列表，运行并简报。\n'+calculationScript())
- await panel.getByRole('button',{name:'发送',exact:true}).click()
- const task=await dispatched
+ const task=await dispatchTask('请只委派一次 delegate_agent_task 给内置 Codex，传 dataInputs={sourceIds:[],resultIds:[]}。把以下 Python 脚本完整传给 Codex，请它用一次命令运行，不读取数据源，不下载依赖，不调用幻灯片编辑工具。Codex 只需在脚本开头声明 helper 为其任务说明里给出的两个绝对路径（Node 可执行文件和 Office data helper 脚本）的 Python 列表，运行并简报。\n'+calculationScript(),'chart generation')
  assert.equal(task.status(),200)
  const request=task.request().postDataJSON()
  assert.equal(request.modelId,'codex')
@@ -175,16 +184,21 @@ for(const live of [false,true])test(`PPTX ${live?'saves real Codex artifacts wit
  assert.ok(slide.includes(await table.locator('code').innerText()),'Table provenance hash is present in the saved slide')
  const chartHash=await chart.locator('code').innerText()
  const images=await Promise.all(saved.file(/^ppt\/media\/.+\.png$/i).map(part=>part.async('nodebuffer')))
- assert.ok(images.some(bytes=>createHash('sha256').update(bytes).digest('hex')===chartHash),'The saved deck contains the committed chart bytes')
+ const chartBytes=images.find(bytes=>createHash('sha256').update(bytes).digest('hex')===chartHash)
+ assert.ok(chartBytes,'The saved deck contains the committed chart bytes')
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
  await page.reload()
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
- await expect.poll(()=>page.evaluate(async marker=>{
+ await expect.poll(()=>page.evaluate(async({marker,chartUrl})=>{
   const slide=(await window.slidesApi?.getRenderSlides())?.[0]
   if(!slide)return null
   const text=layout=>layout?.lines.flatMap(line=>line.runs.map(run=>run.text)).join('')??''
-  return {report:slide.nodes.some(node=>text(node.text).includes(marker)),table:slide.nodes.some(node=>node.type==='table'&&node.cells.some(cell=>text(cell.text)==='Metric')&&node.cells.some(cell=>text(cell.text)==='27'))}
- },marker),{timeout:15000}).toEqual({report:true,table:true})
+  return {
+   report:slide.nodes.some(node=>text(node.text).includes(marker)),
+   table:slide.nodes.some(node=>node.type==='table'&&node.cells.some(cell=>text(cell.text)==='Metric')&&node.cells.some(cell=>text(cell.text)==='27')),
+   chart:slide.nodes.some(node=>node.type==='picture'&&node.dataUrl===chartUrl),
+  }
+ },{marker,chartUrl:'data:image/png;base64,'+chartBytes.toString('base64')}),{timeout:15000}).toEqual({report:true,table:true,chart:true})
  assert.deepEqual(errors,[])
  if(network)assert.equal(network.writes,7)
 })

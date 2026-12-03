@@ -12,6 +12,10 @@
 
 ## 四格式核心保存与重开复验
 
+### PowerPoint 助手交付的图表重开
+
+Chromium 中取消第一个 Codex 任务，再将第二个任务交付的报告、表格和图表插入第一页。保存后，PPTX 媒体部件的 SHA-256 与交付记录中的 PNG 摘要一致。重开时，第一页的图片对象仍引用同一份 PNG，正文和原生表格中的计算结果 27 也能读回。此用例运行 Codex 0.169.0 和 Matplotlib，模型响应用固定夹具生成。[图表保存与重开回归](../../../apps/web/test/native-slides/analysis-live.test.mjs)
+
 ### PDF 跨窗口新对话与未发送草稿
 
 在两个独立登录的 Chromium 窗口中打开同一 PDF，分别使用 1440 和 390 像素宽的视口。窄窗口输入草稿后，宽窗口新建对话。窄窗口清空旧消息并保留原草稿，模型请求数仍为两次。用户随后发送保留的草稿，模型请求包含新会话的上一条回答。刷新后两个窗口都只显示新会话的四条消息。此用例使用真实 PostgreSQL 和模拟模型。[跨窗口浏览器回归](../../../apps/web/test/local-browser/file-assistant-thread.test.mjs)
