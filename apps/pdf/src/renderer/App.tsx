@@ -11759,62 +11759,64 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
                 </button>
               </div>
             )}
-            {deleteToast && (
-              <div className="pdf-toast" role="status">
-                <span>{t(deletedInsertedText ? 'insertedTextDeleted' : 'annotationDeleted')}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeleteToast(false)
-                    undo()
-                  }}
-                >
-                  {t('undo')}
-                </button>
-              </div>
-            )}
-            {notice && (
-              <div className="pdf-toast pdf-toast-notice" role="status">
-                <span>{notice}</span>
-                <button type="button" onClick={() => setNotice(null)}>
-                  {t('ok')}
-                </button>
-              </div>
-            )}
-            {ocrRun && (
-              <div className="pdf-toast pdf-toast-notice" role="status">
-                <span>
-                  {ocrRun.stop === null
-                    ? t('ocrRunning', { done: ocrRun.done, total: ocrRun.total })
-                    : ocrRun.stop === 'cap'
-                      ? t('ocrPageCap', {
-                          done: ocrRun.done,
-                          total: ocrRun.total,
-                          limit: AUTO_OCR_PAGE_CAP,
-                        })
-                      : t('ocrStopped', { done: ocrRun.done, total: ocrRun.total })}
-                </span>
-                {ocrRun.stop === null ? (
-                  <button type="button" onClick={() => ocrAbortRef.current?.abort()}>
-                    {t('cancel')}
+            <div className="pdf-toast-stack">
+              {deleteToast && (
+                <div className="pdf-toast" role="status">
+                  <span>{t(deletedInsertedText ? 'insertedTextDeleted' : 'annotationDeleted')}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteToast(false)
+                      undo()
+                    }}
+                  >
+                    {t('undo')}
                   </button>
-                ) : (
-                  <>
-                    {ocrPending !== null && (
-                      <button
-                        type="button"
-                        onClick={() => startOcrPass(ocrPending, ocrRun?.done ?? 0)}
-                      >
-                        {t('ocrContinue')}
-                      </button>
-                    )}
-                    <button type="button" onClick={() => setOcrRun(null)}>
-                      {t('ok')}
+                </div>
+              )}
+              {notice && (
+                <div className="pdf-toast pdf-toast-notice" role="status">
+                  <span>{notice}</span>
+                  <button type="button" onClick={() => setNotice(null)}>
+                    {t('ok')}
+                  </button>
+                </div>
+              )}
+              {ocrRun && (
+                <div className="pdf-toast pdf-toast-notice" role="status">
+                  <span>
+                    {ocrRun.stop === null
+                      ? t('ocrRunning', { done: ocrRun.done, total: ocrRun.total })
+                      : ocrRun.stop === 'cap'
+                        ? t('ocrPageCap', {
+                            done: ocrRun.done,
+                            total: ocrRun.total,
+                            limit: AUTO_OCR_PAGE_CAP,
+                          })
+                        : t('ocrStopped', { done: ocrRun.done, total: ocrRun.total })}
+                  </span>
+                  {ocrRun.stop === null ? (
+                    <button type="button" onClick={() => ocrAbortRef.current?.abort()}>
+                      {t('cancel')}
                     </button>
-                  </>
-                )}
-              </div>
-            )}
+                  ) : (
+                    <>
+                      {ocrPending !== null && (
+                        <button
+                          type="button"
+                          onClick={() => startOcrPass(ocrPending, ocrRun?.done ?? 0)}
+                        >
+                          {t('ocrContinue')}
+                        </button>
+                      )}
+                      <button type="button" onClick={() => setOcrRun(null)}>
+                        {t('ok')}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
             {thumbMenu && (
               <div
                 ref={thumbMenuRef}

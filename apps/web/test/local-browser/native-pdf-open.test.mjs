@@ -1073,6 +1073,8 @@ test('native Web PDF saves numbered PNG and JPEG pages directly to a folder and 
    }}
   }
  })
+ // Keep recognition in progress while exports report their own status.
+ await page.route('**/pdf/ocr', () => {})
  await page.goto(origin+'/native-pdf/?fileId='+file.fileId)
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
  await page.getByRole('button',{name:'Pages',exact:true}).click()
@@ -1102,7 +1104,14 @@ test('native Web PDF saves numbered PNG and JPEG pages directly to a folder and 
   await stream.close()
  })
  await saveFolder('PNG','fail')
- await expect(page.locator('.pdf-toast-notice')).toContainText('Saved 1 / 2 images to Pictures. Quarterly-p2.png: Disk full',{timeout:20000})
+ const exportNotice=page.getByRole('status').filter({hasText:'images to Pictures'})
+ const ocrNotice=page.getByRole('status').filter({hasText:'Recognizing scanned pages'})
+ await expect(exportNotice).toContainText('Saved 1 / 2 images to Pictures. Quarterly-p2.png: Disk full',{timeout:20000})
+ await expect(ocrNotice).toBeVisible()
+ const [savedBox,ocrBox]=await Promise.all([exportNotice.boundingBox(),ocrNotice.boundingBox()])
+ assert.ok(savedBox.y+savedBox.height<=ocrBox.y || ocrBox.y+ocrBox.height<=savedBox.y,'Both notices must be readable at the same time')
+ await exportNotice.getByRole('button',{name:'OK',exact:true}).click()
+ await expect(ocrNotice).toBeVisible()
  assert.deepEqual(await page.evaluate(()=>window.folderEvents),['encode 150x300','write Quarterly-p1.png','encode 300x150','write Quarterly-p2.png'])
  const portrait=PNG.sync.read(await readImage('Quarterly-p1.png'))
  assert.deepEqual([portrait.width,portrait.height],[150,300])
@@ -1110,7 +1119,7 @@ test('native Web PDF saves numbered PNG and JPEG pages directly to a folder and 
  assert.equal((await readImage('Quarterly-p2.png')).toString(),'existing page')
  for(const [label,ext] of [['PNG','png'],['JPEG','jpg']]){
   await saveFolder(label,'save')
-  await expect(page.locator('.pdf-toast-notice')).toContainText('Saved 2 images to Pictures')
+  await expect(exportNotice).toContainText('Saved 2 images to Pictures')
   const images=await Promise.all([1,2].map(page=>readImage(`Quarterly-p${page}.${ext}`)))
   if(ext==='png'){
    const blue=PNG.sync.read(images[1])
@@ -1128,7 +1137,7 @@ test('native Web PDF saves numbered PNG and JPEG pages directly to a folder and 
    assert.deepEqual(samples.map(s=>s.slice(0,2)),[[150,300],[300,150]])
    assert.ok(samples[0][2]>250&&samples[0][4]<5&&samples[1][2]<5&&samples[1][4]>250)
   }
-  await page.locator('.pdf-toast-notice button').click()
+  await exportNotice.getByRole('button',{name:'OK',exact:true}).click()
  }
  assert.deepEqual(downloads,[])
  const {file:saved}=await f.files.openFile(f.alice.token,file.fileId)
@@ -1791,6 +1800,15 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
  assert.match(requests.at(-1),/Explain the selected text/)
  assert.match(requests.at(-1),/selected the following text.*Selected text for the assistant/s)
  assert.equal(requests.length,6)
+ async function reopen(){
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
+  if(!await assistant.isVisible())await action('Open AI assistant').click()
+ }
+ await reopen()
+ const restoredAttachment=assistant.locator('.ai-msg-user').filter({hasText:'Keep this draft.'}).locator('.ai-attachment-card[title="blank.md"]')
+ await expect(restoredAttachment).toHaveAttribute('title','blank.md')
+ await expect(restoredAttachment.locator('.ai-attachment-card-size')).toHaveText('0.00 KB')
  await assistant.getByRole('button',{name:'New chat',exact:true}).click()
  await text.evaluate(element=>{
   const range=document.createRange()
@@ -1812,6 +1830,9 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
  const sent=assistant.locator('.ai-msg-user').filter({hasText:'Please extract the key points of the currently selected text as a list.'})
  await expect(sent.locator('.ai-msg-scope-label')).toHaveText('Selected on page 1: 5 words')
  await expect(sent.locator('.ai-msg-scope-text')).toHaveText('Selected text for the assistant')
+ await reopen()
+ await expect(sent.locator('.ai-msg-scope-text')).toHaveText('Selected text for the assistant')
+ await expect(sent.locator('.ai-msg-scope-label')).toHaveText('Selected on page 1: 5 words')
  await assistant.getByRole('button',{name:'New chat',exact:true}).click()
  await composer.fill('Draft for later')
  await assistant.getByRole('button',{name:'Summarize',exact:true}).click()
@@ -1820,14 +1841,10 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
  assert.doesNotMatch(requests[7],/selected the following text|Draft for later/)
  await expect(composer).toHaveValue('Draft for later')
  await expect(assistant.locator('.ai-msg-user .ai-msg-scope')).toHaveCount(0)
- await page.reload()
- await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
- if(!await assistant.isVisible())await action('Open AI assistant').click()
- const restoredAttachment=assistant.locator('.ai-msg-user').filter({hasText:'Keep this draft.'}).locator('.ai-attachment-card[title="blank.md"]')
- await expect(restoredAttachment).toHaveAttribute('title','blank.md')
- await expect(restoredAttachment.locator('.ai-attachment-card-size')).toHaveText('0.00 KB')
- await expect(sent.locator('.ai-msg-scope-text')).toHaveText('Selected text for the assistant')
- await expect(sent.locator('.ai-msg-scope-label')).toHaveText('Selected on page 1: 5 words')
+ await reopen()
+ await reply(8)
+ await expect(sent).toHaveCount(0)
+ await expect(restoredAttachment).toHaveCount(0)
  await expect(assistant.locator('.ai-msg-user').filter({hasText:'Please summarize the main content of this document.'}).locator('.ai-msg-scope')).toHaveCount(0)
  assert.equal(requests.length,8)
  const selectText=async length=>text.evaluate((element,length)=>{

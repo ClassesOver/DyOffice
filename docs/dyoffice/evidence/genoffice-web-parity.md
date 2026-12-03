@@ -34,6 +34,10 @@ Chromium 在技能正文请求仍挂起时点击「停止」。若用户已另�
 
 ### PDF 跨窗口新对话与未发送草稿
 
+Chromium 在同一对话重开后核对了排队发送的零字节附件名称和大小，以及助手消息中引用的页码与选区文字。开启新对话并发送摘要请求后再重开，当前摘要回复可见，之前的附件和选区消息已清除。[PDF 助手回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
+
+扫描 PDF 的自动 OCR 请求挂起时，图像导出的失败提示曾与识别进度占用同一位置。修复后，Chromium 核对了两条提示的屏幕范围互不相交，关闭导出提示后识别进度仍可见。模拟第二页磁盘写满后，原有文件完整，重试成功写入 PNG 和 JPEG，成品的尺寸和颜色均通过核验。[PDF 文件夹导出回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
+
 在两个独立登录的 Chromium 窗口中打开同一 PDF，分别使用 1440 和 390 像素宽的视口。窄窗口输入草稿后，宽窗口新建对话。窄窗口清空旧消息并保留原草稿，模型请求数仍为两次。用户随后发送保留的草稿，模型请求包含新会话的上一条回答。刷新后两个窗口都只显示新会话的四条消息。此用例使用真实 PostgreSQL 和模拟模型。[跨窗口浏览器回归](../../../apps/web/test/local-browser/file-assistant-thread.test.mjs)
 
 ### PDF 预编译 worker 的保存与重开
