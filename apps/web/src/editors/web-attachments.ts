@@ -80,7 +80,9 @@ export function createWebAttachments(request:Request,format?:string){
   try{const attachment=await pending.get(path);if(!attachment)throw new Error('Attachment is no longer available.')
    if(attachment.truncated)return {ok:false,truncated:true,error:`${attachment.metadata.name}: only partial extracted text is available; the original spreadsheet remains available for merge. Reading the full attachment text is unavailable.`}
    if(IMAGE_MIME[attachment.metadata.ext])throw new Error('Image attachments are sent with the message.')
-   const text=attachment.text??'',start=Math.max(0,Math.min(text.length,Math.trunc(offset)||0)),length=Math.max(1,Math.min(24_000,Math.trunc(maxChars)||24_000))
+   const text=attachment.text??''
+   const start=Math.max(0,Math.floor(offset)||0)
+   const length=Math.min(48_000,Math.max(1,Math.floor(maxChars)||1))
    return {ok:true,name:attachment.metadata.name,totalChars:text.length,offset:start,text:text.slice(start,start+length)}
   }catch(error){return {ok:false,error:error instanceof Error?error.message:String(error)}}
  }
