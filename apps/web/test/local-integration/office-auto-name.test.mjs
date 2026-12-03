@@ -46,6 +46,9 @@ test('only saved workspace blanks can take a generated name; collisions and manu
   const siblingSave=await save(sibling,bytes)
   assert.deepEqual(await f.files.nameBlankFile(token,sibling.file.fileId,siblingSave.revision,'季度/汇报'),{renamed:true,name:'季度 汇报-2.'+format})
   assert.deepEqual(await f.files.readFile(token,sibling.file.fileId,siblingSave.revision),bytes)
+  const directional=await blank(),directionalSave=await save(directional,bytes)
+  const title='文'.repeat(37)+'\u2066季📊末'
+  assert.deepEqual(await f.files.nameBlankFile(token,directional.file.fileId,directionalSave.revision,title),{renamed:true,name:'文'.repeat(37)+' 季📊.'+format})
   const manual=await blank(),receipt=await save(manual,bytes)
   await f.files.renameFile(token,manual.file.fileId,'我的文件.'+format)
   await f.files.renameFile(token,manual.file.fileId,blankName)

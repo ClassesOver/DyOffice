@@ -16,6 +16,8 @@
 
 在根目录已有同名文件时，将待命名的 PPTX、DOCX 和 XLSX 分别移动到子文件夹并保存。三种格式均能在子文件夹中使用“季度 汇报”作为文件名，第二份同标题文件才加上 `-2`。测试按第二份文件的已保存修订读回并核对字节，同时检查旧修订、手动命名的文件和普通导入文件不会触发自动改名。[首次保存命名回归](../../../apps/web/test/local-integration/office-auto-name.test.mjs)
 
+Chromium 中在空白 Word 文档首段输入含文字方向控制符 U+2066 和表情的标题，按 Ctrl+S 后，文件名将控制符替换为空格，并完整保留第 40 个字符 📊。按已保存修订读取 `word/document.xml`，确认正文仍有表情及其后的文字。工作区服务另用同一标题验证了 DOCX、XLSX 和 PPTX。[Word 首次保存](../../../apps/web/test/native-docs/roundtrip.test.mjs) [三格式命名](../../../apps/web/test/local-integration/office-auto-name.test.mjs)
+
 空白 PDF 在提交首个带标题的修订时也按当前文件夹命名。将两份已准备保存的 PDF 移入同一子文件夹并并发提交，得到 `Project Review.pdf` 和 `Project Review-2.pdf`，重发提交仍返回各自原来的修订。另在 Chromium 的首页新建 PDF，插入标题后检查标签页显示带编号的实际文件名，并在后续自动保存后读取页面旋转角度。[PDF 修订测试](../../../apps/web/test/local-integration/pdf-auto-name.test.mjs) [浏览器回归](../../../apps/web/test/local-browser/native-pdf-create-document.test.mjs)
 
 ### Word 和 PDF 助手创建同名文档及恢复回执

@@ -2169,7 +2169,7 @@ test('Ctrl+S names an untitled Word document from its first paragraph', {timeout
  const {file}=await f.files.finishUpload(f.alice.token,upload.uploadId)
  await page.goto(f.origin+'/native-docx/?fileId='+file.fileId)
  const editor=page.locator('.tiptap.doc-page[contenteditable="true"]').first()
- await editor.click({timeout:45000});await page.keyboard.insertText('Quarterly review')
+ await editor.click({timeout:45000});await page.keyboard.insertText('文'.repeat(37)+'\u2066季📊末')
  const dialogs=[]
  page.on('dialog',async dialog=>{dialogs.push(dialog.message());await dialog.dismiss()})
  assert.equal(await page.evaluate(()=>window.dyofficeEditorCanClose()),false)
@@ -2188,7 +2188,10 @@ test('Ctrl+S names an untitled Word document from its first paragraph', {timeout
  } finally {resumeName()}
  assert.equal(await page.evaluate(()=>window.closeAfterSave),true)
  assert.deepEqual(dialogs,[])
- await expect.poll(async()=>(await f.files.openFile(f.alice.token,file.fileId)).name,{timeout:10000}).toBe('Quarterly review.docx')
+ await expect.poll(async()=>(await f.files.openFile(f.alice.token,file.fileId)).name,{timeout:10000}).toBe('文'.repeat(37)+' 季📊.docx')
+ const saved=await f.files.openFile(f.alice.token,file.fileId)
+ const archive=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,saved.file.revision))
+ assert.match(await archive.file('word/document.xml').async('string'),/季📊末/)
  await expect(page.locator('.qa-btn.qa-name-with-ai')).toHaveCount(0)
  assert.equal(await page.evaluate(()=>window.dyofficeEditorDispose()),true)
 })

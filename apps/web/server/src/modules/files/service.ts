@@ -527,7 +527,7 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
     async nameBlankFile(token:FileCredential,fileId:string,revision:string,candidate:string){
       const id=uuid(fileId),rev=uuid(revision)
       // eslint-disable-next-line no-control-regex -- generated filenames must not contain control characters
-      const stem=candidate.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().replace(/^\.+|\.+$/g,'').trim()
+      const stem=candidate.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu,' ').replace(/\s+/g,' ').trim().replace(/^\.+|\.+$/g,'').trim()
       if(!stem)return {renamed:false as const}
       return personal(token,'files:write',async(connection,principal)=>{
         await lockAccount(connection,principal)

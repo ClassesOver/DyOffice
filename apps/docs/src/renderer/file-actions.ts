@@ -821,7 +821,7 @@ function pmNodeText(node: PmNode): string {
 export function sanitizeFileBaseName(raw: string): string | null {
   const cleaned = raw
     // eslint-disable-next-line no-control-regex -- stripping control chars is the point here
-    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
+    .replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     // Strip leading/trailing dots (Windows disallows a trailing dot; a hidden-file prefix is meaningless here)
@@ -832,7 +832,7 @@ export function sanitizeFileBaseName(raw: string): string | null {
   // CON): decline them so the first save keeps the Untitled name instead of
   // proposing a file Windows cannot create (same family as the pdf/shell guards).
   if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(cleaned)) return null
-  return cleaned.length > 40 ? cleaned.slice(0, 40).trim() : cleaned
+  return Array.from(cleaned).slice(0, 40).join('').trim()
 }
 
 /**
