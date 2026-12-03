@@ -71,6 +71,8 @@ Web 将含阿拉伯语和波斯语数字的 PDF 转为 Excel 时，工作表把 
 
 PDF 中带千位分隔符的数值和金额按原文的小数位数生成 Excel 显示格式。Chromium 在工作区转换含 `$0.0050` 的 PDF，首次打开 Excel 副本和编辑其他单元格后保存重开，A2 的原始数值均为 `0.005`，显示值均为 `$0.0050`。[转换与重开](../../../apps/web/test/local-browser/workspace-print.test.mjs)
 
+用同一份含 `12.50 €` 和 `$0.0050` 的 PDF 分别调用 PC 本地 Excel 转换入口与 Web 隔离 worker，两份 XLSX 的第一张工作表和样式 XML 逐字节一致。欧元金额存储为数值 `12.5`，格式保留两位小数、间隔和后置货币符号。[PC 转换入口](../../../apps/shell/src/main/pdf2xlsx-local.ts) [格式回归](../../../packages/pdf2docx/tests/rebuild-xlsx.test.ts)
+
 ### PDF 转为 Office 副本后的编辑与重开
 
 Chromium 在指定文件夹中生成 DOCX、XLSX 和 PPTX 副本，分别在 Word 追加正文、在 Excel 的 D4 写入 517、在 PowerPoint 添加演讲者备注。逐份按 Ctrl+S 后，测试从新修订的 OOXML 中核对编辑内容，再关闭工作区并在新页面打开三份文件，读回相同结果。PPTX 的原 PDF 页面以图片保留，三份副本的初始修订和源 PDF 的历史字节均通过比对。此定向用例使用 PostgreSQL 和服务端默认限额。[工作区转换回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)

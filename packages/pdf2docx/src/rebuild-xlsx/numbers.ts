@@ -35,9 +35,9 @@ const PLAIN_NUMBER = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/
 const GROUPED_NUMBER = /^-?[1-9][0-9]{0,2}(,[0-9]{3})+(\.[0-9]+)?$/
 /** currency symbols accepted as a prefix (v1: $, ¥/￥, €, £); the minus may
  * sit on either side of the symbol ("-$45" and "$-45" both parse) */
-const CURRENCY_PREFIX = /^(-?)([$¥￥€£])\s?(-?[0-9.,]+)$/
+const CURRENCY_PREFIX = /^(-?)([$¥￥€£]\s?)(-?[0-9.,]+)$/
 /** currency words/symbols accepted as a suffix (v1: CNY yuan character, euro, dollar) */
-const CURRENCY_SUFFIX = /^(-?[0-9.,]+)\s?(元|€|\$)$/
+const CURRENCY_SUFFIX = /^(-?[0-9.,]+)(\s?[元€$])$/
 /** percent: numeric part then '%' */
 const PERCENT = /^(-?[0-9.,]+)\s?%$/
 
@@ -53,12 +53,15 @@ function decimalDigits(text: string): number {
   return dot < 0 ? 0 : text.length - dot - 1
 }
 
-function groupedFormat(text: string, currency = ''): string {
+function groupedFormat(text: string): string {
   const digits = decimalDigits(text)
-  const number = digits ? `#,##0.${'0'.repeat(digits)}` : '#,##0'
-  if (!currency) return number
-  if (currency === '元') return `${number}"元"`
-  return `"${currency === '￥' ? '¥' : currency}"${number}`
+  return digits ? `#,##0.${'0'.repeat(digits)}` : '#,##0'
+}
+
+function currencyLiteral(symbol: string): string {
+  // Keep printed spaces, including non-breaking spaces. PDF line breaks and
+  // tabs between the symbol and value render as an ordinary space in Excel.
+  return `"${symbol.replace('￥', '¥').replace(/[^\S\p{Zs}]/gu, ' ')}"`
 }
 
 function significantIntegerDigits(text: string): number {
@@ -151,7 +154,7 @@ export function parseCellValue(raw: string): ParsedCell {
       return {
         kind: 'number',
         value: prefix[1] === '-' ? -num.value : num.value,
-        numFmt: groupedFormat(prefix[3]!, prefix[2]!),
+        numFmt: currencyLiteral(prefix[2]!) + groupedFormat(prefix[3]!),
       }
     }
     return asText
@@ -164,7 +167,7 @@ export function parseCellValue(raw: string): ParsedCell {
       return {
         kind: 'number',
         value: num.value,
-        numFmt: groupedFormat(suffix[1]!, suffix[2]!),
+        numFmt: groupedFormat(suffix[1]!) + currencyLiteral(suffix[2]!),
       }
     }
     return asText

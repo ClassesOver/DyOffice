@@ -99,7 +99,7 @@ describe('parseCellValue', () => {
   it('preserves the printed decimal places for grouped numbers and currencies', () => {
     expect(parseCellValue('1,234.5670')).toEqual(num(1234.567, '#,##0.0000'))
     expect(parseCellValue('$0.005')).toEqual(num(0.005, '"$"#,##0.000'))
-    expect(parseCellValue('-1,234.5 元')).toEqual(num(-1234.5, '#,##0.0"元"'))
+    expect(parseCellValue('-1,234.5 元')).toEqual(num(-1234.5, '#,##0.0" 元"'))
   })
 
   it('recognizes Arabic and Persian numerals while retaining source identifiers', () => {
@@ -135,7 +135,13 @@ describe('parseCellValue', () => {
     expect(parseCellValue('€99.99')).toEqual(num(99.99, '"€"#,##0.00'))
     expect(parseCellValue('£10')).toEqual(num(10, '"£"#,##0'))
     expect(parseCellValue('1,200元')).toEqual(num(1200, '#,##0"元"'))
-    expect(parseCellValue('3.50 元')).toEqual(num(3.5, '#,##0.00"元"'))
+    expect(parseCellValue('3.50 元')).toEqual(num(3.5, '#,##0.00" 元"'))
+  })
+
+  it('keeps the currency symbol on its printed side with the printed spacing', () => {
+    expect(parseCellValue('12.50 €')).toEqual(num(12.5, '#,##0.00" €"'))
+    expect(parseCellValue('17$')).toEqual(num(17, '#,##0"$"'))
+    expect(parseCellValue('€\u202f9.50')).toEqual(num(9.5, '"€\u202f"#,##0.00'))
   })
 
   it('keeps leading zeros, phone-like and date-like strings as text', () => {
