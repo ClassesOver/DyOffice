@@ -24,6 +24,7 @@ vi.mock('../src/renderer/components/MorphStage', () => ({
     createElement('output', null, JSON.stringify([from, to].map(slide => slide.nodes.map(node => node.sourceId)))),
 }))
 
+import { readShowPlayback } from '../src/renderer/use-show-page-data'
 import { AudienceView } from '../src/renderer/components/AudienceView'
 
 afterEach(() => { vi.unstubAllGlobals() })
@@ -120,4 +121,16 @@ it('keeps ordinary audio pictures and hides both narration posters during a morp
   } finally {
     act(() => root.unmount())
   }
+})
+
+it('preserves media commands when the deck suppresses visual animation steps', async () => {
+  const effects = ['appear', 'mediaPlay', 'spin', 'mediaPause', 'motionPath', 'mediaStop', 'disappear']
+  vi.stubGlobal('slidesApi', {
+    getAnimations: async () => effects.map(effect => ({ effect })),
+    getShowTiming: async () => ({ showAnimation: false, advanceMs: 500, narrationIds: [] }),
+  })
+  const slide = { nodes: [] } as unknown as RenderSlide
+  const playback = await readShowPlayback(0, slide)
+  expect(playback.animations.map(item => item.effect)).toEqual(['mediaPlay', 'mediaPause', 'mediaStop'])
+  expect(playback.advanceMs).toBe(500)
 })

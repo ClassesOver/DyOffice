@@ -117,7 +117,7 @@ import {
   elementSpid,
   narrationSpids,
   getSlideAdvanceTime,
-  areSlideTimingsEnabled,
+  getSlideShowSettings,
   getSlideAnimations,
   getSlideShapeKeys,
   listEmbeddedFonts,
@@ -4194,7 +4194,7 @@ export function registerSlidesIpc(): void {
     if (!opened || !slide) return { advanceMs: null, narrationIds: [] }
     const narration = new Set(narrationSpids(slide))
     return {
-      ...(!areSlideTimingsEnabled(opened) && { useTimings: false as const }),
+      ...getSlideShowSettings(opened),
       advanceMs: getSlideAdvanceTime(slide),
       narrationIds: slide.elements
         .filter((el) => narration.has(elementSpid(el) ?? -1))

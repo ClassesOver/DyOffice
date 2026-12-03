@@ -4,7 +4,7 @@ export type AnimationItem={sourceId:string;targetName:string}&Omit<SlideAnimatio
 type LinkTargetOp=LinkTarget
 export interface SlidePresentationInfo {
   transition: SlideTransitionKind
-  timing: { advanceMs: number | null; narrationIds: string[]; useTimings?: false }
+  timing: { advanceMs: number | null; narrationIds: string[]; useTimings?: false; showAnimation?: false }
   headerFooter: HeaderFooterState
   shapeKeys: SlideShapeKey[]
 }

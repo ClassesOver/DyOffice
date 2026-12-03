@@ -652,6 +652,7 @@ export interface SetAdvanceTimesOp {
 export interface ShowTiming {
   /** The presentation explicitly requests manual slide advances. */
   useTimings?: false
+  showAnimation?: false
   advanceMs: number | null
   /** Element ids of the slide's recorded narration pictures, hidden during the show */
   narrationIds: string[]

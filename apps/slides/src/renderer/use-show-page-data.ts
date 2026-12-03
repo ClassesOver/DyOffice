@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useReducer } from 'react'
 import type { RenderSlide } from '@genoffice/pptx-render'
+import { animClassOf } from './animation-play'
 import { loadShowData } from './load-show-data'
 
 /** Narration uses an audio picture in the editor, but only its sound belongs in the show. */
@@ -12,7 +13,10 @@ export async function readShowPlayback(index: number, slide: RenderSlide) {
   const shownSlide = narrationIds.size
     ? { ...slide, nodes: slide.nodes.filter(node => !narrationIds.has(node.sourceId)) }
     : slide
-  return { animations, narrationIds, shownSlide, advanceMs: timing?.useTimings === false ? null : timing?.advanceMs ?? null }
+  const steps = timing?.showAnimation === false
+    ? animations.filter(item => animClassOf(item.effect) === 'media')
+    : animations
+  return { animations: steps, narrationIds, shownSlide, advanceMs: timing?.useTimings === false ? null : timing?.advanceMs ?? null }
 }
 
 export type ShowPlayback = Awaited<ReturnType<typeof readShowPlayback>>

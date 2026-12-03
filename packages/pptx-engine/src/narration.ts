@@ -117,29 +117,35 @@ function existingPresPropsPath(opened: OpenedPptx): string | null {
 const showPropsParser = new XMLParser({ ignoreAttributes: false, removeNSPrefix: true })
 
 // Desktop requests timing per slide. Reuse the result while both package parts are unchanged.
-const timingSettings = new WeakMap<OpenedPptx['archive'], {
+type ShowSettings = { readonly useTimings?: false; readonly showAnimation?: false }
+const showSettings = new WeakMap<OpenedPptx['archive'], {
   rels: Uint8Array | null
   path: string | null
   part: Uint8Array | null
-  enabled: boolean
+  settings: ShowSettings
 }>()
 
-/** PresentationML defaults useTimings to true when the part, show properties or flag is absent. */
-export function areSlideTimingsEnabled(opened: OpenedPptx): boolean {
+/** Omitted flags use the PresentationML show defaults. */
+export function getSlideShowSettings(opened: OpenedPptx): ShowSettings {
   const { archive } = opened
   const rels = archive.readBytes(relsPathFor(PRES_PATH))
-  const cached = timingSettings.get(archive)
+  const cached = showSettings.get(archive)
   const path = cached && cached.rels === rels ? cached.path : existingPresPropsPath(opened)
   const part = path ? archive.readBytes(path) : null
-  if (cached && cached.rels === rels && cached.part === part) return cached.enabled
-  let enabled = true
+  if (cached && cached.rels === rels && cached.part === part) return cached.settings
+  let settings: ShowSettings = {}
   if (part) {
     const doc = asXmlNode(showPropsParser.parse(Buffer.from(part).toString('utf8')))
-    const flag = asXmlNode(asXmlNode(doc.presentationPr).showPr)['@_useTimings']
-    enabled = flag !== 'false' && flag !== '0'
+    const show = asXmlNode(asXmlNode(doc.presentationPr).showPr)
+    const off = (name: string) => show[name] === 'false' || show[name] === '0'
+    settings = { ...(off('@_useTimings') && { useTimings: false }), ...(off('@_showAnimation') && { showAnimation: false }) }
   }
-  timingSettings.set(archive, { rels, path, part, enabled })
-  return enabled
+  showSettings.set(archive, { rels, path, part, settings })
+  return settings
+}
+
+export function areSlideTimingsEnabled(opened: OpenedPptx): boolean {
+  return getSlideShowSettings(opened).useTimings !== false
 }
 
 /** The deck's presProps part, created and registered when missing. */

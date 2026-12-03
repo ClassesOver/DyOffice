@@ -17,6 +17,7 @@ import {
   savePptx,
   setShowNarration,
   areSlideTimingsEnabled,
+  getSlideShowSettings,
   setSlideAnimations,
   NARRATION_NAME,
 } from '../src/index'
@@ -71,6 +72,18 @@ describe('recorded narration', () => {
     expect(areSlideTimingsEnabled(opened)).toBe(false)
     setShowNarration(opened)
     expect(areSlideTimingsEnabled(opened)).toBe(true)
+  })
+
+  it('reads animation settings from the slide show independently of HTML export settings', async () => {
+    const opened = await openPptx(await createBlankPptx())
+    setShowNarration(opened)
+    const path = 'ppt/presProps.xml'
+    const original = opened.archive.readText(path)!
+    const withWebSettings = original.replace('<p:showPr ', '<p:webPr showAnimation="0"/><p:showPr ')
+    opened.archive.entries.set(path, Buffer.from(withWebSettings))
+    expect(getSlideShowSettings(opened)).toEqual({})
+    opened.archive.entries.set(path, Buffer.from(withWebSettings.replace('<p:showPr ', '<p:showPr showAnimation="false" ')))
+    expect(getSlideShowSettings(opened)).toEqual({ showAnimation: false })
   })
 
   it('stores a hidden audio picture that plays from the slide start, as PowerPoint does', async () => {

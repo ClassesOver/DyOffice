@@ -2181,6 +2181,37 @@ test('Web reads existing footer and timed transitions without changing the deck'
  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
 })
 
+test('Web skips disabled shape animations in both presentation modes',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const {openPptx,savePptx,setShowNarration,setSlideAnimations,elementSpid}=await import('@genoffice/pptx-engine')
+  const deck=await openPptx(await readFile(deckFixture))
+  const spid=elementSpid(deck.deck.slides[0].elements[0])
+  assert.ok(spid!=null)
+  setSlideAnimations(deck.deck.slides[0],[{spid,effect:'appear',trigger:'onClick',durationMs:0,delayMs:0}])
+  setShowNarration(deck)
+  const zip=await JSZip.loadAsync(await savePptx(deck))
+  const props=await zip.file('ppt/presProps.xml').async('string')
+  zip.file('ppt/presProps.xml',props.replace('<p:showPr ', '<p:showPr showAnimation="0" '))
+  const {file}=await importFile(f,f.alice.token,await zip.generateAsync({type:'nodebuffer'}),'Static show.pptx')
+  await openDeck(f,file.fileId,'light')
+  assert.equal(await page.evaluate(async()=>(await window.slidesApi.getAnimations(0))[0].effect),'appear')
+  await page.getByText('Slide Show',{exact:true}).first().click()
+  await page.getByRole('button',{name:'From Beginning',exact:true}).click()
+  await expect(page.locator('.ss-frame canvas').first()).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.locator('.ss-counter')).toHaveText('2 / 2')
+  await page.keyboard.press('Escape')
+  await page.locator('.thumb').first().click()
+  await page.getByRole('button',{name:'Presenter View',exact:true}).click()
+  const [audience]=await Promise.all([page.waitForEvent('popup'),page.getByRole('button',{name:'Open Audience Window',exact:true}).click()])
+  await expect(audience.locator('.ss-frame canvas').first()).toBeVisible()
+  await expect(page.locator('.pv-nav-label')).toHaveText('Slide 1 of 2')
+  await audience.keyboard.press('ArrowRight')
+  await expect(page.locator('.pv-nav-label')).toHaveText('Slide 2 of 2')
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+})
+
 test('Web respects saved slide timings in presenter and audience windows',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light'})

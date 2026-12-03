@@ -350,6 +350,7 @@ export {
   clearNarration,
   narrationSpids,
   setShowNarration,
+  getSlideShowSettings,
   areSlideTimingsEnabled,
   NARRATION_NAME,
   type NarrationAudio,
