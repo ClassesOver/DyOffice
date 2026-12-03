@@ -1519,7 +1519,8 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async addTable(input) {
       const current = requireSession()
       const box = emuBox(current, input.fitWidthPx, input.xPx, input.yPx, input.wPx, input.hPx)
-      const offset = input.rowHeightEmu ? {...box, cy: input.rows * input.rowHeightEmu} : box
+      const rowHeight = Math.round(input.rowHeightEmu ?? 0)
+      const offset = rowHeight > 0 ? {...box, cy: input.rows * rowHeight} : box
       const raw = await applyOps([op('addTable', {target: {slide: input.slideIndex}, offset, rows: input.rows, cols: input.cols})])
       if (!raw?.changed?.length) return null
       return {slide: await fetchSlide(raw.changed[0]!), sourceId: createdId(raw)}

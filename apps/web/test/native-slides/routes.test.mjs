@@ -59,6 +59,24 @@ test('Web deletes surviving members of a stale selection in one undo step',async
  assert.deepEqual(ids((await api.redo())[0]),original)
 })
 
+test('Web inserts tables with physical row heights independent of viewport width',async t=>{
+ const {bridge,app,fileId,revision,editorId}=await nativeSlidesBridge(t)
+ const opened=await bridge.api.openPptx(960)
+ const frame={slideIndex:0,rows:3,cols:2,xPx:20,yPx:30,wPx:240,hPx:90}
+ const cases=[{fitWidthPx:640,rowHeightEmu:370840},{fitWidthPx:1280,rowHeightEmu:370839.75},{fitWidthPx:960,rowHeightEmu:-1}]
+ for(const options of cases)assert.ok((await bridge.api.addTable({...frame,...options}))?.sourceId)
+ const exported=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/export`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:cases.length}})
+ assert.equal(exported.statusCode,200)
+ const xml=await (await JSZip.loadAsync(exported.rawPayload)).file(opened.slides[0].partPath).async('string')
+ const frames=xml.match(/<p:graphicFrame(?:\s[^>]*)?>[\s\S]*?<\/p:graphicFrame>/g).filter(frame=>frame.includes('<a:tbl>')).slice(-cases.length)
+ assert.equal(frames.length,cases.length)
+ for(const [index,frameXml] of frames.entries()){
+  const height=index<2?370840:Math.floor(Math.round(frame.hPx*opened.size.cx/960)/frame.rows)
+  assert.deepEqual([...frameXml.matchAll(/<a:tr h="(\d+)"/g)].map(match=>Number(match[1])),Array(frame.rows).fill(height))
+  if(index<2)assert.match(frameXml,new RegExp('<a:ext cx="\\d+" cy="'+height*frame.rows+'"'))
+ }
+})
+
 test('Web keeps the edited table selected through row insertion, merge, split and cell typing',async t=>{
  const {bridge,app,fileId,revision,editorId}=await nativeSlidesBridge(t)
  await bridge.api.openPptx(960)
