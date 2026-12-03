@@ -12,6 +12,7 @@ import {expect} from '@playwright/test'
 import JSZip from 'jszip'
 import {PNG} from 'pngjs'
 import UTIF from 'utif2'
+import {officeBrowserAsset} from '../helpers/office-browser-assets.mjs'
 import {launchTestBrowser} from '../helpers/browser.mjs'
 import {fileFixture,importFile} from '../helpers/files.mjs'
 import {createWorkspaceService} from '../../server/src/modules/workspace/service.ts'
@@ -19,7 +20,7 @@ import {password} from '../helpers/identity.mjs'
 import {buildLocalApp} from '../../server/src/app.ts'
 import {openIsolatedPptxSession} from '../../worker/src/native/pptx-session-host.ts'
 
-async function openPresentation(t,original){
+async function openPresentation(t,original,{workspace=false}={}){
  const directory=await mkdtemp(join(tmpdir(),'dyoffice-slides-size-'))
  let app,server,browser
  t.after(async()=>{await browser?.close();if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}await app?.close();await rm(directory,{recursive:true,force:true})})
@@ -33,7 +34,7 @@ async function openPresentation(t,original){
  const file=await importFile(f,f.alice.token,original,'size-roundtrip.pptx'),id=file.file.fileId
  // Real native parser in a child process; unsafeTestOnly does not certify OS sandboxing.
  const slidesHost={openSession(input){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}}
- app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,slidesHost,nativeSlidesDirectory:process.env.DYOFFICE_TEST_SLIDES_DIST??fileURLToPath(new URL('../../dist-slides/',import.meta.url))})
+ app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,slidesHost,...(workspace?{localShellDirectory:officeBrowserAsset('local-shell')}:{}),nativeSlidesDirectory:process.env.DYOFFICE_TEST_SLIDES_DIST??fileURLToPath(new URL('../../dist-slides/',import.meta.url))})
  browser=await launchTestBrowser()
  const context=await browser.newContext({ignoreHTTPSErrors:true,acceptDownloads:true,viewport:{width:1440,height:1100}}),page=await context.newPage(),errors=[]
  const responses=[]
@@ -42,6 +43,10 @@ async function openPresentation(t,original){
  const challenge=await(await context.request.get(origin+'/api/v1/auth/csrf')).json()
  assert.equal((await context.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':challenge.csrfToken},data:{username:'alice',password}})).status(),200)
  await page.route('**/api/v1/ai/catalog',route=>route.fulfill({json:{entries:[]}}))
+ if(workspace){
+  await page.goto(origin)
+  return {page,f,id,file,original}
+ }
  await page.goto(`${origin}/native-pptx/?fileId=${id}`)
  await expect(page.locator('.app-main')).toBeVisible({timeout:45_000})
  return {page,f,id,file,original,errors,responses}
@@ -388,6 +393,36 @@ test('actual Ribbon size plus mounted link, run link, animation and chart APIs s
   assert.ok(request.messages[0].text.includes('Overview'))
  }
  assert.deepEqual(errors,[],JSON.stringify(responses.filter(([status])=>status>=400)))
+})
+
+test('PowerPoint Save As refreshes the workspace folder while keeping the source open',{timeout:90000},async t=>{
+ const {page,f,id,file,original}=await openPresentation(t,undefined,{workspace:true})
+ await page.getByRole('treeitem',{name:/个人文件|My files/i}).first().click()
+ await page.locator('.recent-row').getByText('size-roundtrip.pptx',{exact:true}).click()
+ const frame=page.frameLocator('iframe[data-document-id="'+id+'"]')
+ await expect(frame.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ const note='Only the workspace copy contains these notes'
+ assert.equal(await frame.locator('body').evaluate((_,note)=>window.slidesApi.setNotes({slideIndex:0,text:note}),note),true)
+ await frame.getByRole('button',{name:'File',exact:true}).click()
+ await frame.getByRole('group',{name:'File',exact:true}).getByRole('button',{name:/^Save As/}).click()
+ const dialog=frame.getByRole('dialog',{name:'Save a copy to your workspace'})
+ const name='Board review.pptx'
+ await dialog.getByRole('textbox',{name:'File name'}).fill(name)
+ await dialog.getByRole('button',{name:'Save copy',exact:true}).click()
+ await expect(frame.getByText('Saved copy: '+name,{exact:true})).toBeVisible()
+ await expect(page.getByRole('tab',{name:'size-roundtrip.pptx',exact:true})).toHaveAttribute('aria-selected','true')
+ const copyRow=page.locator('.recent-row').getByText(name,{exact:true})
+ await expect(copyRow).toBeAttached()
+ const copy=(await f.files.listFiles(f.alice.token)).files.find(entry=>entry.name===name)
+ const zip=await JSZip.loadAsync(await f.files.readFile(f.alice.token,copy.id,copy.revision))
+ assert.ok((await zip.file('ppt/notesSlides/notesSlide1.xml').async('string')).includes(note))
+ await page.getByRole('tab',{name:'首页',exact:true}).click()
+ await copyRow.click()
+ const reopened=page.frameLocator('iframe[data-document-id="'+copy.id+'"]')
+ await expect(reopened.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ assert.equal(await reopened.locator('body').evaluate(()=>window.slidesApi.getNotes(0)),note)
+ assert.equal((await f.files.openFile(f.alice.token,id)).file.revision,file.file.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
 })
 
 test('PowerPoint queues a source save requested during a workspace copy upload',{timeout:90000},async t=>{

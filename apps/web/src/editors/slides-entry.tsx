@@ -237,16 +237,20 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     !downloading && !takingOver && !confirming && !bridge.isWriteProtected() && !bridge.needsConfirmation() &&
     host.getState(fileId).status === 'idle' && !!host.getState(fileId).lease
   const request=copyAuthority?.request,proof=copyAuthority?.proof
-  const openPdfCopy=(()=>{
+  type PresentCopy=(receipt:RevisionRef,proof:string,signal?:AbortSignal)=>Promise<void>
+  const {openPdfCopy,notifyCopySaved}=(()=>{
     try{
-      return stage.parent===stage?undefined:(stage.parent as Window&{
-        dyofficeOpenPdfCopy?:(receipt:RevisionRef,proof:string,signal?:AbortSignal)=>Promise<void>
-      }).dyofficeOpenPdfCopy
-    }catch{return undefined}
+      if(stage.parent!==stage){
+        const parent=stage.parent as Window&{dyofficeOpenPdfCopy?:PresentCopy;dyofficePdfCopySaved?:PresentCopy}
+        return {openPdfCopy:parent.dyofficeOpenPdfCopy,notifyCopySaved:parent.dyofficePdfCopySaved}
+      }
+    }catch{/* A cross-origin parent has no workspace bridge. */}
+    return {}
   })()
   const copies=request&&proof?createPdfExtraction({
     fileId,name:host.getState(fileId).name,request,getRevision:()=>host.getState(fileId).revision.revision,
     language:locale,onCreated:openPdfCopy?(receipt,signal)=>openPdfCopy(receipt,proof,signal):undefined,
+    onSaved:notifyCopySaved?(receipt,signal)=>notifyCopySaved(receipt,proof,signal):undefined,
   }):undefined
   let pendingPresentationName='',exportingPdf=false
   const exportPdf:NonNullable<SlidesAppHost['browserPdfExport']>=async(baseName,render)=>{
