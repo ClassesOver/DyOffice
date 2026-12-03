@@ -180,7 +180,9 @@ async function readBrowserPaste(transfer:DataTransfer,readPicture?:ReadClipboard
   // Event data is readable only while the paste handler is running.
   const text = transfer.getData('text/plain').slice(0, 4 * 1024 * 1024)
   const html = readPicture ? transfer.getData('text/html') : ''
-  const images = Array.from(transfer.files).filter(file => clipboardImageExtensions.has(file.type))
+  const images = Array.from(transfer.files).filter(file =>
+    !file.type || file.type === 'application/octet-stream' || clipboardImageExtensions.has(file.type)
+  )
   const { marker, markerItem } = await readClipboard(false)
   // The system item provides a current reference; a remembered marker can
   // outlive the clipboard contents that were actually pasted.

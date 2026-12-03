@@ -1211,7 +1211,7 @@ test('Web PowerPoint pastes a native clipboard picture when async clipboard read
     const webp=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',1))
     const transfer=new DataTransfer()
     transfer.setData('text/plain','Image caption')
-    transfer.items.add(new File([webp],'picture.webp',{type:'image/webp'}))
+    transfer.items.add(new File([webp],'clipboard-file',{type:'application/octet-stream'}))
     document.activeElement.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}))
   })
   const pasted=async()=> (await nodes()).slice(count).map(node=>node.type)
