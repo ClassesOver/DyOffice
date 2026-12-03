@@ -809,7 +809,7 @@ test('PPTX export waits for visible pictures, reports a decode failure and retri
     const png = new PNG({width:1,height:1})
     png.data.set(color)
     const ext = i===0?'gif':'png'
-    const bytes = i===0 ? Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAkQBADs=','base64') : PNG.sync.write(png)
+    const bytes = i===0 ? Buffer.from('R0lGODdhCAAIAIEAABisVgAAAAAAAAAAACwAAAAACAAIAAAIDwABCBxIsKDBgwgTKkwYEAA7','base64') : PNG.sync.write(png)
     if (ext==='gif') bytes.set(color.slice(0,3),13)
     urls.push('data:image/'+ext+';base64,'+bytes.toString('base64'))
     const name = 'bg'+i+'.'+ext
@@ -827,6 +827,7 @@ test('PPTX export waits for visible pictures, reports a decode failure and retri
   const original = await zip.generateAsync({type:'nodebuffer'})
   const {file} = await importFile(f,f.alice.token,original,'Pictures.pptx')
   await page.addInitScript(urls=>{
+    if(window!==window.top)return
     const proto=HTMLImageElement.prototype
     const source=Object.getOwnPropertyDescriptor(proto,'src')
     const held = new Map()
@@ -876,7 +877,8 @@ test('PPTX export waits for visible pictures, reports a decode failure and retri
   const archive = await JSZip.loadAsync(await readFile(await download.path()))
   assert.deepEqual(Object.keys(archive.files),['Pictures-01.png'])
   const rendered=PNG.sync.read(await archive.file('Pictures-01.png').async('nodebuffer'))
-  assert.deepEqual([...rendered.data.subarray(0,4)],colors[0])
+  const offset=(Math.floor(rendered.height*0.75)*rendered.width+Math.floor(rendered.width*0.75))*4
+  assert.deepEqual([...rendered.data.subarray(offset,offset+4)],colors[0])
   const [pdfDownload]=await Promise.all([
     page.waitForEvent('download'),
     fileAction('Export as PDF…'),
@@ -885,12 +887,31 @@ test('PPTX export waits for visible pictures, reports a decode failure and retri
   const {renderPdfPages}=await import('../../server/src/pdf/raster.mjs')
   assert.match((await renderPdfPages(pdfBytes)).pages[0].text,/Acceptance title/)
   const {renderPagePreviewPng}=await import('../../../pdf/src/main/image-edit.ts')
-  let pdfPixel
-  await renderPagePreviewPng(pdfBytes,{pageIndex:0,clip:{x:0,y:0,width:4,height:4},pxWidth:4,rotate:0,excludeRects:[]},bgra=>{
-    pdfPixel=[bgra[2],bgra[1],bgra[0],bgra[3]]
-    return Buffer.alloc(0)
-  })
-  assert.deepEqual(pdfPixel,colors[0])
+  const {PDFDocument}=await import('pdf-lib')
+  async function checkBackground(bytes){
+    const pdf=await PDFDocument.load(bytes)
+    const {width,height}=pdf.getPage(0).getSize()
+    let pixel
+    await renderPagePreviewPng(bytes,{pageIndex:0,clip:{x:width*0.75,y:height*0.75,width:4,height:4},pxWidth:4,rotate:0,excludeRects:[]},bgra=>{
+      pixel=[bgra[2],bgra[1],bgra[0],bgra[3]]
+      return Buffer.alloc(0)
+    })
+    assert.deepEqual(pixel,colors[0])
+  }
+
+  await captureSlidePrint(page,{damageFirstImage:true})
+  await fileAction('Save as searchable PDF…')
+  await expect(page.locator('.status-msg')).toContainText(/Print failed:.*decod/i,{timeout:15000})
+  assert.equal(await page.evaluate(()=>window.printedSlides),undefined)
+  await fileAction('Save as searchable PDF…')
+  await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title),{timeout:25000}).toBe('Pictures')
+  const printed=await page.context().newPage()
+  try{
+    await printed.setContent(await page.evaluate(()=>window.printedSlides.html))
+    const bytes=await printed.pdf({printBackground:true,preferCSSPageSize:true})
+    await checkBackground(bytes)
+  }finally{await printed.close()}
+  await checkBackground(pdfBytes)
 
   await page.locator('.ribbon-tab-file').click()
   await page.getByRole('button',{name:/^Print…/}).click()
@@ -1559,12 +1580,20 @@ test('PPTX prints named PDF notes for a selected hidden slide',{timeout:120000},
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
 })
 
-async function captureSlidePrint(page){
-  await page.evaluate(()=>{
+async function captureSlidePrint(page,{damageFirstImage=false}={}){
+  await page.evaluate(damageFirstImage=>{
     const append=document.body.append
     document.body.append=function(...children){
       for(const frame of children){
         if(!(frame instanceof HTMLIFrameElement)||!frame.sandbox.contains('allow-modals'))continue
+        if(damageFirstImage){
+          const doc=new DOMParser().parseFromString(frame.srcdoc,'text/html')
+          const image=doc.querySelector('svg image, img')
+          if(!image)throw Error('Expected an embedded image in the print document')
+          image.setAttribute(image.localName==='image'?'href':'src','data:image/png;base64,AA==')
+          frame.srcdoc='<!doctype html>'+doc.documentElement.outerHTML
+          damageFirstImage=false
+        }
         frame.addEventListener('load',()=>{
           const target=frame.contentWindow
           const print=target.print.bind(target)
@@ -1576,7 +1605,7 @@ async function captureSlidePrint(page){
       }
       return append.apply(this,children)
     }
-  })
+  },damageFirstImage)
 }
 
 test('PowerPoint PDF links follow a rotated shape and its text to the visible destination page',{timeout:90000},async t=>{
@@ -1658,10 +1687,19 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
   assert.equal(await page.evaluate(()=>window.printedSlides),undefined)
   await page.unroute('**/slides/run-links',blocked)
   page.off('download',trackDownload)
-  await page.route('**/slides/run-links',unavailable,{times:1})
+  let interruptedRead
+  await page.route('**/slides/run-links',route=>{
+    if(interruptedRead!==undefined)return route.continue()
+    interruptedRead=route.request().postData()
+    return unavailable(route)
+  })
   await page.locator('.ribbon-tab-file').click()
-  await page.getByRole('button',{name:'Save as searchable PDF…',exact:true}).click()
-  await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title)).toBe(title)
+  const [retry]=await Promise.all([
+    page.waitForResponse(response=>response.url().endsWith('/slides/run-links')&&response.status()===200&&response.request().postData()===interruptedRead),
+    page.getByRole('button',{name:'Save as searchable PDF…',exact:true}).click(),
+  ])
+  assert.equal(await retry.finished(),null)
+  await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title),{timeout:25000}).toBe(title)
   const preview=await page.context().newPage()
   try{
     await preview.setContent(await page.evaluate(()=>window.printedSlides.html))

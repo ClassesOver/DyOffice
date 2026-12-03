@@ -469,6 +469,23 @@ class PageBuilder {
     }
   }
 
+  background(fill: RenderFill | undefined, width: number, height: number): string {
+    // A stretched bitmap covers the page once. PDF readers can draw it directly
+    // without interpreting an SVG image pattern as a PDF tiling pattern.
+    if (this.browserPdf && fill?.kind === 'image' && fill.mode !== 'tile' && fill.dataUrl) {
+      const img = this.images.get(fill.dataUrl)
+      if (img && !isDegenerateImage(img)) {
+        const source = processedImage(img, fill.dataUrl, fill) as ImageSource
+        const image = fill.fillRect
+          ? insetFillTile(source, processedImageKey(fill.dataUrl, fill), fill.fillRect)
+          : source
+        return this.image(image, { width, height, opacity: fill.alpha })
+      }
+    }
+    const paint = this.fillPaint(fill, width, height)
+    return el('rect', { width, height, ...(paint ? this.fillAttrs(paint) : { fill: '#ffffff' }) })
+  }
+
   fillAttrs(paint: Paint | null): Record<string, string | number | undefined> {
     if (!paint) return { fill: 'none' }
     return { fill: paint.paint, 'fill-opacity': paint.opacity }
@@ -1636,12 +1653,7 @@ export async function renderSlideToSvg(
   const build = (): { b: PageBuilder; body: string; failed: RenderNode[] } => {
     const b = new PageBuilder(images, rasters, opts.idPrefix ?? '', opts.browserPdf === true)
     const failed: RenderNode[] = []
-    const bg = b.fillPaint(slide.background, slide.widthPx, slide.heightPx)
-    let body = el('rect', {
-      width: slide.widthPx,
-      height: slide.heightPx,
-      ...(bg ? b.fillAttrs(bg) : { fill: '#ffffff' }),
-    })
+    let body = b.background(slide.background, slide.widthPx, slide.heightPx)
     for (const [index, node] of slide.nodes.entries()) {
       const r = rasters.get(node.id)
       if (r) {
