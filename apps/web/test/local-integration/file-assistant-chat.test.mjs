@@ -121,3 +121,84 @@ for(const [fault,nextSession] of [['disconnect','original'],[503,'original'],['d
     assert.equal(rows[1].text,'Part')
   }
 })
+
+test('independent device logins follow one document thread across a new chat and reload',async t=>{
+  const f=await fileFixture(t)
+  const {file:{fileId}}=await importFile(f,f.alice.token,await docxBytes())
+  const phone=(await f.sessions.login('alice',password)).token
+  const csrf=createCsrfService({db:f.db,deploymentId:f.deploymentId,origin,key:f.csrfKey})
+  const sync=async(token,body)=>{
+    const res=await f.app.inject({method:'POST',url:'/api/v1/files/'+fileId+'/assistant-chat',
+      headers:{origin,cookie:SESSION_COOKIE+'='+token,'x-csrf-token':csrf.sessionToken(token)},payload:body})
+    assert.equal(res.statusCode,200,res.body)
+    return res.json()
+  }
+  const ask=text=>({turnId:randomUUID(),role:'user',state:'done',seq:0,text})
+  const old=ask('First question')
+  await sync(f.alice.token,{updates:[old]}) // A conversation created before thread-aware clients.
+  const opened=await sync(phone,{thread:null})
+  assert.deepEqual(opened.messages.map(m=>m.text),[old.text])
+  assert.equal(typeof opened.thread,'number')
+  const [desktopReset,phoneReset]=await Promise.all([f.alice.token,phone].map(token=>sync(token,{thread:opened.thread,newThread:true})))
+  assert.notEqual(desktopReset.thread,opened.thread)
+  assert.deepEqual(desktopReset,phoneReset)
+  assert.deepEqual(desktopReset.messages,[])
+  const followup=ask('Question on phone')
+  await sync(phone,{thread:phoneReset.thread,updates:[followup]})
+  await assert.rejects(f.files.syncAssistantChat(phone,fileId,{thread:opened.thread,updates:[{...followup,role:'assistant',seq:1,text:'Wrong thread'}]}),
+    error=>error.statusCode===409)
+  const stale=await sync(f.alice.token,{thread:opened.thread,after:opened.cursor,updates:[{...old,role:'assistant',seq:1,text:'Late answer'}]})
+  assert.equal(stale.thread,phoneReset.thread)
+  assert.deepEqual(stale.messages.map(m=>m.text),[followup.text])
+  const reopened=await sync(f.alice.token,{thread:null})
+  assert.deepEqual(reopened,stale)
+  const legacy=await sync(f.alice.token,{})
+  assert.deepEqual(legacy.messages.map(m=>m.text),[old.text,'Late answer'])
+})
+
+test('two editor loops alternate follow-ups on one thread and both drop the old context when it switches',async t=>{
+  const f=await fileFixture(t)
+  const {file:{fileId}}=await importFile(f,f.alice.token,await docxBytes())
+  const second=(await f.sessions.login('alice',password)).token
+  const open=async token=>{
+    const bound=await createLocalShellClient(async(url,init)=>{
+      const reply=await f.app.inject({url,method:init.method,payload:init.body,headers:{...init.headers,origin,cookie:SESSION_COOKIE+'='+token}})
+      return new Response(reply.body,{status:reply.statusCode})
+    }).bindSession()
+    const requests=[]
+    let completion
+    const transport={stream(request,callbacks){
+      requests.push(request.messages.map(m=>m.text))
+      queueMicrotask(()=>{callbacks.onDelta('Reply to '+request.messages.at(-1).text);callbacks.onDone()})
+      return {cancel(){}}
+    }}
+    const loop=new AgentLoop({transport,skill:{id:'office',systemPrompt:'',tools:[],executeTool:assert.fail},
+      events:{onDone:result=>completion.resolve(result),onError:err=>completion.reject(err)}})
+    const chat=createFileChat(fileId,transport,bound.request)
+    const poll=()=>chat.resume('absent',{})
+    t.after(()=>chat.dispose())
+    await poll()
+    return {chat,loop,requests,poll,async ask(text){
+      completion=Promise.withResolvers()
+      loop.run(text,undefined,undefined,{text})
+      await completion.promise
+      await poll()
+      return requests.at(-1)
+    }}
+  }
+  const pc=await open(f.alice.token),mobile=await open(second)
+  assert.deepEqual(await pc.ask('Blue'),['Blue'])
+  assert.deepEqual(await mobile.ask('Which color?'),['Blue','Reply to Blue','Which color?'])
+  assert.deepEqual(await pc.ask('Again?'),['Blue','Reply to Blue','Which color?','Reply to Which color?','Again?'])
+  mobile.chat.onThreadChange(()=>mobile.loop.reset())
+  pc.chat.reset();pc.loop.reset()
+  await pc.poll()
+  assert.deepEqual(await pc.ask('Fresh'),['Fresh'])
+  await mobile.poll()
+  assert.deepEqual(mobile.chat.read().map(m=>m.text),['Fresh','Reply to Fresh'])
+  assert.deepEqual(await mobile.ask('Continue'),['Fresh','Reply to Fresh','Continue'])
+  const reopened=await open(second)
+  assert.deepEqual(reopened.chat.read().map(m=>m.text),['Fresh','Reply to Fresh','Continue','Reply to Continue'])
+  assert.equal(pc.requests.length+mobile.requests.length,5)
+  assert.equal(reopened.requests.length,0)
+})

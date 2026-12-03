@@ -2,7 +2,7 @@ import {bindDocumentHandoff,createAttachmentsSkill,withAttachedSkills,ATTACHMENT
 import {useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
 import {AgentLoop,composeSkills} from '../../../../packages/agent-core/src/index'
 import type {AiPanelPrefs,AiPanelSide} from '@genoffice/ui/ai-panel-prefs'
-import {AiComposer,AiPanelSideButton,AiSkillChips,AiSkillsMenu,Markdown,SentAttachments,useAiPanelResize,useAiPanelPrefs,useAssistantFileHistory,useAssistantFocusRoot,type MarkdownNav,type AiAttachmentLike} from '@genoffice/ui'
+import {AiComposer,AiPanelSideButton,AiSkillChips,AiSkillsMenu,Markdown,SentAttachments,useAiPanelResize,useAiPanelPrefs,useAssistantFileHistory,useAssistantThreadChange,useAssistantFocusRoot,type MarkdownNav,type AiAttachmentLike} from '@genoffice/ui'
 import {GensparkMark,IconNewChat} from '../../../docs/src/renderer/components/icons'
 import {ToolChipList,type ToolActivity} from '../../../pdf/src/renderer/ai/AiPanel'
 import type {createEditorAssistant} from './assistant'
@@ -312,16 +312,18 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
   }
   resuming.current?.abort();loop.cancel()
  }
- function newChat(){
+ function newChat(local:boolean){
   chatVersion.current++;draftVersion.current++
   pendingSkills.current?.abort();pendingSkills.current=undefined;setReadingSkills(false)
   resuming.current?.abort();resuming.current=undefined
-  assistant.workspace.fileHistory?.reset();loop.reset();assistant.control?.resetConversation?.()
+  if(local)assistant.workspace.fileHistory?.reset()
+  loop.reset();assistant.control?.resetConversation?.()
   runToken.current=undefined;recoverableDraft.current=undefined;localEdit.current=undefined
   clearActiveAttachments();addingFiles.current=false;setAttaching(false);setFiles([]);setSkills([])
   setItems([]);setBusy(false);setError('')
-  inputRef.current?.focus()
+  if(local)inputRef.current?.focus()
  }
+ useAssistantThreadChange(assistant.workspace,()=>newChat(false))
  const newChatLabel=lang==='zh'?'新对话':'New chat'
  const conversation=assistant.workspace.conversation
  const messages:ReactNode=<>
@@ -336,7 +338,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
   <section hidden={collapsed} className="shared-editor-assistant ai-panel" aria-label={lang==='zh'?'Office 助手':'Office assistant'}>
   <header className="shared-editor-assistant-head ai-panel-header"><span className="ai-panel-title"><GensparkMark size={22}/>{lang==='zh'?'AI 助手':'AI Assistant'}</span><div className="ai-panel-header-actions">
    {onMovePanel&&<AiPanelSideButton lang={lang} onMove={onMovePanel}/>}
-   {(items.length>0||hasFileHistory)&&<button type="button" className="ai-header-btn" onClick={newChat} data-tip={newChatLabel} aria-label={newChatLabel}><IconNewChat size={16}/></button>}
+   {(items.length>0||hasFileHistory)&&<button type="button" className="ai-header-btn" onClick={()=>newChat(true)} data-tip={newChatLabel} aria-label={newChatLabel}><IconNewChat size={16}/></button>}
    <button type="button" className="ai-header-btn ai-panel-collapse" aria-label={lang==='zh'?'收起 AI 助手':'Collapse AI assistant'} onClick={()=>changeCollapsed(true)}><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M7 3v14m6-10-3 3 3 3"/></svg></button></div></header>
   {assistant.workspace.panel}
   <div className="shared-assistant-feed ai-chat">{!items.length&&!hasFileHistory&&<div className="ai-chat-empty"><div className="ai-chat-empty-title">{lang==='zh'?'可以帮你做什么？':'How can I help?'}</div><div className="ai-chat-empty-body">{lang==='zh'?'总结内容、核对信息，或描述需要完成的修改。':'Summarize content, check details, or describe a change.'}</div></div>}{conversation?conversation(messages,assistantNav?[assistantNav]:[]):messages}</div>

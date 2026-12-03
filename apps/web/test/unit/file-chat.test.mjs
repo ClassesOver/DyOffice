@@ -5,24 +5,27 @@ import {createFileChat} from '../../src/editors/file-chat.ts'
 
 function transcript({gate,pageSize=32}={}){
   const rows=new Map()
-  let revision=0
-  function write(message){
+  let revision=0,activeThread=0
+  function write(message,thread=activeThread){
     const key=message.turnId+':'+message.role
     const order=rows.get(key)?.message.order??revision+1
-    rows.set(key,{revision:++revision,message:{...message,order}})
+    rows.set(key,{thread,revision:++revision,message:{...message,order}})
   }
   function add(turnId,answer,state='done'){
     write({turnId,role:'user',text:turnId,state:'done',seq:0})
     write({turnId,role:'assistant',text:answer,state,seq:1})
   }
-  async function request(_path,_method,{after,updates}){
-    for(const message of updates)write(message)
-    const changes=[...rows.values()].filter(row=>row.revision>after).sort((a,b)=>a.revision-b.revision)
+  async function request(_path,_method,{thread,after,updates,newThread}){
+    if(newThread&&thread===activeThread)activeThread++
+    for(const message of updates)write(message,thread)
+    if(thread!==activeThread)after=0
+    const changes=[...rows.values()].filter(row=>row.thread===activeThread&&row.revision>after).sort((a,b)=>a.revision-b.revision)
     const page=changes.slice(0,pageSize)
+    const result={thread:activeThread,cursor:page.at(-1)?.revision??after,hasMore:changes.length>page.length,messages:page.map(row=>row.message)}
     await gate
-    return {cursor:page.at(-1)?.revision??after,hasMore:changes.length>page.length,messages:page.map(row=>row.message)}
+    return result
   }
-  return {add,request}
+  return {add,request,archived:()=>[...rows.values()].filter(row=>row.thread!==activeThread).map(row=>row.message)}
 }
 const texts=messages=>messages.map(message=>message.text)
 
@@ -52,7 +55,8 @@ test('reset hides earlier turns from the open page and model while preserving fi
   const reopened=createFileChat('file',{},server.request)
   t.after(()=>reopened.dispose())
   await reopened.resume('archived',{})
-  assert.ok(texts(reopened.read()).includes('late archived reply'))
+  assert.ok(!texts(reopened.read()).includes('late archived reply'))
+  assert.ok(texts(server.archived()).includes('late archived reply'))
 })
 
 test('reset during paged restoration keeps only turns started locally after reset',async t=>{
@@ -123,10 +127,37 @@ test('reset takes a fresh snapshot even when an older poll is still in flight',a
   const poll=chat.resume('absent',{})
   server.add('before reset','old answer')
   chat.reset()
-  server.add('after reset','new answer')
   pending.resolve()
   await poll
+  server.add('after reset','new answer')
   const fresh=startFileChat(transport,{text:'fresh question'},{})
   assert.deepEqual(texts(await fresh.history()),['after reset','new answer'])
   assert.deepEqual(texts(chat.read()),['after reset','new answer'])
+})
+
+test('lost New chat acknowledgement cannot move queued messages into a later peer thread',async t=>{
+  const server=transcript(),transport={}
+  let loseRotation=true,switched=0
+  const chat=createFileChat('file',transport,async(...args)=>{
+    const response=await server.request(...args)
+    if(args[2].newThread && loseRotation){
+      loseRotation=false
+      throw new TypeError('reply lost after commit')
+    }
+    return response
+  })
+  t.after(()=>chat.dispose())
+  chat.onThreadChange(()=>{switched++})
+  await chat.resume('absent',{})
+  chat.reset()
+  await chat.resume('absent',{})
+  const queued=startFileChat(transport,{text:'belongs to first new thread'},{})
+  await server.request('','POST',{thread:1,newThread:true,updates:[],after:0})
+  server.add('latest question','latest answer')
+  queued.finish('late reply',false)
+  await chat.resume('absent',{})
+  assert.equal(switched,1)
+  assert.deepEqual(texts(chat.read()),['latest question','latest answer'])
+  assert.ok(texts(server.archived()).includes('late reply'))
+  assert.deepEqual(await queued.history(),[])
 })

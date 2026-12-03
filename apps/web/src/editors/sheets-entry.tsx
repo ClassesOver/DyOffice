@@ -72,6 +72,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   const request=copyAuthority?.request,proof=copyAuthority?.proof
   const assistantResult = guest||passwordProtected?{assistant:undefined,failure:undefined}:await loadEditorAssistant({fileId,editorId:host.getEditorId()!,generation:()=>1,continuationRevision},false,'xlsx',new Set([...WORKBOOK_TOOLS.map(tool=>tool.name),'read_attachment','merge_attached_workbooks']))
   const assistant = assistantResult.assistant
+  const readOnlyAssistant=assistant && {...assistant,workspace:assistant.readOnlyWorkspace}
   const workbookImages = assistant && createWorkbookImageApi(assistant.mediaApi)
   const prefs = await host.getPreferences(), locale = prefs.language === 'en' ? 'en' : 'zh', text = messages[locale]
   const exportCsvLabel = locale === 'en' ? 'Export active sheet as CSV' : '导出当前工作表为 CSV'
@@ -283,6 +284,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
     const notice = realtime.notice(locale)
     const warning = failed || state.status === 'unknown' || bridge.needsConfirmation() || state.status === 'unauthorized' || (!lockedToViewing && !state.lease && loaded && !takingOver) || state.status === 'conflict' ? status : actionError
     const historical = loaded && !failed && !state.lease && !dirty() && state.status !== 'unknown' && state.status !== 'unauthorized' && !bridge.needsConfirmation() && !takingOver
+    const panelAssistant=historical&&!lockedToViewing?readOnlyAssistant:assistant
     const downloadDisabled=!loaded || failed || !editor || !state.lease || state.status === 'conflict' || state.status === 'unauthorized' || downloading || takingOver
     const csvDisabled=!loaded || failed || !editor || state.status === 'unauthorized' || downloading || exportingCsv || takingOver
     const availableCopy = loaded && !readOnly && canStartCopy() ? workspaceCopy : undefined
@@ -333,7 +335,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
         ...(fetchClipboardPicture?{fetchClipboardPicture}:{}),
         ...(passwordProtected?{workbookPasswordLimit:255}:{}),
         ...(passwordProtected&&bridge.needsConfirmation()?{confirmWorkbookPasswordSave:{label:text.retry,busy:confirming,...(actionError?{error:actionError}:{}),run:()=>{void confirmSave()}}}:{}),
-        getSupportedCreateDocumentTypes:()=>bridge.supportedCreateDocumentTypes,...(workbookImages?{setImageAttachments:workbookImages.setImageAttachments}:{}),supportedMergeExtensions:bridge.supportedMergeExtensions,workspaceCopy:availableCopy,inPlaceSave:true,...(isCsv?{saveCsvContent:bridge.saveCsv}:{}),workspaceLinks:bridge.workspaceLinks,assistantAvailable,...(assistant?{assistant}:{}),...(harnessRecovery?{harnessRecovery}:{}),onWorkbookOpened:()=>{documentLoaded=true;setLoaded(true)},onOpenFailed:()=>{documentLoaded=false;setFailed(true);reportDocumentLoading('error')},onEditorReady:handle=>{editor=handle}}} />
+        getSupportedCreateDocumentTypes:()=>bridge.supportedCreateDocumentTypes,...(workbookImages?{setImageAttachments:workbookImages.setImageAttachments}:{}),supportedMergeExtensions:bridge.supportedMergeExtensions,workspaceCopy:availableCopy,inPlaceSave:true,...(isCsv?{saveCsvContent:bridge.saveCsv}:{}),workspaceLinks:bridge.workspaceLinks,assistantAvailable,...(panelAssistant?{assistant:panelAssistant}:{}),...(harnessRecovery?{harnessRecovery}:{}),onWorkbookOpened:()=>{documentLoaded=true;setLoaded(true)},onOpenFailed:()=>{documentLoaded=false;setFailed(true);reportDocumentLoading('error')},onEditorReady:handle=>{editor=handle}}} />
     </div>
   }
   reportDocumentLoading(initiallyUnlocked?'rendering':'ready')

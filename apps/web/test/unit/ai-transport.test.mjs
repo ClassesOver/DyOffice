@@ -149,7 +149,7 @@ test('Office answers when transcript sync stalls and saves the turn after sync r
       return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
     }
     if(updates.some(message=>message.role==='assistant'&&message.state==='done'))persisted.resolve(updates)
-    return {cursor:after+updates.length,hasMore:false,messages:updates.map((message,index)=>({...message,order:after+index+1}))}
+    return {thread:0,cursor:after+updates.length,hasMore:false,messages:updates.map((message,index)=>({...message,order:after+index+1}))}
   })
   t.after(()=>{chat.dispose();client.dispose()})
   const loop=new AgentLoop({transport:client.transport,skill:{id:'office',systemPrompt:'',tools:[],executeTool:assert.fail},events:{onDone:answer.resolve,onError:answer.reject}})
