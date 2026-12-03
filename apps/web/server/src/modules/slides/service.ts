@@ -753,7 +753,19 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
       else busy.set(fileId,{method,count:1})
       const binding=signedRead?'signed:'+input.revision:editorBinding(token,input)
       let entered=false,completed=false
-      const discard=()=>{if(bindings.get(fileId)===binding){registry.get(fileId)?.handle.close();registry.delete(fileId);bindings.delete(fileId)}}
+      async function discard(reason:unknown){
+        if(bindings.get(fileId)!==binding)return
+        const entry=registry.get(fileId)
+        // A read does not change the editor's acknowledged generation. Keep
+        // its recovery copy when takeover races the final authority check.
+        if(entry && signedReads.has(method) && reason instanceof Error &&
+          'statusCode' in reason && reason.statusCode===409){
+          await retainDraft(entry,binding).catch(()=>{})
+        }
+        entry?.handle.close()
+        registry.delete(fileId)
+        bindings.delete(fileId)
+      }
       try{
         signal?.throwIfAborted()
         await authorize()
@@ -785,9 +797,9 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
           if(signal?.aborted && signedReads.has(method)){
             // A disconnected reader cannot publish a result. The shared draft
             // can still serve its editor if both the lease and revision match.
-            try{await authorize();await pinned(token,fileId,input.revision)}catch{discard()}
-          }else if(completed)discard()
-          else try{signal?.throwIfAborted();await authorize()}catch{discard()}
+            try{await authorize();await pinned(token,fileId,input.revision)}catch(reason){await discard(reason)}
+          }else if(completed)await discard(error)
+          else try{signal?.throwIfAborted();await authorize()}catch(reason){await discard(reason)}
         }
         throw error
       }
