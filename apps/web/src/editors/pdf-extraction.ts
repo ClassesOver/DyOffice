@@ -131,8 +131,9 @@ export function createPdfExtraction({fileId,name,language='zh',request,getRevisi
     if(typeof stage?.uploadId==='string'&&stage.uploadId)uploadId=stage.uploadId
     if(!uploadId||typeof stage.fileId!=='string'||!stage.fileId||fileId===stage.fileId)throw Error('Invalid copy upload.')
     check()
-    await request(`/api/v1/uploads/${encodeURIComponent(uploadId)}/content`,'PUT',new Blob([bytes]),signal)
+    const uploaded=await request<Pick<Prepared,'uploadId'|'size'|'sha256'>>(`/api/v1/uploads/${encodeURIComponent(uploadId)}/content`,'PUT',new Blob([bytes]),signal)
     check()
+    if(uploaded?.uploadId!==uploadId||uploaded.size!==bytes.byteLength||uploaded.sha256!==sha256)throw Error(text.receipt)
     pending={files:[{uploadId,fileId:stage.fileId,sha256,size:bytes.byteLength}],delivery,format,uniqueName};updateProgress()
     finishStarted=true
     return await finish(signal)

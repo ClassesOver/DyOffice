@@ -524,6 +524,17 @@ test('PowerPoint Save As clears a failed content upload and retries with the lat
  await expect(page.getByText('Could not save the copy. The source presentation and its unsaved changes are still intact.',{exact:true})).toBeVisible()
  assert.deepEqual((await f.files.listFiles(f.alice.token)).files.map(item=>item.id),[id])
  assert.equal(await page.evaluate(()=>window.slidesApi.getNotes(0)),'Notes before upload')
+ // The server accepted the bytes, but the returned digest identifies different content.
+ await page.route('**/api/v1/uploads/*/content',async route=>{
+  uploadUrl=route.request().url().replace(/\/content$/,'')
+  const response=await route.fetch()
+  assert.ok(response.ok())
+  await route.fulfill({response,json:{...await response.json(),sha256:'0'.repeat(64)}})
+ },{times:1})
+ const discard=page.waitForResponse(response=>response.url()===uploadUrl&&response.request().method()==='DELETE')
+ await saveCopy()
+ assert.ok((await discard).ok())
+ assert.deepEqual((await f.files.listFiles(f.alice.token)).files.map(item=>item.id),[id])
  assert.equal(await setNotes(later),true)
  await saveCopy()
  await expect(page.getByText('Saved copy: '+name,{exact:true})).toBeVisible()
