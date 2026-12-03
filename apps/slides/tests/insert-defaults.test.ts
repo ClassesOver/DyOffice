@@ -327,6 +327,7 @@ describe('insert actions use the measured frames', () => {
   it('insertSectionZooms snapshots each section head slide (lead group = Default Section)', async () => {
     const sectioned = {
       ...ctx,
+      slide: { ...slides[0], widthPx: 960, heightPx: 540, scale: 0.75 },
       sections: [
         { id: '{A}', name: 'Intro', slideIndices: [1] },
         { id: '{B}', name: 'Body', slideIndices: [2, 3] },
@@ -335,10 +336,13 @@ describe('insert actions use the measured frames', () => {
     vi.mocked(renderSlidesToPngBase64).mockResolvedValue(['P1', 'P2'])
     await insertSectionZooms(sectioned, [2, 0])
     expect(renderSlidesToPngBase64).toHaveBeenCalledWith([slides[0], slides[2]], ctx.images, 1)
-    expect(api.addImageBytes.mock.calls.map((c) => c[0].name)).toEqual([
-      'Section Zoom 1',
-      'Section Zoom 3',
-    ])
+    const frames = zoomCascadeFrames(wide, 2)
+    for (const [i, name] of ['Section Zoom 1', 'Section Zoom 3'].entries()) {
+      const { x, y, w, h } = frames[i]!
+      expect(api.addImageBytes.mock.calls[i]![0]).toMatchObject({
+        name, xPx: x, yPx: y, wPx: w, hPx: h, fitWidthPx: 1280,
+      })
+    }
     expect(api.setLink.mock.calls.map((c) => c[0].target.slideIndex)).toEqual([0, 2])
   })
 
@@ -363,15 +367,19 @@ describe('insert actions use the measured frames', () => {
     expect(slideTitleText(slides[0] as never)).toBe('')
   })
 
-  it('insertSummaryZoom adds a Title and Content slide before the first pick, fills the body box, sections the picks', async () => {
+  it.each([1280, 960])('insertSummaryZoom fills the body box and sections the picks at preview width %i', async (widthPx) => {
+    const factor = widthPx / wide.widthPx
+    const desktopBody = { x: 88, y: 192, w: 1104, h: 457 }
+    const { x, y, w, h } = desktopBody
     const body = {
       type: 'shape',
       placeholder: 'body',
       sourceId: 'ph2',
-      box: { x: 88, y: 192, w: 1104, h: 457 },
+      box: { x: x * factor, y: y * factor, w: w * factor, h: h * factor },
     }
     const fresh = {
       ...wide,
+      widthPx, heightPx: wide.heightPx * factor, scale: wide.scale * factor,
       id: 'new',
       partPath: 'new',
       nodes: [{ ...body, placeholder: 'title', sourceId: 'ph1' }, body],
@@ -400,7 +408,7 @@ describe('insert actions use the measured frames', () => {
     expect(api.deleteElement).toHaveBeenCalledWith({ slideIndex: 1, sourceId: 'ph2' })
     // Picks moved one slot down; snapshots come from the post-insert deck
     expect(renderSlidesToPngBase64).toHaveBeenCalledWith([slides[1], slides[3]], ctx.images, 1)
-    const frames = summaryZoomLayout(2, body.box, 16 / 9)
+    const frames = summaryZoomLayout(2, desktopBody, 16 / 9)
     expect(api.addImageBytes.mock.calls.map((c) => c[0])).toEqual(
       ['P1', 'P2'].map((base64, i) => ({
         slideIndex: 1,

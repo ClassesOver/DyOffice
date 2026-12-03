@@ -47,7 +47,7 @@ export interface SlidesApplyView {
 export type SlidesImageTarget = {sourceId:string;groupId?:string}
 export type SlidesImagePayload = {bytes:Uint8Array;ext:string}
 export type SlidesImageCommand =
-  | {mode:'insert';slide:number;bytes:Uint8Array;ext:string} & (
+  | {mode:'insert';slide:number;bytes:Uint8Array;ext:string;name?:string} & (
       {offset:{x:number;y:number;cx:number;cy:number};placement?:never} | {placement:'natural';offset?:never}
     )
   | {mode:'ink';slide:number;bytes:Uint8Array;ext:string;inkPayload:string;offset:{x:number;y:number;cx:number;cy:number}}

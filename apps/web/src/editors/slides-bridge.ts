@@ -204,8 +204,8 @@ async function normalizeWebp(base64: string) {
   return normalizePdfGeneratedImage({mime:'image/webp',base64})
 }
 type ImageEdit = {slideIndex:number;url?:string;base64?:string;ext?:string} & (
-  {mode:'insert';xPx:number;yPx:number;wPx:number;hPx:number;fitWidthPx:number} |
-  {mode:'insert';placement:'natural'} |
+  {mode:'insert';name?:string;xPx:number;yPx:number;wPx:number;hPx:number;fitWidthPx:number} |
+  {mode:'insert';name?:string;placement:'natural'} |
   {mode:'replace';sourceId:string;keepSrcRect?:boolean}
 )
 
@@ -568,7 +568,8 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       ? {sourceId:input.sourceId,keepSrcRect:input.keepSrcRect}
       : 'placement' in input ? {placement:input.placement}
       : {xPx:input.xPx,yPx:input.yPx,wPx:input.wPx,hPx:input.hPx,fitWidthPx:input.fitWidthPx}
-    const raw=await editPictureMedia(current,{mode:input.mode,slide:input.slideIndex,...image,...target})
+    const raw=await editPictureMedia(current,{mode:input.mode,slide:input.slideIndex,...image,...target,
+      ...(input.mode==='insert' && input.name ? {name:input.name} : {})})
     if(!raw?.slide)return null
     return input.mode==='insert'?{slide:raw.slide,sourceId:createdId(raw)}:raw.slide
   }
@@ -727,7 +728,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
         minEmu: Math.round(minSidePx / scale),
       },
     )
-    return applyImage({mode:'insert', slideIndex:input.slideIndex, fitWidthPx:input.fitWidthPx, base64, ext, xPx:frame.x*scale,yPx:frame.y*scale,wPx:frame.cx*scale,hPx:frame.cy*scale})
+    return applyImage({mode:'insert', slideIndex:input.slideIndex, fitWidthPx:input.fitWidthPx, base64, ext, name:input.name, xPx:frame.x*scale,yPx:frame.y*scale,wPx:frame.cx*scale,hPx:frame.cy*scale})
   }
   async function copyClipboard(kind:ClipboardMarker['kind'], input:object) {
     const current=requireSession()

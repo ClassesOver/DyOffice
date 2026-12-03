@@ -1230,6 +1230,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
         })
       }
       if(input.mode!=='insert'&&input.mode!=='replace'&&input.mode!=='ink')throw new Error('INVALID_MEDIA')
+      if(input.mode==='insert' && input.name!==undefined && (typeof input.name!=='string' || input.name.length>255 || /[\u0000-\u001f\u007f]/u.test(input.name)))throw new Error('INVALID_MEDIA')
       const media=imageContent(input)
       let ink: string | undefined
       if(input.mode==='ink'){
@@ -1260,6 +1261,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
         try{
           const primary=input.mode!=='replace'
             ? {op:'addPicture',target:{slide:input.slide},offset,bytes:media.bytes,ext:media.ext,
+                ...(input.mode==='insert' && input.name ? {name:input.name} : {}),
                 ...(ink!==undefined?{name:INK_NAME_PREFIX,descr:ink}:{})}
             : {op:'replacePicture',target:{slide:input.slide,el:targetId!},bytes:media.bytes,ext:media.ext,keepSrcRect:input.keepSrcRect===true}
           const first=runTxn(state,{isolation:'atomic',ops:[primary as Op]})

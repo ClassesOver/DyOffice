@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+在 PowerPoint 网页版插入两张幻灯片缩放缩略图后，Chromium 复验了一次撤销和重做，再保存并重开。按 1280×720 画布换算，PPTX 中两张缩略图均为 320×180，左上角分别为 (472, 262) 和 (488, 278)，与 PC 默认布局一致。缩略图图像、对象名和链接与各自目标页匹配。在放映模式点击重叠处，跳到上层缩略图指向的第三页。历史原件经字节比对一致。节缩放与摘要缩放另有布局测试，覆盖 960 像素预览下的缩略图位置和大小。[浏览器保存与放映回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [缩放布局回归](../../../apps/slides/tests/insert-defaults.test.ts)
+
 PowerPoint 网页版通过“插入”添加的幻灯片编号和日期会写成 PPTX 动态字段。Chromium 插入这两个字段和白色填充、橙色轮廓的艺术字，将艺术字改为 Headline，再复制整页、保存并重开。两页 XML 均包含带标识符的 `slidenum`、`datetime1` 字段和日期缓存，重开的两张幻灯片分别显示 1 和 2。艺术字在编辑框中显示橙色轮廓，保存的文字填充为 `FFFFFF`，轮廓为 `ED7D31`、1.5 磅。工作区原修订经字节核对。[功能区插入与复制回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [原生会话校验](../../../apps/web/test/native-slides/session-host.test.mjs)
 
 PowerPoint 网页版按桌面插入坐标保存对象。Chromium 在宽屏幻灯片上通过“插入”功能区添加公式、簇状柱形图、两行三列表格和拖绘文本框。保存包中公式框为居中的 1 英寸方框，图表和表格的宽度均约为页面的三分之二，表格顶部位于页高的 10.5%。文本框从页宽 20%、页高 70% 处起笔，拖至页宽 55%。核对 PPTX 中的坐标与尺寸后重开，四个对象的位置和宽度均与成品记录一致。另在 4∶3 和 16∶9 页面验证了缩小预览后的公式和图表默认布局。[浏览器保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [默认插入尺寸](../../../apps/slides/tests/insert-defaults.test.ts)

@@ -151,6 +151,7 @@ export function registerSlidesRoutes(app: FastifyInstance, slides: SlidesSession
     route<Parameters<SlidesSessions['applyImage']>[2]>('/api/v1/files/:id/slides/media', {
       ...revisionBody,generation:generationBody,mode:{type:'string',enum:['insert','replace','background','fill','ink']},
       slide:{...slideIndex,minimum:-1},bytesBase64:{type:'string',minLength:16,maxLength:6990508},ext:{type:'string',enum:['png','jpg','jpeg','gif','bmp','tif','tiff']},
+      name:{type:'string',maxLength:255},
       placement:{type:'string',enum:['natural']},xPx:{type:'number',minimum:-100000,maximum:100000},yPx:{type:'number',minimum:-100000,maximum:100000},
       wPx:{type:'number',exclusiveMinimum:0,maximum:100000},hPx:{type:'number',exclusiveMinimum:0,maximum:100000},fitWidthPx,
       sourceId:{type:'string',minLength:1,maxLength:256},keepSrcRect:{type:'boolean'},inkPayload:{type:'string',minLength:1,maxLength:MAX_INK_PAYLOAD_BYTES},
@@ -160,7 +161,7 @@ export function registerSlidesRoutes(app: FastifyInstance, slides: SlidesSession
         },
       }},
     }, (token,id,body,signal)=>slides.applyImage(token,id,body,signal), 8*1024*1024,
-      ['bytesBase64','ext','placement','xPx','yPx','wPx','hPx','fitWidthPx','sourceId','keepSrcRect','tile','sourceSlide','targets','inkPayload'])
+      ['bytesBase64','ext','name','placement','xPx','yPx','wPx','hPx','fitWidthPx','sourceId','keepSrcRect','tile','sourceSlide','targets','inkPayload'])
     route<{revision:string;generation:number}>('/api/v1/files/:id/slides/undo', {...revisionBody,generation:generationBody}, (token,id,body,signal)=>slides.undo(token,id,body,signal))
     route<{revision:string;generation:number}>('/api/v1/files/:id/slides/history-batch-begin', {...revisionBody,generation:generationBody}, (token,id,body,signal)=>slides.beginHistoryBatch(token,id,body,signal))
     route<{revision:string;generation:number}>('/api/v1/files/:id/slides/history-batch-end', {...revisionBody,generation:generationBody}, (token,id,body,signal)=>slides.endHistoryBatch(token,id,body,signal))

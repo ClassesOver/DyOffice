@@ -35,8 +35,8 @@ export interface SlidesGeneratePageInput extends SlidesReadInput {specJson:strin
 export interface SlidesLandPagesInput extends SlidesReadInput {markers:string[];mode:'replace'|'append'|'replace_at'|'insert_at';atIndex?:number}
 type SlidesImageData = {bytesBase64:string;ext:string}
 export type SlidesImageInput = SlidesReadInput & {slide:number} & (
-  | ({mode:'insert';placement:'natural';xPx?:never;yPx?:never;wPx?:never;hPx?:never;fitWidthPx?:never} & SlidesImageData)
-  | ({mode:'insert';placement?:never;xPx:number;yPx:number;wPx:number;hPx:number;fitWidthPx:number} & SlidesImageData)
+  | ({mode:'insert';name?:string;placement:'natural';xPx?:never;yPx?:never;wPx?:never;hPx?:never;fitWidthPx?:never} & SlidesImageData)
+  | ({mode:'insert';name?:string;placement?:never;xPx:number;yPx:number;wPx:number;hPx:number;fitWidthPx:number} & SlidesImageData)
   | ({mode:'ink';inkPayload:string;placement?:never;xPx:number;yPx:number;wPx:number;hPx:number;fitWidthPx:number} & SlidesImageData)
   | ({mode:'replace';sourceId:string;keepSrcRect?:boolean;placement?:never} & SlidesImageData)
   | ({mode:'background';tile:boolean} & ((SlidesImageData & {sourceSlide?:never}) | {sourceSlide:number;bytesBase64?:never;ext?:never}))
@@ -503,6 +503,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
       fence(entry,input.generation)
       if(!Number.isSafeInteger(input.slide)||input.slide<(input.mode==='background'?-1:0)||input.slide>=entry.count)throw authError(400)
       if(input.mode!=='ink'&&'inkPayload' in input)throw authError(400)
+      if(input.mode!=='insert'&&'name' in input)throw authError(400)
       let command:SlidesImageCommand
       if(input.mode==='background'){
         if(typeof input.tile!=='boolean')throw authError(400)
@@ -520,7 +521,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
         if(input.mode==='ink'&&(media.ext!=='png'||typeof input.inkPayload!=='string'))throw authError(400)
         if(input.placement==='natural'){
           if([input.xPx,input.yPx,input.wPx,input.hPx,input.fitWidthPx].some(value=>value!==undefined))throw authError(400)
-          command={mode:'insert',slide:input.slide,placement:'natural',...media}
+          command={mode:'insert',slide:input.slide,name:input.name,placement:'natural',...media}
         }else{
           if(input.placement!==undefined||![input.xPx,input.yPx,input.wPx,input.hPx,input.fitWidthPx].every(Number.isFinite)||input.wPx<=0||input.hPx<=0||input.fitWidthPx<320||input.fitWidthPx>4096)throw authError(400)
           const scale=entry.size.cx/input.fitWidthPx
@@ -528,7 +529,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
           if([offset.x,offset.y,offset.cx,offset.cy].some(value=>!Number.isSafeInteger(value)||Math.abs(value)>EMU_MAX)||offset.cx<1||offset.cy<1)throw authError(400)
           command=input.mode==='ink'
             ? {mode:'ink',slide:input.slide,offset,inkPayload:input.inkPayload,...media}
-            : {mode:'insert',slide:input.slide,offset,...media}
+            : {mode:'insert',slide:input.slide,name:input.name,offset,...media}
         }
       }else{
         if(input.mode!=='replace'||input.placement!==undefined||typeof input.sourceId!=='string'||!input.sourceId||input.sourceId.length>256||input.keepSrcRect!==undefined&&typeof input.keepSrcRect!=='boolean')throw authError(400)

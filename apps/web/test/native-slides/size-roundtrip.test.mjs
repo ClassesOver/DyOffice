@@ -774,6 +774,61 @@ async function shapeCanvas(page,slide,box){
  }
 }
 
+test('PowerPoint Slide Zoom keeps desktop thumbnail frames, names and presentation links',{timeout:90000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.layout='LAYOUT_WIDE'
+ for(const color of ['FFFFFF','FF0000','0000FF'])deck.addSlide().background={color}
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer'}))
+ await expect(page.locator('.thumb')).toHaveCount(3)
+ await page.getByRole('button',{name:'Insert',exact:true}).click()
+ await page.getByRole('button',{name:'Zoom',exact:true}).click()
+ await page.getByRole('button',{name:'Slide Zoom',exact:true}).click()
+ const picker=page.getByRole('dialog',{name:'Slide Zoom'}),items=picker.locator('.zoom-dlg-item')
+ await items.nth(1).click()
+ await items.nth(2).click({modifiers:['Control']})
+ const closed=page.waitForResponse(r=>r.url().endsWith('/slides/history-batch-end'))
+ await picker.getByRole('button',{name:'Insert',exact:true}).click()
+ assert.equal((await closed).status(),200)
+ const pictureCount=()=>page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0].nodes.filter(n=>n.type==='picture').length)
+ await expect.poll(pictureCount).toBe(2)
+ await page.getByRole('button',{name:'Undo',exact:true}).click()
+ await expect.poll(pictureCount).toBe(0)
+ await page.getByRole('button',{name:'Redo',exact:true}).click()
+ await expect.poll(pictureCount).toBe(2)
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ const tiles=await page.evaluate(({xml,rels})=>{
+  const parse=text=>new DOMParser().parseFromString(text,'application/xml')
+  const relationships=new Map([...parse(rels).getElementsByTagNameNS('*','Relationship')].map(el=>[el.getAttribute('Id'),el.getAttribute('Target')]))
+  const child=(el,name)=>el.getElementsByTagNameNS('*',name)[0]
+  return [...parse(xml).getElementsByTagNameNS('*','pic')].map(pic=>{
+   const transform=child(pic,'xfrm'),off=child(transform,'off'),ext=child(transform,'ext')
+   return {name:child(pic,'cNvPr').getAttribute('name'),box:[off.getAttribute('x'),off.getAttribute('y'),ext.getAttribute('cx'),ext.getAttribute('cy')].map(n=>Number(n)/9525),
+    image:relationships.get(child(pic,'blip').getAttribute('r:embed')),target:relationships.get(child(pic,'hlinkClick').getAttribute('r:id'))}
+  })
+ },{xml:await saved.file('ppt/slides/slide1.xml').async('string'),rels:await saved.file('ppt/slides/_rels/slide1.xml.rels').async('string')})
+ assert.deepEqual(tiles.map(tile=>tile.box),[[472,262,320,180],[488,278,320,180]])
+ assert.deepEqual(tiles.map(tile=>tile.name),['Slide Zoom 2','Slide Zoom 3'])
+ for(const [i,tile] of tiles.entries()){
+  assert.equal(join('ppt/slides',tile.target),'ppt/slides/slide'+(i+2)+'.xml')
+  const png=PNG.sync.read(await saved.file(join('ppt/slides',tile.image)).async('nodebuffer'))
+  const center=(Math.floor(png.height/2)*png.width+Math.floor(png.width/2))*4
+  assert.deepEqual([...png.data.subarray(center,center+4)],i===0?[255,0,0,255]:[0,0,255,255])
+ }
+ await page.reload()
+ await expect(page.locator('.thumb')).toHaveCount(3)
+ await page.keyboard.press('F5')
+ const show=page.locator('.slideshow'),surface=show.locator('.ss-frame > div').first()
+ await expect(show.locator('.ss-counter')).toHaveText('1 / 3')
+ const bounds=await surface.boundingBox(),point={x:bounds.width/2,y:bounds.height/2}
+ await expect.poll(async()=>{await surface.hover({position:point});return surface.evaluate(el=>el.style.cursor)}).toBe('pointer')
+ await surface.click({position:point})
+ await expect(show.locator('.ss-counter')).toHaveText('3 / 3')
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+})
+
 test('PowerPoint saves live slide numbers, dates and edited outlined WordArt from the ribbon',{timeout:90000},async t=>{
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
  deck.addSlide()
