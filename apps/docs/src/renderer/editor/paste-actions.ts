@@ -17,7 +17,7 @@ import {
 import { isForeignPasteHtml } from './paste-web-html'
 import { pasteTextSlice } from './paste-text'
 
-export type ClipboardPayload = { html: string; text: string; image: Blob | null }
+export type ClipboardPayload = { html: string; text: string; images: Blob[] }
 
 /** A paste-special choice: one of the paste modes, or the bitmap flavor. */
 export type PasteChoice = PasteMode | 'picture'
@@ -141,7 +141,7 @@ export async function pasteHtmlWithRemoteImages(
 }
 
 export async function readClipboardPayload(): Promise<ClipboardPayload> {
-  const payload: ClipboardPayload = { html: '', text: '', image: null }
+  const payload: ClipboardPayload = { html: '', text: '', images: [] }
   try {
     for (const item of await navigator.clipboard.read()) {
       if (!payload.text && item.types.includes('text/plain')) {
@@ -150,8 +150,15 @@ export async function readClipboardPayload(): Promise<ClipboardPayload> {
       if (!payload.html && item.types.includes('text/html')) {
         payload.html = await (await item.getType('text/html')).text()
       }
-      const imageType = item.types.find((type) => type.startsWith('image/'))
-      if (!payload.image && imageType) payload.image = await item.getType(imageType)
+      for (const type of item.types) {
+        if (!['image/png', 'image/jpeg', 'image/gif'].includes(type)) continue
+        try {
+          payload.images.push(await item.getType(type))
+          break
+        } catch {
+          // Try another encoding of this item or continue with the next picture.
+        }
+      }
     }
   } catch {
     try {
@@ -190,24 +197,23 @@ function htmlText(html: string): string {
   }
 }
 
-export function insertBlobImage(editor: Editor, blob: Blob): void {
+export async function insertBlobImages(editor: Editor, blobs: Blob[]): Promise<void> {
   const { current, atSelection, dispose } = pendingDocumentInsertion(editor)
-  const reader = new FileReader()
-  reader.onerror = reader.onabort = () => dispose()
-  reader.onload = async () => {
-    try {
-      if (current() && typeof reader.result === 'string') {
-        await insertImageFromDataUrl(editor, reader.result, 'Image (pasted)', current, atSelection)
-      }
-    } finally {
-      dispose()
-    }
-  }
   try {
-    reader.readAsDataURL(blob)
-  } catch (error) {
+    for (const blob of blobs) {
+      if (!current()) break
+      const dataUrl = await new Promise<string | null>(resolve => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null)
+        reader.onerror = reader.onabort = () => resolve(null)
+        reader.readAsDataURL(blob)
+      })
+      if (dataUrl && current()) {
+        await insertImageFromDataUrl(editor, dataUrl, 'Image (pasted)', current, atSelection)
+      }
+    }
+  } finally {
     dispose()
-    throw error
   }
 }
 
@@ -221,10 +227,10 @@ export function pastePayload(
   payload: ClipboardPayload,
   mode?: PasteChoice,
 ): boolean {
-  const { html, text, image } = payload
+  const { html, text, images } = payload
   if (mode === 'picture') {
-    if (!image) return false
-    insertBlobImage(editor, image)
+    if (!images.length) return false
+    void insertBlobImages(editor, images)
     return true
   }
   if (html) {
@@ -256,8 +262,8 @@ export function pastePayload(
   // image priority mirrors Ctrl+V: a bitmap wins over missing or
   // whitespace-only plain text (OS clipboards often advertise an empty
   // text/plain beside image/png)
-  if (image && !text.trim() && mode !== 'text') {
-    insertBlobImage(editor, image)
+  if (images.length && !text.trim() && mode !== 'text') {
+    void insertBlobImages(editor, images)
     return true
   }
   if (!text) return false

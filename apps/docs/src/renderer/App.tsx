@@ -46,7 +46,7 @@ import { FieldDialog } from './components/FieldDialog'
 import { markdownPasteHtml } from './editor/markdown-paste'
 import { PERSISTABLE_IMAGE_URL } from './editor/persistable-image'
 import { pasteTextSlice, singleCellPasteText } from './editor/paste-text'
-import { insertBlobImage, pasteHtmlWithRemoteImages, pasteRemoteImages } from './editor/paste-actions'
+import { insertBlobImages, pasteHtmlWithRemoteImages, pasteRemoteImages } from './editor/paste-actions'
 import {
   imageFilesFromDataTransfer,
   insertImageFilesAt,
@@ -1538,7 +1538,7 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
         // source URL (browser "Copy image" does that) — Word pastes the picture
         if (imageFile && (!text.trim() || imageOnlyHtml)) {
           const ed = editorRef.current
-          if (ed) insertBlobImage(ed, imageFile)
+          if (ed) void insertBlobImages(ed, [imageFile])
           return true
         }
         // bitmap-less web image copy: load the referenced image through the

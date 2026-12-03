@@ -104,6 +104,28 @@ async function testLocalPictures(t,method){
   await expect(images).toHaveCount(3,{timeout:7000})
   await page.keyboard.insertText('Continued here. ')
   assert.deepEqual(fetched,urls)
+ }else if(method==='ribbon-paste'||method==='paste-special'){
+  const special=method==='paste-special'
+  await page.evaluate(({pictures,special})=>{
+   const items=pictures.map(({type,base64},index)=>{
+    const image=new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type})
+    const flavors={[type]:image}
+    if(special&&index===0)flavors['text/plain']=new Blob(['Alternate clipboard text'],{type:'text/plain'})
+    return new ClipboardItem(flavors)
+   })
+   Object.defineProperty(navigator.clipboard,'read',{configurable:true,value:async()=>items})
+  },{pictures:fixtures.map(({buffer},index)=>({type:['image/png','image/jpeg','image/gif'][index],base64:buffer.toString('base64')})),special})
+  await editor.click()
+  await page.getByRole('button',{name:'Home',exact:true}).click()
+  if(special){
+   await page.getByTestId('ribbon-paste-menu').click()
+   await page.getByRole('menuitem',{name:'Paste Special…'}).click()
+   const dialog=page.getByRole('dialog',{name:'Paste Special'})
+   await dialog.getByText('Picture',{exact:true}).click()
+   await dialog.getByRole('button',{name:'OK',exact:true}).click()
+  }else{
+   await page.locator('button[aria-label="Paste"]').click()
+  }
  }else if(method==='drop'||method==='file-paste'){
   const unsupported={name:'masquerading.png',mimeType:'application/octet-stream',buffer:Buffer.from(webp,'base64')}
   const malformed={name:'invalid.png',mimeType:'application/octet-stream',buffer:Buffer.from('not a picture')}
@@ -176,6 +198,9 @@ async function testLocalPictures(t,method){
   assert.doesNotMatch(xml,/ReplacePictures/)
   assert.match(xml.replace(/<[^>]+>/g,''),/Typing during paste\. Still here\./)
   assert.ok(xml.indexOf('Typing during paste')<xml.indexOf('<w:drawing>'))
+ }
+ if(['ribbon-paste','paste-special','file-paste'].includes(method)){
+  assert.doesNotMatch(await doc.file('word/document.xml').async('string'),/Alternate clipboard text/)
   const sources=await images.evaluateAll(nodes=>nodes.map(img=>img.getAttribute('src')))
   assert.deepEqual(sources.map(src=>Buffer.from(src.split(',')[1],'base64')),fixtures.map(file=>file.buffer))
  }
@@ -185,6 +210,8 @@ async function testLocalPictures(t,method){
 test('Word inserts local PNG JPEG and GIF when the browser reports an unknown MIME type',{timeout:65000},t=>testLocalPictures(t,'picker'))
 test('Word drops local PNG JPEG and GIF when the browser reports an unknown MIME type',{timeout:65000},t=>testLocalPictures(t,'drop'))
 test('Word pastes multiple local image files with unknown MIME types in clipboard order',{timeout:65000},t=>testLocalPictures(t,'file-paste'))
+test('Word ribbon Paste inserts all clipboard pictures in order',{timeout:65000},t=>testLocalPictures(t,'ribbon-paste'))
+test('Word Paste Special inserts all clipboard pictures when the picture format is selected',{timeout:65000},t=>testLocalPictures(t,'paste-special'))
 test('Word pastes remote pictures with their original bytes when cross-origin access is denied',{timeout:65000},t=>testLocalPictures(t,'paste'))
 test('Word pastes webpage text and embeds remote pictures in their original order',{timeout:65000},t=>testLocalPictures(t,'mixed-paste'))
 

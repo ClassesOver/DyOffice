@@ -24,7 +24,7 @@ export function availableFlavors(payload: ClipboardPayload): Flavor[] {
   const flavors: Flavor[] = []
   if (payload.html) flavors.push('html')
   if (payload.text.trim() || payload.html) flavors.push('text')
-  if (payload.image) flavors.push('picture')
+  if (payload.images.length) flavors.push('picture')
   return flavors
 }
 

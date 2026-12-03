@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Editor } from '@tiptap/core'
 import { editorExtensions } from '../src/renderer/editor/extensions'
-import { pastePayload, pasteFromClipboard } from '../src/renderer/editor/paste-actions'
+import { insertBlobImages, pastePayload, pasteFromClipboard } from '../src/renderer/editor/paste-actions'
 
 let editor: Editor
 let reader: ControlledReader
@@ -16,7 +16,7 @@ class ControlledReader {
   async finish() { this.result = 'data:image/png;base64,cHJpdmF0ZQ=='; await this.onload?.() }
 }
 const doc = (text: string) => ({ type: 'doc', content: [{ type: 'docParagraph', content: [{ type: 'text', text }] }] })
-const paste = () => pastePayload(editor, { html: '', text: '', image: new Blob(['private']) }, 'picture')
+const paste = () => pastePayload(editor, { html: '', text: '', images: [new Blob(['private'])] }, 'picture')
 const images = () => { const out: string[] = []; editor.state.doc.descendants(n => { if (n.attrs.blockType === 'image') out.push(n.attrs.imageDataUrl) }); return out }
 const tick = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
 beforeEach(() => {
@@ -77,7 +77,25 @@ it.each(['error', 'abort', 'success', 'decodeError', 'replacement'])('releases t
     if (event !== 'replacement') finishDecode(event === 'decodeError')
     await pending
   }
-  expect(off).toHaveBeenCalledWith('transaction', callback)
+  await vi.waitFor(() => expect(off).toHaveBeenCalledWith('transaction', callback))
+})
+
+it('stops a bitmap batch when the document is replaced between images', async () => {
+  const blobs = Array.from({ length: 3 }, () => new Blob(['private']))
+  const pending = insertBlobImages(editor, blobs)
+  const first = reader
+  await first.finish()
+  await tick()
+  finishDecode()
+  await vi.waitFor(() => expect(reader).not.toBe(first))
+  expect(images()).toHaveLength(1)
+  const second = reader
+  editor.commands.setContent(doc('replacement'))
+  await second.finish()
+  await pending
+  expect(reader).toBe(second)
+  expect(images()).toHaveLength(0)
+  expect(editor.getText()).toBe('replacement')
 })
 
 it('does not paste clipboard read result into replacement document', async () => {
@@ -102,7 +120,7 @@ it('keeps clipboard read valid through ordinary editing', async () => {
   resolve([{ types: ['image/png'], getType: async () => new Blob(['private']) }])
   expect(await pending).toBe(true)
   const decoding = reader.finish(); await tick(); finishDecode(); await decoding
-  expect(images()).toHaveLength(1)
+  await vi.waitFor(() => expect(images()).toHaveLength(1))
   editor.commands.insertContent(' again')
   expect(editor.state.doc.firstChild?.textContent).toBe('edit againorig')
 })
