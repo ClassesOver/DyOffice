@@ -29,6 +29,8 @@ export interface RenderNodeBase {
   box: PlacedBox
   /** Source Slide element id, used by the edit layer to locate write-backs */
   sourceId: string
+  /** Object name from cNvPr, used for selection exports and identifying editor-created objects. */
+  name?: string
   /** Durable element id ("e_*", from a16:creationId / cNvPr bytes): survives
       save→reopen, reparse and group/ungroup — what the AI layer shows and accepts */
   durableId?: string
@@ -383,8 +385,6 @@ export interface PictureRenderNode extends RenderNodeBase {
   shadow?: RenderShadow
   glow?: RenderGlow
   reflection?: RenderReflection
-  /** Source element cNvPr name (the edit layer identifies its own elements, e.g. freehand ink) */
-  name?: string
   /** Source element cNvPr descr payload (freehand ink vector points etc.) */
   descr?: string
 }

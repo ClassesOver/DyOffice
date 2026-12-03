@@ -224,6 +224,7 @@ function buildNode(
   // Group children resolve through the parent's bytes (their creationId lives
   // there), keeping the id continuous across group/ungroup.
   if (node) {
+    if (el.name) node.name = el.name
     const durable = parentGroup ? groupChildDurableId(parentGroup, el) : elementDurableId(el)
     if (durable) node.durableId = durable
   }
@@ -665,7 +666,6 @@ function buildPicture(
     ...(el.media ? { media: el.media.kind } : {}),
     ...(el.model3d ? { model3d: { ...el.model3d.rot } } : {}),
     ...(el.redact ? { redact: el.redact } : {}),
-    ...(el.name ? { name: el.name } : {}),
     ...(el.descr ? { descr: el.descr } : {}),
     ...(el.fill && el.fill.type !== 'none' ? { fill: resolveFill(el.fill, vp, media) } : {}),
     // clrChange applies to the metafile playback result including that white DC:

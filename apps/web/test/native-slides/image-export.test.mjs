@@ -2143,7 +2143,12 @@ test('Web presenter opens and exits without a second display or an unhandled err
 
 test('Web Save as Picture downloads a transparent PNG from the selection context menu',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
-  const {file}=await importFile(f,f.alice.token,await readFile(deckFixture),'picture.pptx')
+  const archive=await JSZip.loadAsync(await readFile(deckFixture))
+  const slidePath='ppt/slides/slide1.xml'
+  const slide=await archive.file(slidePath).async('string')
+  assert.ok(slide.includes('name="TextBox 2"'))
+  archive.file(slidePath,slide.replace('name="TextBox 2"',`name="CON.${'图'.repeat(100)}"`))
+  const {file}=await importFile(f,f.alice.token,await archive.generateAsync({type:'nodebuffer'}),'picture.pptx')
   await f.preferences.update(f.alice.token,{theme:'light'})
   await openDeck(f,file.fileId,'light')
   const point=await page.evaluate(async()=>{
@@ -2160,8 +2165,12 @@ test('Web Save as Picture downloads a transparent PNG from the selection context
     page.waitForEvent('download',{timeout:8000}),
     page.getByText('Save as Picture…',{exact:true}).click({timeout:6000}),
   ])
-  assert.match(download.suggestedFilename(),/\.png$/i)
-  const png=await readFile(await download.path())
+  assert.equal(download.suggestedFilename(),'_CON.'+'图'.repeat(82)+'.png')
+  const directory=await mkdtemp(join(tmpdir(),'slides-picture-'))
+  t.after(()=>rm(directory,{recursive:true,force:true}))
+  const path=join(directory,download.suggestedFilename())
+  await download.saveAs(path)
+  const png=await readFile(path)
   assert.deepEqual([...png.subarray(0,8)],[137,80,78,71,13,10,26,10])
   assert.ok(imageSizeFromBytes(png)?.w>0)
   const alpha=PNG.sync.read(png).data.filter((_,index)=>index%4===3)
@@ -3240,7 +3249,8 @@ test('PPTX exports a playable MP4 from the visible slides of the current Web dra
   const hidden='ppt/slides/slide2.xml'
   archive.file(hidden,(await archive.file(hidden).async('string')).replace(/<p:sld(?=\s)/,'<p:sld show="0"'))
   const original=await archive.generateAsync({type:'nodebuffer'})
-  const {file}=await importFile(f,f.alice.token,original,'Quarterly review.pptx')
+  const videoStem='CON.'+'Q'.repeat(200)
+  const {file}=await importFile(f,f.alice.token,original,videoStem+'.pptx')
   await openDeck(f,file.fileId,'light')
   await page.getByRole('button',{name:'Design',exact:true}).click()
   await page.getByRole('button',{name:'Slide Size',exact:true}).click()
@@ -3257,7 +3267,7 @@ test('PPTX exports a playable MP4 from the visible slides of the current Web dra
     page.waitForEvent('download',{timeout:45000}),
     dialog.getByRole('button',{name:'Create Video',exact:true}).click(),
   ])
-  assert.equal(download.suggestedFilename(),'Quarterly review.mp4')
+  assert.equal(download.suggestedFilename(),'_'+videoStem+'.mp4')
   const encoded=await readFile(await download.path())
   assert.equal(encoded.toString('ascii',4,8),'ftyp')
   const readVideo=bytes=>page.evaluate(base64=>new Promise((resolve,reject)=>{

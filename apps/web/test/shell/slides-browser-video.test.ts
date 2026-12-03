@@ -49,8 +49,8 @@ test('streams positioned MP4 writes past the download limit to the selected file
   vi.stubGlobal('showSaveFilePicker',pick)
   try{
     const download=vi.fn(),{api,active,pickVideoSaveFile}=createBrowserVideoFiles(()=>true,download)
-    const target=await pickVideoSaveFile!('Deck?.mp4')
-    expect(pick).toHaveBeenCalledWith(expect.objectContaining({suggestedName:'Deck_.mp4'}))
+    const target=await pickVideoSaveFile!('CON.'+'映'.repeat(82)+'🎬.mp4')
+    expect(pick).toHaveBeenCalledWith(expect.objectContaining({suggestedName:'_CON.'+'映'.repeat(82)+'.mp4'}))
     expect(target?.name).toBe('My film.mp4')
     const id=target!.id
     const data=Uint8Array.of(1,2,3)
