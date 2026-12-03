@@ -1,6 +1,6 @@
 import {bindFileChat,type AgentMessage,type AgentTransport,type FileChatTurn,type VisibleChatAttachment,type VisibleChatMessage} from '@genoffice/agent-core'
 
-type Message={turnId:string;role:'user'|'assistant';text:string;seq:number;state:'streaming'|'done'|'failed';sender?:'dsh';attachments?:VisibleChatAttachment[]}
+type Message={turnId:string;role:'user'|'assistant';text:string;seq:number;state:'streaming'|'done'|'failed';sender?:'dsh';scope?:VisibleChatMessage['scope'];attachments?:VisibleChatAttachment[]}
 type Stored=Message&{order:number}
 type Batch={cursor:number;messages:Stored[];hasMore:boolean}
 type Request=<T>(path:string,method:string,body:unknown,signal:AbortSignal)=>Promise<T>
@@ -90,7 +90,11 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     const attachments=message.attachments?.slice(0,20).map(({name,ext,sizeBytes})=>({
       name:name.replace(/\0/g,'').slice(0,255).replace(/[\uD800-\uDBFF]$/u,''),ext,sizeBytes,
     })).filter(a=>a.name&&/^[a-z0-9]{1,12}$/.test(a.ext)&&Number.isSafeInteger(a.sizeBytes)&&a.sizeBytes>0&&a.sizeBytes<=50*1024*1024)
-    put({turnId,role:'user',state:'done',seq:0,text:bounded(message.text),...(message.sender&&{sender:message.sender}),...(attachments?.length&&{attachments})})
+    // Only the visible quote is part of the transcript; the model's selection context can be much larger.
+    const quote=message.scope
+    const cleanQuote=(value:string,limit:number)=>value.replace(/\0/g,'').slice(0,limit).replace(/[\uD800-\uDFFF]/gu,'�')
+    const scope=quote&&{label:cleanQuote(quote.label,255),text:cleanQuote(quote.text,201)}
+    put({turnId,role:'user',state:'done',seq:0,text:bounded(message.text),...(scope?.label&&scope.text&&{scope}),...(message.sender&&{sender:message.sender}),...(attachments?.length&&{attachments})})
     put({turnId,role:'assistant',state:'streaming',seq:1,text:''})
     return attach(turnId,loop,1)
   }

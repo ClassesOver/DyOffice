@@ -215,7 +215,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
     activeImages.current=images
    }
    const prompt=context?`${instruction}\n\nOpen file context:\n${context}`:instruction
-   loop.run(withAttachedSkills(prompt,skillBodies),attachments.flatMap(file=>file.image?[file.image]:[]),skillBodies.length?instruction:undefined,continuationToken?undefined:{text:instruction,attachments})
+   loop.run(withAttachedSkills(prompt,skillBodies),attachments.flatMap(file=>file.image?[file.image]:[]),skillBodies.length?instruction:undefined,continuationToken?undefined:{text:instruction,attachments,...(scope?.text&&{scope:{label:scope.label,text:scope.text}})})
    return true
   }catch(error){if(token)assistant.control?.endRun?.(token,{text:String(error),cancelled:false,failed:true});runToken.current=undefined;clearActiveAttachments();setBusy(false);return false}
  }

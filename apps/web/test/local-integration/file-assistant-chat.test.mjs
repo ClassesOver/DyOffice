@@ -22,13 +22,18 @@ test('two authenticated sessions share a file conversation without replaying, re
   assert.equal((await post(f.alice.token,{updates:[{...assistant,sender:'dsh'}]})).statusCode,400)
   assert.equal((await post(f.alice.token,{updates:[{...assistant,toolArguments:{private:true}}]})).statusCode,400)
   assert.equal((await post(f.alice.token,{updates:[{...assistant,attachments}]})).statusCode,400)
-  const sent=await post(f.alice.token,{updates:[{...question,attachments},assistant]})
+  const scope={label:'Page 1 · 2 words',text:'Quoted passage'}
+  for(const update of [{...assistant,scope},{...question,scope:{...scope,text:'x'.repeat(202)}},{...question,scope:{...scope,text:'invalid\0quote'}}]){
+    assert.equal((await post(f.alice.token,{updates:[update]})).statusCode,400)
+  }
+  const sent=await post(f.alice.token,{updates:[{...question,attachments,scope},assistant]})
   assert.equal(sent.statusCode,200)
   const first=(await post(peer,{})).json()
   assert.deepEqual(first,sent.json())
   assert.deepEqual(first.messages.map(m=>m.role),['user','assistant'])
   assert.equal(first.messages[0].sender,'dsh')
   assert.deepEqual(first.messages[0].attachments,attachments)
+  assert.deepEqual(first.messages[0].scope,scope)
   assert.equal((await post(peer,{},another)).json().messages.length,0)
   const final={...assistant,text:'Done',seq:2,state:'done'}
   const [one,two]=await Promise.all([post(f.alice.token,{updates:[final]}),post(peer,{updates:[{...assistant,seq:1,text:'Thinking'}]})])
