@@ -106,8 +106,30 @@ test('actual Ribbon size plus mounted link, run link, animation and chart APIs s
  const location=confirmation.getByRole('combobox',{name:'Folder',exact:true})
  await expect(location).toHaveValue(sourceFolder.id)
  await location.selectOption(presentationFolder.id)
- await confirmation.getByRole('button',{name:'Save copy',exact:true}).click()
- await expect(page.getByText('Saved copy: Manual presentation copy.pptx',{exact:true})).toBeVisible({timeout:30000})
+ const copyEvents=[]
+ function record(request,outcome){
+  const path=new URL(request.url()).pathname
+  const phase=path.endsWith('/slides/export')?'export'
+   :path.endsWith('/files/uploads')?'prepare'
+   :path.endsWith('/content')?'content'
+   :path.endsWith('/finish')?'finish'
+   :path.includes('/revisions/')?'revision'
+   :path.startsWith('/api/v1/auth/')?'auth':undefined
+  if(phase)copyEvents.push([phase,outcome])
+ }
+ const started=request=>record(request,'started')
+ const answered=response=>record(response.request(),response.status())
+ const failed=request=>record(request,'failed')
+ page.on('request',started).on('response',answered).on('requestfailed',failed)
+ try{
+  await confirmation.getByRole('button',{name:'Save copy',exact:true}).click()
+  await expect(page.getByText('Saved copy: Manual presentation copy.pptx',{exact:true})).toBeVisible({timeout:30000})
+ }catch(error){
+  t.diagnostic('PowerPoint Save As requests '+JSON.stringify(copyEvents))
+  throw error
+ }finally{
+  page.off('request',started).off('response',answered).off('requestfailed',failed)
+ }
  const manualCopy=(await f.files.listFiles(f.alice.token)).files.find(item=>item.name==='Manual presentation copy.pptx')
  assert.ok(manualCopy)
  assert.ok((await workspace.listFiles(f.alice.token,{folderId:presentationFolder.id})).files.some(item=>item.id===manualCopy.id))
@@ -366,6 +388,41 @@ test('actual Ribbon size plus mounted link, run link, animation and chart APIs s
   assert.ok(request.messages[0].text.includes('Overview'))
  }
  assert.deepEqual(errors,[],JSON.stringify(responses.filter(([status])=>status>=400)))
+})
+
+test('PowerPoint Save As clears a failed content upload and retries with the latest notes',{timeout:90000},async t=>{
+ const {page,f,id,file,original}=await openPresentation(t)
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ const setNotes=text=>page.evaluate(text=>window.slidesApi.setNotes({slideIndex:0,text}),text)
+ const name='Retry presentation.pptx',later='Notes edited after the failed upload'
+ const saveCopy=async()=>{
+  await page.keyboard.press('ControlOrMeta+Shift+s')
+  const dialog=page.getByRole('dialog',{name:'Save a copy to your workspace'})
+  await dialog.getByRole('textbox',{name:'File name'}).fill(name)
+  await dialog.getByRole('button',{name:'Save copy',exact:true}).click()
+ }
+ assert.equal(await setNotes('Notes before upload'),true)
+ let uploadUrl
+ await page.route('**/api/v1/uploads/*/content',route=>{
+  uploadUrl=route.request().url().replace(/\/content$/,'')
+  return route.fulfill({status:503,json:{}})
+ },{times:1})
+ const cleanup=page.waitForResponse(response=>response.url()===uploadUrl&&response.request().method()==='DELETE')
+ await saveCopy()
+ assert.ok((await cleanup).ok())
+ await expect(page.getByText('Could not save the copy. The source presentation and its unsaved changes are still intact.',{exact:true})).toBeVisible()
+ assert.deepEqual((await f.files.listFiles(f.alice.token)).files.map(item=>item.id),[id])
+ assert.equal(await page.evaluate(()=>window.slidesApi.getNotes(0)),'Notes before upload')
+ assert.equal(await setNotes(later),true)
+ await saveCopy()
+ await expect(page.getByText('Saved copy: '+name,{exact:true})).toBeVisible()
+ const copies=(await f.files.listFiles(f.alice.token)).files.filter(item=>item.id!==id)
+ assert.deepEqual(copies.map(item=>item.name),[name])
+ const copy=copies[0]
+ const zip=await JSZip.loadAsync(await f.files.readFile(f.alice.token,copy.id,copy.revision))
+ assert.ok((await zip.file('ppt/notesSlides/notesSlide1.xml').async('string')).includes(later))
+ assert.equal((await f.files.openFile(f.alice.token,id)).file.revision,file.file.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
 })
 
 test('PowerPoint Save As confirms the original upload and keeps later notes in the draft',{timeout:90000},async t=>{

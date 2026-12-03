@@ -23,6 +23,10 @@
 | PowerPoint | 核对可编辑形状、链接、动画、图表、另存副本及回执确认。两种主题下检查形状填充色、重新编辑和 PNG/JPEG 导出。综合用例首次在另存副本时显示失败，同一构建的两次独立复跑均通过，首次失败原因尚未定位。[保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [主题与导出](../../../apps/web/test/native-slides/image-export.test.mjs) |
 | PDF | 普通页面和旋转裁切页面各用同一份原始字节在两种主题下添加表单勾选。保存下载并重开后，两种主题的逐页 PDFium 像素哈希一致，未编辑页与原件一致。另验证页序调整后的表单、文字与图片编辑、保存回执恢复。[PDF 回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) |
 
+### PowerPoint 另存副本失败后的恢复
+
+在同一产品构建上，Chromium 模拟副本内容上传返回 503。编辑器成功删除临时上传，工作区只保留原文件，草稿备注仍可读取。继续修改备注并再次另存后，工作区只有一份新副本，解包 PPTX 可读到最新备注，原件的修订号和字节保持一致。打印后另存的综合用例已增加失败时的请求阶段与 HTTP 状态记录，便于区分导出、上传和确认环节。此前综合用例的间歇失败原因仍待定位。[另存与恢复用例](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
+
 ### 其他定向复验
 
 Word 和 PowerPoint 的“重新生成”沿用上一条问题的技能和附件。Chromium 先发送带文件和技能的问题，再为下一条草稿选择另一项技能。点击重新生成后，模拟模型收到原问题和原技能正文，消息显示原附件名称，输入框内的草稿及其技能保留，文件修订号保持一致。[Word 和 PowerPoint 重新生成回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)
