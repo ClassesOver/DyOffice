@@ -303,7 +303,9 @@ test('native Sheets keeps shared formulas editable after replacing their master 
  await page.locator('.qa-btn').first().click()
  const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
  await expect.poll(revision,{timeout:30000}).not.toBe(file.revision)
- const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+ const firstRevision=await revision()
+ const firstBytes=await f.files.readFile(f.alice.token,file.fileId,firstRevision)
+ const saved=await JSZip.loadAsync(firstBytes)
  const xml=await saved.file(path).async('string')
  assert.match(xml,/<f>A2\*2<\/f>/)
  assert.match(xml,/<f>A3\*2<\/f>/)
@@ -311,6 +313,27 @@ test('native Sheets keeps shared formulas editable after replacing their master 
  await page.reload()
  await ready()
  await expect.poll(cells).toEqual(expected)
+ await page.evaluate(async()=>{
+  const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet()
+  await sheet.getRange('B2').setValue('=A2+3')
+ })
+ const edited=[['',11],['=A2+3',23],['=A3*2',84]]
+ await expect.poll(cells).toEqual(edited)
+ await page.locator('.qa-btn').first().click()
+ await expect.poll(revision,{timeout:30000}).not.toBe(firstRevision)
+ const second=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+ const stored=await page.evaluate(xml=>{
+  const doc=new DOMParser().parseFromString(xml,'application/xml')
+  return ['B2','B3'].map(ref=>{
+   const cell=doc.querySelector('c[r="'+ref+'"]')
+   return [cell.querySelector('f').textContent,cell.querySelector('v')?.textContent]
+  })
+ },await second.file(path).async('string'))
+ assert.deepEqual(stored,[['A2+3','23'],['A3*2','84']])
+ await page.reload()
+ await ready()
+ await expect.poll(cells).toEqual(edited)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,firstRevision),firstBytes)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
 })
 
