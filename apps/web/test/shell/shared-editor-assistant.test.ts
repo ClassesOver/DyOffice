@@ -330,7 +330,7 @@ test.each([false,true])('an interrupted Office turn restores the draft only befo
  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'更新 PDF');input.dispatchEvent(new Event('input',{bubbles:true}))})
  const send=()=>act(async()=>f.host.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.click())
  await send()
- expect(f.host.querySelector('[role="alert"]')?.textContent).toContain('AI stream unavailable')
+ expect(f.host.querySelector((mutated?'.ai-msg-assistant':'.ai-msg-user')+' [role="alert"]')?.textContent).toContain('AI stream unavailable')
  expect(executeTool).toHaveBeenCalledTimes(mutated?1:0)
  expect(input.value).toBe(mutated?'':'更新 PDF')
  expect(f.stream).toHaveBeenCalledTimes(mutated?2:1)
@@ -386,6 +386,28 @@ test('an interrupted PDF request stays retryable while the user edits another dr
  }
  await act(async()=>{const cb=f.stream.mock.calls[2]![1];cb.onDelta('Recovered');cb.onDone()})
  expect(f.host.querySelector('.ai-retry-btn')).toBeNull()
+})
+
+test('PDF keeps each failed request and its reason together until that request is retried',async()=>{
+ const f=fixture()
+ f.stream.mockImplementation((_input,callbacks)=>{
+  const n=f.stream.mock.calls.length
+  if(n<3)callbacks.onError('Failure '+n)
+  else callbacks.onDelta('Recovered')
+  callbacks.onDone();return {cancel(){}}
+ })
+ await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant:f.assistant,lang:'en',preset:{text:'First question',nonce:1}})))
+ const input=f.host.querySelector('textarea')!
+ await act(async()=>{
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'Second question')
+  input.dispatchEvent(new Event('input',{bubbles:true}))
+ })
+ await act(async()=>f.host.querySelector<HTMLButtonElement>('[aria-label="Send"]')!.click())
+ const failed=Array.from(f.host.querySelectorAll('.ai-msg-user'))
+ expect(failed.map(row=>row.querySelector('[role="alert"]')?.textContent)).toEqual(['Failure 1','Failure 2'])
+ await act(async()=>failed[0]!.querySelector<HTMLButtonElement>('.ai-retry-btn')!.click())
+ expect(Array.from(f.host.querySelectorAll('[role="alert"]'),node=>node.textContent)).toEqual(['Failure 2'])
+ expect(input.value).toBe('Second question')
 })
 
 test('closing the shared assistant cancels an in-flight tool before its result can continue the conversation',async()=>{

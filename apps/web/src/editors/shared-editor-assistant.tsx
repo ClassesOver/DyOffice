@@ -18,7 +18,7 @@ type SelectionSnapshot={quote:AiScopeQuoteData|undefined;context:string}|null
 type ComposerDraft={selection?:SelectionSnapshot;text:string;files:DraftFile[];skills:string[];version:number}
 type RetryMessage={userId:number;draft:ComposerDraft;skillBodies:readonly AttachedSkill[]}
 type AssistantPreset={text:string;nonce:number}
-type ChatItem={id:number;failure?:RetryMessage|undefined;role:'user'|'assistant';text:string;sender?:'dsh';scope?:AiScopeQuoteData|undefined;files?:AiAttachmentLike[];previews?:Record<string,string>;skills?:string[];usage?:AgentTokenUsage;notice?:string;stopped?:boolean;tools?:ToolActivity[]}
+type ChatItem={id:number;failure?:(RetryMessage&{reason:string})|undefined;role:'user'|'assistant';text:string;sender?:'dsh';scope?:AiScopeQuoteData|undefined;files?:AiAttachmentLike[];previews?:Record<string,string>;skills?:string[];usage?:AgentTokenUsage;notice?:string;stopped?:boolean;tools?:ToolActivity[]}
 type ImageAttachments=ReadonlyMap<string,{name:string;image:AgentImage}>
 const toolImageAttachments=new WeakMap<AbortSignal,ImageAttachments>()
 function imagePreview(image:AgentImage){
@@ -171,7 +171,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
      recoverableDraft.current=undefined
      localEdit.current=undefined
      if(unsent){
-      setItems(current=>current.map(item=>item.id===unsent.userId?{...item,failure:unsent}:item))
+      setItems(current=>current.map(item=>item.id===unsent.userId?{...item,failure:{...unsent,reason:message}}:item))
       const original=unsent.draft
       if(unsent.restoreComposer&&original.version===draftVersion.current){
        setRestored(original);setDraft(original.text);setFiles(original.files);setSkills(original.skills)
@@ -180,8 +180,13 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
      clearActiveAttachments()
      const token=runToken.current;runToken.current=undefined
      if(token)assistant.control?.endRun?.(token,{text:message,cancelled:false,failed:true})
-     patchReply(last=>({tools:last.tools?.filter(tool=>!tool.running)}))
-     setError(message);setBusy(false)
+     const noticeId=seq.current++
+     setItems(current=>{
+      const last=current.at(-1)
+      if(last?.role!=='assistant')return [...current,{id:noticeId,role:'assistant',text:'',notice:message}]
+      return [...current.slice(0,-1),{...last,...(!unsent&&{notice:message}),tools:last.tools?.filter(tool=>!tool.running)}]
+     })
+     setBusy(false)
     },
    },
   })
@@ -417,8 +422,9 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
     {item.role==='user'?<span dir="auto" style={{whiteSpace:'pre-wrap'}}>{item.text}</span>:<Markdown text={item.text} nav={assistantNav}/>}
     <AiSkillChips lang={lang} names={item.skills??[]}/>
    </>}
-   {item.failure&&assistant.workspace.isOffice()&&!busy&&<div className="ai-msg-undelivered">
-    {pdfStrings[lang].aiUndelivered} <button type="button" className="ai-retry-btn" disabled={readingSkills||attaching} onClick={()=>item.failure&&retryMessage(item.failure)}>{pdfStrings[lang].aiRetry}</button>
+   {item.failure&&<div className="ai-msg-undelivered">
+    {pdfStrings[lang].aiUndelivered} <span role="alert">{item.failure.reason}</span>
+    {assistant.workspace.isOffice()&&!busy&&<button type="button" className="ai-retry-btn" disabled={readingSkills||attaching} onClick={()=>item.failure&&retryMessage(item.failure)}>{pdfStrings[lang].aiRetry}</button>}
    </div>}
    {item.stopped&&<small className="assistant-reply-status">{pdfStrings[lang].aiStopped}</small>}
    {item.notice&&<p role="alert">{item.notice}</p>}
