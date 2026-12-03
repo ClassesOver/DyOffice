@@ -39,14 +39,14 @@ function setEntry(archive: PackageArchive, path: string, xml: string): void {
   archive.entries.set(path, Buffer.from(xml, 'utf8'))
 }
 
-/** Unescape XML text (for reading <a:t>). */
+const namedEntities: Record<string, string> = {
+  '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'",
+}
+
+/** Decode each reference once, even when the decoded character starts another reference. */
 export function unescapeXml(s: string): string {
-  return decodeNumericCharRefs(s)
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, '&')
+  return s.replace(/&(?:amp|lt|gt|quot|apos|#(?:x[0-9a-fA-F]+|[0-9]+));/g,
+    reference => namedEntities[reference] ?? decodeNumericCharRefs(reference))
 }
 
 /** Path of the slide's notesSlide part (null if there is no notes slide). */

@@ -101,6 +101,34 @@ test('Web replacement renders only matching pages and retains deck order after u
 
 })
 
+test('Web preserves literal XML references in imported speaker notes across edit, export and undo',async t=>{
+ const loadDeck=async()=>{
+  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+  const deck=new PptxGenJS()
+  deck.addSlide().addNotes('ENTITY_SAMPLE')
+  const zip=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer'}))
+  const path='ppt/notesSlides/notesSlide1.xml'
+  const xml=await zip.file(path).async('string')
+  zip.file(path,xml.replace('ENTITY_SAMPLE','&#38;lt; &#x26;amp; &amp;#60; &#x1F642;'))
+  return zip.generateAsync({type:'nodebuffer'})
+ }
+ const {bridge,app,fileId,revision,editorId}=await nativeSlidesBridge(t,undefined,loadDeck)
+ const {api}=bridge
+ await api.openPptx(960)
+ const original='&lt; &amp; &#60; 🙂'
+ assert.equal(await api.getNotes(0),original)
+ const edited=original+' 讲解'
+ assert.equal(await api.setNotes({slideIndex:0,text:edited}),true)
+ assert.equal(await api.getNotes(0),edited)
+ const saved=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/export`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:1}})
+ assert.equal(saved.statusCode,200)
+ const reopened=await nativeSlidesBridge(t,undefined,()=>saved.rawPayload)
+ await reopened.bridge.api.openPptx(960)
+ assert.equal(await reopened.bridge.api.getNotes(0),edited)
+ await api.undo()
+ assert.equal(await api.getNotes(0),original)
+})
+
 test('Web theme changes refresh scheme colors, survive export and undo in one step',async t=>{
  const loadDeck=async()=>{
   const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
