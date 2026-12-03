@@ -33,6 +33,30 @@ async function lockImportFolder(connection: PoolClient, principal: BusinessPrinc
   if (!folder.rowCount) throw authError(404)
 }
 
+async function fileFolderId(connection: PoolClient, principal: BusinessPrincipal, fileId: string) {
+  return (await connection.query<{folder_id:string|null}>(
+    'SELECT folder_id FROM workspace_file_state WHERE deployment_id=$1 AND owner_id=$2 AND file_id=$3 FOR SHARE',
+    [...scope(principal),fileId],
+  )).rows[0]?.folder_id ?? null
+}
+
+async function availableGeneratedName(connection: PoolClient, principal: BusinessPrincipal, folderId: string|null, name: string) {
+  const dot = name.lastIndexOf('.'), stem = name.slice(0,dot), extension = name.slice(dot)
+  const prefix = fitFileStem(stem,`-${Number.MAX_SAFE_INTEGER}${extension}`)
+  const names = (await connection.query<{name:string}>(`SELECT lower(f.name) AS name FROM files f
+    LEFT JOIN workspace_file_state s ON s.deployment_id=f.deployment_id AND s.owner_id=f.owner_id AND s.file_id=f.id
+    WHERE f.deployment_id=$1 AND f.owner_id=$2 AND f.deleted_at IS NULL AND f.purge_started_at IS NULL
+      AND s.folder_id IS NOT DISTINCT FROM $3::uuid AND starts_with(lower(f.name),lower($4))`,
+    [...scope(principal),folderId,prefix],
+  )).rows
+  const occupied = new Set(names.map(item=>item.name))
+  for (let index = 2; occupied.has(name.toLowerCase());index++) {
+    const ending = `-${index}${extension}`
+    name = fitFileStem(stem,ending)+ending
+  }
+  return name
+}
+
 export interface FilePolicy { quotaBytes?: number; maxUploads?: number; uploadTtlMs?: number }
 
 export function createFileService({ transactions, objects, quotaBytes = 1024 ** 3, maxUploads = 16, uploadTtlMs = 15 * 60_000, capabilities = UNSUPPORTED_CAPABILITIES }: { capabilities?: CapabilityCatalog; transactions: PrincipalTransactions & Partial<Pick<McpPrincipalTransactions, 'withMcpReadTransaction'>>; objects: ObjectStore } & FilePolicy) {
@@ -353,10 +377,7 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
           const {id:sourceId,revision,suffix} = options.copy
           const source = await loadFile(connection,principal,sourceId)
           if (source.current_revision !== revision || source.sha256 !== row.sha256 || source.format !== row.format || source.size !== row.expected_size) throw authError(409)
-          folderId = (await connection.query<{folder_id:string|null}>(
-            'SELECT folder_id FROM workspace_file_state WHERE deployment_id=$1 AND owner_id=$2 AND file_id=$3 FOR SHARE',
-            [...scope(principal),sourceId],
-          )).rows[0]?.folder_id ?? null
+          folderId = await fileFolderId(connection,principal,sourceId)
           const dot = source.name.lastIndexOf('.'), stem = source.name.slice(0,dot), extension = source.name.slice(dot)
           const prefix = fitFileStem(stem,` ${suffix} ${Number.MAX_SAFE_INTEGER}${extension}`)
           const names = (await connection.query<{name:string}>(`SELECT f.name FROM files f
@@ -372,19 +393,7 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
             if (!occupied.has(name)) break
           }
         } else if (options.uniqueGeneratedName) {
-          const dot = name.lastIndexOf('.'), stem = name.slice(0,dot), extension = name.slice(dot)
-          const prefix = fitFileStem(stem,`-${Number.MAX_SAFE_INTEGER}${extension}`)
-          const names = (await connection.query<{name:string}>(`SELECT lower(f.name) AS name FROM files f
-            LEFT JOIN workspace_file_state s ON s.deployment_id=f.deployment_id AND s.owner_id=f.owner_id AND s.file_id=f.id
-            WHERE f.deployment_id=$1 AND f.owner_id=$2 AND f.deleted_at IS NULL AND f.purge_started_at IS NULL
-              AND s.folder_id IS NOT DISTINCT FROM $3::uuid AND starts_with(lower(f.name),lower($4))`,
-            [...scope(principal),folderId,prefix],
-          )).rows
-          const occupied = new Set(names.map(item=>item.name))
-          for (let index = 2; occupied.has(name.toLowerCase());index++) {
-            const ending = `-${index}${extension}`
-            name = fitFileStem(stem,ending)+ending
-          }
+          name = await availableGeneratedName(connection,principal,folderId,name)
         }
         await objects.verifyObject({ key: objectKey(principal,row.revision_id), size: row.expected_size, sha256: row.sha256 })
         await connection.query('INSERT INTO files(id,deployment_id,owner_id,workspace_id,name,format,current_revision,pdf_auto_name_pending,auto_name_pending) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)', [row.file_id,...scope(principal),row.workspace_id,name,row.format,row.revision_id,options.blankPdf===true,row.auto_name_pending])
@@ -550,12 +559,12 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
         if(!row.auto_name_pending||row.current_revision!==rev||row.name!=='未命名.'+row.format)return {renamed:false as const}
         const original=await connection.query("SELECT 1 FROM file_revisions WHERE deployment_id=$1 AND owner_id=$2 AND file_id=$3 AND id=$4 AND source='save'",[...scope(principal),id,rev])
         if(!original.rowCount)return {renamed:false as const}
-        const names=new Set((await connection.query<{name:string}>('SELECT name FROM files WHERE deployment_id=$1 AND owner_id=$2 AND deleted_at IS NULL AND id<>$3',[...scope(principal),id])).rows.map(file=>file.name.toLowerCase()))
         const base=Array.from(stem.replace(new RegExp('\\.'+row.format+'$','i'),'')).slice(0,40).join('').trim().replace(/\.+$/g,'').trim()
         if(!base)return {renamed:false as const}
-        let name=base+'.'+row.format
-        if(name===row.name)return {renamed:false as const}
-        for(let i=2;names.has(name.toLowerCase());i++)name=base+'-'+i+'.'+row.format
+        const candidateName=base+'.'+row.format
+        if(candidateName===row.name)return {renamed:false as const}
+        const folderId=await fileFolderId(connection,principal,id)
+        const name=await availableGeneratedName(connection,principal,folderId,candidateName)
         try{validateFileName(name)}catch{return {renamed:false as const}}
         await connection.query('UPDATE files SET name=$4,auto_name_pending=false,updated_at=clock_timestamp() WHERE deployment_id=$1 AND owner_id=$2 AND id=$3',[...scope(principal),id,name])
         return {renamed:true as const,name}

@@ -3,11 +3,14 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {fileFixture,importFile,docxBytes} from '../helpers/files.mjs'
+import {createWorkspaceService} from '../../server/src/modules/workspace/service.ts'
 import {createLeaseService} from '../../server/src/modules/leases/service.ts'
 import {createRevisionService} from '../../server/src/modules/revisions/service.ts'
 
 test('only saved workspace blanks can take a generated name; collisions and manual names are preserved',async t=>{
  const f=await fileFixture(t,{buildApp:false}),token=f.alice.token
+ const workspace=createWorkspaceService(f.transactions)
+ const folder=await workspace.createFolder(token,{name:'演示报告',parentId:null})
  const leases=createLeaseService({transactions:f.transactions})
  const revisions=createRevisionService({transactions:f.transactions,objects:f.objects,files:f.files})
  async function save(opened,bytes){
@@ -34,6 +37,15 @@ test('only saved workspace blanks can take a generated name; collisions and manu
   const listed=(await f.files.listFiles(token)).files.find(file=>file.id===id)
   assert.equal(listed.name,'季度 汇报-2.'+format)
   assert.equal(listed.revision,saved.revision)
+  const filed=await blank()
+  await workspace.moveFile(token,filed.file.fileId,{folderId:folder.id})
+  const filedSave=await save(filed,bytes)
+  assert.deepEqual(await f.files.nameBlankFile(token,filed.file.fileId,filedSave.revision,'季度/汇报'),{renamed:true,name:'季度 汇报.'+format})
+  const sibling=await blank()
+  await workspace.moveFile(token,sibling.file.fileId,{folderId:folder.id})
+  const siblingSave=await save(sibling,bytes)
+  assert.deepEqual(await f.files.nameBlankFile(token,sibling.file.fileId,siblingSave.revision,'季度/汇报'),{renamed:true,name:'季度 汇报-2.'+format})
+  assert.deepEqual(await f.files.readFile(token,sibling.file.fileId,siblingSave.revision),bytes)
   const manual=await blank(),receipt=await save(manual,bytes)
   await f.files.renameFile(token,manual.file.fileId,'我的文件.'+format)
   await f.files.renameFile(token,manual.file.fileId,blankName)
