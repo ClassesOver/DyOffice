@@ -23,6 +23,7 @@ const EXPORT_ROW_BLOCK = 4096
 
 /** The App refs/state the CSV export needs; built fresh per call. */
 export interface CsvExportContext {
+  getDocumentName?: () => string
   univerRef: { readonly current: UniverRuntime | null }
   lazyWorkbookRef: { readonly current: LazyWorkbookState | null }
   setMessage: (message: string) => void
@@ -287,7 +288,7 @@ export async function captureActiveSheetCsv(
     ctx.setMessage(t('appCsvExportTooLarge'))
     return null
   }
-  const baseName = (state?.file.name ?? 'Book1').replace(/\.[^.]+$/, '')
+  const baseName = (ctx.getDocumentName?.() ?? state?.file.name ?? 'Book1').replace(/\.[^.]+$/, '')
   return {
     fileName: `${baseName}.csv`,
     content,

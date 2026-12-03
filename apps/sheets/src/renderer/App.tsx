@@ -1471,6 +1471,7 @@ export function App({
     return {
       univerRef,
       lazyWorkbookRef,
+      ...(hostRef.current?.getDocumentName && { getDocumentName: hostRef.current.getDocumentName }),
       setMessage,
       requestSaveAs: () => {
         if (hostRef.current?.inPlaceSave) void saveWorkspaceCopy(false, true)
