@@ -16,6 +16,13 @@ test('PDF text validation distinguishes unmatched targets and cannot read or sav
  const input={revision:file.revision,edits:[edit,{...edit,oldText:'Missing text'}]}
  const query=(token,payload)=>f.app.inject({method:'POST',url:`/api/v1/files/${file.fileId}/pdf/text-edits/query`,payload,
   headers:{origin:restrictedOrigin,cookie:SESSION_COOKIE+'='+token,'x-csrf-token':csrf.sessionToken(token)}})
+ const fonts=token=>f.app.inject({method:'POST',url:`/api/v1/files/${file.fileId}/pdf/edit-fonts/query`,payload:{},
+  headers:{origin:restrictedOrigin,cookie:SESSION_COOKIE+'='+token,'x-csrf-token':csrf.sessionToken(token)}})
+ assert.equal((await fonts(f.bob.token)).statusCode,404)
+ const available=await fonts(f.alice.token)
+ assert.equal(available.statusCode,200)
+ const {listEditFonts}=await import('../../../pdf/src/main/text-edit.ts')
+ assert.deepEqual(available.json().fonts,listEditFonts())
  assert.equal((await query(f.bob.token,input)).statusCode,404)
  assert.equal((await query(f.alice.token,{...input,revision:randomUUID()})).statusCode,409)
  assert.equal((await query(f.alice.token,{...input,edits:[{...edit,path:'/some-file'}]})).statusCode,400)

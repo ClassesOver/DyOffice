@@ -449,7 +449,7 @@ export type PdfAssistantView = {
   deleteMarkups(page: number, keys: string[], check?: () => void): Promise<void>
   editText(input: TextEditInput, preflight: (edit: TextEditInput) => Promise<void>, current: () => boolean): Promise<string | null>
   pageGeom: PdfAppDeps['pageGeom']
-  textInsertApi: Pick<PdfAppDeps, 'insertText' | 'textInserts' | 'updateTextInsert' | 'moveTextInsert' | 'deleteTextInsert'>
+  textInsertApi: Pick<PdfAppDeps, 'editFonts' | 'insertText' | 'textInserts' | 'updateTextInsert' | 'moveTextInsert' | 'deleteTextInsert'>
   stampApi: Pick<PdfAppDeps, 'stamps' | 'setStamps'>
   insertImage: PdfAppDeps['insertImage']
   existingImageApi: Pick<PdfAppDeps, 'isImageClaimed' | 'transformImage' | 'replaceImage' | 'deleteImage'>

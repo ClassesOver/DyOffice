@@ -86,6 +86,10 @@ export function registerPdfRoutes(
     api.addHook('onResponse', async request => admission.close(request))
     api.addHook('onError', async request => admission.error(request))
 
+    api.post('/api/v1/files/:id/pdf/edit-fonts/query',{
+      schema:{params:fileParamsSchema,querystring:emptyQuerySchema,body:{type:'object',additionalProperties:false,properties:{}}},
+    },request=>pdf.editFonts(editorFileToken(request),(request.params as {id:string}).id))
+
     api.post(reduceSize,{
       bodyLimit:4096,
       schema:{params:fileParamsSchema,querystring:emptyQuerySchema,body:{

@@ -24,7 +24,7 @@ import {fileToCanvas} from '../../../pdf/src/renderer/SignatureDialog'
 import {inspectPdfImageDraftBytes} from './pdf-image-draft-pixels'
 import {normalizePdfGeneratedImage} from './pdf-generated-image'
 import {LocaleProvider} from '../../../pdf/src/renderer/i18n/locale'
-import {EDIT_FONTS,type PdfApi,type PdfBrowserPrintPage,type PdfConvertFormat,type PdfPageGeometryOperation} from '../../../pdf/src/shared/ipc'
+import {type PdfApi,type PdfBrowserPrintPage,type PdfConvertFormat,type PdfPageGeometryOperation} from '../../../pdf/src/shared/ipc'
 import {openNativePdfBrowserFile,type PresentWorkspaceCopy} from './native-pdf-browser-file'
 import {MAX_PDF_DRAFT_BLANK_PAGES,MAX_PDF_EDIT_PAGES} from '../../shared/pdf-edit-structure.mjs'
 import {loadEditorAssistant,editorAssistantNotice} from './editor-assistant-status'
@@ -148,7 +148,7 @@ async function mount(){
   onUsernameChanged:guest?unsubscribe:handler=>author.onAuthorNameChanged(name=>handler(effectiveAuthor(name))),
   getTheme,onThemeChanged,
   getDefaultZoom:async()=>prefs?.pdfDefaultZoom??'width',
-  listEditFonts:empty,listPrinters:empty,
+  listPrinters:empty,
   onLanguageChanged:unsubscribe,onFileRenamed:unsubscribe,onSaveAsFlow:unsubscribe,
   onCloseSaveRequest:unsubscribe,onSaveAsRequest:unsubscribe,onChromePressed:unsubscribe,
   onPrintRequest:(listener:()=>void)=>subscribeBrowserDocumentCommands({print:listener},()=>!disposed),
@@ -1060,7 +1060,7 @@ async function mount(){
     signal?.throwIfAborted()
     if(!index||!samePages())return invalid('The PDF changed. Read the current pages again.')
     const pages=current.pages.map(i=>index[i]??{text:'',lower:'',items:[]})
-    const deps={...visible,searchIndex:()=>Promise.resolve(pages),editFonts:()=>EDIT_FONTS.map(font=>font.id)}
+    const deps={...visible,searchIndex:()=>Promise.resolve(pages),editFonts:current.textInsertApi.editFonts}
     if(Object.hasOwn(annotationActions,call.name)){
      const original=(page:number)=>current.pages[page]!
      const check=()=>{

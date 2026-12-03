@@ -2,6 +2,7 @@ import {validatePdfApplySnapshot,pdfApplyOpsSafetyCodes} from '../../pdf/apply-o
 import {createIsolatedPdfApplyOpsQueryJob} from '../../pdf/apply-ops-query-isolated.mjs'
 import {createIsolatedPdfTextEditsQueryJob,textEditsQuerySafetyCodes} from '../../pdf/text-edits-query.mjs'
 import {createIsolatedPdfImagePreviewQueryJob,imagePreviewSafetyCodes} from '../../pdf/image-preview-query.mjs'
+import {listEditFonts} from '../../../../../pdf/src/main/edit-fonts.ts'
 import type {TextEditValidation} from '../../../../../pdf/src/shared/ipc.ts'
 import {sanitizeAutoRenameBase} from '../../../../../pdf/src/shared/auto-name.ts'
 import {createIsolatedPdfApplyOpsJob} from '../../pdf/apply-ops-isolated.mjs'
@@ -209,6 +210,11 @@ export function createPdfService({
   const layoutProcessor=createIsolatedPdfPageLayoutJob()
 
   return {
+    async editFonts(token:string,fileId:string){
+      const opened=await files.openFile(token,fileId)
+      if(opened.format!=='pdf')throw authError(415)
+      return {fonts:listEditFonts()}
+    },
     async stageSplit(token:string,fileId:string,input:PdfSplitInput,signal?:AbortSignal){
       validatePdfCopyName(input.name)
       let pagesPerFile:number
