@@ -12,10 +12,9 @@ import { loadShowData } from '../load-show-data'
  *   slide number; Esc exits; advancing past the last page shows the "end of show" black screen
  * - Right-click opens PowerPoint's show menu (next/previous/last viewed/see all slides/screen/end)
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RenderSlide } from '@genoffice/pptx-render'
 import type {
-  AnimationItem,
   LinkTargetOp,
   ShapeKey,
   ShowTiming,
@@ -65,12 +64,14 @@ const ANIMATED = [
 const IS_MAC = navigator.platform.toLowerCase().includes('mac')
 const GRID_THUMB_W = 200
 
-async function readShowLinks(index: number) {
-  const [shapes, runs] = await Promise.all([
+async function readShowPage(index: number) {
+  const [shapes, runs, animations] = await Promise.all([
     window.slidesApi.getSlideLinks(index).catch(() => []),
     window.slidesApi.getRunLinks(index).catch(() => []),
+    window.slidesApi.getAnimations(index).catch(() => []),
   ])
   return {
+    animations,
     shapes: new Map(shapes.map(({ sourceId, target }) => [sourceId, target])),
     runs: new Map(runs.map((run) => [`${run.sourceId}:${run.paraIndex}:${run.runIndex}`, run.target])),
   }
@@ -125,34 +126,32 @@ export function SlideShowView({
   const transRef = useRef<TransitionKind[]>([])
   /** Per-page advance time and narration (also prefetched once) */
   const [timings, setTimings] = useState<ShowTiming[] | null>(null)
-  /** Per-page animation lists (also prefetched once) */
-  const [allAnims, setAllAnims] = useState<AnimationItem[][] | null>(null)
   /** Per-page element Morph pairing keys (also prefetched once) */
   const keysRef = useRef<ShapeKey[][]>([])
   const curIdx = order[pos]
   const slide = slides[curIdx!]
-  const linkCache = useMemo(() => {
-    const pages = new Map<number, Awaited<ReturnType<typeof readShowLinks>>>()
+  const pageCache = useMemo(() => {
+    const pages = new Map<number, Awaited<ReturnType<typeof readShowPage>>>()
     const reads = new Map<number, Promise<void>>()
     const load = (index: number) => {
       const cached = reads.get(index)
       if (cached) return cached
-      const read = readShowLinks(index).then((links) => { pages.set(index, links) })
+      const read = readShowPage(index).then((data) => { pages.set(index, data) })
       reads.set(index, read)
       return read
     }
     return { pages, load }
   }, [slides])
-  const [, refreshLinks] = React.useReducer((version: number) => version + 1, 0)
-  const links = curIdx == null ? undefined : linkCache.pages.get(curIdx)
-  const pageReady = covered && links !== undefined
+  const [, refreshPage] = React.useReducer((version: number) => version + 1, 0)
+  const pageData = curIdx == null ? undefined : pageCache.pages.get(curIdx)
+  const pageReady = covered && pageData !== undefined
   // Prioritize the current page, including a show starting anywhere in the deck.
   useEffect(() => {
-    if (curIdx == null || links) return
+    if (curIdx == null || pageData) return
     let current = true
-    void linkCache.load(curIdx).then(() => { if (current) refreshLinks() })
+    void pageCache.load(curIdx).then(() => { if (current) refreshPage() })
     return () => { current = false }
-  }, [curIdx, links, linkCache])
+  }, [curIdx, pageData, pageCache])
   /** Morph tween in progress: previous/target page original indexes + replay nonce */
   const [morph, setMorph] = useState<{ fromIdx: number; toIdx: number; nonce: number } | null>(null)
   /** How the current page was entered: forward = initial state playing step by step, others = all-finished state */
@@ -181,17 +180,14 @@ export function SlideShowView({
     void Promise.all(slides.map((_, i) => window.slidesApi.getShowTiming(i))).then((list) => {
       if (!cancelled) setTimings(list)
     }, () => {})
-    void loadShowData(slides.length, i => window.slidesApi.getAnimations(i), () => !cancelled).then((lists) => {
-      if (!cancelled) setAllAnims(lists)
-    }, () => {})
     void Promise.all(slides.map((_, i) => window.slidesApi.getShapeKeys(i))).then((keys) => {
       if (!cancelled) keysRef.current = keys
     }, () => {})
-    void loadShowData(slides.length, linkCache.load, () => !cancelled)
+    void loadShowData(slides.length, pageCache.load, () => !cancelled)
     return () => {
       cancelled = true
     }
-  }, [slides, linkCache])
+  }, [slides, pageCache])
 
   const player = useAnimPlayer(slide?.heightPx ?? 540, slide?.widthPx ?? 960)
   /** The slide as shown: a recorded narration plays without its picture */
@@ -225,9 +221,9 @@ export function SlideShowView({
   }, [curIdx])
 
   // Load the page's animations when the page changes/prefetch completes (forward = initial state, back/jump = finished state)
-  useEffect(() => {
-    player.load(allAnims?.[order[pos]!] ?? [], navModeRef.current)
-  }, [allAnims, pos, order, player.load]) // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    if (pageData) player.load(pageData.animations, navModeRef.current)
+  }, [pageData, pos, player.load])
 
   const recording = useNarrationRecording(!!recordMode, curIdx, ended)
 
@@ -373,10 +369,10 @@ export function SlideShowView({
       return
     }
     // Advance in-page animations first; turn the page only when this page's animations are done
-    if (player.advance()) return
+    if (!pageReady || player.advance()) return
     if (pos >= order.length - 1) setEnded(true)
     else goTo(pos + 1, true)
-  }, [ended, pos, order.length, goTo, player.advance]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ended, pageReady, pos, order.length, goTo, player.advance]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Saved timings (Rehearse Timings, Record) advance the show as in PowerPoint; clicks still do.
   // The timer turns the page outright: a slide's recorded time covers its click animations too,
@@ -452,7 +448,7 @@ export function SlideShowView({
   /** Click/hover position → slide-model px → topmost linked element's target (null = no link there) */
   const linkAt = useCallback(
     (e: React.MouseEvent<HTMLElement>): LinkTargetOp | null => {
-      if (!links || (!links.shapes.size && !links.runs.size) || !shownSlide) return null
+      if (!pageData || (!pageData.shapes.size && !pageData.runs.size) || !shownSlide) return null
       const rect = e.currentTarget.getBoundingClientRect()
       if (!rect.width || !rect.height) return null
       return hitShowLink(
@@ -461,12 +457,12 @@ export function SlideShowView({
           x: ((e.clientX - rect.left) * shownSlide.widthPx) / rect.width,
           y: ((e.clientY - rect.top) * shownSlide.heightPx) / rect.height,
         },
-        links.shapes,
-        links.runs,
+        pageData.shapes,
+        pageData.runs,
         player.states,
       )
     },
-    [links, shownSlide, player.states],
+    [pageData, shownSlide, player.states],
   )
 
   // Keyboard navigation (capture beats the editor's generic shortcuts). The menu owns
@@ -581,7 +577,7 @@ export function SlideShowView({
         setMenu({ x: e.clientX, y: e.clientY })
       }}
     >
-      {!covered || (!ended && !links) ? null : ended ? (
+      {!covered || (!ended && !pageData) ? null : ended ? (
         <div className="ss-end">{t('paneShowEndedClick')}</div>
       ) : (
         <>
