@@ -719,6 +719,10 @@ test('generated CSV writes BOM-prefixed worksheet values with a unique workspace
     assert.deepEqual(await f.files.readFile(token,result.file.fileId,result.file.revision),Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),payload]))
     await assert.rejects(f.files.openFile(f.bob.token,result.file.fileId),{statusCode:404})
   }
+  for(let index=4;index<=32;index++)await importFile(f,token,Buffer.alloc(0),`地区_收入-${index}.csv`)
+  const next=await create()
+  assert.equal(next.statusCode,200,next.body)
+  assert.equal(next.json().name,'地区_收入-33.csv')
   assert.deepEqual(await f.files.readFile(token,existing.file.fileId,existing.file.revision),Buffer.from('existing'))
 })
 
@@ -746,7 +750,7 @@ test('concurrent generated workbooks take distinct names and reopen with their o
     assert.equal(workbook.snapshot.sheets[0].cells.B2.value,values[index])
   }
   assert.deepEqual(await f.files.readFile(token,existing.file.fileId,existing.file.revision),original)
-  for(const [title,expected] of [['.','Untitled.xlsx'],['..','Untitled-2.xlsx'],['📊'.repeat(80),'📊'.repeat(62)+'.xlsx']]){
+  for(const [title,expected] of [['.','Untitled.xlsx'],['..','Untitled-2.xlsx'],['İSTANBUL','İSTANBUL.xlsx'],['İSTANBUL','İSTANBUL-2.xlsx'],['📊'.repeat(80),'📊'.repeat(62)+'.xlsx']]){
     const response=await create(title,1)
     assert.equal(response.statusCode,200,response.body)
     assert.equal(response.json().name,expected)

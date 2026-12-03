@@ -35,19 +35,25 @@ export async function fileFolderId(connection: PoolClient, principal: BusinessPr
 
 export async function availableGeneratedName(connection: PoolClient, principal: BusinessPrincipal, folderId: string|null, name: string) {
   const dot = name.lastIndexOf('.'), stem = name.slice(0,dot), extension = name.slice(dot)
-  const prefix = fitFileStem(stem,`-${Number.MAX_SAFE_INTEGER}${extension}`)
-  const names = (await connection.query<{name:string}>(`SELECT lower(f.name) AS name FROM files f
-    LEFT JOIN workspace_file_state s ON s.deployment_id=f.deployment_id AND s.owner_id=f.owner_id AND s.file_id=f.id
-    WHERE f.deployment_id=$1 AND f.owner_id=$2 AND f.deleted_at IS NULL AND f.purge_started_at IS NULL
-      AND s.folder_id IS NOT DISTINCT FROM $3::uuid AND starts_with(lower(f.name),lower($4))`,
-    [...scope(principal),folderId,prefix],
-  )).rows
-  const occupied = new Set(names.map(item=>item.name))
-  for (let index = 2; occupied.has(name.toLowerCase());index++) {
-    const ending = `-${index}${extension}`
-    name = fitFileStem(stem,ending)+ending
+  // The caller holds the account lock. Compare both sides in PostgreSQL so
+  // file names use the same case mapping throughout the allocation.
+  let index = 1
+  for (;;) {
+    const candidates: string[] = []
+    for (let count = 0; count < 32; count++, index++) {
+      const ending = index === 1 ? extension : `-${index}${extension}`
+      candidates.push(fitFileStem(stem, ending) + ending)
+    }
+    const result = await connection.query<{name:string}>(`SELECT c.name
+      FROM unnest($4::text[]) WITH ORDINALITY AS c(name,position)
+      WHERE NOT EXISTS (
+        SELECT 1 FROM files f LEFT JOIN workspace_file_state s
+          ON s.deployment_id=f.deployment_id AND s.owner_id=f.owner_id AND s.file_id=f.id
+        WHERE f.deployment_id=$1 AND f.owner_id=$2 AND f.deleted_at IS NULL AND f.purge_started_at IS NULL
+          AND s.folder_id IS NOT DISTINCT FROM $3::uuid AND lower(f.name)=lower(c.name)
+      ) ORDER BY c.position LIMIT 1`,[...scope(principal),folderId,candidates])
+    if (result.rows.length) return result.rows[0].name
   }
-  return name
 }
 
 export async function lockAccount(connection: PoolClient, principal: BusinessPrincipal) {
