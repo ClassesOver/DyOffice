@@ -368,6 +368,7 @@ export function createSlidesMockServer({name = 'deck.pptx', slideCount = 3, init
         if (!slide) return json({error: 'index'}, 409)
         return json(renderSlide(slide))
       }
+      if (route === 'slides' && body.indexes) return json({generation:current.generation,order:current.deck.map(slide=>slide.partPath),slides:current.deck.filter((_,index)=>body.indexes.includes(index)).map(renderSlide)})
       if (route === 'slides') return json({generation: current.generation, slides: current.deck.map(renderSlide)})
       if (route === 'generate-page') {
         requireGeneration(current, body.generation)

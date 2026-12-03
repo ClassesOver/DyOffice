@@ -90,6 +90,7 @@ export interface PptxSession extends Pick<PptxChildSession, 'copyClipboard'|'med
   masterParts(expectedGeneration: number, fitWidthPx?: number, signal?: AbortSignal): Promise<SlidesMasterView[]>
   applyMaster(expectedGeneration: number, partPath: string, operation: unknown, fitWidthPx?: number, signal?: AbortSignal): Promise<SlidesMasterEditResult>
   customShows(expectedGeneration: number, signal?: AbortSignal): Promise<CustomShowInfo[]>
+  renderUpdate(expectedGeneration: number, indexes: number[], signal?: AbortSignal): Promise<{order:string[]; slides:RenderSlide[]}>
   renderAll(expectedGeneration: number, fitWidthPx?: number, signal?: AbortSignal): Promise<RenderSlide[]>
   outline(expectedGeneration: number, signal?: AbortSignal): Promise<SlidesOutline>
   exportBytes(expectedGeneration: number, signal?: AbortSignal): Promise<{generation:number;bytes:Uint8Array}>
@@ -906,10 +907,13 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
       }
     }
   }
-  function renderSlides(state: OpenedPptx, width: number): RenderSlide[] {
+  function renderSlides(state: OpenedPptx, width: number, indexes?: Set<number>): RenderSlide[] {
     if (state.deck.slides.length>MAX_RENDER_SLIDES) throw new Error('RENDER_LIMIT')
     const media = mediaResolver(state)
-    return state.deck.slides.map((slide,index)=>structuredClone(buildRenderSlide(slide,state.deck.size,{fitWidthPx:width,slideNo:index+1,media,metrics:presentationFonts(state).metrics})))
+    return state.deck.slides.flatMap((slide,index)=>{
+      if (indexes && !indexes.has(index)) return []
+      return [structuredClone(buildRenderSlide(slide,state.deck.size,{fitWidthPx:width,slideNo:index+1,media,metrics:presentationFonts(state).metrics}))]
+    })
   }
   function renderMaster(state: OpenedPptx, slide: Slide, width: number): RenderSlide {
     const rendered = structuredClone(buildRenderSlide(slide, state.deck.size, {fitWidthPx:width, media:mediaResolver(state),metrics:presentationFonts(state).metrics}))
@@ -1498,6 +1502,13 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
     customShows(expected,signal) {
       return enqueue(expected,signal,getCustomShows)
     },
+    renderUpdate(expected,indexes,signal) {
+      return enqueue(expected,signal,state=>{
+        if (!Array.isArray(indexes) || indexes.length > MAX_RENDER_SLIDES ||
+            indexes.some(i=>!Number.isSafeInteger(i) || i<0 || i>=state.deck.slides.length)) throw new Error('INVALID_SLIDE')
+        return {order:state.deck.slides.map(slide=>slide.path),slides:renderSlides(state,fitWidth(),new Set(indexes))}
+      })
+    },
     renderAll(expected,width,signal) {
       return enqueue(expected,signal,state=>renderSlides(state,fitWidth(width)))
     },
@@ -1539,7 +1550,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
 // ── child-process IPC loop: one untrusted deck per isolated Node child ──
 
 export interface PptxChildBinding { fileId: string; revision: string }
-interface ChildMessage extends SlidesApplyOptions { password?:string;  model?:SlidesModel3dCommand; media?:import('./pptx-session-host').SlidesMediaInsert; copy?:SlidesCopyCommand; recording?: import('./pptx-session-host').SlidesRecordingCommand; paste?:SlidesPasteCommand; snapshotId?:number; id: number; m: string; expected?: number; ops?: unknown; slide?: number; width?: number; sourceId?:string;patch?:Record<string,unknown>;specJson?:string;images?:Array<{url:string;bytes:Uint8Array;ext:string}>;image?:SlidesImageCommand;markers?:string[];mode?:'replace'|'append'|'replace_at'|'insert_at';atIndex?:number; bytes?: Uint8Array; binding?: PptxChildBinding; partPath?:string; operation?:unknown }
+interface ChildMessage extends SlidesApplyOptions { indexes?:number[]; password?:string;  model?:SlidesModel3dCommand; media?:import('./pptx-session-host').SlidesMediaInsert; copy?:SlidesCopyCommand; recording?: import('./pptx-session-host').SlidesRecordingCommand; paste?:SlidesPasteCommand; snapshotId?:number; id: number; m: string; expected?: number; ops?: unknown; slide?: number; width?: number; sourceId?:string;patch?:Record<string,unknown>;specJson?:string;images?:Array<{url:string;bytes:Uint8Array;ext:string}>;image?:SlidesImageCommand;markers?:string[];mode?:'replace'|'append'|'replace_at'|'insert_at';atIndex?:number; bytes?: Uint8Array; binding?: PptxChildBinding; partPath?:string; operation?:unknown }
 /** Child entry body: serves exactly one bound session over IPC, then exits. Exported for the
  * dedicated child entry module; never starts from an imported module by accident. */
 export function runPptxSessionChild(): void {
@@ -1594,6 +1605,7 @@ export function runPptxSessionChild(): void {
           case 'masterParts': reply(id,{id,ok:true,result:await session.masterParts(raw.expected!,raw.width)}); return
           case 'applyMaster': reply(id,{id,ok:true,result:await session.applyMaster(raw.expected!,raw.partPath!,raw.operation,raw.width)}); return
           case 'customShows': reply(id,{id,ok:true,result:await session.customShows(raw.expected!)}); return
+          case 'renderUpdate': reply(id,{id,ok:true,result:await session.renderUpdate(raw.expected!,raw.indexes!)}); return
           case 'renderAll': reply(id,{id,ok:true,result:await session.renderAll(raw.expected!,raw.width)}); return
           case 'unlockEditing': reply(id,{id,ok:true,result:await session.unlockEditing(raw.expected!,raw.password!)}); return
           case 'outline': reply(id,{id,ok:true,result:await session.outline(raw.expected!)}); return

@@ -61,7 +61,7 @@ type SlidesRecordingInput = SlidesReadInput & {
 export interface SlidesSaveExportInput extends SlidesAuthority { revision: string; generation: number }
 type Sections = SlidesApplyView['sections']
 export interface SlidesOpenView { generation: number; dirty: boolean; size: { cx: number; cy: number }; defaultFont: string; slides: SlidesRenderSlideLike[]; sections: Sections; history: { canUndo: boolean; canRedo: boolean }; writeProtected?: true }
-export interface SlidesSlidesView { generation: number; slides: SlidesRenderSlideLike[] }
+export interface SlidesSlidesView { generation: number; order?:string[]; slides: SlidesRenderSlideLike[] }
 export interface SlidesStepResponse { generation: number; dirty: boolean; size: {cx:number;cy:number}; slides: SlidesRenderSlideLike[] | null; sections: Sections; history: { canUndo: boolean; canRedo: boolean } }
 type SlidesTransaction = SlidesApplyView['transaction']
 type SlidesTransactionRecord = NonNullable<SlidesTransaction['records']>[number] & {slidePath?: string}
@@ -391,12 +391,16 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
       fence(entry, input.generation)
       return entry.handle.customShows(input.generation, signal).catch(mapSessionError)
     },
-    async slides(token: string, fileId: string, input: SlidesReadInput, signal?: AbortSignal): Promise<SlidesSlidesView> {
+    async slides(token: string, fileId: string, input: SlidesReadInput & {indexes?:number[]}, signal?: AbortSignal): Promise<SlidesSlidesView> {
       const { entry } = await pinned(token, fileId, input.revision, signal)
       if (!entry) throw authError(409)
       fence(entry, input.generation)
-      const slides = await entry.handle.renderAll(input.generation).catch(mapSessionError)
-      return { generation: entry.generation, slides }
+      if (input.indexes) {
+        const update = await entry.handle.renderUpdate(input.generation,input.indexes,signal).catch(mapSessionError)
+        return {generation:input.generation,...update}
+      }
+      const slides = await entry.handle.renderAll(input.generation,undefined,signal).catch(mapSessionError)
+      return {generation:input.generation,slides}
     },
     async copyClipboard(token:string,fileId:string,input:ClipboardCopyInput,signal?:AbortSignal){
       const {entry}=await pinned(token,fileId,input.revision,signal)

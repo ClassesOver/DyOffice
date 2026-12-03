@@ -38,6 +38,40 @@ async function nativeSlidesBridge(t,onChange){
  return {bridge,app,fileId,revision,editorId}
 }
 
+test('Web replacement renders only matching pages and retains deck order after undo',async t=>{
+ const {bridge,app,fileId,revision,editorId}=await nativeSlidesBridge(t)
+ const reads=[]
+ app.addHook('preHandler',async req=>{
+  if(req.url.endsWith('/slides/slides'))reads.push(req.body.indexes)
+ })
+ const {api}=bridge
+ const {slides}=await api.openPptx(960)
+ const order=slides.map(slide=>slide.partPath)
+ const added=await api.addElement({slideIndex:1,kind:'textbox',fitWidthPx:960,xPx:20,yPx:20,wPx:240,hPx:50,text:'Unique token · Unique token'})
+ const result=await api.findReplace({find:'Unique token',replace:'已替换',matchCase:true})
+ assert.deepEqual(reads,[[1]])
+ assert.equal(result.count,2)
+ assert.deepEqual(result.update.order,order)
+ assert.deepEqual(result.update.slides.map(slide=>slide.partPath),[order[1]])
+ const request=(indexes,generation)=>app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/slides`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation,indexes}})
+ const read=await request([1],2)
+ assert.equal(read.statusCode,200)
+ assert.deepEqual(read.json().slides,result.update.slides)
+ assert.deepEqual(read.json().order,order)
+ await api.undo()
+ assert.equal((await request([1],2)).statusCode,409)
+ const restored=await request([1],3)
+ const textOf=slide=>slide.nodes.find(n=>n.sourceId===added.sourceId).text.lines.flatMap(line=>line.runs.map(run=>run.text)).join('')
+ assert.equal(textOf(restored.json().slides[0]),'Unique token · Unique token')
+ assert.equal(textOf(result.update.slides[0]),'已替换 · 已替换')
+ assert.equal((await request([slides.length],3)).statusCode,409)
+ const hidden=await api.setSlidesHidden({slideIndexes:[0],hidden:true})
+ assert.deepEqual(reads.at(-1),[0])
+ assert.deepEqual(hidden.order,order)
+ assert.deepEqual(hidden.slides.map(slide=>[slide.partPath,slide.hidden]),[[order[0],true]])
+
+})
+
 test('Web reports rejected presentation edits and preserves the last applied settings',async t=>{
  let changes=0
  const {bridge}=await nativeSlidesBridge(t,()=>{changes++})

@@ -111,6 +111,7 @@ export interface PptxChildSession {
   masterParts(expectedGeneration: number, fitWidthPx?: number, signal?: AbortSignal): Promise<SlidesMasterView[]>
   applyMaster(expectedGeneration: number, partPath: string, operation: unknown, fitWidthPx?: number, signal?: AbortSignal): Promise<SlidesMasterEditResult>
   customShows(expectedGeneration: number, signal?: AbortSignal): Promise<CustomShowInfo[]>
+  renderUpdate(expectedGeneration: number, indexes: number[], signal?: AbortSignal): Promise<{order:string[]; slides:SlidesRenderSlideLike[]}>
   renderAll(expectedGeneration: number, fitWidthPx?: number, signal?: AbortSignal): Promise<SlidesRenderSlideLike[]>
   outline(expectedGeneration: number, signal?: AbortSignal): Promise<SlidesOutlineView>
   unlockEditing(expectedGeneration: number, password: string, signal?: AbortSignal): Promise<SlidesUnlockResult>
@@ -257,6 +258,7 @@ export async function openIsolatedPptxSession(input: {fileId: string; revision: 
     masterParts(expected,width,signal){ if (signal?.aborted) return Promise.reject(new Error('ABORTED')); return call({m:'masterParts',expected,width}) },
     applyMaster(expected,partPath,operation,width,signal){ if (signal?.aborted) return Promise.reject(new Error('ABORTED')); return call({m:'applyMaster',expected,partPath,operation,width}) },
     customShows(expected,signal){ if (signal?.aborted) return Promise.reject(new Error('ABORTED')); return call({m:'customShows',expected}) },
+    renderUpdate(expected,indexes,signal){ if (signal?.aborted) return Promise.reject(new Error('ABORTED')); return call({m:'renderUpdate',expected,indexes}) },
     renderAll(expected,width,signal){ if (signal?.aborted) return Promise.reject(new Error('ABORTED')); return call({m:'renderAll',expected,width}) },
     outline(expected,signal){ if (signal?.aborted) return Promise.reject(new Error('ABORTED')); return call({m:'outline',expected}) },
     async unlockEditing(expected,password,signal){

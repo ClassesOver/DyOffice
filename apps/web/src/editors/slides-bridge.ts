@@ -502,13 +502,10 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     const current = requireSession()
     return await call(current.revision, current.generation, 'slides') as {slides: OpenResult['slides']}
   }
-  async function fetchSlideUpdate(changedIndexes: number[]): Promise<SlideUpdate> {
-    const {slides} = await fetchDeck()
-    const changed = new Set(changedIndexes)
-    return {
-      order: slides.map(slide => slide.partPath ?? ''),
-      slides: slides.filter((_,index) => changed.has(index)),
-    }
+  async function fetchSlideUpdate(changedIndexes: number[], generation: number): Promise<SlideUpdate> {
+    const current = requireSession()
+    const {order,slides} = await call(current.revision, generation, 'slides', {indexes: changedIndexes}) as SlideUpdate
+    return {order,slides}
   }
   async function readMasterParts(current:Session, width:number) {
     if (recovery || opening || !host.getState(fileId).lease) return null
@@ -1201,7 +1198,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async findReplace(input: FindReplaceOp) {
       const raw = await applyOps([op('findReplace', {find: input.find, replace: input.replace, ...(input.matchCase !== undefined ? {matchCase: input.matchCase} : {}), ...(input.firstOnly !== undefined ? {firstOnly: input.firstOnly} : {}), ...(input.slideIndex !== undefined ? {slideIndex: input.slideIndex} : {}), ...(input.elementId !== undefined ? {elementId: input.elementId} : {})})])
       if (!raw?.replacementCount || !raw.changed?.length) return {count: 0, update: null}
-      return {count: raw.replacementCount, update: await fetchSlideUpdate(raw.changed)}
+      return {count: raw.replacementCount, update: await fetchSlideUpdate(raw.changed, raw.generation)}
     },
     async setSlideLayout(input: SetSlideLayoutOp) {
       const raw = await applyOps([op('setSlideLayout', {target: {slide: input.slideIndex}, ...(input.layoutPath ? {layout: input.layoutPath} : {})})])
@@ -1646,7 +1643,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       const ops = input.slideIndexes.map((slide: number) => op('setHidden', {target: {slide}, hidden: input.hidden}))
       const raw = await applyOps(ops)
       if (!raw?.changed?.length) return null
-      return fetchSlideUpdate(raw.changed)
+      return fetchSlideUpdate(raw.changed, raw.generation)
     },
     async deleteSlides(input) {
       const ops = deleteSlideOps(input.slideIndexes)
