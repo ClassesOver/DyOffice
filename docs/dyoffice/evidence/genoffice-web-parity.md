@@ -20,6 +20,10 @@ PowerPoint 助手在发送前会先为本轮编辑打开撤销批次。Chromium 
 
 在撤销批次请求等待响应时点击「停止」，旧实现会在响应到达后继续启动模型。Chromium 复验时暂缓该请求，点击停止后再放行，界面显示「已停止」，输入框恢复原文，模型请求数为零。使用同一草稿重试后，可以取消实际 Codex 任务并完成下一次图表交付。组件回归还覆盖准备期间开启新会话后旧请求失败的情况。[PowerPoint 生命周期回归](../../../apps/slides/tests/ai-panel-run-lifecycle.test.ts) [Chromium 及 Codex 回归](../../../apps/web/test/native-slides/analysis-live.test.mjs)
 
+### 共享助手在整理长对话时停止
+
+在等待文件对话历史时点击「停止」，本轮不会发起摘要请求。若摘要已经开始，停止后可以立即发送下一条消息，助手仍以完整的原始历史生成摘要。核心回归和 Web 面板组件回归使用模拟模型传输，覆盖只收到部分摘要以及旧请求延迟结束的情况。[核心回归](../../../packages/agent-core/tests/compaction-reset.test.ts) [Web 面板回归](../../../apps/web/test/shell/shared-editor-assistant.test.ts)
+
 ### PDF 跨窗口新对话与未发送草稿
 
 在两个独立登录的 Chromium 窗口中打开同一 PDF，分别使用 1440 和 390 像素宽的视口。窄窗口输入草稿后，宽窗口新建对话。窄窗口清空旧消息并保留原草稿，模型请求数仍为两次。用户随后发送保留的草稿，模型请求包含新会话的上一条回答。刷新后两个窗口都只显示新会话的四条消息。此用例使用真实 PostgreSQL 和模拟模型。[跨窗口浏览器回归](../../../apps/web/test/local-browser/file-assistant-thread.test.mjs)

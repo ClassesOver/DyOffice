@@ -812,6 +812,7 @@ export class AgentLoop<TSnapshot = unknown> {
   }
 
   private prepareRun(): void {
+    this.handle = null
     this.resumeGuard = undefined
     this.running = true
     this.cancelled = false
@@ -931,7 +932,7 @@ export class AgentLoop<TSnapshot = unknown> {
         if(generation!==this.generation)return
         this.history.push(...older)
       }
-      await this.maybeCompact()
+      if (!this.cancelled) await this.maybeCompact()
     } catch {
       // Proceed with the run even if compaction fails (an over-budget history only costs more, it's still correct)
     }
@@ -1033,6 +1034,7 @@ export class AgentLoop<TSnapshot = unknown> {
       this.mergeRunUsage()
       this.options.events?.onUsage?.(summaryUsage)
     }
+    if (this.cancelled) return
     if (!summary) summary = mechanicalDigest(dropped)
     this.history = [
       { role: 'user', text: `${COMPACT_SUMMARY_HEADER}\n${summary}` },
@@ -1060,6 +1062,8 @@ export class AgentLoop<TSnapshot = unknown> {
       return m
     })
     return new Promise((resolve) => {
+      const signal = this.abortController?.signal
+      const onAbort = () => finish(null)
       let text = ''
       let usage: AgentTokenUsage | null = null
       let settled = false
@@ -1068,12 +1072,14 @@ export class AgentLoop<TSnapshot = unknown> {
         if (settled) return
         settled = true
         clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
         resolve({ text: v, usage })
       }
       const timer = setTimeout(() => {
         finish(null)
         handle?.cancel()
       }, SUMMARIZE_TIMEOUT_MS)
+      signal?.addEventListener('abort', onAbort, { once: true })
       try {
         // Attach to this.handle so cancel() can abort the summary request when the user clicks stop
         handle = this.options.transport.stream(

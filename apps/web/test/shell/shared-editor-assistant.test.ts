@@ -1,6 +1,7 @@
 import {act,createElement as h} from 'react'
 import {createRoot} from 'react-dom/client'
 import {afterEach,expect,test,vi} from 'vitest'
+import {bindFileChat} from '@genoffice/agent-core'
 import {DEFAULT_MAX_TURNS} from '../../../../packages/agent-core/src/loop'
 import {createCodingSkill} from '../../../../packages/agent-core/src/coding-skill'
 import {createAssistantWorkspace} from '../../../../packages/browser-host/src/assistant-workspace'
@@ -29,6 +30,44 @@ test('Office messages stream through the shared assistant transport',async()=>{
  await act(async()=>f.host.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.click())
  expect(f.stream).toHaveBeenCalledOnce();expect(f.host.textContent).toContain('流式回答')
  expect(f.host.querySelector('.ai-usage-chip')).toBeNull()
+})
+
+test('Stop during PDF conversation summarization leaves the original history available for the next question',async()=>{
+ const f=fixture(),stop=vi.fn(),cancel=vi.fn()
+ const history=[
+  {role:'user' as const,text:'Original question'},
+  {role:'assistant' as const,text:'Long reply. '.repeat(25000)},
+  {role:'user' as const,text:'Recent question'},
+  {role:'assistant' as const,text:'Recent answer'},
+ ]
+ const unbind=bindFileChat((f.assistant as {transport:Parameters<typeof bindFileChat>[0]}).transport,()=>({
+  history:async()=>history.splice(0),stop,text(){},finish(){},
+ }))
+ f.stream.mockImplementation(()=>({cancel}))
+ try{
+  await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant:f.assistant,lang:'en'})))
+  const input=f.host.querySelector('textarea')!
+  async function send(text:string){
+   await act(async()=>{
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,text)
+    input.dispatchEvent(new Event('input',{bubbles:true}))
+   })
+   await act(async()=>f.host.querySelector<HTMLButtonElement>('[aria-label="Send"]')!.click())
+  }
+  await send('First follow-up')
+  expect(f.stream).toHaveBeenCalledTimes(1)
+  const [summary,callbacks]=f.stream.mock.calls[0]!
+  expect(summary.tools).toEqual([])
+  await act(async()=>callbacks.onDelta('Partial summary'))
+  await act(async()=>f.host.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(stop).toHaveBeenCalledOnce()
+  await send('Next follow-up')
+  expect(f.stream).toHaveBeenCalledTimes(2)
+  expect(f.stream.mock.calls[1]![0].messages).toEqual(summary.messages)
+  await act(async()=>callbacks.onDone())
+  expect(f.stream).toHaveBeenCalledTimes(2)
+ }finally{unbind()}
 })
 
 test('PDF assistant announces model and tool phases throughout the turn',async()=>{
