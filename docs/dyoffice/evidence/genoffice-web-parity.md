@@ -65,6 +65,8 @@ Chromium 通过已登录的工作区生成 XLSX，在服务端写入完成后丢
 
 在工作区直接转换含英文扫描页的 PDF，Chromium 在生成的 Word 段落中找到 “quick brown fox”，追加 “OCR verified”，保存后重开仍能读回修改。源 PDF 的修订和字节保持一致。Web 使用本机 Tesseract 识别扫描页，并沿用 PC 转换器对字符数量、文字覆盖率、置信度和纸面颜色的判断。单次转换的识别时间预算为 8 秒。移除可执行程序搜索路径后，用同一张扫描页复验，DOCX 中保留了页面图片。[工作区编辑与重开](../../../apps/web/test/local-browser/workspace-print.test.mjs) [隔离转换测试](../../../apps/web/test/pdf-office-convert.test.mjs)
 
+对包含中英文扫描页的同一份 PDF，旧版 Word 导出将中文标题写为「扫描 文件 识别 测试」。Web 的 OCR 解析现与 PC PDF 搜索层共用词间距规则。隔离转换实测，Word、Markdown 和 HTML 均可按连续的「扫描文件识别测试」匹配，英文句中的词间空格仍在。混排用例另核对了中文与拉丁文本的边界以及韩语词间的空格。Chromium 从 PDF 中按连续中文查找，保存搜索文字层后，四页渲染像素与原件逐页一致。[PDF 搜索与保存](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) [中英扫描件导出](../../../apps/web/test/pdf-office-convert.test.mjs) [混排回归](../../../apps/web/test/unit/pdf-ocr.test.mjs)
+
 ### PDF 转 Office 时保留阿拉伯语和希伯来语的阅读方向
 
 在 Linux 上，PDFium 读出的阿拉伯语原句为 `رقم 25 هنا`，旧转换器将它拆成两个段落，先输出 `25 هنا`。修复后，Web 转换 worker 写出的 Word 段落、Excel 单元格和 PowerPoint 段落都保留完整原句和数字顺序。原先按系统字体路径跳过的七项用例也已实际运行，覆盖中文续行、中英混排、日文、韩文词间空格、阿拉伯语和希伯来语。夹具按字符覆盖范围选择字体并嵌入子集，以区分源 PDF 的字符映射与转换结果。[三格式导出](../../../apps/web/test/pdf-office-convert.test.mjs) [多语种转换](../../../packages/pdf2docx/tests/integration.test.ts)

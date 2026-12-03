@@ -1,3 +1,4 @@
+import {spaceBetweenOcrWords} from '../../../../pdf/src/shared/ocr-spacing.ts'
 import {execFile} from 'node:child_process'
 import {MAX_OCR_BASE64, type PdfOcrLine} from '../../../../pdf/src/shared/ipc.ts'
 
@@ -32,10 +33,15 @@ export function parseOcrLines(tsv: string, width: number, height: number): PdfOc
       lines.set(key,{text, box:[...box], confidence:conf/100, chars:[{text, box}]})
       continue
     }
-    if (line.text.length + text.length > 4096) continue
-    line.text += ' ' + text
+    const gap = spaceBetweenOcrWords(line.chars[line.chars.length-1]!.text, text)
+    if (line.text.length + Number(gap) + text.length > 4096) continue
+    if (gap) {
+      line.text += ' '
+      line.chars.push({text:' ',box:[0,0,0,0]})
+    }
+    line.text += text
     line.box = [Math.min(line.box[0],box[0]),Math.min(line.box[1],box[1]),Math.max(line.box[2],box[2]),Math.max(line.box[3],box[3])]
-    line.chars.push({text:' ',box:[0,0,0,0]},{text,box})
+    line.chars.push({text,box})
   }
   return [...lines.values()]
 }

@@ -166,15 +166,19 @@ test('Excel conversion retains the displayed decimal places of a PDF price',asyn
 
 test('Word, Markdown and HTML recover text from a paper scan',{skip:process.env.DYOFFICE_TEST_PDF_OCR!=='1'},async()=>{
  const pdf=await PDFDocument.create()
- const scan=await pdf.embedPng(await readFile(new URL('../../../packages/pdf2docx/ocr-helper/fixtures/smoke-en.png',import.meta.url)))
- const page=pdf.addPage([scan.width/2,scan.height/2])
- page.drawImage(scan,{x:0,y:0,width:page.getWidth(),height:page.getHeight()})
+ for(const name of ['smoke-en.png','smoke-zh.png']){
+  const scan=await pdf.embedPng(await readFile(new URL('../../../packages/pdf2docx/ocr-helper/fixtures/'+name,import.meta.url)))
+  const page=pdf.addPage([scan.width/2,scan.height/2])
+  page.drawImage(scan,{x:0,y:0,width:page.getWidth(),height:page.getHeight()})
+ }
  const job=createIsolatedPdfOfficeConversionJob()
  const input=Buffer.from(await pdf.save())
  for(const format of ['docx','md','html']){
   const {bytes}=await job.execute(input,JSON.stringify({version:1,action:'convertOffice',operation:{format}}))
   const output=format==='docx' ? await (await JSZip.loadAsync(bytes)).file('word/document.xml').async('string') : bytes.toString('utf8')
-  assert.match(output.replace(/<[^>]+>/g,''),/quick brown fox/i,format)
+  const text=output.replace(/<[^>]+>/g,'')
+  assert.match(text,/quick brown fox/i,format)
+  assert.match(text,/扫描文件识别测试/,format)
  }
 })
 
