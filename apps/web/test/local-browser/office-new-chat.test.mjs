@@ -29,13 +29,14 @@ function selectGridRange(page,address){
  },address)
 }
 
-async function verifyQueuedGridDraft(page,panel,composer){
+async function verifyQueuedDraft(page,panel,composer,format){
  const requests=[]
- const skill={name:'excel-queue',description:'Excel workbook analysis',body:'QUEUE-SKILL-INSTRUCTION'}
- const list=route=>route.fulfill({json:[skill]})
- const detail=route=>route.fulfill({json:skill})
+ const skill={name:'office-queue',description:'Word, Excel and PowerPoint review',body:'QUEUE-SKILL-INSTRUCTION'}
+ const nextSkill={...skill,name:'next-draft-skill',body:'NEXT-DRAFT-INSTRUCTION'}
+ const list=route=>route.fulfill({json:[skill,nextSkill]})
+ const detail=route=>route.fulfill({json:route.request().url().endsWith(nextSkill.name)?nextSkill:skill})
  await page.route('**/api/v1/skills',list)
- await page.route('**/api/v1/skills/excel-queue',detail)
+ await page.route('**/api/v1/skills/*',detail)
  let release
  const hold=new Promise(resolve=>{release=resolve})
  const simulate=async route=>{
@@ -44,37 +45,47 @@ async function verifyQueuedGridDraft(page,panel,composer){
   await route.fulfill({contentType:'text/event-stream',body:'event: delta\ndata: {"text":"Queue reply"}\n\nevent: done\ndata: {}\n\n'})
  }
  await page.route('**/api/v1/ai/turns',simulate)
+ async function attachSkill(name){
+  await panel.locator('.ai-plus-btn').click()
+  await page.getByRole('menuitem',{name:'技能'}).click()
+  const choice=page.getByRole('menuitemcheckbox',{name:new RegExp(name)})
+  await choice.click()
+  await choice.press('Escape')
+ }
  try{
   await composer.fill('First running question')
   await composer.press('Enter')
   await expect.poll(()=>requests.length).toBe(1)
-  await selectGridRange(page,'A2:B3')
+  if(format==='xlsx')await selectGridRange(page,'A2:B3')
   await panel.locator('.ai-plus-btn').click()
   const picker=page.waitForEvent('filechooser')
   await page.getByRole('menuitem',{name:'添加文件'}).click()
   await (await picker).setFiles({name:'queue.txt',mimeType:'text/plain',buffer:Buffer.from('Queue attachment')})
   await expect(panel.locator('.ai-attachments')).toContainText('queue.txt')
-  await panel.locator('.ai-plus-btn').click()
-  await page.getByRole('menuitem',{name:'技能'}).click()
-  await page.getByRole('menuitemcheckbox',{name:/excel-queue/}).click()
-  await page.getByRole('menuitemcheckbox',{name:/excel-queue/}).press('Escape')
+  await attachSkill(skill.name)
   await composer.fill('Queued question')
   await composer.press('Enter')
   await expect(composer).toHaveValue('')
-  await selectGridRange(page,'A1:B2')
+  await expect(panel.locator('.ai-skill-chips:not(.ai-skill-chips-sent)')).toHaveCount(0)
+  if(format==='xlsx')await selectGridRange(page,'A1:B2')
+  await attachSkill(nextSkill.name)
   await composer.fill('Unsent next question')
   release()
   await expect.poll(()=>requests.length).toBe(2)
   assert.match(requests[1],/QUEUE-SKILL-INSTRUCTION/)
+  assert.doesNotMatch(requests[1],/NEXT-DRAFT-INSTRUCTION/)
+  await expect(panel.locator('.ai-skill-chips:not(.ai-skill-chips-sent)')).toHaveText(nextSkill.name)
   await expect(panel.locator('.ai-msg-user').filter({hasText:'Queued question'})).toContainText('queue.txt')
-  assert.match(requests[1],/User selection: A2:B3/)
-  await expect(panel.locator('.ai-msg-user').filter({hasText:'Queued question'}).locator('.ai-msg-scope')).toContainText('A2:B3')
+  if(format==='xlsx'){
+   assert.match(requests[1],/User selection: A2:B3/)
+   await expect(panel.locator('.ai-msg-user').filter({hasText:'Queued question'}).locator('.ai-msg-scope')).toContainText('A2:B3')
+  }
   await expect(composer).toHaveValue('Unsent next question')
  }finally{
   release()
   await page.unroute('**/api/v1/ai/turns',simulate)
   await page.unroute('**/api/v1/skills',list)
-  await page.unroute('**/api/v1/skills/excel-queue',detail)
+  await page.unroute('**/api/v1/skills/*',detail)
  }
 }
 
@@ -209,8 +220,8 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
       await expect(retry).toHaveCount(0)
      }finally{await page.unroute('**/api/v1/ai/turns',simulate)}
     }
-    await verifyQueuedGridDraft(page,panel,composer)
    }
+   await verifyQueuedDraft(page,panel,composer,format)
    assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
   })
  }

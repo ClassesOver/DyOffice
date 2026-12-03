@@ -435,14 +435,14 @@ export function AiPanel({
   const msgQueue = useChatRunQueue<{
     attachments: AttachmentMeta[]
     scope: AiScopeQuoteData | null
-    preserveComposer?: boolean
+    skills: string[]
     continuationToken?: string | undefined
   }>({
     busy,
     submit: (text, meta) => {
       const loop = loopRef.current
       if (!loop || loop.busy || pendingSendRef.current || recovering.current) return false
-      runWith(text, text, meta.attachments, meta.scope, false, meta.preserveComposer, meta.continuationToken)
+      runWith(text, text, meta.attachments, meta.scope, meta.skills, true, meta.continuationToken)
       return true
     },
   })
@@ -1242,7 +1242,7 @@ export function AiPanel({
       if (result === 'sent') setInput(current => current === draft ? '' : current)
       return
     }
-    runWith(input.trim(), input.trim(), undefined, undefined, true, false, undefined, undefined, input)
+    runWith(input.trim(), input.trim(), undefined, undefined, attachedSkillsRef.current, false, undefined, undefined, input)
   }
 
   /** Image attachments are read as base64 and go multimodal with this user message (≤5MB per image, max 20) */
@@ -1276,7 +1276,7 @@ export function AiPanel({
       cancelRun(token) { if (assistantRunTokenRef.current === token) loopRef.current?.cancel() },
       requestYield(taskIds) { loopRef.current?.requestYield(taskIds) },
       continue(instruction, continuationToken) {
-        msgQueue.enqueue(instruction, { attachments: [], scope: null, preserveComposer: true, continuationToken })
+        msgQueue.enqueue(instruction, { attachments: [], scope: null, skills: [], continuationToken })
         return true
       },
       async execute(instruction, signal) {
@@ -1298,8 +1298,7 @@ export function AiPanel({
     attachmentsOverride?: AttachmentMeta[],
     /** null = a retry that had no scope; undefined = capture the live selection */
     retryScope?: AiScopeQuoteData | null,
-    /** only the composer's own send takes the attached skills along */
-    attachSkills = false,
+    sentSkills: string[] = [],
     preserveComposer = false,
     continuationToken?: string,
     handoff?: import('@genoffice/agent-core').DocumentHandoffOptions,
@@ -1323,8 +1322,7 @@ export function AiPanel({
     }
     lastAttachmentsRef.current = sentAtts
     // skills ride with this one message only: the chips clear like attachments do
-    const sentSkills = attachSkills ? attachedSkillsRef.current : []
-    if (sentSkills.length > 0) setAttachedSkills([])
+    if (!preserveComposer && sentSkills.length > 0) setAttachedSkills([])
     // the queue batch and the continue action carry their own display text: no selection quote
     const scope =
       retryScope !== undefined
@@ -1421,7 +1419,7 @@ export function AiPanel({
       const task={instruction:input.instruction,skill:input.skill,signal,abort:()=>change.abort(),failure:undefined as OfficeHandoffFailure|undefined}
       handoffDraft.current=task
       try{
-      const result=await runWith(input.instruction,input.instruction,[],null,false,true,undefined,{
+      const result=await runWith(input.instruction,input.instruction,[],null,[],true,undefined,{
         ...(input.skill&&{skill:input.skill}),signal,check:()=>!editorRef.current.isDestroyed&&editorRef.current.isEditable&&!signal.aborted,
         tools:['get_document_context','read_blocks','write_document','insert_content','replace_blocks','replace_selection','apply_ops'],
         onText:text=>input.onText?.(text),
@@ -1516,7 +1514,8 @@ export function AiPanel({
       ]
       setAttachments([])
     }
-    msgQueue.enqueue(text, { attachments, scope: selectionScopeQuote() ?? null })
+    msgQueue.enqueue(text, { attachments, skills: attachedSkillsRef.current, scope: selectionScopeQuote() ?? null })
+    setAttachedSkills([])
     setInput('')
   }
 

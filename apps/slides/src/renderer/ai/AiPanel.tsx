@@ -345,6 +345,7 @@ export function AiPanel({
   const msgQueue = useChatRunQueue<{
     attachments: AttachmentMeta[]
     scope: AiScopeQuoteData | undefined
+    skills: string[]
   }>({
     busy,
     submit: (text, meta) => {
@@ -352,8 +353,7 @@ export function AiPanel({
       if (qcRunningRef.current || runStartingRef.current) return false
       const loop = loopRef.current
       if (!loop || loop.busy) return false
-      runWith(text, text, { attachments: meta.attachments, scope: meta.scope })
-      return true
+      return !!runWith(text, text, { attachments: meta.attachments, scope: meta.scope, queuedSkills: meta.skills })
     },
   })
   const [chat, setChat] = useState<ChatEntry[]>([])
@@ -1694,7 +1694,8 @@ export function AiPanel({
             label: `${t('aiScopeSlide', { n: current + 1 })} · ${t('aiScopeSelection', { count: selectedRef.current.length })}`,
           }
         : undefined
-    msgQueue.enqueue(text, { attachments, scope })
+    msgQueue.enqueue(text, { attachments, scope, skills: attachedSkillsRef.current })
+    setAttachedSkills([])
     setInput('')
   }
 
@@ -1759,7 +1760,9 @@ export function AiPanel({
       scope?: AiScopeQuoteData
       /** resend of the last message: quote what it quoted */
       retry?: boolean
-      /** only the composer's own send takes the attached skills along */
+      /** Present even for an empty skill list when the queue owns this message. */
+      queuedSkills?: string[]
+      /** A direct composer send consumes its live skill selection. */
       attachSkills?: boolean
       continuationToken?: string
       handoff?: import('@genoffice/agent-core').DocumentHandoffOptions
@@ -1778,7 +1781,7 @@ export function AiPanel({
     assistantRunTokenRef.current = runToken
     runStartingRef.current = true
     setRecoveryError('')
-    if(!opts?.handoff)setInput('')
+    if (!opts?.handoff && !opts?.queuedSkills) setInput('')
     // The message consumes the composer attachments: they ride along (echoed on the
     // bubble, images multimodal, files via the files skill) and the composer clears.
     const sentAtts = opts?.attachments ?? attachmentsRef.current
@@ -1789,9 +1792,9 @@ export function AiPanel({
     }
     lastAttachmentsRef.current = sentAtts
     // skills ride with this one message only: the chips clear like attachments do
-    const sentSkills = opts?.attachSkills ? attachedSkillsRef.current : []
-    if (sentSkills.length > 0) setAttachedSkills([])
-    inputEditedSinceRunRef.current = false
+    const sentSkills = opts?.queuedSkills ?? (opts?.attachSkills ? attachedSkillsRef.current : [])
+    if (opts?.attachSkills && sentSkills.length > 0) setAttachedSkills([])
+    if (!opts?.queuedSkills) inputEditedSinceRunRef.current = false
     instructionRef.current = instruction
     lastInstructionRef.current = instruction
     lastDisplayTextRef.current = displayText
