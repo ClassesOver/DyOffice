@@ -7,11 +7,12 @@ const call=(input)=>({id:'call',name:'create_document',input})
 
 test('PDF creation offers PDF and capability-gated DOCX only and confirms the saved receipt',async()=>{
  for(const docxEditable of [false,true]){
-  const requests=[],skill=createPdfCreateDocumentSkill({docxEditable,createDocument:async value=>{requests.push(value);return receipt}})
+  const requests=[],skill=createPdfCreateDocumentSkill({docxEditable,createDocument:async value=>{requests.push(value);return {...receipt,name:'Budget report-2.pdf'}}})
   assert.deepEqual(skill.tools[0].inputSchema.properties.type.enum,docxEditable?['pdf','docx']:['pdf'])
   const result=await skill.executeTool(call({title:input.title,content:input.content}))
   assert.equal(result.isError,undefined);assert.equal(result.mutated,true)
   assert.match(result.output,/created-file/);assert.match(result.output,/saved-revision/)
+  assert.ok(result.output.includes('Budget report-2.pdf'))
   assert.deepEqual(requests,[input])
  }
 })

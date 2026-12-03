@@ -101,7 +101,7 @@ test('native PDF assistant creates saved PDF and DOCX separately from the source
  const keyring={activeKeyId:'creation',keys:{creation:new Uint8Array(32).fill(37)}}
  const seed=await PDFDocument.create()
  seed.addPage([400,300]).drawText('Source text',{x:30,y:250})
- const original=Buffer.from(await seed.save()),{file}=await importFile(f,f.alice.token,original,'source.pdf')
+ const original=Buffer.from(await seed.save()),{file}=await importFile(f,f.alice.token,original,'Report pdf.PDF')
  await createGlobalConfigService({transactions:f.transactions,keyring}).saveGlobalConfig(f.adminSigned.token,0,{upserts:[{id:'fixture',kind:'chat',providerId:'openai',label:'Fixture',model:'synthetic',baseUrl:'https://provider.example/v1/chat/completions',apiKey:'fixture-key',enabled:true}],defaults:{chat:'fixture'}})
  const app=await buildLocalApp({
   db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,
@@ -185,7 +185,7 @@ test('native PDF assistant creates saved PDF and DOCX separately from the source
    })
    await expect(assistant.getByRole('button',{name:'移除附件 pixel.png',exact:true})).toBeVisible()
   }else{
-   await page.getByText('source.pdf',{exact:true}).first().click()
+   await page.getByText('Report pdf.PDF',{exact:true}).first().click()
   }
   const composer=assistant.getByRole('textbox',{name:'消息'})
   // After switching back to the PDF, focus its iframe before filling the composer.
@@ -203,8 +203,10 @@ test('native PDF assistant creates saved PDF and DOCX separately from the source
   assert.deepEqual(tools.find(tool=>tool.name==='create_document')?.inputSchema.properties.type.enum,['pdf','docx'])
   await expect(assistant.getByText('Created result '+type,{exact:true})).toBeAttached({timeout:45000})
   const reply=JSON.parse(network.wire.toString()).messages.filter(message=>message.role==='tool').at(-1)
-  const created=(await f.files.listFiles(f.alice.token)).files.find(entry=>entry.name==='Report '+type+'.'+type)
+  const expectedName=type==='pdf'?'Report pdf-2.pdf':'Report docx.docx'
+  const created=(await f.files.listFiles(f.alice.token)).files.find(entry=>entry.name===expectedName)
   assert.ok(created,reply?.content)
+  assert.ok(reply.content.includes(expectedName),reply.content)
   await expect(page).toHaveURL(origin+'/#/file/'+created.id)
   const saved=(await f.files.openFile(f.alice.token,created.id)).file
   assert.ok(reply.content.includes(saved.fileId)&&reply.content.includes(saved.revision),reply.content)

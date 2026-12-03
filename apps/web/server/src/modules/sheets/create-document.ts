@@ -2,15 +2,10 @@ import { sheetCsvToXlsxBuffer } from '@genoffice/xlsx-gateway/gateway/csv-import
 import { isUtf8 } from 'node:buffer'
 import { authError } from '../auth/sessions.ts'
 import { MAX_OBJECT_BYTES } from '../../storage/object-store.ts'
-import { fitFileStem, type FileService } from '../files/service.ts'
+import { generatedFileName } from '../../../../../../packages/web-contracts/src/generated-file-name.ts'
+import type { FileService } from '../files/service.ts'
 
 type Files = Pick<FileService,'stageUpload'|'receiveUpload'|'finishUpload'|'cancelUpload'>
-
-function generatedFileName(title:string,extension:string){
-  const cleaned=title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu,'_').trim().replace(/^\.+/,'').trim()
-  const stem=Array.from(cleaned).slice(0,80).join('').trim()||'Untitled'
-  return fitFileStem(stem,extension)+extension
-}
 
 export type AiXlsxInput = {title:string;sheetName?:string;content:string;layout?:import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout}
 export async function createAiXlsxDocument(files:Files,token:string,input:AiXlsxInput){

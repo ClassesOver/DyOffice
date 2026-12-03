@@ -1,3 +1,4 @@
+import {generatedFileName} from '../../../../packages/web-contracts/src/generated-file-name'
 import {WorkspaceLoading} from './WorkspaceLoading'
 import {applyBrowserEditorTheme} from '../editors/browser-editor-theme'
 import {publishBrowserAssistantPreferences} from '../editors/browser-assistant-appearance'
@@ -324,16 +325,16 @@ function installBridge(deploymentId?:string){
    saveSignal?.throwIfAborted()
    if(used)throw new Error('此创建请求已发起，请核对现有文件，不要重复创建。')
    if(!['docx','pdf'].includes(type)||typeof title!=='string'||!title.trim()||typeof content!=='string'||!content.trim())throw new Error('文档创建请求无效。')
-   const stem=title.replace(/[\\/:*?"<>|]/g,' ').trim().slice(0,120)||'未命名'
+   const name=generatedFileName(title,'.'+type)
    let createdFile:File
    if(type==='pdf'){
     if(!file||file.type!=='application/pdf'||file.size===0)throw new Error('PDF 文档生成失败。')
-    createdFile=new File([file],`${stem}.pdf`,{type:'application/pdf'})
+    createdFile=new File([file],name,{type:'application/pdf'})
    }else{
     if(!docxEditable||(await bound.request<Record<string,string>>('/api/v1/capabilities','GET',undefined,saveSignal)).docx!=='editable')throw new Error('当前运行环境未启用安全的 DOCX 编辑，暂不支持新建。')
     const response=await fetch(blankDocx,{signal:saveSignal})
     if(!response.ok)throw new Error('原版空白模板不可用')
-    createdFile=new File([await response.arrayBuffer()],`${stem}.docx`)
+    createdFile=new File([await response.arrayBuffer()],name)
    }
    saveSignal?.throwIfAborted()
    // Reusing this closure after any write is unsafe, including a late auth error.
@@ -345,7 +346,7 @@ function installBridge(deploymentId?:string){
     await bound.request(upload,'DELETE').catch(()=>{})
     throw new Error('上传回执与生成的文档不一致。')
    }
-   const finish=()=>bound.request<OpenFileResult>(upload+'/finish','POST',undefined,saveSignal)
+   const finish=()=>bound.request<OpenFileResult>(upload+'/finish?uniqueName=1','POST',undefined,saveSignal)
    let result:OpenFileResult
    try{result=await finish()}catch(error){
     saveSignal?.throwIfAborted()
@@ -374,7 +375,7 @@ function installBridge(deploymentId?:string){
    const receipt=saved?await saved:result.file
    const confirmed=await bound.request<RevisionRef>(`/api/v1/files/${encodeURIComponent(id)}/revisions/${encodeURIComponent(receipt.revision)}`,'GET',undefined,saveSignal)
    if(!isRevisionRef(confirmed)||confirmed.fileId!==id||confirmed.revision!==receipt.revision||confirmed.sha256!==receipt.sha256||confirmed.size!==receipt.size)throw new Error('无法确认正文的保存版本，请核对工作区文件，不要重复创建。')
-   return confirmed
+   return {...confirmed,name:result.name}
   }}
  }
  window.dyofficeCreateAiDoc=async input=>(await window.dyofficePrepareAiDoc!()).save({...input,type:input.type??'docx'})

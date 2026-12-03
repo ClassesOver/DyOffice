@@ -1,3 +1,4 @@
+import { fitFileStem } from '../../../../../../packages/web-contracts/src/generated-file-name.ts'
 import { syncFileAssistantChat } from './assistant-chat.ts'
 import { purgeFile } from './purge.ts'
 import { UNSUPPORTED_CAPABILITIES, type CapabilityCatalog } from '../../../../../../packages/web-contracts/src/host.ts'
@@ -33,16 +34,6 @@ async function lockImportFolder(connection: PoolClient, principal: BusinessPrinc
 }
 
 export interface FilePolicy { quotaBytes?: number; maxUploads?: number; uploadTtlMs?: number }
-
-export function fitFileStem(stem: string, ending: string) {
-  let fitted = '', size = Buffer.byteLength(ending)
-  for (const character of stem) {
-    size += Buffer.byteLength(character)
-    if (size > 255) break
-    fitted += character
-  }
-  return fitted
-}
 
 export function createFileService({ transactions, objects, quotaBytes = 1024 ** 3, maxUploads = 16, uploadTtlMs = 15 * 60_000, capabilities = UNSUPPORTED_CAPABILITIES }: { capabilities?: CapabilityCatalog; transactions: PrincipalTransactions & Partial<Pick<McpPrincipalTransactions, 'withMcpReadTransaction'>>; objects: ObjectStore } & FilePolicy) {
   if (![quotaBytes,maxUploads,uploadTtlMs].every(value => Number.isSafeInteger(value) && value > 0) || quotaBytes > Number.MAX_SAFE_INTEGER / 2 || maxUploads > 1000 || uploadTtlMs > 24 * 3600_000) throw new Error('Invalid file policy')
