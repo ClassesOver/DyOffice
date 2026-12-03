@@ -74,6 +74,30 @@ test.each(['http://schemas.openxmlformats.org/wordprocessingml/2006/main','http:
  expect(host.textContent).not.toMatch(/删除|移出|隐藏|指令/)
 })
 
+test('Word preview aligns merged cells across grid gaps, revision wrappers and nested tables',async()=>{
+ const zip=new JSZip()
+ const cell=(text:string,props='')=>`<w:tc><w:tcPr>${props}</w:tcPr><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`
+ const gap='<w:trPr><w:gridBefore w:val="1"/><w:gridAfter w:val="1"/></w:trPr>'
+ const span='<w:gridSpan w:val="2"/>'
+ const nested='<w:tbl><w:tr>'+cell('nested',span)+'</w:tr></w:tbl>'
+ zip.file('word/document.xml',`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl>
+ <w:tr>${gap}${cell('region',span+'<w:vMerge w:val="restart"/>')}${cell('Jan')}</w:tr>
+ <w:tr><w:trPr><w:del/></w:trPr>${cell('removed')}</w:tr>
+ <w:ins><w:tr>${gap}<w:sdt><w:sdtContent>${cell('',span+'<w:vMerge/>')}</w:sdtContent></w:sdt>${cell('Feb').replace('</w:tc>',nested+'</w:tc>')}</w:tr></w:ins>
+ <w:tr>${cell('total','<w:hMerge w:val="restart"/>')}${cell('','<w:hMerge/>')}${cell('end')}</w:tr>
+ </w:tbl></w:body></w:document>`)
+ vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
+ await mount(async()=>metadata(),undefined,'docx')
+ await vi.waitFor(()=>expect(host.querySelector('article table')).not.toBeNull())
+ const table=host.querySelector('article table') as HTMLTableElement
+ expect([...table.rows].map(row=>[...row.cells].map(cell=>[cell.textContent,cell.colSpan,cell.rowSpan]))).toEqual([
+  [['',1,1],['region',2,2],['Jan',1,1],['',1,1]],
+  [['',1,1],['Febnested',1,1],['',1,1]],
+  [['total',2,1],['end',1,1]],
+ ])
+ expect(table.querySelector('table')?.rows[0]?.cells[0]?.colSpan).toBe(2)
+})
+
 test('a sparse sheet displays the original row numbers and column letters',async()=>{
  const zip=new JSZip()
  zip.file('xl/worksheets/sheet1.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c r="A1"><v>1</v></c></row><row r="100"><c r="AA100"><v>27</v></c><c><v>28</v></c><c r="GS100"><v>outside</v></c><c><v>also outside</v></c></row><row><c><v>101</v></c></row><row><c r="B120"><v>120</v></c></row></sheetData></worksheet>')

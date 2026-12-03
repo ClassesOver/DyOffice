@@ -478,7 +478,9 @@ test('read-only Word preview shows the current revision text and table without t
  const doc=await zip.file(part).async('string')
  assert.ok(doc.includes('<w:body>'))
  zip.file(part,doc.replace('<w:body>',`<w:body><w:p><w:del w:id="0" w:author="Editor"><w:r><w:delText>Previous estimate</w:delText></w:r></w:del>
-  <w:ins w:id="1" w:author="Editor"><w:r><w:t>Current forecast</w:t></w:r></w:ins></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Q4 total</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`))
+  <w:ins w:id="1" w:author="Editor"><w:r><w:t>Current forecast</w:t></w:r></w:ins></w:p><w:tbl><w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/></w:tblGrid>
+  <w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>Q4 total</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Budget</w:t></w:r></w:p></w:tc></w:tr>
+  <w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc><w:p><w:r><w:t>Actual</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`))
  const bytes=await zip.generateAsync({type:'nodebuffer'})
  const {file}=await importFile(f,f.alice.token,bytes,'Forecast.docx')
  await f.app.listen({port,host:'127.0.0.1'})
@@ -494,7 +496,12 @@ test('read-only Word preview shows the current revision text and table without t
  await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
  const article=page.getByRole('article',{name:'Word 正文'})
  await expect(article.getByText('Current forecast',{exact:true})).toBeVisible()
- await expect(article.getByRole('cell',{name:'Q4 total'})).toBeVisible()
+ const total=article.getByRole('cell',{name:'Q4 total'})
+ await expect(total).toHaveAttribute('rowspan','2')
+ await expect(total).toHaveAttribute('colspan','2')
+ const budget=await article.getByRole('cell',{name:'Budget',exact:true}).boundingBox()
+ const actual=await article.getByRole('cell',{name:'Actual',exact:true}).boundingBox()
+ assert.ok(budget&&actual&&budget.x===actual.x&&budget.y<actual.y)
  await expect(article).not.toContainText('Previous estimate')
  await expect(page.locator('.document-preview-main a[download]')).toHaveAttribute('href',content)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
