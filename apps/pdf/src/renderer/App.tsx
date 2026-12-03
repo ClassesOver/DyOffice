@@ -438,6 +438,7 @@ export type PdfAssistantView = {
   currentPage: number
   selection: { pages: readonly number[]; text: string } | null
   preset: { text: string; nonce: number } | null
+  clearSelection(): void
   runPreset(text: string): void
   onPresetHandled(preset: { text: string; nonce: number }): void
   recognizeText(page: number, signal?: AbortSignal): Promise<string | null>
@@ -9773,6 +9774,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
       <div className="app-main">
         {hostAssistant?.({doc, editRestriction, pages: visList, currentPage, recognizeText,
           selection: aiSelection ? { pages: aiSelection.originalPages, text: aiSelection.text } : null,
+          clearSelection: () => setAiSelection(null),
           preset: aiPreset, runPreset: runAiPreset, onPresetHandled: preset => setAiPreset(current => current === preset ? null : current),
           gotoPage: scrollToPage, collapsed: aiCollapsed, setCollapsed: setAiCollapsed,
           searchIndex: aiApi.searchIndex, sourceTextIndex: () => doc ? searchIndexCache.get(doc) : null,

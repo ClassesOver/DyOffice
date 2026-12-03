@@ -23,6 +23,7 @@ import type {PdfHostImageBake} from '../../../pdf/src/shared/ipc'
 import {fileToCanvas} from '../../../pdf/src/renderer/SignatureDialog'
 import {inspectPdfImageDraftBytes} from './pdf-image-draft-pixels'
 import {normalizePdfGeneratedImage} from './pdf-generated-image'
+import {PdfSelectionHint} from '../../../pdf/src/renderer/ai/AiPanel'
 import {LocaleProvider,useI18n} from '../../../pdf/src/renderer/i18n/locale'
 import {type PdfApi,type PdfBrowserPrintPage,type PdfConvertFormat,type PdfPageGeometryOperation} from '../../../pdf/src/shared/ipc'
 import {openNativePdfBrowserFile,type PresentWorkspaceCopy} from './native-pdf-browser-file'
@@ -808,7 +809,7 @@ async function mount(){
     (current.editRestriction?` The current PDF is read only: ${current.editRestriction}. Explain the restriction if asked to edit it.`:'')
    const selection=current.selection
    if(!selection?.text.trim())return context
-   const pages=selection.pages.map(page=>current.pages.indexOf(page)+1).sort((a,b)=>a-b)
+   const pages=selectedVisiblePages(current)
    if(!pages.length||pages[0]===0)return context
    const where=pages.length===1?`visible page ${pages[0]}`:`visible pages ${pages.join(', ')}`
    const text=selection.text.length>12_000?`${selection.text.slice(0,12_000)}…`:selection.text
@@ -1152,14 +1153,20 @@ async function mount(){
    }:tool)
   },
  }
+ function selectedVisiblePages(current:PdfAssistantView){
+  return current.selection?.pages.map(page=>current.pages.indexOf(page)+1).sort((a,b)=>a-b)??[]
+ }
  function Dock({value}:{value:PdfAssistantView}){
   const {t}=useI18n()
+  const pages=selectedVisiblePages(value)
+  const firstPage=pages[0]??0,lastPage=pages.at(-1)??0
   useLayoutEffect(()=>{view=value;return()=>{view=undefined}},[value])
   const citationPage=(href:string)=>{
    const page=parsePdfNavHref(href)
    return page!==null&&Number.isSafeInteger(page)&&page>=1&&page<=value.pages.length?page:null
   }
-  return assistant?.available?<SharedEditorAssistant assistant={assistant} lang={prefs?.language??'zh'} dock={value} emptyActions={<div className="ai-quick-actions">
+  return assistant?.available?<SharedEditorAssistant assistant={assistant} lang={prefs?.language??'zh'} dock={value} selectionHint={value.selection&&firstPage>0&&
+   <PdfSelectionHint selection={{page:firstPage,lastPage,text:value.selection.text}} onClear={value.clearSelection}/>} emptyActions={<div className="ai-quick-actions">
    <button type="button" className="ai-quick-btn" onClick={()=>value.runPreset(t(value.selection?'aiQuickSummarySelPrompt':'aiQuickSummaryPrompt'))}>{t('aiQuickSummary')}</button>
    <button type="button" className="ai-quick-btn" onClick={()=>value.runPreset(t(value.selection?'aiQuickKeyPointsSelPrompt':'aiQuickKeyPointsPrompt'))}>{t('aiQuickKeyPoints')}</button>
   </div>} preset={value.preset} onPresetHandled={value.onPresetHandled} onMovePanel={side=>appearance.movePanel(side,assistant?.sessionProof)} widthKey="dyoffice:native-pdf:ai-panel-width" imageAttachmentReferences onLocalEditDone={()=>{void autoSaveBlank()}} assistantNav={{

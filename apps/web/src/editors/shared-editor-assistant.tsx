@@ -25,7 +25,7 @@ export function resolveTurnImageAttachment(reference:string,signal?:AbortSignal)
  return signal&&!signal.aborted?toolImageAttachments.get(signal)?.get(reference)?.image:undefined
 }
 
-export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActions,preset,onPresetHandled,widthKey,onMovePanel,onLocalEditDone,assistantNav,imageAttachmentReferences=false}:{assistant:Assistant;lang:'zh'|'en';context?:string;emptyActions?:ReactNode;dock?:{collapsed:boolean;setCollapsed(value:boolean):void};preset?:AssistantPreset|null;onPresetHandled?:(preset:AssistantPreset)=>void;widthKey?:string;onMovePanel?:(side:AiPanelSide)=>Promise<AiPanelPrefs>;onLocalEditDone?:()=>void;assistantNav?:MarkdownNav;imageAttachmentReferences?:boolean}){
+export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActions,selectionHint,preset,onPresetHandled,widthKey,onMovePanel,onLocalEditDone,assistantNav,imageAttachmentReferences=false}:{assistant:Assistant;lang:'zh'|'en';context?:string;emptyActions?:ReactNode;selectionHint?:ReactNode;dock?:{collapsed:boolean;setCollapsed(value:boolean):void};preset?:AssistantPreset|null;onPresetHandled?:(preset:AssistantPreset)=>void;widthKey?:string;onMovePanel?:(side:AiPanelSide)=>Promise<AiPanelPrefs>;onLocalEditDone?:()=>void;assistantNav?:MarkdownNav;imageAttachmentReferences?:boolean}){
  const [items,setItems]=useState<ChatItem[]>([]),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
  const [files,setFiles]=useState<DraftFile[]>([]),[attaching,setAttaching]=useState(false)
  const [dragOver,setDragOver]=useState(false)
@@ -394,6 +394,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
     onQueue={busy&&!readingSkills&&!resuming.current&&assistant.workspace.isOffice()?()=>void send(true):undefined}
     queuePlaceholder={AI_QUEUE_LABELS[lang].queuePlaceholder} value={draft} busy={busy||readingSkills} sendDisabled={attaching} textareaRef={inputRef} ariaLabel={lang==='zh'?'消息':'Message'} placeholder={lang==='zh'?'描述你想完成的事…':'Describe what you want done…'} hintIdle="" hintBusy="" sendLabel={lang==='zh'?'发送':'Send'} stopLabel={lang==='zh'?'停止':'Stop'} iconOnly header={<>
    <AiSkillChips lang={lang} names={skills} onRemove={toggleSkill}/>
+   {selectionHint}
    {readingSkills&&<span role="status">{lang==='zh'?'正在读取技能…':'Reading skills…'}</span>}
    {(files.length>0||attaching)&&<div className="shared-assistant-file-list">
     {files.map(file=><span key={file.path}>{file.image&&<img src={imagePreview(file.image)} alt=""/>}<span>{file.name}</span><button type="button" disabled={attaching} aria-label={(lang==='zh'?'移除附件 ':'Remove attachment ')+file.name} onClick={()=>{draftVersion.current++;setFiles(current=>current.filter(item=>item.path!==file.path))}}>×</button></span>)}

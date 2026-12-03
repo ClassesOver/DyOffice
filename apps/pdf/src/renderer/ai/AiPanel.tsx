@@ -40,6 +40,60 @@ function countWords(text: string): number {
   return (text.match(ASIAN_RE) ?? []).length + (text.match(NON_ASIAN_WORD_RE) ?? []).length
 }
 
+export function PdfSelectionHint({selection, onClear}: {
+  selection: {page: number; lastPage: number; text: string}
+  onClear?: (() => void) | undefined
+}): ReactElement {
+  const { t } = useI18n()
+  const [scopePreviewOpen, setScopePreviewOpen] = useState(false)
+  return (
+    <div className="ai-scope-row">
+      <span className="ai-scope-hint">
+        <button
+          className="ai-scope-label"
+          onClick={() => setScopePreviewOpen((v) => !v)}
+          aria-expanded={scopePreviewOpen}
+          data-tip={t('aiScopeSelectionTip')}
+        >
+          {t('aiScopeSelection', {
+            page:
+              selection.lastPage > selection.page
+                ? `${selection.page}-${selection.lastPage}`
+                : selection.page,
+            words: countWords(selection.text),
+          })}
+        </button>
+        <button
+          className="ai-scope-clear"
+          onClick={() => {
+            setScopePreviewOpen(false)
+            onClear?.()
+          }}
+          data-tip={t('aiScopeClearTitle')}
+          aria-label={t('aiScopeClearTitle')}
+        >
+          <svg width="10" height="10" viewBox="0 0 16 16" aria-hidden>
+            <path
+              d="M4 4l8 8M12 4l-8 8"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
+          </svg>
+        </button>
+      </span>
+      {scopePreviewOpen && (
+        <div className="ai-scope-preview">
+          {selection.text.length > 400
+            ? `${selection.text.slice(0, 400)}…`
+            : selection.text}
+        </div>
+      )}
+    </div>
+  )
+}
+
 const PANEL_WIDTH_KEY = 'pdf-ai-panel-width'
 
 export interface ToolActivity {
@@ -123,8 +177,6 @@ export function AiPanel({
     },
   })
   const [phase, setPhase] = useState<Phase>('thinking')
-  /** the scope chip's expandable preview of the selected text */
-  const [scopePreviewOpen, setScopePreviewOpen] = useState(false)
   const chatRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
 
@@ -628,11 +680,6 @@ export function AiPanel({
     }
   }
 
-  // the selection can vanish without the × (click-away, another file): close the preview too
-  useEffect(() => {
-    if (!hasScopeSelection) setScopePreviewOpen(false)
-  }, [hasScopeSelection])
-
   /** [p.N](pdfnav://page/N) links in replies scroll the reading view to that page */
   const pdfNav = {
     scheme: PDF_NAV_SCHEME,
@@ -816,50 +863,7 @@ export function AiPanel({
               <>
                 <AiSkillChips lang={lang} names={attachedSkills} onRemove={toggleSkill} />
                 {hasScopeSelection && (
-                  <div className="ai-scope-row">
-                    <span className="ai-scope-hint">
-                      <button
-                        className="ai-scope-label"
-                        onClick={() => setScopePreviewOpen((v) => !v)}
-                        aria-expanded={scopePreviewOpen}
-                        data-tip={t('aiScopeSelectionTip')}
-                      >
-                        {t('aiScopeSelection', {
-                          page:
-                            scopeSel!.lastPage > scopeSel!.page
-                              ? `${scopeSel!.page}-${scopeSel!.lastPage}`
-                              : scopeSel!.page,
-                          words: countWords(scopeSel!.text),
-                        })}
-                      </button>
-                      <button
-                        className="ai-scope-clear"
-                        onClick={() => {
-                          setScopePreviewOpen(false)
-                          onClearSelection?.()
-                        }}
-                        data-tip={t('aiScopeClearTitle')}
-                        aria-label={t('aiScopeClearTitle')}
-                      >
-                        <svg width="10" height="10" viewBox="0 0 16 16" aria-hidden>
-                          <path
-                            d="M4 4l8 8M12 4l-8 8"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.8"
-                            strokeLinecap="round"
-                          />
-                        </svg>
-                      </button>
-                    </span>
-                    {scopePreviewOpen && (
-                      <div className="ai-scope-preview">
-                        {scopeSel!.text.length > 400
-                          ? `${scopeSel!.text.slice(0, 400)}…`
-                          : scopeSel!.text}
-                      </div>
-                    )}
-                  </div>
+                  <PdfSelectionHint selection={scopeSel!} onClear={onClearSelection}/>
                 )}
               </>
             )
