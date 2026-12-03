@@ -1107,7 +1107,7 @@ test('PowerPoint saves ribbon bullet fonts on the edited paragraphs',{timeout:90
 test('PowerPoint saves a local picture bullet on the selected paragraph',{timeout:90000},async t=>{
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
  deck.addSlide().addText('Plan\nReview\nDone',{x:1,y:1,w:7,h:3,fontSize:20,valign:'top'})
- const png=new PNG({width:320,height:240})
+ const png=new PNG({width:640,height:160})
  png.data.set(randomBytes(png.data.length))
  const bytes=PNG.sync.write(png)
  assert.ok(bytes.length>256*1024)
@@ -1119,10 +1119,28 @@ test('PowerPoint saves a local picture bullet on the selected paragraph',{timeou
  const editor=page.locator('.slide-text-editor'),rows=editor.locator(':scope > div')
  await page.mouse.dblclick(inside.x,inside.y)
  await editor.getByText('Review',{exact:true}).click()
- await page.getByRole('button',{name:'Paragraph',exact:true}).click()
- const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.locator('.rb-para-drop').getByRole('button',{name:'Picture…',exact:true}).click()])
- await picker.setFiles({name:'marker.png',mimeType:'image/png',buffer:bytes})
+ const panel=page.locator('.rb-para-drop')
+ const pickPicture=async buffer=>{
+  if(!await panel.isVisible())await page.getByRole('button',{name:'Paragraph',exact:true}).click()
+  const [picker]=await Promise.all([page.waitForEvent('filechooser'),panel.getByRole('button',{name:'Picture…',exact:true}).click()])
+  await picker.setFiles({name:'marker.png',mimeType:'image/png',buffer})
+ }
+ await pickPicture(bytes)
  await expect(rows.nth(1)).toHaveAttribute('data-bullet-img','1')
+ const markerSize=()=>rows.nth(1).evaluate(row=>{
+  const image=getComputedStyle(row,'::after'),spacer=getComputedStyle(row,'::before')
+  return {width:parseFloat(image.width),height:parseFloat(image.height),advance:parseFloat(spacer.width)}
+ })
+ const preview=await markerSize()
+ assert.ok(Math.abs(preview.width/preview.height-4)<0.01,'live picture bullet keeps the 4:1 aspect ratio')
+ assert.ok(preview.advance>=preview.width-0.01,'the first line leaves room for the full picture')
+ await pickPicture(PNG.sync.write(new PNG({width:8,height:32})))
+ await expect.poll(async()=>(await markerSize()).width).toBeLessThan(preview.height)
+ const narrow=await markerSize()
+ assert.ok(Math.abs(narrow.width/narrow.height-0.25)<0.01)
+ assert.ok(narrow.advance>narrow.width&&narrow.advance<preview.advance,'a narrow replacement uses the hanging indent again')
+ await pickPicture(bytes)
+ await expect.poll(markerSize).toEqual(preview)
  await editor.getByText('Done',{exact:true}).click()
  const apply=page.waitForResponse(r=>r.url().endsWith('/slides/apply'))
  await page.keyboard.press('Escape')
@@ -1150,6 +1168,17 @@ test('PowerPoint saves a local picture bullet on the selected paragraph',{timeou
  assert.deepEqual(await rows.evaluateAll(rows=>rows.map(r=>r.dataset.bulletImg??null)),[null,'1',null])
  const image=await rows.nth(1).evaluate(row=>row.style.getPropertyValue('--bullet-img'))
  assert.ok(image.includes(bytes.toString('base64')))
+ const reopened=await markerSize()
+ const canvas=await page.evaluate(async sourceId=>{
+  const slide=(await window.slidesApi.getRenderSlides())[0]
+  const line=slide.nodes.find(n=>n.sourceId===sourceId).text.lines.find(l=>l.runs.some(r=>r.isBullet&&r.image))
+  const marker=line.runs.find(r=>r.isBullet),body=line.runs.find(r=>!r.isBullet)
+  return {width:marker.widthPx,height:marker.ascentPx,advance:body.x-marker.x}
+ },shape.sourceId)
+ for(const metric of ['width','height','advance']){
+  assert.ok(Math.abs(preview[metric]-canvas[metric])<0.1,`live ${metric} agrees with the canvas`)
+  assert.ok(Math.abs(reopened[metric]-canvas[metric])<0.1,`reopened ${metric} agrees with the canvas`)
+ }
  await editor.getByText('Review',{exact:true}).click()
  await page.keyboard.press('End')
  await page.keyboard.type(' notes')

@@ -7,7 +7,13 @@ import { assistantHoldsKeyboard } from '@genoffice/ui'
  */
 import React, { useEffect, useImperativeHandle, useRef } from 'react'
 import type { EditCaret } from './action-context'
-import { formatAutoNum, DEFAULT_INSETS_EMU, emuToPx, isWideChar } from '@genoffice/pptx-render'
+import {
+  formatAutoNum,
+  DEFAULT_INSETS_EMU,
+  emuToPx,
+  imageAspect,
+  isWideChar,
+} from '@genoffice/pptx-render'
 import type { GlyphRun, ShapeRenderNode, TextLine } from '@genoffice/pptx-render'
 import type { EditParagraph, EditRun, LinkTargetOp } from '../shared/ipc'
 import { decodeLinkTarget, encodeLinkTarget } from '../shared/run-link'
@@ -262,12 +268,13 @@ function refreshEditorBullet(b: HTMLElement, root: HTMLElement): void {
   const cs = window.getComputedStyle(sample)
   const sizePx = parseFloat(b.style.getPropertyValue('--bullet-size')) || parseFloat(cs.fontSize)
   let widthPx = parseFloat(b.style.getPropertyValue('--bullet-w'))
-  if (!widthPx) {
+  if (!Number.isFinite(widthPx)) {
     // Fresh bullet: the engine will write PowerPoint's 0.3125" hanging indent
     widthPx = 22.5 * (parseFloat(root.dataset.norm ?? '') || 1)
     b.style.marginLeft = `${widthPx}px`
   }
-  const hangPx = parseFloat(b.style.getPropertyValue('--bullet-hang')) || widthPx
+  const hang = b.style.getPropertyValue('--bullet-hang')
+  const hangPx = hang ? parseFloat(hang) : widthPx
   let text = '•'
   let font = cs.fontFamily
   if (kind === 'number') {
@@ -291,17 +298,18 @@ function refreshEditorBullet(b: HTMLElement, root: HTMLElement): void {
     const start = parseInt(first.dataset.startAt ?? first.dataset.hadStartAt ?? '', 10) || 1
     text = formatAutoNum(start + n, scheme)
   } else if (kind === 'blip' && b.dataset.bulletImgSrc) {
-    // Fresh picture bullet: a cap-height square until the canvas lays it out on commit
+    // Use the canvas's cap height and aspect ratio while the picker selection is live.
     const h = sizePx * 0.75
+    const w = h * imageAspect(b.dataset.bulletImgSrc)
     setEditorBullet(b, {
       text: '',
       image: b.dataset.bulletImgSrc,
       font,
       sizePx,
       color: cs.color,
-      widthPx,
+      widthPx: hangPx,
       hangPx,
-      imageBox: { x: -hangPx, y: sizePx * 0.3, w: h, h },
+      imageBox: { x: -hangPx, y: sizePx * 0.3, w, h },
     })
     return
   } else if (b.dataset.bulletChar) {
