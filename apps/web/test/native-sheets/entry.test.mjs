@@ -906,6 +906,56 @@ async function capturePrintedWorkbook(page) {
  })
 }
 
+test('Web XLSX saves whole-row and whole-column ribbon print areas and reopens each selection',{timeout:150000},async t=>{
+ const f=await fixture(t,{nodeEngine:true}),{page}=f,{file}=f.opened
+ const current=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ const ready=()=>expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+ const dialog=page.getByRole('dialog',{name:'Print',exact:true})
+ const preview=dialog.frameLocator('iframe[title="Print"]')
+ const checkPreview=async(scope,inside,outside)=>{
+  await page.keyboard.press('ControlOrMeta+p')
+  await dialog.getByRole('combobox',{name:'Print',exact:true}).selectOption(scope)
+  await expect(preview.getByText(inside,{exact:true})).toHaveCount(1)
+  await expect(preview.getByText(outside,{exact:true})).toHaveCount(0)
+  await expect(preview.getByText('Outside both',{exact:true})).toHaveCount(0)
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
+ }
+ await page.goto(f.origin+'/native-xlsx/?fileId='+file.fileId)
+ await ready()
+ await page.evaluate(()=>{
+  const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet()
+  sheet.getRange('B8').setValue('Column marker')
+  sheet.getRange('D1').setValue('Row marker')
+  sheet.getRange('A8').setValue('Outside both')
+ })
+ for(const [axis,area,inside,outside] of [
+  ['column',"'Acceptance'!$B:$B",'Column marker','Row marker'],
+  ['row',"'Acceptance'!$1:$1",'Row marker','Column marker'],
+ ]){
+  assert.equal(await page.evaluate(async axis=>{
+   const api=window.__genofficeDebug.univerAPI
+   const book=api.getActiveWorkbook()
+   book.setActiveRange(book.getActiveSheet().getRange('B1'))
+   return api.executeCommand('genoffice.command.select-whole-'+axis)
+  },axis),true)
+  await checkPreview('selection',inside,outside)
+  await page.getByRole('button',{name:'Page Layout',exact:true}).click()
+  await page.getByRole('button',{name:'Print Area',exact:true}).click()
+  await page.getByRole('option',{name:'Set Print Area',exact:true}).click()
+  const before=await current()
+  await page.getByRole('button',{name:/^Save \(/}).click()
+  await expect.poll(current,{timeout:30000}).not.toBe(before)
+  const bytes=await f.files.readFile(f.alice.token,file.fileId,await current())
+  const zip=await JSZip.loadAsync(bytes)
+  const xml=await zip.file('xl/workbook.xml').async('string')
+  assert.ok(xml.includes(`name="_xlnm.Print_Area" localSheetId="0">${area}</definedName>`),xml)
+  await page.reload()
+  await ready()
+  await checkPreview('active',inside,outside)
+ }
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),f.original)
+})
+
 test('Web XLSX preview and PDF honor saved whole-column, whole-row and cell print areas',{timeout:120000},async t=>{
  const f=await fixture(t,{nodeEngine:true})
  const zip=await JSZip.loadAsync(f.original)

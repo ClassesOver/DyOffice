@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { RANGE_TYPE } from '@univerjs/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyPageSetupState } from '@genoffice/xlsx-gateway/gateway/xlsx-page-setup'
 import {
@@ -111,14 +112,15 @@ describe('print and PDF workbook readiness coordination', () => {
 
   function createMockContext(
     state: LazyWorkbookState | null,
-    selection: readonly (readonly [row: number, column: number])[] = [],
+    selection: readonly (readonly [row: number, column: number, rangeType?: RANGE_TYPE])[] = [],
   ): PageLayoutContext {
     const grid = [['A1', 'B1'], ['A2', 'B2']]
-    const selectedRanges = selection.map(([row, column]) => ({
-      getRow: () => row,
-      getColumn: () => column,
-      getWidth: () => 1,
-      getHeight: () => 1,
+    const selectedRanges = selection.map(([row, column, rangeType = RANGE_TYPE.NORMAL]) => ({
+      getRange: () => ({
+        startRow: row, startColumn: column, rangeType,
+        endRow: rangeType === RANGE_TYPE.COLUMN ? 9 : row,
+        endColumn: rangeType === RANGE_TYPE.ROW ? 9 : column,
+      }),
     }))
     const valuesAt = (row: number, column: number, rowCount: number, columnCount: number) =>
       grid.slice(row, row + rowCount).map((cells) => cells.slice(column, column + columnCount))
@@ -267,6 +269,31 @@ describe('print and PDF workbook readiness coordination', () => {
       .toEqual(labels.map((label) => [`>${label}</span>`]))
     await host.print(job, { deviceName: null, pages: null, copies: 1, collate: true })
     expect(printWorkbookMock.mock.calls[0]?.[0].html).toBe(assemblePrintHtml(job.documents).html)
+  })
+
+  it('prints and records whole rows and columns with the same selection bounds', async () => {
+    const state = createMockState()
+    state.flags.preloadComplete = true
+    state.sheetProtections.set('sheet-1', null)
+    const ctx = createMockContext(state, [[0, 1, RANGE_TYPE.COLUMN], [1, 0, RANGE_TYPE.ROW], [0, 0]])
+    const runOps = vi.fn().mockResolvedValue({ ok: true })
+    handlePageLayoutCommand({ ...ctx, runOps }, 'print-area:set')
+    expect(runOps).toHaveBeenCalledWith([{
+      op: 'set_page_setup', sheetId: 'sheet-1', printArea: 'B:B,2:2,A1:A1',
+    }], expect.any(String))
+    const host = await openPrintPreviewHost(ctx)
+    const job = await host?.buildJob('selection', {})
+    expect(job?.documents[0]?.pages.map(({ body }) => body.match(/>([AB][12])<\/span>/g)))
+      .toEqual([['>B1</span>', '>B2</span>'], ['>A2</span>', '>B2</span>'], ['>A1</span>']])
+  })
+
+  it('saves a select-all print area across the entire worksheet grid', () => {
+    const ctx = createMockContext(createMockState(), [[0, 0, RANGE_TYPE.ALL]])
+    const runOps = vi.fn().mockResolvedValue({ ok: true })
+    handlePageLayoutCommand({ ...ctx, runOps }, 'print-area:set')
+    expect(runOps).toHaveBeenCalledWith([{
+      op: 'set_page_setup', sheetId: 'sheet-1', printArea: '1:1048576',
+    }], expect.any(String))
   })
 
   it('sets the print area from the full worksheet selection', () => {

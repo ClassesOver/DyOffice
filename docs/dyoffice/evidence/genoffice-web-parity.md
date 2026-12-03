@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+Excel 网页版通过“页面布局 → 打印区域 → 设置打印区域”保存整行和整列。Chromium 在同一工作簿中先选 B 列、再选第 1 行，分别验证了“打印选定区域”、保存后的工作簿定义名称（`$B:$B` 和 `$1:$1`），以及重新打开后的活动工作表预览。两次预览均排除了位于 A8 的区域外标记，初始修订的字节与导入时一致。[浏览器保存与重开回归](../../../apps/web/test/native-sheets/entry.test.mjs) [混合选区回归](../../../apps/sheets/tests/print-workbook-readiness.test.ts)
+
 Excel 网页版按 XLSX 保存的顺序打印整列、整行和单元格区域。Chromium 导入一份指定 `B:B`、第 4 行和 `E6` 的工作簿，打印预览和生成的三页 PDF 均按页核对了文本。交叉单元格 `B4` 出现在前两页，区域外的 `A1` 在三页中都没有出现。打印后复核了源 XLSX 的修订和字节。[浏览器打印与 PDF 回归](../../../apps/web/test/native-sheets/entry.test.mjs) [打印范围与分页回归](../../../apps/sheets/tests/print-settings.test.ts)
 
 PowerPoint 从名称超过 180 个字符、末尾为 `.pdf.pptx` 的文稿直接导出 PDF 时，下载名保留两段 `.pdf`。Chromium 读取直接导出和可搜索打印生成的两份 PDF，核对了包含中文、emoji 和 `&` 的完整文档标题、可选文字与可见页之间的链接。工作区另存副本使用选定的长名称，首次保存回执丢失后确认原上传，重开的 PDF 标题仍与副本名一致，原 PPTX 历史修订逐字节保留。[浏览器导出和打印回归](../../../apps/web/test/native-slides/image-export.test.mjs) [工作区另存与重开](../../../apps/web/test/local-browser/workspace-print.test.mjs) [桌面导出标题回归](../../../apps/slides/tests/pdf-export.test.ts)

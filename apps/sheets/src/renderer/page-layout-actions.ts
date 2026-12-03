@@ -6,6 +6,8 @@
  * page-layout view), everything lands in the saved file.
  */
 import { isMetafileMime, metafileToDataUrl } from '@genoffice/docx-engine/metafile'
+import { RANGE_TYPE } from '@univerjs/core'
+import { MAX_GRID_ROWS } from '@genoffice/xlsx-gateway/shared/grid-bounds'
 import { iconMap } from '@univerjs/preset-sheets-conditional-formatting'
 import type { PrinterInfo, WorkbookExportPdfRequest } from '../shared/desktop-api'
 import type { FWorksheet } from '@univerjs/sheets/facade'
@@ -96,9 +98,11 @@ const PAGE_SETUP_OP_FIELDS = new Set([
 
 function selectedPrintAreas(worksheet: FWorksheet | null | undefined): string[] {
   return (worksheet?.getSelection()?.getActiveRangeList() ?? []).map((range) => {
-    const row = range.getRow()
-    const column = range.getColumn()
-    return `${columnLabel(column)}${row + 1}:${columnLabel(column + range.getWidth() - 1)}${row + range.getHeight()}`
+    const { startRow, endRow, startColumn, endColumn, rangeType } = range.getRange()
+    if (rangeType === RANGE_TYPE.ALL) return `1:${MAX_GRID_ROWS}`
+    if (rangeType === RANGE_TYPE.ROW) return `${startRow + 1}:${endRow + 1}`
+    if (rangeType === RANGE_TYPE.COLUMN) return `${columnLabel(startColumn)}:${columnLabel(endColumn)}`
+    return `${columnLabel(startColumn)}${startRow + 1}:${columnLabel(endColumn)}${endRow + 1}`
   })
 }
 
