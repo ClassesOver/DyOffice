@@ -1058,6 +1058,52 @@ test('PowerPoint pastes HTML lists as editable numbered and bulleted paragraphs'
  assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
 })
 
+test('PowerPoint saves ribbon bullet fonts on the edited paragraphs',{timeout:90000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.addSlide().addText('Plan\nReview\nDone',{x:1,y:1,w:7,h:3,fontSize:20,valign:'top'})
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer',compression:true}))
+ await expect(page.locator('.stage-rel')).toBeVisible()
+ const slide=await page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0])
+ const shape=slide.nodes.find(n=>n.sourceId&&!n.decoration)
+ const {point}=await shapeCanvas(page,slide,shape.box),inside=point(.2,.1)
+ const editor=page.locator('.slide-text-editor'),panel=page.locator('.rb-para-drop')
+ await page.mouse.dblclick(inside.x,inside.y)
+ for(const [text,glyph] of [['Plan','○'],['Review','✓']]){
+  await editor.getByText(text,{exact:true}).click()
+  if(!await panel.isVisible())await page.getByRole('button',{name:'Paragraph',exact:true}).click()
+  await panel.locator('.rb-bullet-tile').filter({has:page.getByText(glyph,{exact:true})}).click()
+  await expect(editor.getByText(text,{exact:true}).locator('xpath=ancestor::div[@data-bullet][1]')).toHaveAttribute('data-bullet','char')
+ }
+ await editor.getByText('Done',{exact:true}).click()
+ await page.keyboard.press('Escape')
+ await expect(editor).toHaveCount(0)
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ const xml=await saved.file('ppt/slides/slide1.xml').async('string')
+ const paragraphs=await page.evaluate(xml=>{
+  const doc=new DOMParser().parseFromString(xml,'application/xml')
+  const parts=(el,tag)=>Array.from(el.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/main',tag))
+  return parts(doc,'p').map(p=>[parts(p,'t').map(t=>t.textContent).join(''),parts(p,'buChar')[0]?.getAttribute('char')??null,parts(p,'buFont')[0]?.getAttribute('typeface')??null])
+ },xml)
+ assert.deepEqual(paragraphs,[['Plan','o','Courier New'],['Review','ü','Wingdings'],['Done',null,null]])
+ await page.reload()
+ await expect(page.locator('.stage-rel')).toBeVisible()
+ await page.mouse.dblclick(inside.x,inside.y)
+ const rows=editor.locator(':scope > div')
+ await expect(rows).toHaveText(['Plan','Review','Done'])
+ const glyphs=await page.evaluate(async sourceId=>{
+  const slide=(await window.slidesApi.getRenderSlides())[0]
+  const shape=slide.nodes.find(node=>node.sourceId===sourceId)
+  return shape.text.lines.flatMap(line=>line.runs).filter(run=>run.isBullet).map(run=>[run.text,run.fontFamily])
+ },shape.sourceId)
+ assert.deepEqual(glyphs,[['o','Courier New'],['\uF0FC','Wingdings']])
+ const markers=await rows.evaluateAll(rows=>rows.map(row=>row.dataset.bulletText??null))
+ assert.deepEqual(markers,['o','\uF0FC',null])
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+})
+
 test('PowerPoint Home clipboard keeps edits inside the active text box',{timeout:90_000},async t=>{
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
  deck.addSlide().addText('Quarterly plan',{x:2,y:1.5,w:4,h:1,fontSize:32,align:'center',valign:'middle'})

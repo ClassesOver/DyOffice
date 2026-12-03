@@ -335,7 +335,7 @@ test('isolated AI ops preserve paragraph, shape and table formatting in the PPTX
  t.after(()=>session.close())
  const target={slide:0,el:'e_904989a1'}
  const edits=[
-  {op:'setText',target,paragraphs:[{runs:[{text:'Formatted item'}],bullet:'char',bulletChar:'◆',lineSpacingPct:125,spaceBeforePt:4,spaceAfterPt:7,rtl:true}]},
+  {op:'setText',target,paragraphs:[{runs:[{text:'Formatted item'}],bullet:'char',bulletChar:'ü',bulletFont:'Wingdings',lineSpacingPct:125,spaceBeforePt:4,spaceAfterPt:7,rtl:true}]},
   {op:'setFill',target,fill:{path:'circle',stops:[{pos:0,color:'#FFFFFF'},{pos:1,color:'#123456'}]}},
   {op:'setStroke',target,stroke:{color:'#123456',widthEmu:25400,cap:'rnd',join:'bevel',compound:'dbl'}},
   {op:'addTable',target:{slide:0},offset:{x:952500,y:3810000,cx:3000000,cy:1200000},
@@ -347,7 +347,7 @@ test('isolated AI ops preserve paragraph, shape and table formatting in the PPTX
  const exported=await session.exportBytes(changed.generation)
  const zip=await JSZip.loadAsync(exported.bytes)
  const xml=await zip.file('ppt/slides/slide1.xml').async('string')
- for(const pattern of [/<a:buChar char="◆"/, /<a:spcPct val="125000"/, /<a:spcBef><a:spcPts val="400"/, /<a:spcAft><a:spcPts val="700"/, /rtl="1"/,
+ for(const pattern of [/<a:buChar char="ü"/, /<a:buFont typeface="Wingdings"/, /<a:spcPct val="125000"/, /<a:spcBef><a:spcPts val="400"/, /<a:spcAft><a:spcPts val="700"/, /rtl="1"/,
   /<a:path path="circle"/, /cap="rnd"/, /cmpd="dbl"/, /<a:bevel\s*\//, /<a:gridCol w="1000000"/, /<a:gridCol w="2000000"/,
   /<a:tr h="450000"/, /<a:tr h="750000"/, /gridSpan="2"/, /hMerge="1"/, /Merged header/])assert.match(xml,pattern)
  await assert.rejects(session.apply(changed.generation,[{...edits[3],cellProps:[[{anchor:'ctr" unsafe="1'}]]}]),{message:'INVALID_TABLE'})
@@ -355,6 +355,11 @@ test('isolated AI ops preserve paragraph, shape and table formatting in the PPTX
  for(const numbering of [{numType:'unknown'},{startAt:0},{startAt:32768},{startAt:1.5}]){
   await assert.rejects(session.apply(changed.generation,[{op:'setText',target,paragraphs:[
    {runs:[{text:'Invalid numbering'}],bullet:'number',...numbering},
+  ]}]),{message:'INVALID_PARAGRAPHS'})
+ }
+ for(const bulletFont of [42,'x'.repeat(257)]){
+  await assert.rejects(session.apply(changed.generation,[{op:'setText',target,paragraphs:[
+   {runs:[{text:'Invalid bullet font'}],bullet:'char',bulletChar:'ü',bulletFont},
   ]}]),{message:'INVALID_PARAGRAPHS'})
  }
  const coveredText=await session.apply(changed.generation,[{...edits[3],cells:[['Header','Would be lost'],['A','B']]}])
