@@ -267,6 +267,11 @@ test('native Word Save As keeps the original password on a protected draft copy'
  const finishes=[]
  await page.route('**/uploads/*/finish',async route=>{
   finishes.push(route.request().url())
+  if(finishes.length===2){
+   const response=await route.fetch()
+   const body=await response.json()
+   return route.fulfill({response,json:{...body,file:{...body.file,sha256:'0'.repeat(64)}}})
+  }
   if(finishes.length!==1)return route.continue()
   const result=await route.fetch()
   assert.equal(result.status(),200)
@@ -287,11 +292,14 @@ test('native Word Save As keeps the original password on a protected draft copy'
  await expect(saveAs).toBeDisabled()
  await page.keyboard.press('Escape')
  await retry.click()
+ await expect.poll(()=>finishes.length).toBe(2)
+ await expect(retry).toBeEnabled()
+ await retry.click()
  await expect(page.getByText('Saved copy: Protected draft copy.docx',{exact:true})).toBeVisible()
  assert.equal(await page.evaluate(()=>window.dyofficeEditorCanSleep()),true)
  assert.deepEqual(await tryClosing(),['confirm','Save changes to “locked-source.docx” before closing? Cancel to keep this tab open.'])
- assert.equal(finishes.length,2)
- assert.equal(finishes[0],finishes[1])
+ assert.equal(finishes.length,3)
+ assert.equal(new Set(finishes).size,1)
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,3)
  const copy=(await f.files.listFiles(f.alice.token)).files.find(item=>item.name==='Protected draft copy.docx')
  assert.ok(copy)

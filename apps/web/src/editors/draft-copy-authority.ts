@@ -33,7 +33,12 @@ export async function createDraftCopyAuthority(active:()=>boolean,send:typeof fe
 }
 
 type CopyContent=Pick<RevisionRef,'size'|'sha256'>
-export type PendingDraftCopy={upload:string;fileId:string;name:string;content:CopyContent|undefined;receipt?:RevisionRef}
+export type PendingDraftCopy={upload:string;fileId:string;name:string;content:CopyContent;receipt?:RevisionRef}
+
+export function preparedCopyContent(content:CopyContent|undefined):CopyContent{
+ if(!content||typeof content.sha256!=='string'||!/^[a-f0-9]{64}$/.test(content.sha256)||!Number.isSafeInteger(content.size)||content.size<1||content.size>32*1024*1024)throw Error('Invalid prepared copy')
+ return content
+}
 
 export async function uploadDraftCopyContent(request:BoundRequest,uploadId:string,blob:Blob,signal:AbortSignal):Promise<CopyContent>{
  const receipt=await request<CopyContent&{uploadId:string}>(`/api/v1/uploads/${encodeURIComponent(uploadId)}/content`,'PUT',blob,signal)
@@ -50,7 +55,7 @@ export async function confirmDraftCopy(copy:PendingDraftCopy,sourceId:string,aut
  if(!copy.receipt){
   const result=await request<OpenFileResult>(copy.upload+'/finish','POST',undefined,signal)
   if(!isRevisionRef(result?.file)||result.file.fileId===sourceId||result.file.fileId!==copy.fileId||result.format!==copy.name.split('.').at(-1)?.toLowerCase())throw Error('Invalid copy receipt')
-  if(copy.content&&(result.file.size!==copy.content.size||result.file.sha256!==copy.content.sha256))throw Error('Invalid copy receipt')
+  if(result.file.size!==copy.content.size||result.file.sha256!==copy.content.sha256)throw Error('Invalid copy receipt')
   copy.receipt=result.file
  }
  const receipt=copy.receipt

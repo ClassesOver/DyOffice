@@ -130,10 +130,10 @@ export function createSheetsSaveService({ files, leases, revisions, native, plan
         protection.check()
         const {uploadId,fileId:copyId}=await files.stageUpload(token,{name:input.name,size:sealed.bytes.length,folderId:input.folderId})
         try {
-          await files.receiveProtectedOfficeRevision(token,uploadId,sealed)
+          const {sha256,size}=await files.receiveProtectedOfficeRevision(token,uploadId,sealed)
           await assertSource(token,fileId,input)
           protection.check()
-          return {uploadId,fileId:copyId}
+          return {uploadId,fileId:copyId,sha256,size}
         } catch(error) {
           await files.cancelUpload(token,uploadId).catch(()=>{})
           throw error

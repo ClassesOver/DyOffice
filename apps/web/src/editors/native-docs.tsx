@@ -9,7 +9,7 @@ import type {Editor} from '@tiptap/core'
 import {documentHandoffPeer} from './document-handoff-peer'
 import {reportDocumentLoading,registerDisplayedRevision} from './document-loading-state'
 import {LocalDraftCopy} from './local-draft-copy'
-import {confirmDraftCopy,uploadDraftCopyContent,type PendingDraftCopy,type DraftCopyAuthority} from './draft-copy-authority'
+import {confirmDraftCopy,preparedCopyContent,uploadDraftCopyContent,type PendingDraftCopy,type DraftCopyAuthority} from './draft-copy-authority'
 import {DocumentNotifications} from './document-notifications'
 import {editorDocumentName,editorCloseDialogs,createEditorCloseLifecycle} from './editor-close-lifecycle'
 import {createAnalysisDocumentTarget} from '../../../../packages/browser-host/src/analysis-document-target.ts'
@@ -350,15 +350,16 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
     copyNotice = undefined
     changed()
     const en = locale === 'en'
-    let copyContent:PendingDraftCopy['content']
-    let upload: string | undefined, name: string, copyId:string
+    let upload: string | undefined, name: string
     try {
       if (!await draftAuthority.verify()) {
         if (!signal.aborted) copyNotice = {message:en?'Could not verify this workspace session. Your draft is still open.':'无法验证当前工作区会话，草稿仍保留在此页。',failed:true}
         return false
       }
       if(retry){
-        ({name,upload,fileId:copyId}=retry)
+        name=retry.name
+        upload=retry.upload
+        pendingCopy=retry
       }else{
         if(!editor||!active())return false
         const chosen = await selectDestination?.(request,signal)
@@ -373,17 +374,16 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         if(managedCopy)source=host.getState(fileId)
         const bytes = await editor.serialize()
         if (!bytes?.byteLength || bytes.byteLength > 32*1024*1024 || !await draftAuthority.verify() || !active()) throw Error('Draft snapshot unavailable')
-        const staged = managedCopy
+        const staged:{uploadId:string;fileId:string;content?:PendingDraftCopy['content']} = managedCopy
           ? await host.stageDocxDraftCopy(fileId,name,bytes,chosen.folderId)
           : await request<{uploadId:string;fileId:string}>('/api/v1/files/uploads','POST',{name,size:bytes.byteLength,folderId:chosen.folderId},signal)
-        copyId=staged.fileId
         upload = '/api/v1/uploads/'+encodeURIComponent(staged.uploadId)
         if (!active()) throw Error('Draft session ended')
-        if(!managedCopy)copyContent=await uploadDraftCopyContent(request,staged.uploadId,new Blob([bytes.slice().buffer as ArrayBuffer]),signal)
+        const copyContent=managedCopy?preparedCopyContent(staged.content):await uploadDraftCopyContent(request,staged.uploadId,new Blob([bytes.slice().buffer as ArrayBuffer]),signal)
         if (!active()) throw Error('Draft session ended')
+        pendingCopy={upload,name,fileId:staged.fileId,content:copyContent}
       }
       // A finish retry addresses the same upload and returns the original file.
-      pendingCopy = retry??{upload,name,fileId:copyId,content:copyContent}
       await confirmDraftCopy(pendingCopy,fileId,draftAuthority,signal)
       pendingCopy=undefined
       copyNotice = {message:en?`Saved copy: ${name}`:`已保存副本：${name}`,failed:false}

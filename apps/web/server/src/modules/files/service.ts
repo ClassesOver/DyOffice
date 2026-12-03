@@ -475,9 +475,9 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
       const sealed=copyPassword?await workbookPasswords.seal(bytes,copyPassword,signal,'docx'):undefined
       const {uploadId,fileId:copyId}=await service.stageUpload(token,{name:input.name,size:sealed?.bytes.length??bytes.length,folderId:input.folderId})
       try{
-        await service.receiveUpload(token,uploadId,sealed?.bytes??bytes,sealed?{[verifiedOfficeCopy]:sealed.file}:undefined)
+        const {sha256,size}=await service.receiveUpload(token,uploadId,sealed?.bytes??bytes,sealed?{[verifiedOfficeCopy]:sealed.file}:undefined)
         if(await authorize()!==grant)throw authError(423)
-        return {uploadId,fileId:copyId}
+        return {uploadId,fileId:copyId,sha256,size}
       }catch(error){
         await service.cancelUpload(token,uploadId).catch(()=>{})
         throw error

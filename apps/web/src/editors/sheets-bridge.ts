@@ -100,7 +100,7 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
   const unavailable = async (): Promise<never> => { throw new Error(text.unavailable) }
   const session = (id: string) => { const current = sessions.get(id); if (disposed || !current) throw hostError('INVALID_REVISION','workbook session'); return current }
   async function prepareDraftCopy(id: string, phases: WorkbookSaveRequest[], name: string, proof: string, signal: AbortSignal, folderId?: string):
-    Promise<{blob:Blob}|{uploadId:string;fileId:string;check:()=>void}> {
+    Promise<{blob:Blob}|{uploadId:string;fileId:string;content:{sha256:string;size:number};check:()=>void}> {
     const current = session(id), { lease } = host.getState(fileId)
     const grant = unlockGrant
     const revision = current.revision
@@ -124,9 +124,9 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
       headers:{'content-type':'application/json','x-csrf-token':proof,...(protectedCopy?{'x-dyoffice-workbook-unlock':protectedCopy.id}:{})},body})
     if (!response.ok) throw hostError('UNAVAILABLE','workbook draft copy')
     if (protectedCopy) {
-      const {uploadId,fileId:copyId} = await response.json()
+      const {uploadId,fileId:copyId,sha256,size} = await response.json()
       if (typeof uploadId !== 'string' || !workbookId.test(uploadId)||typeof copyId!=='string'||!workbookId.test(copyId)||copyId===fileId) throw hostError('INVALID_RESPONSE','workbook draft copy')
-      return {uploadId,fileId:copyId,check}
+      return {uploadId,fileId:copyId,content:{sha256,size},check}
     }
     if (response.headers.get('content-type') !== 'application/octet-stream') throw hostError('UNAVAILABLE','workbook draft copy')
     const blob = await response.blob()

@@ -87,6 +87,8 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 副本回执丢失时，关闭加密 Word 草稿或工作区中的 CSV 标签页会提示先确认副本。Chromium 验证了关闭尝试后仍可确认原上传。Word 确认完成后再次关闭，会按原稿仍有未保存编辑的状态询问是否保存；CSV 的原稿标签也保留选中。[Word 关闭与确认](../../../apps/web/test/native-docs/roundtrip.test.mjs) [CSV 工作区关闭与确认](../../../apps/web/test/local-browser/workspace-print.test.mjs)
 
+加密 DOCX 和 XLSX 在服务器生成副本密文。Chromium 中模拟 DOCX 发布回执丢失、重试回执摘要错误，以及 XLSX 首次发布回执字节数错误，两种格式都能确认原上传，并用原密码打开包含草稿修改的副本。服务端另从存储读回 DOCX、XLSX 和 XLSM，核对准备上传时返回的摘要和大小。XLSM 解密后保留原宏部件。[Word 浏览器回归](../../../apps/web/test/native-docs/roundtrip.test.mjs) [Excel 浏览器回归](../../../apps/web/test/native-sheets/entry.test.mjs) [DOCX 存储核验](../../../apps/web/test/local-integration/files-protected-workbook.test.mjs) [XLSX 与 XLSM 存储核验](../../../apps/web/test/native-sheets/save-service.test.mjs)
+
 ### 其他定向复验
 
 逐页导出图片时，定向测试为两页输出分别提供一张和三张图片。PowerPoint ZIP 在下载前报告数量不符，文件夹写入报告已保存页数，超出页数的图片没有写入。Chromium 另验证 PowerPoint 与 PDF 在第二页写入失败后可重试，得到完整的 PNG 和 JPEG。[数量异常回归](../../../apps/web/test/unit/page-image-count.test.mjs) [PowerPoint 导出](../../../apps/web/test/native-slides/image-export.test.mjs) [PDF 导出](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)

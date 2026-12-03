@@ -872,7 +872,16 @@ for(const encrypted of [false,true])test(`Web XLSX Save As copies unsaved cells 
  await page.keyboard.press('ControlOrMeta+Shift+s')
  await input.fill('Manual workbook copy')
  await dialog.getByRole('combobox',{name:'Folder',exact:true}).selectOption(reportFolder.id)
+ if(encrypted){
+  await page.route('**/api/v1/uploads/*/finish',async route=>{
+   const response=await route.fetch()
+   assert.ok(response.ok())
+   const result=await response.json()
+   await route.fulfill({response,json:{...result,file:{...result.file,size:result.file.size+1}}})
+  },{times:1})
+ }
  await dialog.getByRole('button',{name:'Save copy',exact:true}).click()
+ if(encrypted)await page.getByRole('button',{name:'Confirm copy save',exact:true}).click()
  await expect(page.getByText('Saved copy: Manual workbook copy.xlsx',{exact:true})).toBeVisible({timeout:30000})
  const copy=(await f.files.listFiles(f.alice.token)).files.find(item=>item.name==='Manual workbook copy.xlsx')
  assert.ok(copy)

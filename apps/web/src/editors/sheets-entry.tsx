@@ -2,7 +2,7 @@ import {takeOfficeImportUnlock,workspaceOpenAction} from './browser-document-com
 import {applyBrowserEditorTheme} from './browser-editor-theme'
 import {installBrowserAssistantPreferences} from './browser-assistant-appearance'
 import { officeSignatureNotice } from './office-signature-notice'
-import {confirmDraftCopy,uploadDraftCopyContent,createDraftCopyAuthority,draftCopyParentActive,type PendingDraftCopy} from './draft-copy-authority'
+import {confirmDraftCopy,preparedCopyContent,uploadDraftCopyContent,createDraftCopyAuthority,draftCopyParentActive,type PendingDraftCopy} from './draft-copy-authority'
 import {mountDocumentHandoff} from './document-handoff'
 import './zod-csp'
 import {reportDocumentOpenError,reportDocumentLoading,registerDisplayedRevision} from './document-loading-state'
@@ -225,7 +225,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
         copyContent=await uploadDraftCopyContent(request,staged.uploadId,blob,signal)
       }
       const finishCopy = async (name:string) => {
-        if (!upload || !copyId || copyId===fileId || !copySessionActive()) throw Error('Draft session ended')
+        if (!upload || !copyContent || !copyId || copyId===fileId || !copySessionActive()) throw Error('Draft session ended')
         finishStarted = true
         pendingCopy={upload,name,fileId:copyId,content:copyContent}
         await completeCopy()
@@ -258,6 +258,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
             if ('uploadId' in draft) {
               upload = '/api/v1/uploads/'+encodeURIComponent(draft.uploadId)
               copyId=draft.fileId
+              copyContent=preparedCopyContent(draft.content)
               draft.check()
             } else await uploadBlob(name,draft.blob,chosen.folderId)
             await finishCopy(name)
