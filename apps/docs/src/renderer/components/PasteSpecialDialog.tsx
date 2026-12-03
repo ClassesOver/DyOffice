@@ -1,5 +1,5 @@
 /** Paste ▸ Paste Special…: the clipboard flavors actually present, pasted as the chosen one. */
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { Editor } from '@tiptap/core'
 import {
   pastePayload,
@@ -8,6 +8,7 @@ import {
   type PasteChoice,
 } from '../editor/paste-actions'
 import { useI18n, type StringKey } from '../i18n/locale'
+import { pendingDocumentInsertion } from '../editor/pending-document-operation'
 import { useModalKeys } from './modal-keys'
 
 type Flavor = 'html' | 'text' | 'picture'
@@ -34,21 +35,42 @@ export function PasteSpecialDialog({ editor, onClose }: { editor: Editor; onClos
   const [payload, setPayload] = useState<ClipboardPayload | null>(null)
   const [flavor, setFlavor] = useState<Flavor | null>(null)
 
-  useEffect(() => {
-    let alive = true
-    void readClipboardPayload().then((read) => {
-      if (!alive) return
+  const openedEditor = useRef(editor)
+  const insertion = useRef<ReturnType<typeof pendingDocumentInsertion> | null>(null)
+  useLayoutEffect(() => {
+    if (editor !== openedEditor.current || editor.isDestroyed || !editor.isEditable) {
+      onClose()
+      return
+    }
+    const target = pendingDocumentInsertion(editor)
+    insertion.current = target
+    const closeIfInvalid = () => {
+      if (!target.current()) onClose()
+    }
+    editor.on('transaction', closeIfInvalid)
+    editor.on('update', closeIfInvalid)
+    editor.on('destroy', onClose)
+    void readClipboardPayload().then(read => {
+      if (insertion.current !== target) return
+      if (!target.current()) {
+        onClose()
+        return
+      }
       setPayload(read)
       setFlavor(availableFlavors(read)[0] ?? null)
     })
     return () => {
-      alive = false
+      insertion.current = null
+      target.dispose()
+      editor.off('transaction', closeIfInvalid)
+      editor.off('update', closeIfInvalid)
+      editor.off('destroy', onClose)
     }
-  }, [])
+  }, [editor, onClose])
 
   const flavors = payload ? availableFlavors(payload) : []
   const ok = () => {
-    if (payload && flavor) pastePayload(editor, payload, CHOICES[flavor])
+    if (payload && flavor) insertion.current?.atSelection(() => pastePayload(editor, payload, CHOICES[flavor]))
     onClose()
   }
 

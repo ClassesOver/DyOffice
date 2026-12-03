@@ -1,5 +1,5 @@
 import { applyPictureBytes as replacePictureBytes } from '../editor/apply-picture-bytes'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Lang } from '@genoffice/i18n'
 
@@ -2142,6 +2142,7 @@ function RibbonInner({
   }
 
   const [pasteSpecial, setPasteSpecial] = useState(false)
+  const closePasteSpecial = useCallback(() => setPasteSpecial(false), [])
   const pasteAs = (mode?: PasteMode) => {
     setDropdown(null)
     if (canEdit) void pasteFromClipboard(ed, mode)
@@ -3619,7 +3620,7 @@ function RibbonInner({
                   )}
                   {pasteSpecial &&
                     createPortal(
-                      <PasteSpecialDialog editor={ed} onClose={() => setPasteSpecial(false)} />,
+                      <PasteSpecialDialog editor={ed} onClose={closePasteSpecial} />,
                       document.body,
                     )}
                 </div>

@@ -118,10 +118,40 @@ async function testLocalPictures(t,method){
   await editor.click()
   await page.getByRole('button',{name:'Home',exact:true}).click()
   if(special){
-   await page.getByTestId('ribbon-paste-menu').click()
-   await page.getByRole('menuitem',{name:'Paste Special…'}).click()
    const dialog=page.getByRole('dialog',{name:'Paste Special'})
+   async function openPasteSpecial(){
+    await page.getByTestId('ribbon-paste-menu').click()
+    await page.getByRole('menuitem',{name:'Paste Special…'}).click()
+   }
+   await page.evaluate(()=>{
+    const read=navigator.clipboard.read.bind(navigator.clipboard)
+    Object.defineProperty(navigator.clipboard,'read',{configurable:true,value:async()=>{
+     Object.defineProperty(navigator.clipboard,'read',{configurable:true,value:read})
+     await new Promise(resolve=>{window.finishClipboardRead=resolve})
+     return read()
+    }})
+   })
+   await openPasteSpecial()
+   await page.waitForFunction(()=>typeof window.finishClipboardRead==='function')
+   await editor.evaluate(node=>node.editor.commands.setContent('<p>Replacement during clipboard read</p>'))
+   await expect(dialog).toHaveCount(0)
+   await page.evaluate(()=>window.finishClipboardRead())
+   await openPasteSpecial()
+   await dialog.getByText('Unformatted Unicode Text',{exact:true}).click()
+   // Confirm before React has had an opportunity to remove the old dialog.
+   await dialog.getByRole('button',{name:'OK',exact:true}).evaluate(button=>{
+    document.querySelector('.tiptap.doc-page[contenteditable=true]').editor.commands.setContent('<p>Fresh document. ReplacePictures</p>',{emitUpdate:false})
+    button.click()
+   })
+   await expect(dialog).toHaveCount(0)
+   await expect(editor).toHaveText('Fresh document. ReplacePictures')
+   await editor.click()
+   await page.keyboard.press('ControlOrMeta+End')
+   await page.keyboard.press('Control+Shift+ArrowLeft')
+   assert.equal(await page.evaluate(()=>getSelection().toString()),'ReplacePictures')
+   await openPasteSpecial()
    await dialog.getByText('Picture',{exact:true}).click()
+   await editor.evaluate(node=>node.editor.chain().setTextSelection(1).insertContent('Concurrent edit. ').run())
    await dialog.getByRole('button',{name:'OK',exact:true}).click()
   }else{
    await page.locator('button[aria-label="Paste"]').click()
@@ -198,6 +228,11 @@ async function testLocalPictures(t,method){
   assert.doesNotMatch(xml,/ReplacePictures/)
   assert.match(xml.replace(/<[^>]+>/g,''),/Typing during paste\. Still here\./)
   assert.ok(xml.indexOf('Typing during paste')<xml.indexOf('<w:drawing>'))
+ }
+ if(method==='paste-special'){
+  const xml=await doc.file('word/document.xml').async('string')
+  assert.doesNotMatch(xml,/ReplacePictures/)
+  assert.match(xml.slice(0,xml.indexOf('<w:drawing>')).replace(/<[^>]+>/g,''),/Concurrent edit\. Fresh document\./)
  }
  if(['ribbon-paste','paste-special','file-paste'].includes(method)){
   assert.doesNotMatch(await doc.file('word/document.xml').async('string'),/Alternate clipboard text/)
