@@ -24,7 +24,7 @@ const bytes=()=>readFile(new URL('../fixtures/slides/acceptance.pptx',import.met
 const mockSessionHeaders={cookie:'__Host-dyoffice-session='+'s'.repeat(43)}
 const slidesHost={openSession(input,_signal){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}}
 
-test('Web keeps the edited table selected through row insertion, merge, split and cell typing',async t=>{
+async function nativeSlidesBridge(t){
  const app=await createApiShell(),fileId=randomUUID(),revision=randomUUID(),editorId=randomUUID(),deck=await bytes()
  const slides=createSlidesService({files:{openFile:async()=>({format:'pptx',file:{revision}}),download:async()=>({format:'pptx',bytes:deck})},leases:{renewLease:async()=>{}},revisions:{},host:slidesHost})
  t.after(async()=>{slides.closeAll();await app.close()})
@@ -35,6 +35,32 @@ test('Web keeps the edited table selected through row insertion, merge, split an
   return new Response(res.body,{status:res.statusCode,headers:{'content-type':'application/json'}})
  }})
  t.after(()=>bridge.dispose())
+ return {bridge,app,fileId,revision,editorId}
+}
+
+test('Web deletes surviving members of a stale selection in one undo step',async t=>{
+ const {bridge}=await nativeSlidesBridge(t)
+ const {api}=bridge
+ const {slides}=await api.openPptx(960)
+ const ids=slide=>slide.nodes.filter(node=>!node.decoration).map(node=>node.sourceId)
+ const original=ids(slides[0])
+ const frame={slideIndex:0,kind:'rect',fitWidthPx:960,xPx:10,yPx:10,wPx:100,hPx:50}
+ const first=await api.addElement(frame)
+ const second=await api.addElement({...frame,xPx:160})
+ const removed=await api.addElement({...frame,xPx:300})
+ const missing=removed.sourceId
+ await api.deleteElement({slideIndex:0,sourceId:missing})
+ const deleted=await api.deleteElements({slideIndex:0,sourceIds:[first.sourceId,missing,second.sourceId]})
+ assert.ok(deleted)
+ assert.deepEqual(ids(deleted),original)
+ assert.equal(await api.deleteElements({slideIndex:0,sourceIds:[missing]}),null)
+ assert.equal(await api.deleteElements({slideIndex:0,sourceIds:[]}),null)
+ assert.deepEqual(ids((await api.undo())[0]),ids(second.slide))
+ assert.deepEqual(ids((await api.redo())[0]),original)
+})
+
+test('Web keeps the edited table selected through row insertion, merge, split and cell typing',async t=>{
+ const {bridge,app,fileId,revision,editorId}=await nativeSlidesBridge(t)
  await bridge.api.openPptx(960)
  const frame={slideIndex:0,fitWidthPx:960,xPx:42,yPx:75,wPx:350,hPx:90,rows:2,cols:2}
  await bridge.api.addTable(frame)

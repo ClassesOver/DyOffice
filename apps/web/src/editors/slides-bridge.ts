@@ -795,7 +795,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   const slideUpdateFrom = (order: string[], deck: {slides: OpenResult['slides']}) => ({order, slides: deck.slides})
   const op = (name: string, fields: Record<string, unknown>) => ({op: name, ...fields})
 
-  async function formatSelection(slideIndex: number, sourceIds: string[], groupId: string | undefined, change: ReturnType<typeof op>) {
+  async function editSelection(slideIndex: number, sourceIds: string[], change: ReturnType<typeof op>, groupId?: string) {
     if (!sourceIds.length) return null
     const ops = sourceIds.map(el => ({...change, target: {slide: slideIndex, el}, ...(groupId ? {group: groupId} : {})}))
     const raw = await applyOps(ops, {isolation: 'per_op'})
@@ -1115,11 +1115,8 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       if (!raw?.changed?.length) return null
       return await fetchSlide(raw.changed[0]!)
     },
-    async deleteElements(input: DeleteElementsOp) {
-      const ops = input.sourceIds.map(id => op('deleteElement', {target: {slide: input.slideIndex, el: id}}))
-      const raw = await applyOps(ops)
-      if (!raw?.changed?.length) return null
-      return await fetchSlide(raw.changed[0]!)
+    deleteElements(input: DeleteElementsOp) {
+      return editSelection(input.slideIndex, input.sourceIds, op('deleteElement', {}))
     },
     async editTransform(input: EditTransformOp) {
       // Drag previews stay local (each server transaction is an undo step); the release commit lands as one transaction.
@@ -1191,11 +1188,11 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     setElementFont(input: SetElementFontOp) {
       const {slideIndex,sourceIds,groupId,...font} = input
-      return formatSelection(slideIndex,sourceIds,groupId,op('setFont',{font}))
+      return editSelection(slideIndex, sourceIds, op('setFont', {font}), groupId)
     },
     setElementParagraphFormat(input: SetElementParagraphFormatOp) {
       const {slideIndex,sourceIds,groupId,...format} = input
-      return formatSelection(slideIndex,sourceIds,groupId,op('setParagraphFormat',{format}))
+      return editSelection(slideIndex, sourceIds, op('setParagraphFormat', {format}), groupId)
     },
     async findReplace(input: FindReplaceOp) {
       const raw = await applyOps([op('findReplace', {find: input.find, replace: input.replace, ...(input.matchCase !== undefined ? {matchCase: input.matchCase} : {}), ...(input.firstOnly !== undefined ? {firstOnly: input.firstOnly} : {}), ...(input.slideIndex !== undefined ? {slideIndex: input.slideIndex} : {}), ...(input.elementId !== undefined ? {elementId: input.elementId} : {})})])
