@@ -75,16 +75,26 @@ export function registerPdfRoutes(
   const binaryUpload = (url: string | undefined) => /\/pdf\/(?:replace|insert)-pages\/uploads$/.test(url ?? '')
   const signaturesQuery='/api/v1/files/:id/pdf/signatures/query'
   const officeConversion='/api/v1/files/:id/pdf/convert-office'
+  const fontCoverage='/api/v1/files/:id/pdf/font-coverage/query'
   const reduceSize='/api/v1/files/:id/pdf/reduce-size'
   app.register(async api => {
     api.addHook('onRequest', async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store')
       await authenticateEditorFile(request,sessions,csrf,true,403)
       if (binaryUpload(request.routeOptions.url)) await admission.admit(request, reply, { waitMs: 10_000 })
-      if (request.routeOptions.url===signaturesQuery||request.routeOptions.url===officeConversion||request.routeOptions.url===reduceSize) await admission.admit(request,reply)
+      if (request.routeOptions.url===fontCoverage||request.routeOptions.url===signaturesQuery||request.routeOptions.url===officeConversion||request.routeOptions.url===reduceSize) await admission.admit(request,reply)
     })
     api.addHook('onResponse', async request => admission.close(request))
     api.addHook('onError', async request => admission.error(request))
+
+    api.post(fontCoverage,{
+      bodyLimit:65536,schema:{params:fileParamsSchema,querystring:emptyQuerySchema,body:{
+        type:'object',additionalProperties:false,required:['glyphs'],properties:{
+          glyphs:{type:'string',minLength:1,maxLength:10000},font:{enum:['arial','times','courier']},bold:{type:'boolean'},italic:{type:'boolean'},
+        },
+      }},
+    },(request,reply)=>withDisconnect(request,reply,signal=>admission.transfer(request,reply,()=>
+      pdf.fontCoverage(editorFileToken(request),(request.params as {id:string}).id,request.body as Parameters<PdfService['fontCoverage']>[2],signal))))
 
     api.post('/api/v1/files/:id/pdf/edit-fonts/query',{
       schema:{params:fileParamsSchema,querystring:emptyQuerySchema,body:{type:'object',additionalProperties:false,properties:{}}},

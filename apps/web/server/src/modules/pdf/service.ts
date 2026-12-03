@@ -2,6 +2,7 @@ import {validatePdfApplySnapshot,pdfApplyOpsSafetyCodes} from '../../pdf/apply-o
 import {createIsolatedPdfApplyOpsQueryJob} from '../../pdf/apply-ops-query-isolated.mjs'
 import {createIsolatedPdfTextEditsQueryJob,textEditsQuerySafetyCodes} from '../../pdf/text-edits-query.mjs'
 import {createIsolatedPdfImagePreviewQueryJob,imagePreviewSafetyCodes} from '../../pdf/image-preview-query.mjs'
+import {createIsolatedPdfFontCoverageJob} from '../../pdf/font-coverage-job.mjs'
 import {listEditFonts} from '../../../../../pdf/src/main/edit-fonts.ts'
 import type {TextEditValidation} from '../../../../../pdf/src/shared/ipc.ts'
 import {sanitizeAutoRenameBase} from '../../../../../pdf/src/shared/auto-name.ts'
@@ -210,6 +211,14 @@ export function createPdfService({
   const layoutProcessor=createIsolatedPdfPageLayoutJob()
 
   return {
+    async fontCoverage(token:string,fileId:string,input:{glyphs:string;font?:string;bold?:boolean;italic?:boolean},signal?:AbortSignal){
+      const opened=await files.openFile(token,fileId)
+      if(opened.format!=='pdf')throw authError(415)
+      const {glyphs,...style}=input
+      const result=await createIsolatedPdfFontCoverageJob().execute(Buffer.from(glyphs,'utf16le'),JSON.stringify({version:1,action:'fontCoverage',operations:style}),signal)
+      if(result.bytes.length!==1||result.bytes[0]>1)throw Error('Invalid PDF font coverage result')
+      return {drawable:result.bytes[0]===1}
+    },
     async editFonts(token:string,fileId:string){
       const opened=await files.openFile(token,fileId)
       if(opened.format!=='pdf')throw authError(415)

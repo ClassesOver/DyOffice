@@ -18,6 +18,11 @@ test('PDF text validation distinguishes unmatched targets and cannot read or sav
   headers:{origin:restrictedOrigin,cookie:SESSION_COOKIE+'='+token,'x-csrf-token':csrf.sessionToken(token)}})
  const fonts=token=>f.app.inject({method:'POST',url:`/api/v1/files/${file.fileId}/pdf/edit-fonts/query`,payload:{},
   headers:{origin:restrictedOrigin,cookie:SESSION_COOKIE+'='+token,'x-csrf-token':csrf.sessionToken(token)}})
+ const coverage=(token,payload)=>f.app.inject({method:'POST',url:`/api/v1/files/${file.fileId}/pdf/font-coverage/query`,payload,
+  headers:{origin:restrictedOrigin,cookie:SESSION_COOKIE+'='+token,'x-csrf-token':csrf.sessionToken(token)}})
+ assert.equal((await coverage(f.bob.token,{glyphs:'abc'})).statusCode,404)
+ assert.equal((await coverage(f.alice.token,{glyphs:'abc',font:'courier',bold:true})).json().drawable,true)
+ assert.equal((await coverage(f.alice.token,{glyphs:String.fromCodePoint(0x10ffff)})).json().drawable,false)
  assert.equal((await fonts(f.bob.token)).statusCode,404)
  const available=await fonts(f.alice.token)
  assert.equal(available.statusCode,200)

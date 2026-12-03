@@ -87,7 +87,15 @@ export async function openNativePdfBrowserFile({fileId,fetchImpl=fetch,expectedR
    if(current!==base||response.revision!==base.revision)throw Error('The PDF revision changed during image preview')
    return response.result
   }
-  const api:Pick<PdfApi,'consumePending'|'readFile'|'readFileChunk'|'validateTextEdits'|'listPageImages'|'pageImagePng'|'pagePreviewPng'|'listDigitalSignatures'|'listEditFonts'>={
+  const api:Pick<PdfApi,'consumePending'|'readFile'|'readFileChunk'|'validateTextEdits'|'listPageImages'|'pageImagePng'|'pagePreviewPng'|'listDigitalSignatures'|'listEditFonts'|'canDrawText'>={
+   async canDrawText(text,font,bold,italic){
+    // Coverage depends only on the unique characters. Keep draft wording in the editor.
+    const glyphs=[...new Set(text)].sort().join('')
+    if(!glyphs)return true
+    const {drawable}=await session.request<{drawable:boolean}>(`/api/v1/files/${fileId}/pdf/font-coverage/query`,'POST',{glyphs,font,bold,italic})
+    assertActive()
+    return drawable
+   },
    async listEditFonts(){
     const {fonts}=await session.request<{fonts:string[]}>(`/api/v1/files/${fileId}/pdf/edit-fonts/query`,'POST',{})
     assertActive()

@@ -5620,19 +5620,24 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
   /** Re-entry guard: the dialog stays open (and its OK stays clickable) while the
       canDrawText round-trip runs — a second click must not run the confirm again
       (double undo step / duplicate insert) */
-  const textInsertConfirmBusy = useRef(false)
+  const textInsertConfirmation = useRef<symbol | null>(null)
+  useLayoutEffect(() => () => {
+    textInsertConfirmation.current = null
+  }, [staticTextDialog, staticText, staticTextSize, staticTextColor, staticTextAlign, textInsertEditId, filePath])
 
   const confirmTextInsert = async () => {
     const text = staticText.trim()
     if (!text) return
-    if (textInsertConfirmBusy.current) return
-    textInsertConfirmBusy.current = true
+    if (textInsertConfirmation.current) return
+    const confirmation = Symbol()
+    textInsertConfirmation.current = confirmation
     try {
       // The dialog preview renders with the browser's per-char font fallback, which
       // proves nothing about save: gate on an embeddable face NOW, keeping the dialog
       // open, instead of failing at save time ("could not be saved" long after typing).
       // An IPC error must not block inserting — the save path re-checks anyway.
       const drawable = await window.pdfApi.canDrawText(text).catch(() => true)
+      if (textInsertConfirmation.current !== confirmation) return
       if (!drawable) {
         showNotice(t('textInsertNoFont'))
         return
@@ -5651,7 +5656,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
       }
       setPendingTextInsert(config)
     } finally {
-      textInsertConfirmBusy.current = false
+      if (textInsertConfirmation.current === confirmation) textInsertConfirmation.current = null
     }
   }
 
