@@ -362,6 +362,37 @@ test('actual Ribbon size plus mounted link, run link, animation and chart APIs s
  assert.deepEqual(errors,[],JSON.stringify(responses.filter(([status])=>status>=400)))
 })
 
+test('PowerPoint assistant remembers resized widths separately for accounts in the same browser',{timeout:120_000},async t=>{
+ const {page,f,id,original}=await openPresentation(t)
+ const bobFile=await importFile(f,f.bob.token,original,'bob.pptx')
+ await f.preferences.update(f.bob.token,{language:'en',showAssistant:true})
+ await page.route('**/api/v1/ai/catalog',route=>route.fulfill({json:{entries:[{id:'fixture',label:'Editor fixture'}],defaultId:'fixture'}}))
+ const context=page.context(),origin=new URL(page.url()).origin
+ const aliceCookie=(await context.cookies(origin)).find(cookie=>cookie.name==='__Host-dyoffice-session')
+ assert.ok(aliceCookie)
+ const handle=page.getByRole('separator',{name:'Resize AI assistant'})
+ async function openAs(token,fileId){
+  await page.goto('about:blank')
+  await context.addCookies([{...aliceCookie,value:token}])
+  await page.goto(origin+'/native-pptx/?fileId='+fileId)
+  const rail=page.getByRole('button',{name:'Expand AI assistant',exact:true})
+  await expect(handle.or(rail)).toBeVisible({timeout:30_000})
+  if(await rail.isVisible())await rail.click()
+ }
+ await openAs(aliceCookie.value,id)
+ await expect(handle).toHaveAttribute('aria-valuenow','360')
+ await handle.press('ArrowRight')
+ await expect(handle).toHaveAttribute('aria-valuenow','376')
+ await openAs(f.bob.token,bobFile.file.fileId)
+ await expect(handle).toHaveAttribute('aria-valuenow','360')
+ await handle.press('ArrowLeft')
+ await expect(handle).toHaveAttribute('aria-valuenow','344')
+ await openAs(aliceCookie.value,id)
+ await expect(handle).toHaveAttribute('aria-valuenow','376')
+ await openAs(f.bob.token,bobFile.file.fileId)
+ await expect(handle).toHaveAttribute('aria-valuenow','344')
+})
+
 async function runAssistantEdits(page,prompt,nextTool){
  await page.route('**/api/v1/ai/catalog',route=>route.fulfill({json:{entries:[{id:'fixture',label:'Editor fixture'}],defaultId:'fixture'}}))
  const replies=[]

@@ -25,13 +25,13 @@ export {
 } from './ai-panel-prefs'
 export {
   applyAiPanelPrefs,
-  setAiPanelOpenStorage,
   aiPanelInitiallyOpen,
   rememberAiPanelOpen,
   useAiPanelPrefs,
   useAiSidebarEnabled,
   aiPanelWidthAtPointer,
 } from './ai-panel-prefs-store'
+export { setAiPanelStorage } from './ai-panel-storage'
 export {
   ColorPicker,
   THEME_COLORS,
