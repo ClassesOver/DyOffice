@@ -3,10 +3,19 @@ import {MAX_OCR_BASE64, type PdfOcrLine} from '../../../../pdf/src/shared/ipc.ts
 
 export {MAX_OCR_BASE64}
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
-const MAX_OCR_PIXELS = 4096 ** 2
+export const MAX_OCR_PIXELS = 4096 ** 2
+export const TESSERACT_ARGS = ['stdin','stdout','-l','eng+chi_sim','tsv']
+export const MAX_TSV_BYTES = 512*1024
 type Box = PdfOcrLine['box']
 
-function parseLines(tsv: string, width: number, height: number): PdfOcrLine[] {
+export function tesseractEnvironment() {
+  return {
+    PATH: process.env.PATH, TESSDATA_PREFIX: process.env.TESSDATA_PREFIX,
+    LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH, LANG: 'C.UTF-8', OMP_THREAD_LIMIT: '1',
+  }
+}
+
+export function parseOcrLines(tsv: string, width: number, height: number): PdfOcrLine[] {
   const lines = new Map<string, PdfOcrLine & {chars: NonNullable<PdfOcrLine['chars']>}>()
   for (const row of tsv.split('\n')) {
     const data = row.split('\t')
@@ -46,9 +55,9 @@ export function createPdfOcr() {
     active++
     try {
       const tsv = await new Promise<string|null>((resolve,reject) => {
-        const child = execFile('tesseract',['stdin','stdout','-l','eng+chi_sim','tsv'],{
-          signal,timeout:15000,killSignal:'SIGKILL',maxBuffer:512*1024,
-          env:{PATH:process.env.PATH,TESSDATA_PREFIX:process.env.TESSDATA_PREFIX,LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH,LANG:'C.UTF-8',OMP_THREAD_LIMIT:'1'},
+        const child = execFile('tesseract',TESSERACT_ARGS,{
+          signal,timeout:15000,killSignal:'SIGKILL',maxBuffer:MAX_TSV_BYTES,
+          env:tesseractEnvironment(),
         },(error,stdout)=>{
           if (!error) resolve(stdout)
           else if (error.code==='ENOENT') resolve(null)
@@ -58,7 +67,7 @@ export function createPdfOcr() {
         child.stdin?.end(png)
       })
       signal?.throwIfAborted()
-      return tsv===null ? null : parseLines(tsv,width,height)
+      return tsv===null ? null : parseOcrLines(tsv,width,height)
     } finally {
       active--
     }

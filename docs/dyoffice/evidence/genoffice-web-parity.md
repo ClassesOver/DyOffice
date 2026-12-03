@@ -61,6 +61,10 @@ Chromium 中在空白 Word 文档首段输入含文字方向控制符 U+2066 和
 
 Chromium 通过已登录的工作区生成 XLSX，在服务端写入完成后丢弃响应。“个人文件”自动出现新文件，用户点击即可打开，表格编辑器读到 B2 为 42，全程只发出一次创建请求。再次主动生成同名工作簿后，助手接口返回带 `-2.xlsx` 的实际名称，新标签页 B2 为 75。同一场景验证了 CSV 创建响应丢失后的文件列表刷新、文件数量和 UTF-8 BOM 字节。[生成文件的工作区恢复回归](../../../apps/web/test/local-browser/sheets-generated-workbook.test.mjs)
 
+### 扫描 PDF 直接转为可编辑的 Word 副本
+
+在工作区直接转换含英文扫描页的 PDF，Chromium 在生成的 Word 段落中找到 “quick brown fox”，追加 “OCR verified”，保存后重开仍能读回修改。源 PDF 的修订和字节保持一致。Web 使用本机 Tesseract 识别扫描页，并沿用 PC 转换器对字符数量、文字覆盖率、置信度和纸面颜色的判断。单次转换的识别时间预算为 8 秒。移除可执行程序搜索路径后，用同一张扫描页复验，DOCX 中保留了页面图片。[工作区编辑与重开](../../../apps/web/test/local-browser/workspace-print.test.mjs) [隔离转换测试](../../../apps/web/test/pdf-office-convert.test.mjs)
+
 ### PDF 转 Office 时保留阿拉伯语和希伯来语的阅读方向
 
 在 Linux 上，PDFium 读出的阿拉伯语原句为 `رقم 25 هنا`，旧转换器将它拆成两个段落，先输出 `25 هنا`。修复后，Web 转换 worker 写出的 Word 段落、Excel 单元格和 PowerPoint 段落都保留完整原句和数字顺序。原先按系统字体路径跳过的七项用例也已实际运行，覆盖中文续行、中英混排、日文、韩文词间空格、阿拉伯语和希伯来语。夹具按字符覆盖范围选择字体并嵌入子集，以区分源 PDF 的字符映射与转换结果。[三格式导出](../../../apps/web/test/pdf-office-convert.test.mjs) [多语种转换](../../../packages/pdf2docx/tests/integration.test.ts)

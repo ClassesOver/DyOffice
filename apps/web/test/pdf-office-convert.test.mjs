@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 import {beginMarkedContent,endMarkedContent,PDFDocument,setTextRenderingMode} from 'pdf-lib'
 import JSZip from 'jszip'
@@ -161,4 +162,33 @@ test('Excel conversion retains the displayed decimal places of a PDF price',asyn
  const formats=/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)[1].match(/<xf\b[^>]*>/g)
  const id=/numFmtId="(\d+)"/.exec(formats[Number(cell[1])])[1]
  assert.ok(styles.includes('<numFmt numFmtId="'+id+'" formatCode="&quot;$&quot;#,##0.0000"/>'))
+})
+
+test('Word, Markdown and HTML recover text from a paper scan',{skip:process.env.DYOFFICE_TEST_PDF_OCR!=='1'},async()=>{
+ const pdf=await PDFDocument.create()
+ const scan=await pdf.embedPng(await readFile(new URL('../../../packages/pdf2docx/ocr-helper/fixtures/smoke-en.png',import.meta.url)))
+ const page=pdf.addPage([scan.width/2,scan.height/2])
+ page.drawImage(scan,{x:0,y:0,width:page.getWidth(),height:page.getHeight()})
+ const job=createIsolatedPdfOfficeConversionJob()
+ const input=Buffer.from(await pdf.save())
+ for(const format of ['docx','md','html']){
+  const {bytes}=await job.execute(input,JSON.stringify({version:1,action:'convertOffice',operation:{format}}))
+  const output=format==='docx' ? await (await JSZip.loadAsync(bytes)).file('word/document.xml').async('string') : bytes.toString('utf8')
+  assert.match(output.replace(/<[^>]+>/g,''),/quick brown fox/i,format)
+ }
+})
+
+test('scanned PDF to Word retains a dark image with a text caption as artwork',{skip:process.env.DYOFFICE_TEST_PDF_OCR!=='1'},async()=>{
+ const caption=PNG.sync.read(await readFile(new URL('../../../packages/pdf2docx/ocr-helper/fixtures/smoke-en.png',import.meta.url)))
+ const dark=new PNG({width:caption.width,height:caption.height*3})
+ for(let i=3;i<dark.data.length;i+=4)dark.data[i]=255
+ PNG.bitblt(caption,dark,0,0,caption.width,caption.height,0,caption.height)
+ const pdf=await PDFDocument.create(),scan=await pdf.embedPng(PNG.sync.write(dark))
+ pdf.addPage([scan.width/2,scan.height/2]).drawImage(scan,{x:0,y:0,width:scan.width/2,height:scan.height/2})
+ const job=createIsolatedPdfOfficeConversionJob()
+ const {bytes}=await job.execute(Buffer.from(await pdf.save()),JSON.stringify({version:1,action:'convertOffice',operation:{format:'docx'}}))
+ const zip=await JSZip.loadAsync(bytes)
+ const xml=await zip.file('word/document.xml').async('string')
+ assert.match(xml,/<w:drawing>/)
+ assert.doesNotMatch(xml.replace(/<[^>]+>/g,''),/quick brown fox/i)
 })

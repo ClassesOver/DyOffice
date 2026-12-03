@@ -1043,6 +1043,11 @@ test('workspace converts a PDF into named editable Office copies in the selected
  const hebrewPdf=await buildMultilingualPdf(await loadPdfium(),hebrewFont,[{text:'ןאכ 25 םוכס',x:300,y:700}])
  const [hebrewPage]=await pdf.copyPages(await PDFDocument.load(hebrewPdf),[0])
  pdf.addPage(hebrewPage)
+ const includeScan=process.env.DYOFFICE_TEST_PDF_OCR==='1'
+ if(includeScan){
+  const scan=await pdf.embedPng(await readFile(new URL('../../../../packages/pdf2docx/ocr-helper/fixtures/smoke-en.png',import.meta.url)))
+  pdf.addPage([scan.width/2,scan.height/2]).drawImage(scan,{x:0,y:0,width:scan.width/2,height:scan.height/2})
+ }
  const original=Buffer.from(await pdf.save()),{file}=await importFile(f,token,original,'Quarterly report.pdf')
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const context=await browser.newContext({viewport:{width:1440,height:1000}})
@@ -1133,6 +1138,12 @@ test('workspace converts a PDF into named editable Office copies in the selected
   const editor=frame(entry.id),html=editor.locator('html')
   await page.getByRole('tab',{name:tabName,exact:true}).click()
   if(format==='docx'){
+   if(includeScan){
+    const paragraph=editor.locator(body+' p').filter({hasText:/quick brown fox/i}).first()
+    await paragraph.click()
+    await page.keyboard.press('End')
+    await page.keyboard.insertText(' OCR verified')
+   }
    const merged=editor.locator('td[colspan="2"]').filter({hasText:'wide merged cell'})
    await merged.click()
    await page.keyboard.press('End')
@@ -1220,6 +1231,7 @@ test('workspace converts a PDF into named editable Office copies in the selected
   const copy=reopened.frameLocator(`iframe[data-document-id="${entry.id}"]`)
   await expect(copy.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
   if(format==='docx'){
+   if(includeScan)await expect(copy.locator(body+' p').filter({hasText:/quick brown fox/i}).first()).toContainText('OCR verified')
    await expect(copy.locator('.tiptap.doc-page').first()).toContainText(marker)
    await expect(copy.locator('td[colspan="2"]').filter({hasText:'wide merged cell verified'})).toHaveCount(1)
   }else if(format==='xlsx'){
