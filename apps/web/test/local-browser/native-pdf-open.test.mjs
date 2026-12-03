@@ -953,12 +953,20 @@ for(const embedded of [false,true])test('native Web PDF Save As recovers the sam
  await expect(editor.locator('html')).toHaveAttribute('data-document-loading','ready')
  const dialog=editor.getByRole('dialog',{name:'Save a copy to your workspace'})
  const name=dialog.getByRole('textbox',{name:'File name'})
+ const sourceName=embedded?'Revised report.pdf':'manual-save-as.pdf'
+ if(embedded){
+  await page.getByRole('tab',{name:'manual-save-as.pdf',exact:true}).dblclick()
+  const rename=page.locator('.tab-rename-input')
+  await rename.fill('Revised report')
+  await rename.press('Enter')
+  await expect(page.getByRole('tab',{name:sourceName,exact:true})).toBeVisible()
+ }
  const openSaveAs=async()=>{
   await editor.getByRole('button',{name:'File',exact:true}).click()
   const saveAs=editor.locator('#pdf-web-file-menu').getByRole('button',{name:/^Save As/})
   await expect(saveAs).toBeEnabled()
   await saveAs.click()
-  await expect(name).toHaveValue('manual-save-as.pdf')
+  await expect(name).toHaveValue(sourceName)
  }
  await openSaveAs()
  const uneditedName='Report-'+'x'.repeat(240)+'📈.pdf'

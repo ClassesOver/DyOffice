@@ -77,6 +77,8 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 ### 其他定向复验
 
+Chromium 在工作区将 PDF 标签页改名为 `Revised report.pdf` 后，“另存为”使用新名称。未编辑的副本与原件字节一致，带页面旋转的副本在上传回执丢失后仍可确认。加密副本也随标签页改名：`Review draft.pdf` 建议保存为 `Review draft-protected.pdf`。[另存为回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) [加密副本回归](../../../apps/web/test/local-browser/pdf-protected-copy.test.mjs)
+
 Chromium 将 Excel 标签页中的 `Ledger.CSV` 和 `Ledger.XLSM` 改名后，下载分别得到 `Revised ledger.CSV` 和 `Macro ledger.XLSM`，内容与已保存修订逐字节一致。“另存副本”分别建议 `Revised ledger.xlsx` 和 `Macro ledger.xlsm`，保存的 XLSM 副本保留原 VBA 部件。[标签页改名与副本回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
 
 Chromium 从 Excel 标签页的“下载已保存文件”取得 CSV 和 XLSM。修改 CSV 后、保存前，下载仍保留原分隔符与 `007`；保存并刷新后，下载内容与新修订逐字节一致。XLSM 下载保留大写扩展名，字节与含修改后单元格和原 VBA 部件的保存修订一致。[两种格式的下载回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)

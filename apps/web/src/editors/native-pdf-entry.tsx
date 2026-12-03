@@ -32,7 +32,7 @@ import {loadEditorAssistant,editorAssistantNotice} from './editor-assistant-stat
 import {resolveTurnImageAttachment,SharedEditorAssistant} from './shared-editor-assistant'
 import {createEditorBridge} from '../../../../packages/browser-host/src/editor-bridge'
 import type {AnalysisDocumentTarget,AnalysisTargetCapture} from '../../../../packages/web-contracts/src/analysis-document'
-import {editorCloseDialogs,createEditorCloseLifecycle,installEditorCloseLifecycle} from './editor-close-lifecycle'
+import {editorDocumentName,editorCloseDialogs,createEditorCloseLifecycle,installEditorCloseLifecycle} from './editor-close-lifecycle'
 import {reportDocumentLoading,reportDocumentOpenError,registerDisplayedRevision,type DocumentLoadingState} from './document-loading-state'
 import {createPdfCreateDocumentSkill,createPdfDocumentCreator,type PreparedAiDocumentCreator} from '../shell/pdf-create-document-skill'
 import {createNativePdfPageCopies} from './native-pdf-page-copies'
@@ -69,6 +69,8 @@ async function mount(){
  const params=new URLSearchParams(location.search),fileId=params.get('fileId')??''
  const canChooseWorkspaceFile=!params.has('sourceRevision')&&params.get('guest')!=='1'
  const grant=await openNativePdfBrowserFile({fileId,editorId:params.get('guest')==='1'?params.get('editorId')??undefined:undefined,expectedRevision:params.get('sourceRevision')??undefined})
+ const documentName=()=>editorDocumentName(window,()=>grant.path.split('/').pop()||'document.pdf')
+ const documentStem=()=>documentName().replace(/\.pdf$/i,'')
  const browserActions=new AbortController()
  const guest=params.get('guest')==='1'
  const [prefs,account,accountName]=await Promise.all([
@@ -163,7 +165,7 @@ async function mount(){
    const sheets=pages.map(({src,widthPt,heightPt},index)=>
     `<section style="page:sheet-${index};width:${widthPt}pt;height:${heightPt}pt"><img src="${src}"></section>`).join('')
    const html=`<!doctype html><style>${paper}body{margin:0}section{break-inside:avoid;overflow:hidden}section+section{break-before:page}img{display:block;width:100%;height:100%;object-fit:contain}</style>${sheets}`
-   await printInBrowser(html,grant.path.split('/').pop()??'document.pdf')
+   await printInBrowser(html,documentName())
   },
   async compareReadPdf(){
    try{
@@ -405,7 +407,7 @@ async function mount(){
   const active=()=>!signal.aborted&&isClean()&&grant.current()===base
   const cancelled={ok:false,cancelled:true} as const
   const failure={ok:false,error:'sign-failed'} as const
-  const name=copyName((grant.path.split('/').at(-1)??'').replace(/\.pdf$/i,'')+'-signed','document-signed')
+  const name=copyName(documentStem()+'-signed','document-signed')
   const download=(path:string)=>{
    downloadBrowserFile(new Blob([bytes],{type:'application/pdf'}),path)
    return {ok:true,path} as const
@@ -537,7 +539,7 @@ async function mount(){
   const publisher=workspaceCopies,signal=browserActions.signal
   if(path!==grant.path||disposed||ribbonBusy||ribbonPending||redacting||review?.candidates.length||publisher?.hasPending())return {error:unavailable}
   const initial=grant.current(),close={close:true} as const
-  const suggested=copyName((path.split('/').at(-1)??'').replace(/\.pdf$/i,'')+'-protected','protected')
+  const suggested=copyName(documentStem()+'-protected','protected')
   ribbonBusy=true;ribbonError='';saveCopyNotice=''
   try{
    const {createProtectedPdfCopy,isCopyPasswordValid,needsDistinctOwnerPassword}=await import('./pdf-protected-copy')
@@ -625,7 +627,7 @@ async function mount(){
  async function saveRedactedCopy(publisher:NonNullable<typeof copies>,input:PdfRedactedCopy) {
   const base=grant.current(),signal=browserActions.signal
   const locale=prefs?.language==='en'?'en':'zh'
-  const name=copyName(grant.path.split('/').pop(),'document','pdf',locale==='en'?'-redacted':'-涂黑副本')
+  const name=copyName(documentName(),'document','pdf',locale==='en'?'-redacted':'-涂黑副本')
   const destination=workspaceCopies
    ?await confirmWorkspaceCopy(name,{locale,signal,request:grant.workspaceRequest,fileId}):{name}
   if(!destination)return null
@@ -1210,7 +1212,7 @@ async function mount(){
   if(disposed||ribbonBusy||ribbonPending||redacting||review?.candidates.length||publisher?.hasPending())throw Error(failure)
   const base=grant.current()
   const active=()=>!disposed&&grant.current()===base
-  const suggested=copyName((grant.path.split('/').at(-1)??'').replace(/\.pdf$/i,'')+'-small','document-small')
+  const suggested=copyName(documentStem()+'-small','document-small')
   ribbonBusy=true;ribbonError='';saveCopyNotice=''
   try{
    const destination=publisher
@@ -1253,7 +1255,7 @@ async function mount(){
   try{
    const blob=await grant.convertOffice(format,pdfPassword,signal,draft)
    signal.throwIfAborted()
-   const suggested=(grant.path.split('/').at(-1)??'').replace(/\.pdf$/i,'')+'.'+format
+   const suggested=documentStem()+'.'+format
    if(publisher&&officeFormat){
     if(blob.size<=MAX_WORKSPACE_COPY_BYTES){
      const destination=await confirmWorkspaceCopy(copyName(suggested,'document',format),{locale,signal,request:grant.workspaceRequest,fileId})
@@ -1296,7 +1298,7 @@ async function mount(){
   const base=grant.current()
   ribbonBusy=true;ribbonError='';saveCopyNotice=''
   try{
-   const chosen=await confirmWorkspaceCopy(grant.path.split('/').pop()??'document.pdf',{locale,signal,request:grant.workspaceRequest,fileId})
+   const chosen=await confirmWorkspaceCopy(documentName(),{locale,signal,request:grant.workspaceRequest,fileId})
    if(!chosen)return null
    if(disposed||base!==grant.current())throw Error('PDF copy authorization changed.')
    const name=copyName(chosen.name,'document')
