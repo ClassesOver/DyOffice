@@ -548,5 +548,38 @@ test('PPTX comments retain the workspace account and configured author after sav
  await openComments()
  await expect(author('Account review')).toHaveText(account)
  await expect(author('Team review')).toHaveText('Editorial Team')
+ // Delay delivery of a successful delete until the other slide has loaded its own comments.
+ const thumbs=page.locator('.thumb')
+ await thumbs.nth(1).click()
+ await post('Second slide review','Editorial Team')
+ await thumbs.first().click()
+ await expect(author('Account review')).toHaveText(account)
+ await page.evaluate(()=>{
+  const remove=window.slidesApi.deleteComment
+  window.slidesApi.deleteComment=async input=>{
+   const result=await remove(input)
+   await new Promise(resolve=>{window.releaseCommentDelete=resolve})
+   return result
+  }
+ })
+ await page.locator('.comment-card').filter({hasText:'Account review'}).getByRole('button').click()
+ await page.waitForFunction(()=>typeof window.releaseCommentDelete==='function')
+ await thumbs.nth(1).click()
+ await expect(author('Second slide review')).toHaveText('Editorial Team')
+ await page.evaluate(async()=>{
+  window.releaseCommentDelete()
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+ })
+ await expect(page.locator('.comment-text')).toHaveText(['Second slide review'])
+ await thumbs.first().click()
+ await expect(page.locator('.comment-text')).toHaveText(['Team review'])
+ const reviewedRevision=await head()
+ await page.keyboard.press('Control+s')
+ await expect.poll(head,{timeout:20000}).not.toBe(reviewedRevision)
+ await page.reload()
+ await openComments()
+ await expect(page.locator('.comment-text')).toHaveText(['Team review'])
+ await thumbs.nth(1).click()
+ await expect(page.locator('.comment-text')).toHaveText(['Second slide review'])
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })

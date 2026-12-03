@@ -819,7 +819,13 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     window.addEventListener('mouseup', onUp)
   }, [])
   // ── Review tab: comments ────────────────────────────────────────────────
-  const [comments, setComments] = useState<SlideComment[]>([])
+  const commentPart = slides[current]?.partPath
+  const commentTarget = useMemo(() => ({ path, current, commentPart }), [path, current, commentPart])
+  const activeCommentTarget = useRef(commentTarget)
+  activeCommentTarget.current = commentTarget
+  const commentWriteVersion = useRef(0)
+  const [commentList, setCommentList] = useState<{ target: typeof commentTarget; items: SlideComment[] }>()
+  const comments = commentList?.target === commentTarget ? commentList.items : []
   const [showComments, setShowComments] = useState(false)
   const [commentsFocusNonce, setCommentsFocusNonce] = useState(0)
   /** Notes/comments must be re-fetched after undo/redo (they're not in RenderSlide) */
@@ -2565,26 +2571,31 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
   // ── Comments: fetch the current page's list on page switch/document change/undo (the ribbon badge uses it too) ──────────
   useEffect(() => {
-    if (!hasDoc) {
-      setComments([])
-      return
-    }
+    if (!hasDoc) return
     let cancelled = false
-    void window.slidesApi.getComments(current).then((c) => {
-      if (!cancelled) setComments(c)
+    const version = commentWriteVersion.current
+    void window.slidesApi.getComments(commentTarget.current).then(items => {
+      if (!cancelled && activeCommentTarget.current === commentTarget && version === commentWriteVersion.current) {
+        setCommentList({ target: commentTarget, items })
+      }
+    }).catch(error => {
+      if (!cancelled && activeCommentTarget.current === commentTarget) setStatus(error instanceof Error ? error.message : String(error))
     })
-    return () => {
-      cancelled = true
-    }
-  }, [hasDoc, current, path, annotationsNonce])
+    return () => { cancelled = true }
+  }, [hasDoc, commentTarget, annotationsNonce])
+
+  const showChangedComments = useCallback((items: SlideComment[]) => {
+    if (activeCommentTarget.current !== commentTarget) return
+    commentWriteVersion.current++
+    setCommentList({ target: commentTarget, items })
+  }, [commentTarget])
 
   const addComment = useCallback(
     async (text: string) => {
-      const target = ctxRef.current
       try {
         const r = await window.slidesApi.addComment({ slideIndex: current, text })
         if (!r) return false
-        if (ctxRef.current.path === target.path && ctxRef.current.slide?.partPath === target.slide?.partPath && ctxRef.current.current === current) setComments(r)
+        showChangedComments(r)
         setDirty(true)
         setStatus(t('appStatusCommentAdded'))
         return true
@@ -2593,22 +2604,26 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
         return false
       }
     },
-    [current],
+    [current, showChangedComments, t],
   )
 
   const deleteComment = useCallback(
     async (c: SlideComment) => {
-      const r = await window.slidesApi.deleteComment({
-        slideIndex: current,
-        authorId: c.authorId,
-        idx: c.idx,
-      })
-      if (r) {
-        setComments(r)
-        setDirty(true)
+      try {
+        const r = await window.slidesApi.deleteComment({
+          slideIndex: current,
+          authorId: c.authorId,
+          idx: c.idx,
+        })
+        if (r) {
+          showChangedComments(r)
+          setDirty(true)
+        }
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : String(error))
       }
     },
-    [current],
+    [current, showChangedComments],
   )
 
   const openComments = useCallback((focus: boolean) => {
