@@ -157,7 +157,20 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
    if(!Number.isInteger(rowNumber)||rowNumber<1||rowNumber>MAX_GRID_ROWS)throw Error('工作表行号无效。')
    rows.push({number:rowNumber,values})
   }
-  else for(const text of previewElements(doc,'drawing','t')){if(++cells>20000)throw Error('文本数量超过预览限制。');rows.push({values:[text.textContent??'']})}
+  else for(const paragraph of previewElements(doc,'drawing','p')){
+   const body=paragraph.parentElement
+   if(body?.localName!=='txBody'||!(previewNamespaces.presentation.includes(body.namespaceURI??'')||body.namespaceURI===paragraph.namespaceURI))continue
+   const parts:string[]=[]
+   for(const run of paragraph.children){
+    if(run.namespaceURI!==paragraph.namespaceURI)continue
+    if(run.localName==='br')parts.push('\n')
+    else if(run.localName==='r'||run.localName==='fld')parts.push(directChildren(run,'t')[0]?.textContent??'')
+    else continue
+    if(++cells>20000)throw Error('文本数量超过预览限制。')
+   }
+   if(!parts.length&&++cells>20000)throw Error('文本数量超过预览限制。')
+   rows.push({values:[parts.join('')]})
+  }
   pages.push({name:path.name||(format==='xlsx'?`工作表 ${pages.length+1}`:`幻灯片 ${pages.length+1}`),rows})
  }
  if(!pages.length)throw Error('此文档没有可预览的内容，请下载原件。')

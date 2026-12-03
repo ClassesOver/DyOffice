@@ -420,6 +420,36 @@ test('read-only workbook preview retains sparse cell coordinates after a downloa
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
 })
 
+test('read-only presentation preview keeps formatted runs and line breaks in their paragraph',{skip:!built,timeout:45000},async t=>{
+ const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+35
+ const origin='http://localhost:'+port
+ const f=await fileFixture(t,{origin,localShellDirectory:officeBrowserAsset('local-shell')})
+ const zip=await JSZip.loadAsync(await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)))
+ const slide='ppt/slides/slide1.xml'
+ const title='<a:t>Acceptance title</a:t></a:r>'
+ const xml=await zip.file(slide).async('string')
+ assert.ok(xml.includes(title))
+ zip.file(slide,xml.replace(title,title+'<a:r><a:rPr b="1"/><a:t> Q4</a:t></a:r><a:br/><a:r><a:t>Forecast</a:t></a:r>'))
+ const bytes=await zip.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,bytes,'Forecast.pptx')
+ await f.app.listen({port,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage()
+ await stubHomeHero(page)
+ await page.goto(origin)
+ await page.getByLabel('用户名',{exact:true}).fill('alice')
+ await page.getByLabel('密码',{exact:true}).fill(password)
+ await page.getByRole('button',{name:'登录',exact:true}).click()
+ await expect(page.locator('.home')).toBeVisible()
+ const content='/api/v1/files/'+file.fileId+'/content?revision='+file.revision
+ await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
+ const cell=page.locator('.document-preview-main table').first().getByRole('cell').first()
+ await expect(cell).toBeVisible()
+ assert.equal(await cell.textContent(),'Acceptance title Q4\nForecast')
+ await expect(page.locator('.document-preview-main a[download]')).toHaveAttribute('href',content)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
+})
+
 test('workspace accepts Ctrl+O as soon as Home mounts after sign-in',{skip:!built,timeout:30000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+14
  const origin='http://localhost:'+port
