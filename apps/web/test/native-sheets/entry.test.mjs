@@ -142,13 +142,24 @@ test('native Sheets copies rich multiline cells and pastes the external text sel
   await dialog.getByRole('radio',{name:'Values',exact:true}).check()
  }
  const read=address=>page.evaluate(address=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange(address).getValues(),address)
- await writeText(copied.text)
+ await writeText(copied.text.replace('neighbor','external neighbor'))
+ await page.evaluate(()=>{
+  const read=navigator.clipboard.read.bind(navigator.clipboard)
+  Object.defineProperty(navigator.clipboard,'read',{configurable:true,value:async()=>{
+   const [item]=await read()
+   return [new ClipboardItem({'image/png':new Blob([],{type:'image/png'})}),{
+    types:['text/html','text/plain'],
+    getType:type=>type==='text/html'?Promise.reject(new DOMException('Unavailable','NotFoundError')):item.getType(type),
+   }]
+  }})
+ })
  await openValues('E1')
  await writeText('new clipboard content')
  await dialog.getByRole('button',{name:'OK',exact:true}).click()
  await expect(dialog).toBeHidden()
- const pasted=[['项目"甲"\t明细\n次行\n','neighbor'],[null,42]]
+ const pasted=[['项目"甲"\t明细\n次行\n','external neighbor'],[null,42]]
  assert.deepEqual(await read('E1:F2'),pasted)
+ await page.evaluate(()=>Object.defineProperty(navigator.clipboard,'read',{configurable:true,value:undefined}))
  await writeText(' \t  ')
  await openValues('H1')
  await dialog.getByRole('button',{name:'OK',exact:true}).click()

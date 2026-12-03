@@ -1,5 +1,5 @@
 import { CellValueType, type IStyleData } from '@univerjs/core'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   applyOperation,
   buildPasteGrid,
@@ -7,6 +7,7 @@ import {
   linkFormula,
   needsOwnLayer,
   parseClipboardText,
+  readPasteSpecialSource,
   pasteSpecialAvailability,
   textCell,
   transformCell,
@@ -294,5 +295,37 @@ describe('availability and routing', () => {
     expect(text.transpose).toBe(true)
     expect(text.operation).toBe(false)
     expect(pasteSpecialAvailability({ kind: 'none' }).types.size).toBe(0)
+  })
+})
+
+describe('Paste Special clipboard source', () => {
+  const cache = {
+    getLastCopyId: () => 'last',
+    get: (id: string) => ({ unitId: 'book', subUnitId: id, range: { rows: [0], cols: [0] } }),
+  }
+  const runtime = { univer: { __getInjector: () => ({ get: () => ({ _copyContentCache: cache }) }) } } as unknown as Parameters<typeof readPasteSpecialSource>[0]
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('keeps the copy identified by HTML even when plain text cannot be read', async () => {
+    const readText = vi.fn()
+    vi.stubGlobal('navigator', { clipboard: { readText, read: async () => [{
+      types: ['text/plain', 'text/html'],
+      getType: async (type: string) => {
+        if (type === 'text/plain') throw new Error('missing text')
+        return new Blob(['<table data-copy-id="original"></table>'])
+      },
+    }] } })
+    expect(await readPasteSpecialSource(runtime)).toMatchObject({ kind: 'internal', subUnitId: 'original' })
+    expect(readText).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the workbook copy when clipboard access is denied', async () => {
+    vi.stubGlobal('navigator', { clipboard: { readText: async () => { throw new Error('denied') } } })
+    expect(await readPasteSpecialSource(runtime)).toMatchObject({ kind: 'internal', subUnitId: 'last' })
+  })
+
+  it('honors explicitly empty external text over an older workbook copy', async () => {
+    vi.stubGlobal('navigator', { clipboard: { readText: async () => '' } })
+    expect(await readPasteSpecialSource(runtime)).toEqual({ kind: 'none' })
   })
 })

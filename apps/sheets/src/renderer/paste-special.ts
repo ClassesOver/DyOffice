@@ -502,23 +502,38 @@ function internalSource(
 export async function readPasteSpecialSource(runtime: UniverRuntime): Promise<PasteSpecialSource> {
   const cache = copyCache(runtime)
   const lastCopy = internalSource(cache, cache?.getLastCopyId() ?? null)
-  let html = ''
-  let text: string | undefined
+  const textSource = (text: string): PasteSpecialSource =>
+    text.length ? { kind: 'text', rows: parseClipboardText(text) } : { kind: 'none' }
+  let tryReadText = false
   try {
-    const items = await navigator.clipboard.read()
-    const item = items[0]
-    if (item) {
-      if (item.types.includes('text/html')) html = await (await item.getType('text/html')).text()
-      if (item.types.includes('text/plain')) text = await (await item.getType('text/plain')).text()
+    for (const item of await navigator.clipboard.read()) {
+      if (item.types.includes('text/html')) {
+        try {
+          const html = await (await item.getType('text/html')).text()
+          const copyId = /data-copy-id="([^\s"]+)"/.exec(html)?.[1] ?? null
+          const internal = internalSource(cache, copyId)
+          if (internal) return internal
+        } catch {
+          // The item can still provide its plain-text representation.
+        }
+      }
+      if (item.types.includes('text/plain')) {
+        try {
+          return textSource(await (await item.getType('text/plain')).text())
+        } catch {
+          tryReadText = true
+        }
+      }
     }
   } catch {
-    return lastCopy ?? { kind: 'none' }
+    tryReadText = true
   }
-  const copyId = /data-copy-id="([^\s"]+)"/.exec(html)?.[1] ?? null
-  const internal = internalSource(cache, copyId)
-  if (internal) return internal
-  if (text !== undefined) {
-    return text.length ? { kind: 'text', rows: parseClipboardText(text) } : { kind: 'none' }
+  if (tryReadText) {
+    try {
+      return textSource(await navigator.clipboard.readText())
+    } catch {
+      // Both clipboard reads failed. The workbook can still use its cached copy.
+    }
   }
   return lastCopy ?? { kind: 'none' }
 }
