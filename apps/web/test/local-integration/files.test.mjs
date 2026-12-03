@@ -721,3 +721,34 @@ test('generated CSV writes BOM-prefixed worksheet values with a unique workspace
   }
   assert.deepEqual(await f.files.readFile(token,existing.file.fileId,existing.file.revision),Buffer.from('existing'))
 })
+
+test('concurrent generated workbooks take distinct names and reopen with their own cell data',async t=>{
+  const {createApiShell}=await import('../../server/src/framework.ts')
+  const {registerFileRoutes}=await import('../../server/src/modules/files/routes.ts')
+  const {readBasicWorkbook}=await import('@genoffice/xlsx-gateway/gateway/xlsx-gateway')
+  const f=await fileFixture(t,{buildApp:false,filePolicy:{capabilities:{xlsx:'editable'}}}),token=f.alice.token
+  const app=await createApiShell();t.after(()=>app.close())
+  const csrf=createCsrfService({db:f.db,deploymentId:f.deploymentId,origin:restrictedOrigin,key:f.csrfKey})
+  registerFileRoutes(app,f.files,f.sessions,csrf)
+  const original=await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url))
+  const existing=await importFile(f,token,original,'销售_明细.XLSX')
+  const create=(title,value)=>app.inject({method:'POST',url:'/api/v1/ai/xlsx-documents',
+    headers:{cookie:'__Host-dyoffice-session='+token,origin:restrictedOrigin,'x-csrf-token':csrf.sessionToken(token)},
+    payload:{title,sheetName:'汇总',content:'项目,金额\n销售,'+value}})
+  const values=[42,75],created=await Promise.all(values.map(value=>create('销售/明细',value)))
+  assert.ok(created.every(r=>r.statusCode===200),created.map(r=>r.body).join('\n'))
+  const records=created.map(r=>r.json())
+  assert.deepEqual(records.map(r=>r.name).sort(),['销售_明细-2.xlsx','销售_明细-3.xlsx'])
+  assert.equal(new Set([existing.file.fileId,...records.map(r=>r.file.fileId)]).size,3)
+  for(const [index,{file}] of records.entries()){
+    const workbook=await readBasicWorkbook(await f.files.readFile(token,file.fileId,file.revision))
+    assert.deepEqual(Object.values(workbook.sheetNamesById),['汇总'])
+    assert.equal(workbook.snapshot.sheets[0].cells.B2.value,values[index])
+  }
+  assert.deepEqual(await f.files.readFile(token,existing.file.fileId,existing.file.revision),original)
+  for(const [title,expected] of [['.','Untitled.xlsx'],['..','Untitled-2.xlsx'],['📊'.repeat(80),'📊'.repeat(62)+'.xlsx']]){
+    const response=await create(title,1)
+    assert.equal(response.statusCode,200,response.body)
+    assert.equal(response.json().name,expected)
+  }
+})

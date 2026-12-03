@@ -34,7 +34,7 @@ type ParentAiWindow = Window & {
   aiOffice?: Pick<HomeApi,'revealPath'>
   dyofficeRegisterWorkbookPicker?:RegisterWorkbookPicker
   dyofficeCreateAiCsv?: (request:{title:string;content:string}) => Promise<string>
-  dyofficeCreateAiXlsx?: (request:{title:string;sheetName?:string;content:string;layout?:import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout})=>Promise<void>
+  dyofficeCreateAiXlsx?: (request:{title:string;sheetName?:string;content:string;layout?:import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout})=>Promise<string|void>
   dyofficeCreateAiDoc?: (request:{type?:'docx'|'pdf';title:string;content:string;file?:Blob})=>Promise<void>
 }
 type SaveResult = {canceled: false; file: WorkbookFile; touchedEntries: string[]}
@@ -541,7 +541,10 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
           downloadWebCsv({type:'csv',title,content:'\ufeff'+content})
           return {ok:true,downloaded:true}
         }
-        if(input.type==='xlsx'&&typeof parent?.dyofficeCreateAiXlsx==='function'){await parent.dyofficeCreateAiXlsx({title:input.title,...(input.sheetName?{sheetName:input.sheetName,...(getExportLayout?{layout:getExportLayout(input.sheetName)}:{})}:{}),content:input.content});return {ok:true}}
+        if(input.type==='xlsx'&&typeof parent?.dyofficeCreateAiXlsx==='function'){
+          const name=await parent.dyofficeCreateAiXlsx({title:input.title,...(input.sheetName?{sheetName:input.sheetName,...(getExportLayout?{layout:getExportLayout(input.sheetName)}:{})}:{}),content:input.content})
+          return typeof name==='string'?{ok:true,name}:{ok:true}
+        }
         if(input.type==='docx'&&docxCreationAvailable&&typeof parent?.dyofficeCreateAiDoc==='function'){await parent.dyofficeCreateAiDoc({title:input.title,content:input.content});return {ok:true}}
         if(input.type==='pdf'&&typeof parent?.dyofficeCreateAiDoc==='function'){
           const response=await fetchImpl(new URL('../../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2',import.meta.url))

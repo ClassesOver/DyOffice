@@ -133,7 +133,7 @@ declare global {
   dyofficeOpenKnowledgeSource?:(id:string,revision:string)=>Promise<void>
   dyofficeCreateAiDoc?:(request:{type?:'docx'|'pdf';title:string;content:string;file?:Blob})=>Promise<RevisionRef>
   dyofficeCreateAiCsv?:(request:{title:string;content:string})=>Promise<string>
-  dyofficeCreateAiXlsx?:(request:{title:string;sheetName?:string;content:string;layout?:import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout})=>Promise<void>
+  dyofficeCreateAiXlsx?:(request:{title:string;sheetName?:string;content:string;layout?:import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout})=>Promise<string>
  }
 }
 let entryRecovery:ReturnType<typeof createEntryRecovery>|undefined
@@ -393,11 +393,12 @@ function installBridge(deploymentId?:string){
   if(!proof)throw new Error('登录状态未核验，请重新加载当前工作区。')
   const bound=await client.bindSession(proof)
   if((await bound.request<Record<string,string>>('/api/v1/capabilities')).xlsx!=='editable')throw new Error('当前运行环境未启用安全的 XLSX 编辑，暂不支持新建。')
-  const result=await bound.request<{file:{fileId:string}}>('/api/v1/ai/xlsx-documents','POST',request)
-  const id=result?.file?.fileId
-  if(!id)throw new Error('电子表格创建失败')
+  const result=await bound.request<OpenFileResult & {name:string}>('/api/v1/ai/xlsx-documents','POST',request)
   notifyFilesChanged()
+  if(!isRevisionRef(result?.file)||result.format!=='xlsx'||typeof result.name!=='string'||!/\.xlsx$/i.test(result.name))throw new Error('无法确认电子表格创建结果，请先核对工作区文件，不要重复创建。')
+  const id=result.file.fileId
   try{await openCreatedDocument(documentTabs,capabilities,id,bound.request)}catch{throw new Error('电子表格已创建，但打开失败。请从最近文件中打开，不要重复创建。')}
+  return result.name
  }
  window.aiOfficeTabs={list:async()=>documentTabs.list(),activate:async id=>documentTabs.activate(id),close:async id=>{await documentTabs.close(id)},onChanged:documentTabs.subscribe,onStartRename:listener=>{tabRenameListeners.add(listener);return()=>{tabRenameListeners.delete(listener)}},showNewMenu:async(x,y)=>showChromeMenu('new',x,y),showAppMenu:async(x,y)=>showChromeMenu('app',x,y),showMenu:async(x,y)=>showChromeMenu('tabs',x,y),showTabMenu:async(id,x,y)=>showChromeMenu('tab',x,y,id),detach:unsupported,tearOff:async()=>false,dragTornWindow:()=>{},dockTornWindow:unsupported,endTornDrag:async()=>{},onDockPreview:()=>()=>{},reportDockIndex:()=>{},reorder:async(id,index)=>documentTabs.reorder(id,index),notifyChromePressed:()=>{},onChromePressed:()=>()=>{}} satisfies TabsApi
 }

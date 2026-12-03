@@ -144,14 +144,14 @@ test('AI create_document delegates CSV and XLSX output to the authenticated shel
  const {createSheetsBridge}=await import(pathToFileURL(outfile).href)
  const previous=globalThis.window,received=[]
  globalThis.window={parent:{
-  dyofficeCreateAiXlsx:async input=>received.push(input),
+  dyofficeCreateAiXlsx:async input=>{received.push(input);return 'Quarterly-2.xlsx'},
   dyofficeCreateAiCsv:async input=>{received.push(input);return 'Quarterly-2.csv'},
  }}
  t.after(()=>{globalThis.window=previous})
  const bridge=createSheetsBridge({},'unused',{language:'en',theme:'light'});t.after(()=>bridge.dispose())
  assert.deepEqual(bridge.supportedCreateDocumentTypes,['xlsx','csv'])
  const result=await bridge.api.createDocument({type:'xlsx',title:'Quarterly',sheetName:'Results',content:'Name,Value\nA,42'})
- assert.deepEqual(result,{ok:true})
+ assert.deepEqual(result,{ok:true,name:'Quarterly-2.xlsx'})
  assert.deepEqual(received,[{title:'Quarterly',sheetName:'Results',content:'Name,Value\nA,42'}])
  assert.deepEqual(await bridge.api.createDocument({type:'csv',title:'Quarterly',content:'Name,Value\nA,007'}),{ok:true,name:'Quarterly-2.csv'})
  assert.deepEqual(received.at(-1),{title:'Quarterly',content:'Name,Value\nA,007'})

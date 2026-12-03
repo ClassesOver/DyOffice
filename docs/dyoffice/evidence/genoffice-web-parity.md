@@ -23,6 +23,10 @@
 | PowerPoint | 核对可编辑形状、链接、动画、图表、另存副本及回执确认。两种主题下检查形状填充色、重新编辑和 PNG/JPEG 导出。综合用例首次在另存副本时显示失败，同一构建的两次独立复跑均通过，首次失败原因尚未定位。[保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [主题与导出](../../../apps/web/test/native-slides/image-export.test.mjs) |
 | PDF | 普通页面和旋转裁切页面各用同一份原始字节在两种主题下添加表单勾选。保存下载并重开后，两种主题的逐页 PDFium 像素哈希一致，未编辑页与原件一致。另验证页序调整后的表单、文字与图片编辑、保存回执恢复。[PDF 回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) |
 
+### Excel 助手生成同名工作簿
+
+桌面端生成 XLSX 时依次选用可用文件名。Web 通过实际创建接口并发生成两份同名工作簿，在已有 `销售_明细.XLSX` 的工作区得到 `销售_明细-2.xlsx` 和 `销售_明细-3.xlsx`。按各自返回的修订下载并用工作簿引擎重开，工作表均为“汇总”，B2 分别保留各自请求的数值 42 和 75，原文件字节保持一致。另验证了全点号标题的默认名称、超长表情标题的 UTF-8 字节限制，以及工作区返回的实际名称传回助手。[创建与重开](../../../apps/web/test/local-integration/files.test.mjs) [助手接口](../../../apps/web/test/native-sheets/bridge.test.mjs)
+
 ### PDF 保存和副本的上传回执
 
 使用真实 PostgreSQL 与 MinIO 写入旋转后的 PDF，再分别替换服务返回的上传编号、SHA-256、字节数。每次准备保存均返回 503，临时上传被取消，当前修订、修订数量、提交回执、事件数量和预留空间均保持原值。随后用正确回执重试，只提交一个修订，重开后页面旋转 90 度，历史原件逐字节一致。[PDF 对象存储保存回归](../../../apps/web/test/local-integration/pdf-save-s3.test.mjs)
