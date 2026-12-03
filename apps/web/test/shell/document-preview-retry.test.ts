@@ -94,6 +94,35 @@ test('workbook previews keep visible sheet order and original coordinates across
  expect(host.textContent).not.toContain('Page 2')
 })
 
+test.each([false,true])('chart sheets read indexed caches from internal relationships (external %s)',async external=>{
+ const zip=new JSZip(),ns='http://purl.oclc.org/ooxml/spreadsheetml/main',rel='http://purl.oclc.org/ooxml/officeDocument/relationships'
+ const relFile=(entries:string)=>`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${entries}</Relationships>`
+ zip.file('xl/workbook.xml',`<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets><sheet name="趋势" r:id="tab"/></sheets></workbook>`)
+ zip.file('xl/_rels/workbook.xml.rels',relFile(`<Relationship Id="tab" Type="${rel}/chartsheet" Target="xl/chartsheets/tab.xml"/>`))
+ zip.file('xl/chartsheets/tab.xml',`<chartsheet xmlns="${ns}" xmlns:r="${rel}"><drawing r:id="graphic"/></chartsheet>`)
+ zip.file('xl/chartsheets/_rels/tab.xml.rels',relFile(`<Relationship Id="graphic" Type="${rel}/drawing" Target="../drawings/frame.xml"/>`))
+ const chart='http://purl.oclc.org/ooxml/drawingml/chart'
+ zip.file('xl/drawings/frame.xml',`<wsDr xmlns="http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing" xmlns:c="${chart}" xmlns:r="${rel}"><c:chart r:id="trend"/></wsDr>`)
+ zip.file('xl/drawings/_rels/frame.xml.rels',relFile(`<Relationship Id="trend" Type="${rel}/chart" Target="../charts/trend.xml" ${external?'TargetMode="External"':''}/>`))
+ zip.file('xl/charts/trend.xml',`<q:chartSpace xmlns:q="${chart}" xmlns:d="http://purl.oclc.org/ooxml/drawingml/main"><q:chart><q:title><q:tx><q:rich><d:p><d:r><d:t>销量</d:t></d:r></d:p></q:rich></q:tx></q:title><q:plotArea><q:lineChart><q:ser>
+ <q:tx><q:strRef><q:strCache><q:pt idx="0"><q:v>甲</q:v></q:pt></q:strCache></q:strRef></q:tx>
+ <q:cat><q:strLit><q:pt idx="3"><q:v>四月</q:v></q:pt><q:pt idx="1"><q:v>二月</q:v></q:pt></q:strLit></q:cat>
+ <q:val><q:numRef><q:f>Private!A1</q:f><q:numCache><q:pt idx="3"><q:v>42</q:v></q:pt></q:numCache></q:numRef></q:val>
+ </q:ser></q:lineChart></q:plotArea></q:chart></q:chartSpace>`)
+ const fetch=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
+ await mount(async()=>metadata())
+ await vi.waitFor(()=>expect(host.textContent).toContain('趋势'))
+ if(external){
+  expect(host.textContent).toContain('此图表工作表没有可预览的缓存数据。')
+  expect(host.querySelector('table')).toBeNull()
+ }else{
+  expect(host.querySelector('caption')?.textContent).toBe('销量')
+  expect([...host.querySelectorAll('tbody td')].map(cell=>cell.textContent)).toEqual(['甲','二月','','甲','四月','42'])
+ }
+ expect(host.textContent).not.toContain('Private!')
+ expect(fetch).toHaveBeenCalledTimes(1)
+})
+
 test('hidden rows and columns do not consume the visible preview window',async()=>{
  const zip=new JSZip()
  zip.file('xl/worksheets/sheet1.xml',`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetFormatPr zeroHeight="1"/><cols><col min="1" max="200" hidden="true"/></cols><sheetData>${'<row/>'.repeat(200)}<row hidden="0"><c r="GS201"><v>visible</v></c></row></sheetData></worksheet>`)

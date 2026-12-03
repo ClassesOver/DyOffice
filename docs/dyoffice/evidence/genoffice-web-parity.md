@@ -77,6 +77,8 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 ### 其他定向复验
 
+Excel 只读预览可打开同时包含图表工作表和普通工作表的 XLSX。Chromium 在下载重试后按工作簿顺序读到图表系列 Revenue 的两个缓存值 12.5、7.5，以及普通表的 AA100。组件回归核对 Strict 格式的图表标题、顺序打乱的类别与缺失值，并验证外部图表关系不会触发下载。[工作区预览](../../../apps/web/test/local-browser/workspace-print.test.mjs) [图表缓存用例](../../../apps/web/test/shell/document-preview-retry.test.ts)
+
 Excel 只读预览按工作簿顺序展示可见工作表，省略隐藏行列，保留原单元格坐标。Chromium 验证下载重试后标记为 `veryHidden` 的工作表、第 99 行和 G 至 Z 列均未显示，AA100 仍显示 27。组件回归覆盖普通隐藏工作表、隐式行列坐标，以及前 200 行和列都隐藏时的 GS201。[工作区只读预览](../../../apps/web/test/local-browser/workspace-print.test.mjs) [可见范围与坐标](../../../apps/web/test/shell/document-preview-retry.test.ts)
 
 Chromium 在浅色和深色主题下打开两页 PPTX，其中第二页使用单引号和布尔值 `show = 'false'` 标记隐藏。放映计数均为 `1 / 1`，下载的 PNG 和 JPEG 压缩包均只含第一页。引擎回归同时核对取消隐藏和重复设置时的 XML 属性。[浏览器放映与图片导出](../../../apps/web/test/native-slides/image-export.test.mjs) [引擎可见性测试](../../../packages/pptx-engine/tests/hidden-slide.test.ts)

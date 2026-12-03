@@ -3,7 +3,8 @@ import {Button,Card} from 'antd'
 import {booleanCellValue,normalizeCellText,sharedStringAt} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-worksheet-xml'
 import JSZip from 'jszip'
 import {readCellNumberFormatCodes} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-style-read'
-import {workbookPartPath} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-workbook-parts'
+import {relsPathFor,resolveRelTarget} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-drawing-add'
+import {resolveWorkbookSheetTarget,workbookPartPath} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-workbook-parts'
 import {formatWorkbookNumber} from '../../../../packages/xlsx-gateway/src/shared/format-workbook-number'
 import {finiteDecimalCellValue} from '../../../../packages/xlsx-gateway/src/shared/decimal-cell-value'
 import {MAX_GRID_COLUMNS,MAX_GRID_ROWS} from '../../../../packages/xlsx-gateway/src/shared/grid-bounds'
@@ -29,6 +30,7 @@ async function previewBytes(endpoint:string,limit:number,signal?:AbortSignal){
 const previewNamespaces = {
  spreadsheet: ['http://schemas.openxmlformats.org/spreadsheetml/2006/main', 'http://purl.oclc.org/ooxml/spreadsheetml/main'],
  presentation: ['http://schemas.openxmlformats.org/presentationml/2006/main', 'http://purl.oclc.org/ooxml/presentationml/main'],
+ chart: ['http://schemas.openxmlformats.org/drawingml/2006/chart','http://purl.oclc.org/ooxml/drawingml/chart'],
  drawing: ['http://schemas.openxmlformats.org/drawingml/2006/main', 'http://purl.oclc.org/ooxml/drawingml/main'],
  relationships: ['http://schemas.openxmlformats.org/package/2006/relationships'],
  relationshipIds: ['http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'http://purl.oclc.org/ooxml/officeDocument/relationships'],
@@ -95,7 +97,48 @@ function previewCellValue(cell:Element,shared:string[],formats:(string|undefined
 }
 
 type PreviewRow={number?:number;values:string[]}
-type PreviewPage={name:string;rows:PreviewRow[];columns?:number[]}
+type PreviewPage={name:string;rows:PreviewRow[];columns?:number[];headers?:string[];caption?:string;notice?:string}
+function cachedPoints(container:Element|undefined){
+ const points=new Map<number,string>()
+ if(!container)return points
+ for(const source of container.children){
+  if(source.namespaceURI!==container.namespaceURI)continue
+  const cache=source.localName==='numRef'?directChildren(source,'numCache')[0]:
+   source.localName==='strRef'?directChildren(source,'strCache')[0]:
+   ['strLit','numLit'].includes(source.localName)?source:undefined
+  if(!cache)continue
+  for(const point of directChildren(cache,'pt')){
+   const index=point.getAttribute('idx'),value=directChildren(point,'v')[0]
+   if(index!==null&&/^\d+$/.test(index)&&Number(index)<200&&value)points.set(Number(index),value.textContent??'')
+  }
+ }
+ return points
+}
+
+function chartPreview(name:string,chart:Document|null):PreviewPage{
+ const rows:PreviewRow[]=[]
+ const chartRoot=chart&&previewElements(chart,'chart','chart')[0]
+ const title=chartRoot&&directChildren(chartRoot,'title')[0]
+ const caption=title&&(previewElements(title,'drawing','t').map(text=>text.textContent).join('')||previewElements(title,'chart','v')[0]?.textContent)
+ const plot=chartRoot&&directChildren(chartRoot,'plotArea')[0]
+ let seriesCount=0
+ plots:for(const kind of plot?.children??[]){
+  if(kind.namespaceURI!==plot?.namespaceURI||!kind.localName.endsWith('Chart'))continue
+  for(const series of directChildren(kind,'ser')){
+   const tx=directChildren(series,'tx')[0]
+   const label=(tx&&directChildren(tx,'v')[0]?.textContent)||cachedPoints(tx).get(0)||`系列 ${seriesCount+1}`
+   seriesCount++
+   const categories=cachedPoints(directChildren(series,'cat')[0]??directChildren(series,'xVal')[0])
+   const values=cachedPoints(directChildren(series,'val')[0]??directChildren(series,'yVal')[0])
+   const indexes=[...new Set([...categories.keys(),...values.keys()])].sort((a,b)=>a-b)
+   for(const index of indexes){
+    rows.push({values:[label,categories.get(index)??String(index+1),values.get(index)??'']})
+    if(rows.length===200)break plots
+   }
+  }
+ }
+ return {name,rows,...(caption?{caption}:{}),...(rows.length?{headers:['系列','类别','值']}:{notice:'此图表工作表没有可预览的缓存数据。'})}
+}
 type Metadata={file:{fileId:string;revision:string};downloadEndpoint:string}
 export function resolvePreviewContentUrl(fileId:string,metadata:Metadata){
  const revision=metadata?.file?.revision
@@ -125,6 +168,16 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
   return document
  }
  async function xml(path:string){return parseXml(await xmlText(path))}
+ async function relatedPart(source:string,node:Element|undefined,kind:'drawing'|'chart'){
+  if(!node)return null
+  const id=previewNamespaces.relationshipIds.map(ns=>node.getAttributeNS(ns,'id')).find(Boolean)
+  if(!id)return null
+  const rels=await xml(relsPathFor(source))
+  const rel=rels&&previewElements(rels,'relationships','Relationship').find(item=>item.getAttribute('Id')===id)
+  if(!rel||rel.getAttribute('TargetMode')==='External'||!previewNamespaces.relationshipIds.some(ns=>rel.getAttribute('Type')===ns+'/'+kind))return null
+  const path=resolveRelTarget(source,rel.getAttribute('Target')??'')
+  return {path,doc:await xml(path)}
+ }
  const pages:PreviewPage[]=[]
  let paths=entries.filter(entry=>!entry.dir&&(format==='xlsx'?/^xl\/worksheets\/sheet\d+\.xml$/:/^ppt\/slides\/slide\d+\.xml$/).test(entry.name)).sort((a,b)=>Number(a.name.match(/\d+/)?.[0])-Number(b.name.match(/\d+/)?.[0])).map(entry=>({path:entry.name,name:''}))
  const base=format==='xlsx'?'xl':'ppt',indexPath=format==='xlsx'?'workbook':'presentation'
@@ -142,8 +195,9 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
    const id=previewNamespaces.relationshipIds.map(namespace=>node.getAttributeNS(namespace,'id')).find(value=>value!==null)
    const relationship=previewElements(relationships,'relationships','Relationship').find(item=>item.getAttribute('Id')===id)
    const target=relationship?.getAttribute('Target')??''
-   const path=target.startsWith(`/${base}/`)?target.slice(1):`${base}/${target.replace(/^\.\//,'')}`
-   const allowed=format==='xlsx'?/^xl\/worksheets\/[^/]+\.xml$/:/^ppt\/slides\/[^/]+\.xml$/
+   const path=format==='xlsx'&&target?resolveWorkbookSheetTarget(target):target.startsWith(`/${base}/`)?target.slice(1):`${base}/${target.replace(/^\.\//,'')}`
+   const isChartSheet=format==='xlsx'&&previewNamespaces.relationshipIds.some(ns=>relationship?.getAttribute('Type')===ns+'/chartsheet')
+   const allowed=isChartSheet?/^xl\/chartsheets\/[^/]+\.xml$/:format==='xlsx'?/^xl\/worksheets\/[^/]+\.xml$/:/^ppt\/slides\/[^/]+\.xml$/
    if(relationship?.getAttribute('TargetMode')==='External'||!allowed.test(path)||!zip.file(path))throw Error('文档页索引无效，请下载原件。')
    return {path,name:format==='xlsx'?node.getAttribute('name')??'':''}
   })
@@ -158,6 +212,16 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
  const shared=table?.localName==='sst'&&previewNamespaces.spreadsheet.includes(table.namespaceURI??'')?directChildren(table,'si').map(worksheetString):[]
  let cells=0
  for(const path of paths){const doc=await xml(path.path);if(!doc)continue
+  if(format==='xlsx'&&path.path.startsWith('xl/chartsheets/')){
+   const drawing=await relatedPart(path.path,directChildren(doc.documentElement,'drawing')[0],'drawing')
+   const ref=drawing?.doc&&previewElements(drawing.doc,'chart','chart')[0]
+   const chart=drawing&&ref?await relatedPart(drawing.path,ref,'chart'):null
+   const page=chartPreview(path.name||`图表工作表 ${pages.length+1}`,chart?.doc??null)
+   cells+=page.rows.length*3
+   if(cells>20000)throw Error('单元格数量超过预览限制。')
+   pages.push(page)
+   continue
+  }
   const rows:PreviewRow[]=[]
   let columns:number[]|undefined
   if(format==='xlsx'){
@@ -273,13 +337,14 @@ export function DocumentPreview({fileId,name,format,request,sourceRevision}:{fil
       ...(error?[{id:'preview-error',level:'error' as const,title:'预览未完成',message:error,actions:!citationExpired&&<Button disabled={busy} onClick={retry}>重新加载预览</Button>}]:[]),
      ]}/>
      {pages.map((page,index)=><Card key={index} title={page.name} style={{marginTop:16}}>
-      <div style={{overflow:'auto'}}><table>
-       {format==='xlsx'&&<thead><tr><th aria-hidden="true"/>{Array.from({length:Math.max(0,...page.rows.map(row=>row.values.length))},(_,column)=><th key={column} scope="col">{columnLabel(page.columns?.[column]??column)}</th>)}</tr></thead>}
+      <div style={{overflow:'auto'}}>{page.notice?<p>{page.notice}</p>:<table>
+       {page.caption&&<caption>{page.caption}</caption>}
+       {page.headers?<thead><tr>{page.headers.map(header=><th key={header} scope="col">{header}</th>)}</tr></thead>:format==='xlsx'&&<thead><tr><th aria-hidden="true"/>{Array.from({length:Math.max(0,...page.rows.map(row=>row.values.length))},(_,column)=><th key={column} scope="col">{columnLabel(page.columns?.[column]??column)}</th>)}</tr></thead>}
        <tbody>{page.rows.map((row,rowIndex)=><tr key={rowIndex}>
         {row.number!==undefined&&<th scope="row">{row.number}</th>}
         {row.values.map((value,column)=><td key={column} style={{border:'1px solid var(--border)',padding:'6px 10px',whiteSpace:'pre-wrap'}}>{value}</td>)}
        </tr>)}</tbody>
-      </table></div>
+      </table>}</div>
      </Card>)}
     </Card>
    </section>
