@@ -243,6 +243,13 @@ test('native Word Save As keeps the original password on a protected draft copy'
  await confirm.getByRole('button',{name:'Save copy',exact:true}).click()
  const retry=page.getByRole('button',{name:'Confirm copy save',exact:true})
  await expect(retry).toBeVisible({timeout:20000})
+ const tryClosing=async()=>{
+  const promptType=page.waitForEvent('dialog',{timeout:5000}).then(async prompt=>{await prompt.dismiss();return prompt.type()})
+  const [kind,canClose]=await Promise.all([promptType,page.evaluate(()=>window.dyofficeEditorCanClose())])
+  assert.equal(canClose,false)
+  return kind
+ }
+ assert.equal(await tryClosing(),'alert')
  assert.equal(await page.evaluate(()=>window.dyofficeEditorCanSleep()),false)
  await page.getByRole('button',{name:'File',exact:true}).click()
  await expect(saveAs).toBeDisabled()
@@ -250,6 +257,7 @@ test('native Word Save As keeps the original password on a protected draft copy'
  await retry.click()
  await expect(page.getByText('Saved copy: Protected draft copy.docx',{exact:true})).toBeVisible()
  assert.equal(await page.evaluate(()=>window.dyofficeEditorCanSleep()),true)
+ assert.equal(await tryClosing(),'confirm')
  assert.equal(finishes.length,2)
  assert.equal(finishes[0],finishes[1])
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,3)

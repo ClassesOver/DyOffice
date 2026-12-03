@@ -216,7 +216,13 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  })
  await csvCopyDialog.getByRole('button',{name:'Save copy',exact:true}).click()
  const confirmCopy=frame.getByRole('button',{name:'Confirm copy save',exact:true})
- await expect(confirmCopy).toBeVisible()
+ await expect(confirmCopy).toBeEnabled()
+ const [closePrompt]=await Promise.all([
+  page.waitForEvent('dialog',{timeout:5000}).then(async prompt=>{await prompt.dismiss();return prompt.type()}),
+  page.evaluate(id=>window.aiOfficeTabs.close(id),file.id),
+ ])
+ assert.equal(closePrompt,'alert')
+ await expect(tab).toHaveAttribute('aria-selected','true')
  await page.route('**/files/'+published.fileId+'/revisions/'+published.revision,route=>route.fulfill({json:{...published,sha256:'0'.repeat(64)}}),{times:1})
  await confirmCopy.click()
  await expect(frame.getByText('Could not confirm the copy. Check My files.',{exact:true})).toBeVisible()

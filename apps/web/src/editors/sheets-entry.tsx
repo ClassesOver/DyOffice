@@ -356,7 +356,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   reportDocumentLoading(initiallyUnlocked?'rendering':'ready')
   const root = ReactDOM.createRoot(container)
   root.render(<LocaleProvider initial={locale}><NativeWorkbook /></LocaleProvider>)
-  const closeState=()=>({dirty:dirty(),blocked:copying||downloading||takingOver||unlocking||confirming||bridge.needsConfirmation()||['unknown','saving'].includes(host.getState(fileId).status)})
+  const closeState=()=>({dirty:dirty(),blocked:copying||!!pendingCopy||downloading||takingOver||unlocking||confirming||bridge.needsConfirmation()||['unknown','saving'].includes(host.getState(fileId).status)})
   registerDisplayedRevision(()=>{
     const state=closeState(),current=host.getState(fileId)
     const revision=current.revision.revision,session=editor?.getWorkbookSessionId()

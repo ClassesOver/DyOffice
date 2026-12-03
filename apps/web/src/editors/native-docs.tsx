@@ -742,7 +742,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
   setAuthorName(await bridge.api.getAuthorName())
   const root = createRoot(element)
   root.render(<LocaleProvider initial={locale}><NativeDocument /></LocaleProvider>)
-  const closeState=()=>({dirty:!host.getState(fileId).lease&&syncState==='active'&&wordSync ? wordSync.pending() : !!editorHandle?.isDirty()||bridge.getState().dirty,blocked:exportingImageFolder||unlocking||downloading||copying||mailMergeOutput?.recovery()?.kind==='confirm'||bridge.getState().takingOver||['unknown','saving'].includes(host.getState(fileId).status)||!!bridge.waitForSave()})
+  const closeState=()=>({dirty:!host.getState(fileId).lease&&syncState==='active'&&wordSync ? wordSync.pending() : !!editorHandle?.isDirty()||bridge.getState().dirty,blocked:exportingImageFolder||unlocking||downloading||copying||!!pendingCopy||mailMergeOutput?.recovery()?.kind==='confirm'||bridge.getState().takingOver||['unknown','saving'].includes(host.getState(fileId).status)||!!bridge.waitForSave()})
   registerDisplayedRevision(()=>{
     const state=closeState(),current=host.getState(fileId)
     const revision=current.revision.revision
