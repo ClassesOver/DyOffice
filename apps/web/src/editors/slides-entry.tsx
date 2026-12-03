@@ -23,7 +23,7 @@ import {editorAssistantNotice,loadEditorAssistant} from './editor-assistant-stat
 import {createWebAiMediaApi} from './web-ai-media-api'
 import {confirmWorkspaceCopy,suggestWebFileName} from './web-ai-naming'
 import {printInBrowser} from './browser-print'
-import {browserPdfFileName} from './browser-download'
+import {browserExportStem,browserPdfFileName} from './browser-download'
 import {createPdfExtraction,MAX_WORKSPACE_COPY_BYTES} from './pdf-extraction'
 import type {RevisionRef} from '../../../../packages/web-contracts/src/api'
 import {ASSISTANT_FORMAT_TOOLS} from '../../../../packages/web-contracts/src/assistant.ts'
@@ -182,7 +182,9 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       copyLifetime.signal.throwIfAborted()
       const url=URL.createObjectURL(bytes),link=stage.document.createElement('a')
       try{
-        link.href=url;link.download=getDocumentName().replace(/\.pptx$/i,'')+'-draft.pptx'
+        const suffix='-draft.pptx'
+        link.href=url
+        link.download=browserExportStem(getDocumentName().replace(/\.pptx$/i,''),'presentation',suffix)+suffix
         container.append(link);link.click();recoveryDownload='sent'
       }finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
     }catch{recoveryDownload='failed'}

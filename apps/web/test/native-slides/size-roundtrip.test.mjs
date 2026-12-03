@@ -20,7 +20,7 @@ import {password} from '../helpers/identity.mjs'
 import {buildLocalApp} from '../../server/src/app.ts'
 import {openIsolatedPptxSession} from '../../worker/src/native/pptx-session-host.ts'
 
-async function openPresentation(t,original,{workspace=false}={}){
+async function openPresentation(t,original,{workspace=false,sourceName='size-roundtrip.pptx'}={}){
  const directory=await mkdtemp(join(tmpdir(),'dyoffice-slides-size-'))
  let app,server,browser
  t.after(async()=>{await browser?.close();if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}await app?.close();await rm(directory,{recursive:true,force:true})})
@@ -31,7 +31,7 @@ async function openPresentation(t,original,{workspace=false}={}){
  const f=await fileFixture(t,{origin,buildApp:false})
  await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:true})
  original??=await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url))
- const file=await importFile(f,f.alice.token,original,'size-roundtrip.pptx'),id=file.file.fileId
+ const file=await importFile(f,f.alice.token,original,sourceName),id=file.file.fileId
  // Real native parser in a child process; unsafeTestOnly does not certify OS sandboxing.
  const slidesHost={openSession(input){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}}
  app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,slidesHost,...(workspace?{localShellDirectory:officeBrowserAsset('local-shell')}:{}),nativeSlidesDirectory:process.env.DYOFFICE_TEST_SLIDES_DIST??fileURLToPath(new URL('../../dist-slides/',import.meta.url))})
@@ -429,6 +429,30 @@ test('PowerPoint Save As refreshes the workspace folder while keeping the source
  const reopened=page.frameLocator('iframe[data-document-id="'+copy.id+'"]')
  await expect(reopened.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  assert.equal(await reopened.locator('body').evaluate(()=>window.slidesApi.getNotes(0)),note)
+ assert.equal((await f.files.openFile(f.alice.token,id)).file.revision,file.file.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+})
+
+test('PowerPoint downloads a displaced draft with its full notes under a portable filename',{timeout:90000},async t=>{
+ const stem='报'.repeat(80)+'📈'
+ const {page,f,id,file,original}=await openPresentation(t,undefined,{sourceName:stem+'季度.pptx'})
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ const savedNotes=await page.evaluate(()=>window.slidesApi.getNotes(0))
+ const note='These notes belong to the displaced editor'
+ assert.equal(await page.evaluate(note=>window.slidesApi.setNotes({slideIndex:0,text:note}),note),true)
+ const successor=await page.context().newPage()
+ await successor.goto(page.url())
+ await successor.locator('.dyoffice-slides-takeover').click()
+ await expect(successor.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ const recover=page.getByRole('button',{name:'Download PPTX draft',exact:true})
+ await expect(recover).toBeEnabled({timeout:30000})
+ const [draft]=await Promise.all([page.waitForEvent('download'),recover.click()])
+ assert.equal(draft.suggestedFilename(),stem+'-draft.pptx')
+ const path=join(f.directory,draft.suggestedFilename())
+ await draft.saveAs(path)
+ const zip=await JSZip.loadAsync(await readFile(path))
+ assert.ok((await zip.file('ppt/notesSlides/notesSlide1.xml').async('string')).includes(note))
+ assert.equal(await successor.evaluate(()=>window.slidesApi.getNotes(0)),savedNotes)
  assert.equal((await f.files.openFile(f.alice.token,id)).file.revision,file.file.revision)
  assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
 })
