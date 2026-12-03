@@ -1,3 +1,4 @@
+import {browserExportStem} from './browser-download'
 import {workbookExportCsvRequestSchema,type WorkbookExportCsvRequest,type WorkbookExportCsvResult,type WorkbookCreateDocumentRequest,type WorkbookCreateDocumentResult} from '../../../sheets/src/shared/desktop-api'
 
 type CreateApi={createDocument:(input:WorkbookCreateDocumentRequest)=>Promise<WorkbookCreateDocumentResult>}
@@ -14,10 +15,7 @@ type CsvFilePicker = (options: {
 interface CsvDialogOptions { language: string; offerXlsx: boolean; offerFile?: boolean; proposedName?: string; signal: AbortSignal | undefined }
 
 function csvTitle(title: string): string {
- const cleaned = title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\p{Cs}]/gu, '_').trim()
- // Leave room for ".csv" without splitting a Unicode character.
- const {read} = new TextEncoder().encodeInto(cleaned, new Uint8Array(255 - 4))
- return cleaned.slice(0, read).replace(/^[.\s]+|[.\s]+$/g, '') || 'Untitled'
+ return browserExportStem(title, 'Untitled', '.csv').replace(/[.\s]+$/g, '')
 }
 
 function chooseCsvExport(message: string, {language, offerXlsx, offerFile, proposedName, signal}: CsvDialogOptions): Promise<CsvDecision> {

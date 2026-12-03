@@ -61,6 +61,15 @@ test('CSV names fit the download name byte limit and preserve complete character
  assert.equal(downloaded+'.csv',expected)
 })
 
+test('CSV exports keep the meaningful stem after leading periods and escape reserved device names',async()=>{
+ for(const [name,expected] of [['.'.repeat(252)+'季度收入.CSV','季度收入.csv'],['CON.history.CSV','_CON.history.csv']]){
+  let downloaded
+  const api=createWebWorkbookDocumentApi({},async input=>{downloaded=input.title},{chooseCsvExport:async()=>({choice:'csv',name})})
+  assert.deepEqual(await api.exportCsv({fileName:'Report.csv',content:'42',hasFormulas:false}),{canceled:false,path:expected})
+  assert.equal(downloaded+'.csv',expected)
+ }
+})
+
 test('CSV file export discards a staged overwrite if document access changes during the write',async t=>{
  const picker=Object.getOwnPropertyDescriptor(globalThis,'showSaveFilePicker')
  t.after(()=>{

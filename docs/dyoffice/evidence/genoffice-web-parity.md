@@ -77,6 +77,8 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 ### 其他定向复验
 
+CSV 导出先清理前导句点，再按 UTF-8 字节数保留文件名和扩展名。Chromium 以包含 82 个汉字和一个表情的名称将 CSV 下载到磁盘，另通过模拟的文件选择器将 `CON.history.CSV` 写入浏览器文件系统，实际文件名为 `_CON.history.csv`。两条路径的内容均与活动工作表的预期字节一致。[CSV 下载与另存回归](../../../apps/web/test/local-browser/sheets-csv-export.test.mjs)
+
 Chromium 将工作区的 `销售.xlsx` 改名后，从“本月数据”工作表导出 `销售修订.csv`，再用自选名称导出。两次下载的 UTF-8 字节一致，包含计算后的数值、引号及单元格内换行。重新导入 CSV 后可编辑并保存，源 XLSX 的修订和字节保持一致。[活动工作表 CSV 回归](../../../apps/web/test/local-browser/sheets-csv-export.test.mjs)
 
 PowerPoint 第二个标签页接管编辑后，第一个标签页可下载带有未保存备注的 PPTX 草稿。Chromium 按包含 80 个汉字、一个表情及 `-draft.pptx` 后缀的 255 字节文件名写入磁盘并读取备注 XML，同时核对接管会话的备注、原件修订及原件字节。[双标签页草稿恢复](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)

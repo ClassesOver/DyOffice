@@ -60,15 +60,18 @@ test('XLSX exports only the current sheet as a UTF-8 CSV without saving the work
  await page.goto(origin+'/#/file/'+initial.fileId)
  const editor=page.frameLocator(`iframe[data-document-id="${initial.fileId}"]`)
  await expect(editor.locator('#univer-container canvas').first()).toBeVisible({timeout:30000})
- const activeSheet=editor.getByRole('tab',{name:'本月数据',exact:true})
- await activeSheet.click()
- await expect(activeSheet).toHaveAttribute('aria-selected','true')
  await expect(editor.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
- await page.getByRole('tab',{name:'销售.xlsx',exact:true}).dblclick()
+ const tab=page.getByRole('tab',{name:'销售.xlsx',exact:true})
+ await tab.dblclick()
  const rename=page.locator('.tab-rename-input')
  await rename.fill('销售修订')
  await rename.press('Enter')
  await expect(page.getByRole('tab',{name:'销售修订.xlsx',exact:true})).toBeVisible()
+ const activeSheet=editor.getByRole('tab',{name:'本月数据',exact:true})
+ await expect(async()=>{
+  await activeSheet.click()
+  await expect(activeSheet).toHaveAttribute('aria-selected','true',{timeout:1500})
+ }).toPass({timeout:15000})
  async function openExport(){
   await editor.getByRole('button',{name:'文件',exact:true}).click()
   const button=editor.getByRole('group',{name:'文件',exact:true}).getByRole('button',{name:'导出当前工作表为 CSV',exact:true})
@@ -85,13 +88,32 @@ test('XLSX exports only the current sheet as a UTF-8 CSV without saving the work
  const suggested=await downloadCsv()
  assert.equal(suggested.suggestedFilename(),'销售修订.csv')
  await openExport()
- await filename.fill('本月收入 🧾.CSV')
+ const customStem='本'.repeat(82)+'🧾'
+ await filename.fill('.'.repeat(252)+customStem+'月份.CSV')
  const saved=await downloadCsv()
- assert.equal(saved.suggestedFilename(),'本月收入 🧾.csv')
- const bytes=await readFile(await saved.path())
+ assert.equal(saved.suggestedFilename(),customStem+'.csv')
+ const savedPath=join(directory,saved.suggestedFilename())
+ await saved.saveAs(savedPath)
+ const bytes=await readFile(savedPath)
  const expected='\uFEFF"项目,名称",数量\r\n"收入""甲""",42\r\n加粗项目,"第一行\n第二行\n"\r\n"上行\n""下行""","金额\n总计"\r\n'
  assert.deepEqual(bytes,Buffer.from(expected))
  assert.deepEqual(await readFile(await suggested.path()),bytes)
+ await editor.locator('body').evaluate(()=>{
+  window.showSaveFilePicker=async({suggestedName})=>{
+   const dir=await navigator.storage.getDirectory()
+   return dir.getFileHandle(suggestedName,{create:true})
+  }
+ })
+ await openExport()
+ await filename.fill('CON.history.CSV')
+ await warning.getByRole('button',{name:'另存为 CSV…',exact:true}).click()
+ await expect.poll(()=>editor.locator('body').evaluate(async()=>{
+  const dir=await navigator.storage.getDirectory()
+  try{
+   const handle=await dir.getFileHandle('_CON.history.csv')
+   return Array.from(new Uint8Array(await (await handle.getFile()).arrayBuffer()))
+  }catch(error){if(error.name==='NotFoundError')return [];throw error}
+ })).toEqual(Array.from(bytes))
  const copy=(await importFile(f,f.alice.token,bytes,saved.suggestedFilename())).file
  await page.goto(origin+'/native-xlsx/?fileId='+copy.fileId)
  await expect.poll(()=>page.evaluate(()=>{
