@@ -7,6 +7,12 @@ type Request=<T>(path:string,method:string,body:unknown,signal:AbortSignal)=>Pro
 const key=(m:Message)=>m.turnId+':'+m.role
 const bounded=(text:string)=>text.replace(/\0/g,'').slice(0,24000).replace(/[\uD800-\uDBFF]$/u,'')
 
+function temporaryVerificationFailure(cause: unknown): boolean {
+  if (cause instanceof TypeError || (cause instanceof DOMException && ['NetworkError','TimeoutError'].includes(cause.name))) return true
+  const status = (cause as {status?: number} | null)?.status
+  return status === 408 || status === 429 || (typeof status === 'number' && status >= 500 && status < 600)
+}
+
 /** The server owns the transcript. Only explicit foreground chat messages are
  * published; receiving messages never submits them to an editor or model. */
 export function createFileChat(fileId:string,transport:AgentTransport,request:Request){
@@ -18,6 +24,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
   const consumed=new WeakMap<object,Set<string>>()
   let cursor=0,closed=false,timer:ReturnType<typeof setTimeout>,active:Promise<void>|undefined
   let remote:Stored[]=[],hidePendingHistory=false
+  let verifyBeforeWrite=false
   function refresh(){
     if(active)return active
     if(closed)return Promise.resolve()
@@ -30,9 +37,10 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
       const signal=AbortSignal.any([owner,AbortSignal.timeout(5000)])
       try{
         for(;;){
-          const updates=Array.from(outbox.values()).slice(0,8)
+          const updates=verifyBeforeWrite ? [] : Array.from(outbox.values()).slice(0,8)
           const batch=await request<Batch>(path,'POST',{after:cursor,updates},signal)
           if(closed||owner.aborted)return
+          verifyBeforeWrite=false
           for(const u of updates)if(outbox.get(key(u))===u)outbox.delete(key(u))
           for(const m of batch.messages){
             // The reset snapshot can span multiple pages alongside new local turns.
@@ -45,8 +53,19 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
           if(!batch.hasMore&&outbox.size===0)break
         }
       }catch(error){
-        if(!owner.aborted&&((error as {code?:string}).code==='stale_session'||[401,403,404].includes((error as {status:number}).status))){
-          closed=true;outbox.clear();records.clear();changed=true
+        const failure=error as {code?:string; status?:number; cause?:unknown} | null
+        if(!owner.aborted && (failure?.code==='stale_session' || [401,403,404].includes(failure?.status??0))){
+          records.clear()
+          changed=remote.length>0
+          // A bound request can commit before its follow-up session proof is lost.
+          // Re-read using the original binding before sending any queued updates.
+          if(failure?.code==='stale_session' && temporaryVerificationFailure(failure.cause)){
+            verifyBeforeWrite=true
+            cursor=0
+          }else{
+            closed=true
+            outbox.clear()
+          }
         }
       }finally{
         if(!owner.aborted){
