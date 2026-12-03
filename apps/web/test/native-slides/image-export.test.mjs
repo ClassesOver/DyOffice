@@ -2212,6 +2212,52 @@ test('Web skips disabled shape animations in both presentation modes',{timeout:9
   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
 })
 
+test('Web loops a timed slide show and replays animations when only one slide is visible',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const {openPptx,savePptx,setShowNarration,setSlideHidden,setSlideAdvanceTime,setSlideAnimations,elementSpid}=await import('@genoffice/pptx-engine')
+  const deck=await openPptx(await readFile(deckFixture))
+  setShowNarration(deck)
+  for(const single of [false,true]){
+    setSlideHidden(deck.deck.slides[1],single)
+    setSlideAdvanceTime(deck.deck.slides[1],700)
+    if(single){
+      const spid=elementSpid(deck.deck.slides[0].elements[0])
+      assert.ok(spid!=null)
+      setSlideAnimations(deck.deck.slides[0],[{spid,effect:'appear',trigger:'onClick',durationMs:0,delayMs:0}])
+    }
+    const zip=await JSZip.loadAsync(await savePptx(deck))
+    const props=await zip.file('ppt/presProps.xml').async('string')
+    zip.file('ppt/presProps.xml',props.replace('<p:showPr ','<p:showPr loop="1" '))
+    const {file}=await importFile(f,f.alice.token,await zip.generateAsync({type:'nodebuffer'}),'Loop.pptx')
+    await openDeck(f,file.fileId,'light')
+    await page.getByText('Slide Show',{exact:true}).first().click()
+    if(!single){
+      await page.getByRole('button',{name:'From Beginning',exact:true}).click()
+      await expect(page.locator('.ss-counter')).toHaveText('1 / 2')
+      await page.keyboard.press('ArrowRight')
+      await expect(page.locator('.ss-counter')).toHaveText('2 / 2')
+      await expect(page.locator('.ss-counter')).toHaveText('1 / 2')
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.slideshow')).toHaveCount(0)
+    }else{
+      await page.getByRole('button',{name:'Presenter View',exact:true}).click()
+      const [audience]=await Promise.all([page.waitForEvent('popup'),page.getByRole('button',{name:'Open Audience Window',exact:true}).click()])
+      await expect(audience.locator('.ss-frame canvas').first()).toBeVisible()
+      const cursor=()=>page.evaluate(async()=>{const s=await window.slidesApi.audienceReady();return [s.idx,s.played,s.ended]})
+      for(let pass=0;pass<2;pass++){
+        await audience.keyboard.press('ArrowRight')
+        await expect.poll(cursor).toEqual([0,1,false])
+        await audience.keyboard.press('ArrowRight')
+        await expect.poll(cursor).toEqual([0,0,false])
+        await expect(audience.locator('.ss-frame canvas').first()).toBeVisible()
+      }
+      await page.getByRole('button',{name:/End Show/}).click()
+    }
+    assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  }
+})
+
 test('Web respects saved slide timings in presenter and audience windows',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light'})

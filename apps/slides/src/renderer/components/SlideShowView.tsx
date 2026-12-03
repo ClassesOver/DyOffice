@@ -111,7 +111,7 @@ export function SlideShowView({
     () => computePlayOrder(slides, startAt, customOrder),
     [slides, startAt, customOrder],
   )
-  const [pos, setPos] = useState(() => Math.max(0, order.indexOf(startAt)))
+  const [{ pos, entry }, setPosition] = useState(() => ({ pos: Math.max(0, order.indexOf(startAt)), entry: 0 }))
   const [ended, setEnded] = useState(false)
   /** Current transition animation: kind + replay nonce (key change re-triggers the CSS animation) */
   const [anim, setAnim] = useState<{ kind: TransitionKind; nonce: number }>({
@@ -186,7 +186,7 @@ export function SlideShowView({
   // Load the page's animations when the page changes/prefetch completes (forward = initial state, back/jump = finished state)
   useLayoutEffect(() => {
     if (pageData) player.load(pageData.animations, navModeRef.current)
-  }, [pageData, pos, player.load])
+  }, [pageData, pos, entry, player.load])
 
   const recording = useNarrationRecording(!!recordMode, curIdx, ended)
 
@@ -293,10 +293,10 @@ export function SlideShowView({
   /** Play-order positions left behind by navigation ("Last Viewed" walks it back) */
   const visitedRef = useRef<number[]>([])
   const goTo = useCallback(
-    (nextPos: number, animate: boolean, fromHistory = false) => {
+    (nextPos: number, animate: boolean, reason?: 'history' | 'loop') => {
       const target = order[nextPos]
       if (target == null) return
-      if (nextPos !== pos && !fromHistory) visitedRef.current = pushVisited(visitedRef.current, pos)
+      if (nextPos !== pos && reason !== 'history') visitedRef.current = pushVisited(visitedRef.current, pos)
       navModeRef.current = animate ? 'fresh' : 'all'
       const current = order[pos]
       let kind: TransitionKind = 'none'
@@ -314,7 +314,8 @@ export function SlideShowView({
         setMorph(null)
         setAnim((a) => ({ kind, nonce: a.nonce + 1 }))
       }
-      setPos(nextPos)
+      setPosition(previous => previous.pos === nextPos && reason !== 'loop'
+        ? previous : { pos: nextPos, entry: previous.entry + 1 })
     },
     [order, pos],
   )
@@ -323,12 +324,13 @@ export function SlideShowView({
     const p = visitedRef.current.pop()
     if (p == null) return
     setEnded(false)
-    goTo(p, false, true)
+    goTo(p, false, 'history')
   }, [goTo])
 
   const turnPage = useSlideAdvance(
     pos, order.length,
     pageReady && !ended && !recordMode && !rehearseMode ? pageData?.advanceMs ?? null : null,
+    !!pageData?.loop && !recordMode && !rehearseMode, entry,
     goTo, setEnded,
   )
   const next = useCallback(() => {
@@ -569,7 +571,7 @@ export function SlideShowView({
                   states={player.states}
                 />
                 <ShowMediaLayer
-                  key={order[pos]!}
+                  key={entry}
                   slide={recordMode ? shownSlide! : pageData!.mediaSlide}
                   hiddenIds={pageData!.narrationIds}
                   slideIndex={order[pos]!}

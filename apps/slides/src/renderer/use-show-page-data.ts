@@ -19,7 +19,7 @@ export async function readShowPlayback(index: number, slide: RenderSlide) {
     (timing?.showAnimation !== false || animClassOf(item.effect) === 'media'),
   )
   const mediaSlide = playNarration ? slide : shownSlide
-  return { animations: steps, narrationIds, shownSlide, mediaSlide, advanceMs: timing?.useTimings === false ? null : timing?.advanceMs ?? null }
+  return { animations: steps, narrationIds, shownSlide, mediaSlide, loop: timing?.loop === true, advanceMs: timing?.useTimings === false ? null : timing?.advanceMs ?? null }
 }
 
 export type ShowPlayback = Awaited<ReturnType<typeof readShowPlayback>>

@@ -117,7 +117,7 @@ function existingPresPropsPath(opened: OpenedPptx): string | null {
 const showPropsParser = new XMLParser({ ignoreAttributes: false, removeNSPrefix: true })
 
 // Desktop requests timing per slide. Reuse the result while both package parts are unchanged.
-type ShowSettings = { readonly useTimings?: false; readonly showAnimation?: false; readonly showNarration?: true }
+type ShowSettings = { readonly useTimings?: false; readonly showAnimation?: false; readonly showNarration?: true; readonly loop?: true }
 const showSettings = new WeakMap<OpenedPptx['archive'], {
   rels: Uint8Array | null
   path: string | null
@@ -140,6 +140,7 @@ export function getSlideShowSettings(opened: OpenedPptx): ShowSettings {
     const off = (name: string) => show[name] === 'false' || show[name] === '0'
     const narration = show['@_showNarration']
     settings = {
+      ...((show['@_loop'] === 'true' || show['@_loop'] === '1') && { loop: true }),
       ...(off('@_useTimings') && { useTimings: false }),
       ...(off('@_showAnimation') && { showAnimation: false }),
       ...((narration === 'true' || narration === '1') && { showNarration: true }),

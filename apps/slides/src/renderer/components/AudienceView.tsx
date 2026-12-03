@@ -102,7 +102,7 @@ export function AudienceView() {
   useLayoutEffect(() => {
     setStrokes([])
     setLaser(null)
-  }, [sync?.idx])
+  }, [sync?.idx, sync?.entry])
   useEffect(() => {
     const offInk = window.slidesApi.onShowInk((ev) => {
       if (ev.type === 'clear') {
@@ -245,10 +245,12 @@ function AudienceScreen({ target, slides, images, sync, playbackForSlide, ink }:
 
   // Apply synced state: animation cursor seek alignment; play the transition effect on page turns (forward only)
   const shownRef = useRef(-1)
+  const entryRef = useRef<number | undefined>(undefined)
   const cursorRef = useRef<{ cursor: string; animations: AnimationItem[] } | null>(null)
   useLayoutEffect(() => {
     if (!sync || !animations) return
-    const cursor = `${sync.idx}:${sync.played}:${sync.playing}`
+    const sameEntry = shownRef.current === sync.idx && entryRef.current === sync.entry
+    const cursor = `${sync.entry}:${sync.idx}:${sync.played}:${sync.playing}`
     if (cursor !== cursorRef.current?.cursor || animations !== cursorRef.current.animations) {
       cursorRef.current = { cursor, animations }
       // Same page: media steps reached since the last cursor still fire; a forward page turn
@@ -257,10 +259,11 @@ function AudienceScreen({ target, slides, images, sync, playbackForSlide, ink }:
         animations,
         sync.played,
         sync.playing,
-        shownRef.current === sync.idx ? 'keep' : sync.fresh ? 'fresh' : 'all',
+        sameEntry ? 'keep' : sync.fresh ? 'fresh' : 'all',
       )
     }
-    if (shownRef.current !== sync.idx) {
+    if (!sameEntry) {
+      entryRef.current = sync.entry
       const from = shownRef.current
       shownRef.current = sync.idx
       let kind: TransitionKind = 'none'
@@ -328,7 +331,7 @@ function AudienceScreen({ target, slides, images, sync, playbackForSlide, ink }:
                   states={player.states}
                 />
                 <ShowMediaLayer
-                  key={sync.idx}
+                  key={`${sync.idx}:${sync.entry}`}
                   slide={playback.mediaSlide}
                   slideIndex={sync.idx}
                   width={fitW}

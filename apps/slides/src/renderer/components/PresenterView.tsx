@@ -101,7 +101,7 @@ export function PresenterView({
     const o = slides.map((_, i) => i).filter((i) => !slides[i]!.hidden || i === startAt)
     return o.length > 0 ? o : [startAt]
   }, [slides, startAt])
-  const [pos, setPos] = useState(() => Math.max(0, order.indexOf(startAt)))
+  const [{ pos, entry }, setPosition] = useState(() => ({ pos: Math.max(0, order.indexOf(startAt)), entry: 0 }))
   const [ended, setEnded] = useState(false)
   /** Key state (blackout + typed digits); the screen part mirrored into state for rendering/sync */
   const showKeysRef = useRef<ShowKeyState>(INITIAL_SHOW_KEYS)
@@ -154,12 +154,12 @@ export function PresenterView({
   const player = useAnimPlayer(slide?.heightPx ?? 540, slide?.widthPx ?? 960)
 
   // Broadcast only after the player's cursor belongs to the newly loaded slide.
-  const loadedRef = useRef<{ idx: number; previousEpoch: number; fresh: boolean } | null>(null)
+  const loadedRef = useRef<{ idx: number; entry: number; previousEpoch: number; fresh: boolean } | null>(null)
   useLayoutEffect(() => {
     if (!pageData) return
-    loadedRef.current = { idx: currentSlideIndex, previousEpoch: player.epoch, fresh: navModeRef.current === 'fresh' }
+    loadedRef.current = { idx: currentSlideIndex, entry, previousEpoch: player.epoch, fresh: navModeRef.current === 'fresh' }
     player.load(pageData.playback.animations, navModeRef.current)
-  }, [pageData, currentSlideIndex, player.load]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pageData, currentSlideIndex, entry, player.load]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Multi-screen: open the audience window on entry, close on exit ─────────────
   useEffect(() => {
@@ -179,6 +179,7 @@ export function PresenterView({
     if (!loadedRef.current || player.epoch === loadedRef.current.previousEpoch) return
     const state: ShowSyncState = {
       idx: loadedRef.current.idx,
+      entry: loadedRef.current.entry,
       fresh: loadedRef.current.fresh,
       played: player.played,
       playing: player.playing,
@@ -196,7 +197,7 @@ export function PresenterView({
     window.slidesApi.presenterInk({ type: 'clear' })
   }, [])
 
-  useLayoutEffect(clearInk, [currentSlideIndex, clearInk])
+  useLayoutEffect(clearInk, [currentSlideIndex, entry, clearInk])
 
   const exitRef = useRef(() => {})
   exitRef.current = () => onExit(order[Math.min(pos, order.length - 1)] ?? startAt)
@@ -270,14 +271,16 @@ export function PresenterView({
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
-  const goTo = useCallback((nextPos: number, fresh: boolean) => {
+  const goTo = useCallback((nextPos: number, fresh: boolean, reason?: 'loop') => {
     navModeRef.current = fresh ? 'fresh' : 'all'
-    setPos(nextPos)
+    setPosition(previous => previous.pos === nextPos && reason !== 'loop'
+      ? previous : { pos: nextPos, entry: previous.entry + 1 })
   }, [])
 
   const turnPage = useSlideAdvance(
     pos, order.length,
     covered && !ended ? pageData?.playback.advanceMs ?? null : null,
+    !!pageData?.playback.loop, entry,
     goTo, setEnded,
   )
   const next = useCallback(() => {
@@ -527,7 +530,7 @@ export function PresenterView({
                   states={player.states}
                 />
                 <ShowMediaLayer
-                  key={order[pos]!}
+                  key={entry}
                   slide={pageData.playback.mediaSlide}
                   slideIndex={order[pos]!}
                   width={fitW}
