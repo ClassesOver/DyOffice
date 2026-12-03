@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import Fastify from 'fastify'
 import JSZip from 'jszip'
+import {readFile} from 'node:fs/promises'
 import {createWebAttachments} from '../../src/editors/web-attachments.ts'
 import {registerAssistantAttachmentRoutes} from '../../server/src/modules/providers/attachments.ts'
 
@@ -45,4 +46,27 @@ test('assistant reads complete TXT and Word attachments at the preview limit and
  const overflow=await client.addFiles([await docx([text.slice(1),'末'])])
  assert.equal(overflow.accepted.length,0)
  assert.match(overflow.rejected[0],/extracted text exceeds/)
+})
+
+test('Excel retains original workbook when a worksheet XML prefix omits cells from a short preview',async t=>{
+ const app=Fastify();t.after(()=>app.close())
+ registerAssistantAttachmentRoutes(app,{sessions:{async authenticate(){}},csrf:{originCheck(){},requireSession(){}}})
+ const zip=await JSZip.loadAsync(await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url)))
+ const part='xl/worksheets/sheet1.xml'
+ const xml=await zip.file(part).async('string')
+ zip.file(part,xml.replace('</sheetData>',' '.repeat(8_500_000)+'<row r="12345"><c r="A12345" t="inlineStr"><is><t>tail-marker</t></is></c></row></sheetData>'))
+ const file=new File([await zip.generateAsync({type:'nodebuffer'})],'sparse.xlsx')
+ const client=createWebAttachments(async(url,method,source)=>{
+  const response=await app.inject({url,method,headers:{cookie:'__Host-dyoffice-session='+'a'.repeat(43),'content-type':'application/octet-stream'},payload:Buffer.from(await source.arrayBuffer())})
+  assert.equal(response.statusCode,200)
+  return response.json()
+ },'xlsx')
+ t.after(()=>client.dispose())
+ const {accepted,rejected}=await client.addFiles([file])
+ assert.deepEqual(rejected,[])
+ const path=accepted[0].path
+ const read=await client.readAttachment(path)
+ assert.equal(read.truncated,true)
+ const original=await JSZip.loadAsync(await (await client.getFileForPath(path)).arrayBuffer())
+ assert.match(await original.file(part).async('string'),/tail-marker/)
 })

@@ -5,7 +5,7 @@ import { docxToText } from './docx'
 import { pdfToText } from './pdf'
 import { pptToText } from './ppt'
 import { pptxToText } from './pptx'
-import { xlsxToText } from './xlsx'
+import { extractXlsxText } from './xlsx'
 import { docxFormatDetails, pptxFormatDetails } from './office-details'
 
 export type ParsedFileKind = 'text' | 'image' | 'unsupported'
@@ -14,6 +14,7 @@ export interface ParsedFile {
   ok: boolean
   text?: string
   kind: ParsedFileKind
+  truncated?: boolean
   mime?: string
   error?: string
 }
@@ -186,8 +187,10 @@ export async function parseBytesToText(
           ),
         }
       case 'xlsx':
-      case 'xlsm':
-        return { ok: true, kind: 'text', text: await xlsxToText(bytes, opts) }
+      case 'xlsm': {
+        const {text, truncated} = await extractXlsxText(bytes, opts)
+        return { ok: true, kind: 'text', text, ...(truncated ? {truncated} : {}) }
+      }
       case 'pdf':
         return { ok: true, kind: 'text', text: await pdfToText(bytes) }
     }
