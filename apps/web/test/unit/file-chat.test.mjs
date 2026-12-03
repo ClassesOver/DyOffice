@@ -71,6 +71,25 @@ test('an incomplete reply retains its completion notice at the transcript limit'
   assert.ok(answer.text.endsWith('\n\nStep limit reached.'))
 })
 
+test('stopped turns retain partial text without entering shared model history',async t=>{
+  const server=transcript(),transport={}
+  const chat=createFileChat('file',transport,server.request)
+  t.after(()=>chat.dispose())
+  const turn=startFileChat(transport,{text:'Review'}, {})
+  turn.text('Opening notes')
+  turn.endSegment()
+  turn.text('Partial reply')
+  turn.stop('')
+  await turn.history()
+  const otherTransport={},other=createFileChat('file',otherTransport,server.request)
+  t.after(()=>other.dispose())
+  assert.equal(await other.resume(turn.turnId,{}),undefined)
+  const reply=other.read().find(message=>message.role==='assistant')
+  assert.equal(reply.state,'stopped')
+  assert.equal(reply.text,'Opening notes\n\nPartial reply')
+  assert.deepEqual(await startFileChat(otherTransport,{text:'New question'},{}).history(),[])
+})
+
 test('reset hides earlier turns from the open page and model while preserving file history',async t=>{
   const server=transcript(),transport={}
   server.add('archived','partial','streaming')

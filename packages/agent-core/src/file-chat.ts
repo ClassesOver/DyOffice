@@ -9,6 +9,7 @@ export interface FileChatTurn {
   history():Promise<AgentMessage[]>
   text(text:string):void
   endSegment?():void
+  stop?(text:string):void
   finish(text:string,failed:boolean,notice?:string):void
 }
 type Start=(message:VisibleChatMessage,loop:object)=>FileChatTurn

@@ -596,7 +596,8 @@ export class AgentLoop<TSnapshot = unknown> {
       onTurnEnd:()=>{this.fileTurn?.endSegment?.();events?.onTurnEnd?.()},
       onDone:result=>{
         if(this.fileTurn){
-          this.fileTurn.finish(result.text,result.cancelled||result.turnLimit||!!result.truncated,options.fileChatNotice?.(result))
+          if(result.cancelled&&this.fileTurn.stop)this.fileTurn.stop(result.text)
+          else this.fileTurn.finish(result.text,result.cancelled||result.turnLimit||!!result.truncated,options.fileChatNotice?.(result))
           this.fileTurn=undefined
         }
         events?.onDone?.(result)

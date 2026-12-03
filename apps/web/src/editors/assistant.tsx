@@ -44,6 +44,7 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
         {m.text
           ? m.role==='assistant'?<Markdown text={m.text} navs={navs}/>:<span style={{whiteSpace:'pre-wrap'}}>{m.text}</span>
           : m.state==='streaming'?(lang()==='zh'?'正在思考…':'Thinking…'):null}
+        {m.state==='stopped'&&<small className="assistant-reply-status">{lang()==='zh'?'已停止':'Stopped'}</small>}
         {m.state==='failed'&&<small className="assistant-reply-status">{lang()==='zh'?'未完成':'Not completed'}</small>}
       </div>)}
       {format!=='docx'&&channelOptions&&<DocumentHandoffMessages fileId={channelOptions.fileId}/>}{visible(children)}

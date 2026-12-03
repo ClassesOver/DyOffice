@@ -22,13 +22,19 @@ test('native PDF assistant confines wide content and follows streamed replies un
  const keyring={activeKeyId:'rich',keys:{rich:new Uint8Array(32).fill(47)}}
  const revision='saved_revision_'.repeat(12)
  const content='# Review summary\n\nReview complete\n\nUse `reviewer_id` to match this record.\n\n## Checked fields\n\n- Reviewer is present\n- Saved version is recorded\n\n| Field | Value |\n| --- | --- |\n| Reviewer | Alice |\n| Source | '+revision+' |\n\n```json\n'+JSON.stringify({reviewer:'Alice',revision})+'\n```'
- const middle=Promise.withResolvers(),last=Promise.withResolvers()
- t.after(()=>{middle.resolve();last.resolve()})
+ const middle=Promise.withResolvers(),last=Promise.withResolvers(),cancel=Promise.withResolvers()
+ t.after(()=>{middle.resolve();last.resolve();cancel.resolve()})
  let turns=0
  const delta=text=>Buffer.from('data: '+JSON.stringify({choices:[{delta:{content:text}}]})+'\n\n')
  const finish=reason=>Buffer.from('data: '+JSON.stringify({choices:[{delta:{},finish_reason:reason}],usage:{prompt_tokens:20,completion_tokens:10,prompt_tokens_details:{cached_tokens:5}}})+'\n\ndata: [DONE]\n\n')
  const readPage=Buffer.from('data: '+JSON.stringify({choices:[{delta:{tool_calls:[{index:0,id:'read',type:'function',function:{name:'read_pages',arguments:'{"start":1}'}}]},finish_reason:'tool_calls'}]})+'\n\ndata: [DONE]\n\n')
  mockProviderNetwork(t,()=>++turns===1?Readable.from([delta('Checking the first page'),readPage]):turns===2?Readable.from([delta(content),finish('stop')]):Readable.from((async function*(){
+  if(turns===4){
+   yield delta('Partial before stopping')
+   await cancel.promise
+   yield finish('stop')
+   return
+  }
   yield delta(Array.from({length:55},(_,i)=>'Paragraph '+i).join('\n\n'))
   await middle.promise;yield delta('\n\nReading position marker')
   await last.promise;yield delta('\n\nFinal paragraph');yield finish('length')
@@ -103,9 +109,18 @@ test('native PDF assistant confines wide content and follows streamed replies un
   await expect(assistant.locator('.ai-composer .ai-usage-chip')).toHaveText('Σ ↑40 ↓20')
   await expect.poll(bottomGap).toBeLessThan(2)
  }finally{middle.resolve();last.resolve()}
+ await assistant.getByRole('textbox',{name:'消息',exact:true}).fill('停止测试')
+ await assistant.getByRole('button',{name:'发送',exact:true}).click()
+ const stopped=assistant.locator('.ai-msg-assistant').filter({hasText:'Partial before stopping'})
+ try{
+  await expect(stopped).toBeVisible()
+  await assistant.getByRole('button',{name:'停止',exact:true}).click()
+  await expect(stopped.locator('.assistant-reply-status')).toHaveText('已停止')
+ }finally{cancel.resolve()}
  await page.reload()
  await expect(editor.locator('html')).toHaveAttribute('data-document-loading','ready')
  if(!await assistant.isVisible())await editor.getByRole('button',{name:'AI 助手',exact:true}).click()
+ await expect(stopped.locator('.assistant-reply-status')).toHaveText('已停止')
  const restored=assistant.locator('.ai-msg-assistant').filter({hasText:'Review complete'})
  await expect(restored.getByText('Checking the first page',{exact:true})).toBeAttached()
  await expect(assistant.locator('.ai-msg-assistant').filter({hasText:'Final paragraph'})).toContainText('长度上限')

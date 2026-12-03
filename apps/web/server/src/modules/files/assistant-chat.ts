@@ -5,7 +5,7 @@ import { uuidSchema } from './http-schema.ts'
 import { loadFile, runFileTransaction, scope, uuid } from './queries.ts'
 
 type Attachment = {name:string;ext:string;sizeBytes:number}
-type Message = {turnId:string;role:'user'|'assistant';sender?:'dsh';scope?:{label:string;text:string};text:string;state:'streaming'|'done'|'failed';seq:number;attachments?:Attachment[]}
+type Message = {turnId:string;role:'user'|'assistant';sender?:'dsh';scope?:{label:string;text:string};text:string;state:'streaming'|'done'|'failed'|'stopped';seq:number;attachments?:Attachment[]}
 type Request = {after?:number;updates?:Message[]}
 const sequence={type:'integer',minimum:0,maximum:2147483647}
 const maxAttachmentBytes=50*1024*1024
@@ -13,7 +13,7 @@ export const chatBodySchema={type:'object',additionalProperties:false,properties
   after:{type:'integer',minimum:0,maximum:Number.MAX_SAFE_INTEGER},
   updates:{type:'array',maxItems:8,items:{type:'object',additionalProperties:false,required:['turnId','role','text','state','seq'],properties:{
     turnId:uuidSchema,role:{enum:['user','assistant']},sender:{const:'dsh'},text:{type:'string',maxLength:24000},
-    state:{enum:['streaming','done','failed']},seq:sequence,
+    state:{enum:['streaming','done','failed','stopped']},seq:sequence,
     scope:{type:'object',additionalProperties:false,required:['label','text'],properties:{
       label:{type:'string',minLength:1,maxLength:255},text:{type:'string',minLength:1,maxLength:201},
     }},
@@ -32,7 +32,8 @@ export function syncFileAssistantChat(tx:PrincipalTransactions,token:string,file
   if(!Number.isSafeInteger(after)||after<0||!Array.isArray(updates)||updates.length>8)throw authError(400)
   for(const m of updates){
     uuid(m.turnId)
-    if(!['assistant','user'].includes(m.role)||!['streaming','done','failed'].includes(m.state)||
+    if(!['assistant','user'].includes(m.role)||!['streaming','done','failed','stopped'].includes(m.state)||
+      m.state==='stopped'&&m.role!=='assistant'||
       m.sender!==undefined&&(m.role!=='user'||m.sender!=='dsh')||
       !Number.isSafeInteger(m.seq)||m.seq<0||m.seq>2147483647||
       typeof m.text!=='string'||m.text.length>24000||m.text.includes('\0'))throw authError(400)

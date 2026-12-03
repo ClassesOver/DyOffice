@@ -1,7 +1,7 @@
 import {TEXT_ATTACHMENT_EXTENSIONS} from '../../../../packages/file-parse/src/text-extensions'
 import {bindFileChat,type AgentMessage,type AgentTransport,type FileChatTurn,type VisibleChatAttachment,type VisibleChatMessage} from '@genoffice/agent-core'
 
-type Message={turnId:string;role:'user'|'assistant';text:string;seq:number;state:'streaming'|'done'|'failed';sender?:'dsh';scope?:VisibleChatMessage['scope'];attachments?:VisibleChatAttachment[]}
+type Message={turnId:string;role:'user'|'assistant';text:string;seq:number;state:'streaming'|'done'|'failed'|'stopped';sender?:'dsh';scope?:VisibleChatMessage['scope'];attachments?:VisibleChatAttachment[]}
 type Stored=Message&{order:number}
 type Batch={cursor:number;messages:Stored[];hasMore:boolean}
 type Request=<T>(path:string,method:string,body:unknown,signal:AbortSignal)=>Promise<T>
@@ -95,6 +95,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
       },
       text(text){if(text!==last){last=text;update(text,'streaming')}},
       endSegment(){earlier=transcript(last,24000);last=''},
+      stop(text){update(text||last,'stopped');void refresh()},
       finish(text,failed,notice){update(text||last,failed?'failed':'done',notice);void refresh()},
     }
   }

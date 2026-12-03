@@ -17,7 +17,7 @@ type DraftFile=AiAttachmentLike&{image?:AgentImage}
 type SelectionSnapshot={quote:AiScopeQuoteData|undefined;context:string}|null
 type ComposerDraft={selection?:SelectionSnapshot;text:string;files:DraftFile[];skills:string[];version:number}
 type AssistantPreset={text:string;nonce:number}
-type ChatItem={id:number;role:'user'|'assistant';text:string;sender?:'dsh';scope?:AiScopeQuoteData|undefined;files?:AiAttachmentLike[];previews?:Record<string,string>;skills?:string[];usage?:AgentTokenUsage;notice?:string;tools?:ToolActivity[]}
+type ChatItem={id:number;role:'user'|'assistant';text:string;sender?:'dsh';scope?:AiScopeQuoteData|undefined;files?:AiAttachmentLike[];previews?:Record<string,string>;skills?:string[];usage?:AgentTokenUsage;notice?:string;stopped?:boolean;tools?:ToolActivity[]}
 type ImageAttachments=ReadonlyMap<string,{name:string;image:AgentImage}>
 const toolImageAttachments=new WeakMap<AbortSignal,ImageAttachments>()
 function imagePreview(image:AgentImage){
@@ -99,6 +99,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
   }
   function completionNotice(result:AgentRunResult){
    const lang=language.current
+   if(result.cancelled)return ''
    const lengthNotice=result.truncated?(lang==='zh'?'回复达到模型长度上限。请将剩余内容分段继续。':'The reply reached the model’s length limit. Continue with smaller requests.'):''
    return [result.turnLimit&&pdfStrings[lang].aiTurnLimit,lengthNotice].filter(Boolean).join(' ')
   }
@@ -155,8 +156,8 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
       const last=current.at(-1)
       // Resumed turns render from shared history; their limit notice still belongs in the feed.
       if(last?.role!=='assistant')return notice?[...current,{id:noticeId,role:'assistant',text:'',notice}]:current
-      return [...current.slice(0,-1),{...last,notice,
-       text:result.text||(result.cancelled?(language.current==='zh'?'（已停止）':'(Stopped)'):last.text),
+      return [...current.slice(0,-1),{...last,notice,stopped:result.cancelled,
+       text:result.text||last.text,
        tools:last.tools?.filter(tool=>!tool.running),
       }]
      })
@@ -401,6 +402,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
    {retry&&item.role==='user'&&index===items.length-2&&assistant.workspace.isOffice()&&!busy&&<div className="ai-msg-undelivered">
     {pdfStrings[lang].aiUndelivered} <button type="button" className="ai-retry-btn" disabled={readingSkills||attaching} onClick={()=>void send()}>{pdfStrings[lang].aiRetry}</button>
    </div>}
+   {item.stopped&&<small className="assistant-reply-status">{pdfStrings[lang].aiStopped}</small>}
    {item.notice&&<p role="alert">{item.notice}</p>}
   </div>)}
   {busy&&<AiTypingIndicator label={pdfStrings[lang][phase]}/>}
