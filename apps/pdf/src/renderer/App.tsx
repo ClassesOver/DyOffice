@@ -139,7 +139,7 @@ import { pageDestination } from './page-destination'
 import { OutlinePanel } from './OutlinePanel'
 import { CommentsPanel, type CommentEntry } from './CommentsPanel'
 import { ComparePanel } from './ComparePanel'
-import { compareDocuments, type CompareResult, type PageText } from './compare-text'
+import { compareDocuments, type PageText } from './compare-text'
 import { AttachmentsPanel, type AttachmentRow } from './AttachmentsPanel'
 import type { OutlineNode } from './OutlinePanel'
 import {
@@ -600,11 +600,14 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
   const [sidebar, setSidebar] = useState<
     'thumbs' | 'outline' | 'comments' | 'compare' | 'attachments' | null
   >('thumbs')
-  const [compareResult, setCompareResult] = useState<CompareResult | null>(null)
-  const [compareName, setCompareName] = useState<string | null>(null)
+  const [comparison, setComparison] = useState<{ name: string; mine: PageText[]; theirs: PageText[] } | null>(null)
   const [compareBusy, setCompareBusy] = useState(false)
   const [compareSwapped, setCompareSwapped] = useState(false)
-  const compareSidesRef = useRef<{ mine: PageText[]; theirs: PageText[] } | null>(null)
+  const compareResult = useMemo(() => {
+    if (!comparison) return null
+    const { mine, theirs } = comparison
+    return compareSwapped ? compareDocuments(theirs, mine) : compareDocuments(mine, theirs)
+  }, [comparison, compareSwapped])
   const [sidebarW, setSidebarW] = useState(() => loadSidebarW(hostReadingStorage))
   /** raster width for thumbnails — only updated when a drag ends (re-rastering every frame would jank) */
   const [thumbRasterW, setThumbRasterW] = useState(sidebarW - SIDEBAR_CHROME)
@@ -4670,18 +4673,13 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
       }
       const mineSide: PageText[] = mine.pages.map((text, pageIndex) => ({ pageIndex, text }))
       const theirs: PageText[] = picked.pages.map((text, pageIndex) => ({ pageIndex, text }))
-      compareSidesRef.current = { mine: mineSide, theirs }
-      setCompareName(picked.name)
-      setCompareResult(compareSides(mineSide, theirs, compareSwapped))
+      setComparison({ name: picked.name, mine: mineSide, theirs })
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err))
     } finally {
       setCompareBusy(false)
     }
   }
-
-  const compareSides = (mine: PageText[], theirs: PageText[], swapped: boolean): CompareResult =>
-    swapped ? compareDocuments(theirs, mine) : compareDocuments(mine, theirs)
 
   const attachmentBytes = (base64: string) => {
     const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0
@@ -9976,15 +9974,10 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
                 <ComparePanel
                   t={t}
                   result={compareResult}
-                  otherName={compareName}
+                  otherName={comparison?.name ?? null}
                   busy={compareBusy}
                   onPick={() => void runCompare()}
-                  onSwap={() => {
-                    const swapped = !compareSwapped
-                    setCompareSwapped(swapped)
-                    const sides = compareSidesRef.current
-                    setCompareResult(sides ? compareSides(sides.mine, sides.theirs, swapped) : null)
-                  }}
+                  onSwap={() => setCompareSwapped(swapped => !swapped)}
                   onGoToPage={(pageNo) => scrollToPage(pageNo)}
                 />
               </div>

@@ -2658,13 +2658,28 @@ test('native Web PDF compares local files and downloads page images and an embed
  const {file:comparison}=await importFile(f,f.alice.token,comparisonBytes,'extra-line.pdf')
  await page.locator('.pdf-compare-pick').click()
  await picker.getByRole('listbox',{name:'Workspace files',exact:true}).selectOption(comparison.fileId)
- const [workspaceRead]=await Promise.all([
-  page.waitForResponse(response=>new URL(response.url()).pathname===`/api/v1/files/${comparison.fileId}/content`),
-  picker.getByRole('button',{name:'Use selected file',exact:true}).click(),
- ])
+ await f.files.renameFile(f.alice.token,comparison.fileId,'Revised comparison.pdf')
+ const contentPath='/api/v1/files/'+comparison.fileId+'/content'
+ const reading=Promise.withResolvers(),release=Promise.withResolvers()
+ await page.route(url=>url.pathname===contentPath,async route=>{
+  reading.resolve()
+  await release.promise
+  await route.continue()
+ },{times:1})
+ const workspaceResponse=page.waitForResponse(response=>new URL(response.url()).pathname===contentPath)
+ await picker.getByRole('button',{name:'Use selected file',exact:true}).click()
+ const swap=page.getByRole('button',{name:'Swap old and new',exact:true})
+ try{
+  await reading.promise
+  await swap.click()
+ }finally{release.resolve()}
+ const workspaceRead=await workspaceResponse
  assert.ok(workspaceRead.ok())
  assert.equal(new URL(workspaceRead.url()).searchParams.get('revision'),comparison.revision)
- await expect(page.locator('.pdf-compare-added')).toHaveText('+1 lines',{timeout:10000})
+ await expect(page.locator('.pdf-compare-other')).toHaveText('Revised comparison.pdf',{timeout:10000})
+ await expect(page.locator('.pdf-compare-removed')).toHaveText('−1 lines')
+ await swap.click()
+ await expect(page.locator('.pdf-compare-added')).toHaveText('+1 lines')
  assert.equal((await f.files.openFile(f.alice.token,comparison.fileId)).file.revision,comparison.revision)
  assert.deepEqual(await f.files.readFile(f.alice.token,comparison.fileId,comparison.revision),comparisonBytes)
  page.off('request',trackComparison)
