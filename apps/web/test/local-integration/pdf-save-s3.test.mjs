@@ -45,6 +45,29 @@ test('committed PDF save with lost client confirmation recovers using original c
  assert.equal(saved.revision,committed.head);assert.deepEqual(await state(f),committed);assert.equal(committed.receipts,1)
  const bytes=await f.files.readFile(f.alice.token,saved.fileId,saved.revision);assert.equal((await PDFDocument.load(bytes)).getPage(0).getRotation().angle,90)
 })
+test('PDF save checks the upload receipt before returning a committable draft',async t=>{
+ const f=await fixture(t),before=await state(f)
+ const original=await f.files.readFile(f.alice.token,f.initial.fileId,f.initial.revision)
+ for(const mismatch of [{uploadId:randomUUID()},{sha256:'0'.repeat(64)},{size:0}]){
+  let uploadId
+  const files={...f.files,async receiveUpload(...args){
+   const receipt=await f.files.receiveUpload(...args)
+   uploadId=receipt.uploadId
+   return {...receipt,...mismatch}
+  }}
+  const preparation=createPdfSavePreparation({files,leases:f.leases,revisions:f.revisions,processor:createPdfRotationJob()})
+  await assert.rejects(preparation.prepare(f.input),{statusCode:503})
+  const row=await f.transactions.withPrincipalTransaction({kind:'session',token:f.alice.token},async c=>(await c.query('SELECT state FROM uploads WHERE id=$1',[uploadId])).rows[0])
+  assert.equal(row.state,'cancelled')
+  assert.deepEqual(await state(f),before)
+ }
+ const prepared=await f.preparation.prepare(f.input)
+ const saved=await f.revisions.commitRevision(f.alice.token,prepared.commitInput)
+ assert.deepEqual(await f.files.readFile(f.alice.token,f.initial.fileId,f.initial.revision),original)
+ const pdf=await PDFDocument.load(await f.files.readFile(f.alice.token,saved.fileId,saved.revision))
+ assert.equal(pdf.getPage(0).getRotation().angle,90)
+ assert.equal((await state(f)).receipts,1)
+})
 test('real RustFS object corruption refuses commit and leaves head receipts and outbox unchanged',async t=>{
  const f=await fixture(t),prepared=await f.preparation.prepare(f.input),before=await state(f)
  await f.s3.corrupt(await outputKey(f,prepared.commitInput.uploadId),Buffer.from('corrupted test output'))

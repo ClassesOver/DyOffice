@@ -10,7 +10,7 @@ async function fixture(){
  const files={
   async openFile(){return {format:'pdf',file:{revision:state.revision,sha256:hash(bytes)}}},async download(){return {format:'pdf',name:'Source.pdf',bytes}},
   async stageUpload(_token,input){calls.push(['stage',input]);if(state.quota)throw Object.assign(new Error('quota'),{statusCode:413});return {uploadId:'upload',fileId:randomUUID()}},
-  async receiveUpload(_token,_id,output){calls.push(['receive',Buffer.from(output)]);if(state.io)throw new Error('private storage');state.afterReceive?.()},async cancelUpload(_token,id){calls.push(['cancel',id])},
+  async receiveUpload(_token,id,output){calls.push(['receive',Buffer.from(output)]);if(state.io)throw new Error('private storage');state.afterReceive?.();return {uploadId:id,sha256:hash(output),size:output.length}},async cancelUpload(_token,id){calls.push(['cancel',id])},
  }
  const leases={async getLease(){return {active:state.lease,heldByCurrentSession:true,editorId,leaseEpoch:1}}}
  const revisions={async commitRevision(){throw new Error('must not revise source')}}

@@ -23,6 +23,12 @@
 | PowerPoint | 核对可编辑形状、链接、动画、图表、另存副本及回执确认。两种主题下检查形状填充色、重新编辑和 PNG/JPEG 导出。综合用例首次在另存副本时显示失败，同一构建的两次独立复跑均通过，首次失败原因尚未定位。[保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [主题与导出](../../../apps/web/test/native-slides/image-export.test.mjs) |
 | PDF | 普通页面和旋转裁切页面各用同一份原始字节在两种主题下添加表单勾选。保存下载并重开后，两种主题的逐页 PDFium 像素哈希一致，未编辑页与原件一致。另验证页序调整后的表单、文字与图片编辑、保存回执恢复。[PDF 回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) |
 
+### PDF 保存和副本的上传回执
+
+使用真实 PostgreSQL 与 MinIO 写入旋转后的 PDF，再分别替换服务返回的上传编号、SHA-256、字节数。每次准备保存均返回 503，临时上传被取消，当前修订、修订数量、提交回执、事件数量和预留空间均保持原值。随后用正确回执重试，只提交一个修订，重开后页面旋转 90 度，历史原件逐字节一致。[PDF 对象存储保存回归](../../../apps/web/test/local-integration/pdf-save-s3.test.mjs)
+
+拆分、提取页面、调整版式及涂黑副本共用相同的回执校验。拆分第二份输出时模拟摘要不符，验证前两笔上传均被取消。Chromium 另复验了手动保存后的自动保存、旋转与绘图及书签的组合保存，以及编辑文字并重开后的嵌入字体。[拆分回归](../../../apps/web/test/unit/pdf-split-service.test.mjs) [浏览器保存回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
+
 ### PowerPoint 独立运行包中的桌面字体
 
 原生会话打成 CommonJS 后，使用 Calibri 的文本曾在排版时触发 `Invalid URL`，导致演示文稿无法打开。独立包现内嵌与桌面端相同的四种 Carlito GO 字体。Node.js 24.23.0 的构建验收核对了字体字节摘要、四种字形的换行和上升高度，以及编辑、导出和重开。同一份源码通过 Chromium 编辑器和下载 PDF 的 Calibri 排版复验。使用 PostgreSQL 16 与 MinIO 的 PowerPoint 保存专项 12 项通过，覆盖重开、租约接管、回执丢失、重复提交及数据库回滚。[独立包](../../../apps/web/test/runtime-artifacts/pptx-candidate.test.mjs) [排版与重开](../../../apps/web/test/runtime-artifacts/pptx-candidate-ipc.test.mjs) [浏览器与 PDF](../../../apps/web/test/native-slides/image-export.test.mjs)

@@ -48,7 +48,7 @@ import {createIsolatedPdfOfficeConversionJob,pdfOfficeConversionCodes,type PdfOf
 import {createIsolatedPdfReductionJob,isUnchangedPdfReduction,pdfReductionSafetyCodes} from '../../pdf/reduce-size-job.mjs'
 import type {PdfSignatureInfo} from '../../../../../pdf/src/shared/ipc.ts'
 import { createPdfRotationJob } from '../../pdf/rotation-job.mjs'
-import { createPdfSavePreparation } from '../../pdf/save-preparation.mjs'
+import { createPdfSavePreparation, verifyPdfUploadReceipt } from '../../pdf/save-preparation.mjs'
 import { validatePdfTextEditOperations } from '../../pdf/text-edit-job.mjs'
 import { createIsolatedPdfTextEditJob } from '../../pdf/text-edit-isolated.mjs'
 import { validatePdfAnnotationOperations, type PdfAnnotationOperation } from '../../pdf/annotation-job.mjs'
@@ -256,7 +256,8 @@ export function createPdfService({
           const output=result.files[index]!,name=appendPdfCopySuffix(input.name??source.name,`-${input.name===undefined?'part-':''}${index+1}.pdf`)
           check()
           const upload=await files.stageUpload(token,{name,size:output.size,...(input.folderId===undefined?{}:{folderId:input.folderId})});uploads.push(upload);check()
-          await files.receiveUpload(token,upload.uploadId,output.bytes);check()
+          const received=await files.receiveUpload(token,upload.uploadId,output.bytes);check()
+          verifyPdfUploadReceipt(received,upload.uploadId,output.sha256,output.size)
           prepared.push({uploadId:upload.uploadId,fileId:upload.fileId,sha256:output.sha256,size:output.size})
         }
         const final=await authorize()
@@ -300,7 +301,8 @@ export function createPdfService({
         if(after.file.sha256!==inputSha256)throw authError(409)
         const name=input.name??appendPdfCopySuffix(source.name,operation.kind==='split'?'-split-pages.pdf':'-merged-pages.pdf')
         upload=await files.stageUpload(token,{name,size:result.size,...(input.folderId===undefined?{}:{folderId:input.folderId})});check()
-        await files.receiveUpload(token,upload.uploadId,result.bytes);check()
+        const received=await files.receiveUpload(token,upload.uploadId,result.bytes);check()
+        verifyPdfUploadReceipt(received,upload.uploadId,result.sha256,result.size)
         const final=await authorize()
         if(final.file.sha256!==inputSha256)throw authError(409)
         return {uploadId:upload.uploadId,fileId:upload.fileId,sha256:result.sha256,size:result.size}
@@ -342,7 +344,8 @@ export function createPdfService({
         if(after.file.sha256!==inputSha256)throw authError(409)
         const name=input.name??appendPdfCopySuffix(source.name,'-pages.pdf')
         upload=await files.stageUpload(token,{name,size:result.size,...(input.folderId===undefined?{}:{folderId:input.folderId})});check()
-        await files.receiveUpload(token,upload.uploadId,result.bytes);check()
+        const received=await files.receiveUpload(token,upload.uploadId,result.bytes);check()
+        verifyPdfUploadReceipt(received,upload.uploadId,result.sha256,result.size)
         const final=await authorize()
         if(final.file.sha256!==inputSha256)throw authError(409)
         return {uploadId:upload.uploadId,fileId:upload.fileId,sha256:result.sha256,size:result.size}
@@ -487,7 +490,8 @@ export function createPdfService({
         const after=await authorize();if(after.file.sha256!==inputSha256)throw authError(409)
         const name=requestedName??appendPdfCopySuffix(source.name,'-涂黑副本.pdf')
         upload=await files.stageUpload(token,{name,size:result.size,...(input.folderId===undefined?{}:{folderId:input.folderId})});check()
-        await files.receiveUpload(token,upload.uploadId,result.bytes);check()
+        const received=await files.receiveUpload(token,upload.uploadId,result.bytes);check()
+        verifyPdfUploadReceipt(received,upload.uploadId,result.sha256,result.size)
         const final=await authorize();if(final.file.sha256!==inputSha256)throw authError(409)
         return {uploadId:upload.uploadId,fileId:upload.fileId,sha256:result.sha256,size:result.size}
       }catch(error){

@@ -12,7 +12,7 @@ async function fixture(){
   async openFile(){return {format:'pdf',file:{revision:state.revision,sha256:hash(bytes)}}},
   async download(){state.afterDownload?.();return {format:'pdf',name:'Source.pdf',bytes}},
   async stageUpload(token,input){assert.equal(token,'session');calls.push(['stage',input]);if(state.stageError)throw state.stageError;state.afterStage?.();return {uploadId:'upload',fileId:targetId,expiresAt:'later'}},
-  async receiveUpload(token,id,output){assert.equal(id,'upload');calls.push(['receive',Buffer.from(output)]);if(state.receiveError)throw state.receiveError;state.afterReceive?.()},
+  async receiveUpload(token,id,output){assert.equal(id,'upload');calls.push(['receive',Buffer.from(output)]);if(state.receiveError)throw state.receiveError;state.afterReceive?.();return {uploadId:id,sha256:hash(output),size:output.length}},
   async cancelUpload(_token,id){calls.push(['cancel',id])},
  }
  const leases={async getLease(){return {active:state.lease,heldByCurrentSession:true,editorId,leaseEpoch:1}}}
