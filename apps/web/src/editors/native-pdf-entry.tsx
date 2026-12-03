@@ -23,7 +23,7 @@ import type {PdfHostImageBake} from '../../../pdf/src/shared/ipc'
 import {fileToCanvas} from '../../../pdf/src/renderer/SignatureDialog'
 import {inspectPdfImageDraftBytes} from './pdf-image-draft-pixels'
 import {normalizePdfGeneratedImage} from './pdf-generated-image'
-import {PdfSelectionHint} from '../../../pdf/src/renderer/ai/AiPanel'
+import {PdfSelectionHint,pdfSelectionQuote} from '../../../pdf/src/renderer/ai/AiPanel'
 import {LocaleProvider,useI18n} from '../../../pdf/src/renderer/i18n/locale'
 import {type PdfApi,type PdfBrowserPrintPage,type PdfConvertFormat,type PdfPageGeometryOperation} from '../../../pdf/src/shared/ipc'
 import {openNativePdfBrowserFile,type PresentWorkspaceCopy} from './native-pdf-browser-file'
@@ -1156,17 +1156,21 @@ async function mount(){
  function selectedVisiblePages(current:PdfAssistantView){
   return current.selection?.pages.map(page=>current.pages.indexOf(page)+1).sort((a,b)=>a-b)??[]
  }
+ function visibleSelection(current:PdfAssistantView){
+  const pages=selectedVisiblePages(current)
+  const page=pages[0]??0
+  return current.selection&&page>0?{page,lastPage:pages.at(-1)??page,text:current.selection.text}:null
+ }
  function Dock({value}:{value:PdfAssistantView}){
   const {t}=useI18n()
-  const pages=selectedVisiblePages(value)
-  const firstPage=pages[0]??0,lastPage=pages.at(-1)??0
+  const selection=visibleSelection(value)
   useLayoutEffect(()=>{view=value;return()=>{view=undefined}},[value])
   const citationPage=(href:string)=>{
    const page=parsePdfNavHref(href)
    return page!==null&&Number.isSafeInteger(page)&&page>=1&&page<=value.pages.length?page:null
   }
-  return assistant?.available?<SharedEditorAssistant assistant={assistant} lang={prefs?.language??'zh'} dock={value} selectionHint={value.selection&&firstPage>0&&
-   <PdfSelectionHint selection={{page:firstPage,lastPage,text:value.selection.text}} onClear={value.clearSelection}/>} emptyActions={<div className="ai-quick-actions">
+  return assistant?.available?<SharedEditorAssistant assistant={assistant} lang={prefs?.language??'zh'} dock={value} getSelectionQuote={()=>pdfSelectionQuote(view?visibleSelection(view):null,t)}
+   selectionHint={selection&&<PdfSelectionHint selection={selection} onClear={value.clearSelection}/>} emptyActions={<div className="ai-quick-actions">
    <button type="button" className="ai-quick-btn" onClick={()=>value.runPreset(t(value.selection?'aiQuickSummarySelPrompt':'aiQuickSummaryPrompt'))}>{t('aiQuickSummary')}</button>
    <button type="button" className="ai-quick-btn" onClick={()=>value.runPreset(t(value.selection?'aiQuickKeyPointsSelPrompt':'aiQuickKeyPointsPrompt'))}>{t('aiQuickKeyPoints')}</button>
   </div>} preset={value.preset} onPresetHandled={value.onPresetHandled} onMovePanel={side=>appearance.movePanel(side,assistant?.sessionProof)} widthKey="dyoffice:native-pdf:ai-panel-width" imageAttachmentReferences onLocalEditDone={()=>{void autoSaveBlank()}} assistantNav={{

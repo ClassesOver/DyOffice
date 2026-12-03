@@ -24,7 +24,7 @@ import {
   type AiScopeQuoteData,
   type AiTokenUsageView,
 } from '@genoffice/ui'
-import { aiLangDirective, t as tGlobal, useI18n } from '../i18n/locale'
+import { aiLangDirective, t as tGlobal, useI18n, type TFunc } from '../i18n/locale'
 import { createFileNav, Markdown } from '@genoffice/ui'
 import { createPdfSkill } from './pdf-skill'
 import { createElectronTransport } from './transport'
@@ -122,6 +122,22 @@ interface ChatEntry {
 
 /** longest selection excerpt echoed on a user bubble */
 const SCOPE_TEXT_MAX = 200
+
+export function pdfSelectionQuote(
+  selection: {page: number; lastPage: number; text: string} | null,
+  t: TFunc,
+): AiScopeQuoteData | undefined {
+  const text = selection?.text.replace(/\s+/g, ' ').trim()
+  if (!selection || !text) return undefined
+  return {
+    label: t('aiScopeSelection', {
+      page: selection.lastPage > selection.page ? `${selection.page}-${selection.lastPage}` : selection.page,
+      words: countWords(text),
+    }),
+    text: text.length > SCOPE_TEXT_MAX ? `${text.slice(0, SCOPE_TEXT_MAX)}…` : text,
+  }
+}
+
 
 type Phase = 'thinking' | 'replying' | 'working'
 
@@ -575,7 +591,7 @@ export function AiPanel({
     const loop = loopRef.current
     if (!instruction || !loop || loop.busy) return
     stickToBottomRef.current = true
-    const scope = retryScope !== undefined ? (retryScope ?? undefined) : selectionScopeQuote()
+    const scope = retryScope !== undefined ? (retryScope ?? undefined) : pdfSelectionQuote(api.selection(), t)
     persistMessage('user', instruction, undefined, scope)
     segTextRef.current = ''
     runTextsRef.current = []
@@ -666,19 +682,6 @@ export function AiPanel({
   // scope chip data, read per render (App re-renders on every selection change)
   const scopeSel = api.selection()
   const hasScopeSelection = !!scopeSel && scopeSel.text.trim().length > 0
-
-  const selectionScopeQuote = (): AiScopeQuoteData | undefined => {
-    const sel = api.selection()
-    const text = sel?.text.replace(/\s+/g, ' ').trim() ?? ''
-    if (!sel || !text) return undefined
-    return {
-      label: t('aiScopeSelection', {
-        page: sel.lastPage > sel.page ? `${sel.page}-${sel.lastPage}` : sel.page,
-        words: countWords(text),
-      }),
-      text: text.length > SCOPE_TEXT_MAX ? `${text.slice(0, SCOPE_TEXT_MAX)}…` : text,
-    }
-  }
 
   /** [p.N](pdfnav://page/N) links in replies scroll the reading view to that page */
   const pdfNav = {
