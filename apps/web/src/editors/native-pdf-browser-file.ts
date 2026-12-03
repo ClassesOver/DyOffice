@@ -8,7 +8,7 @@ import {queryPdfPendingPreview} from './pdf-pending-preview'
 import type {PdfImageInfo} from './pdf-types'
 import type {PdfHostImageBake,PdfOcrLine,PdfSignatureInfo} from '../../../pdf/src/shared/ipc'
 import type {PreparedAiDocumentCreator} from '../shell/pdf-create-document-skill'
-import {createPdfExtraction} from './pdf-extraction'
+import {createPdfExtraction,type PdfCopyDestination} from './pdf-extraction'
 import {pdfWorkspaceCopyStrings} from './pdf-workspace-copy-strings'
 import {queryPdfRedactions} from './pdf-redactions'
 import type {PdfHostConversionDraft} from '../../../pdf/src/renderer/App'
@@ -196,14 +196,14 @@ export async function openNativePdfBrowserFile({fileId,fetchImpl=fetch,expectedR
    if(!autoNamePending)return false
    const details=await refreshAutoName()
    return autoNamePending&&details.file.revision===current.revision
-  },pageCopies(open:PresentWorkspaceCopy,reveal?:PresentWorkspaceCopy,saved?:PresentWorkspaceCopy,language:'en'|'zh'='zh'){
+  },pageCopies(language:'en'|'zh',open?:PresentWorkspaceCopy,reveal?:PresentWorkspaceCopy,saved?:PresentWorkspaceCopy){
    const present=(deliver:PresentWorkspaceCopy)=>async(receipt:RevisionRef,signal?:AbortSignal)=>{
     assertActive()
     await deliver(receipt,session.proof,signal)
    }
    return createPdfExtraction({
     fileId,name,language,request:session.request,getRevision:()=>current.revision,
-    onCreated:present(open),
+    onCreated:open&&present(open),
     onSaved:saved&&present(saved),
     onBatchPublished:reveal&&present(reveal),
    })
@@ -264,12 +264,14 @@ export async function openNativePdfBrowserFile({fileId,fetchImpl=fetch,expectedR
     pageCount=count
     return writer.save(draft,check,stamps,imageBakes)
    },
-   async saveCopy(draft:Parameters<typeof writer.save>[0],count:number,name:string,modified:boolean,stamps:Parameters<typeof writer.save>[2],imageBakes:Parameters<typeof writer.save>[3],signal:AbortSignal,folderId?:string){
+   async saveCopy(draft:Parameters<typeof writer.save>[0],count:number,modified:boolean,
+    stamps:Parameters<typeof writer.save>[2],imageBakes:Parameters<typeof writer.save>[3],
+    publisher:Pick<ReturnType<typeof createPdfExtraction>,'publish'>,destination:PdfCopyDestination,signal:AbortSignal){
     const base=current
+    const active=()=>!disposed&&!editorId&&!expectedRevision&&base===current
     const check=()=>{
-     assertActive()
      signal.throwIfAborted()
-     if(editorId||expectedRevision||base!==current)throw Error('PDF copy authorization changed.')
+     if(!active())throw Error('PDF copy authorization changed.')
     }
     check()
     await assertSession()
@@ -278,21 +280,7 @@ export async function openNativePdfBrowserFile({fileId,fetchImpl=fetch,expectedR
     return writer.save(draft,undefined,stamps,imageBakes,async snapshot=>{
      const bytes=modified?(await queryPdfPendingPreview(session.request,snapshot,signal)).bytes:await load()
      check()
-     const blob=new Blob([bytes.slice().buffer as ArrayBuffer],{type:'application/pdf'})
-     let upload:string|undefined,finishStarted=false
-     try{
-      const {uploadId}=await session.request<{uploadId:string}>('/api/v1/files/uploads','POST',{name,size:blob.size,folderId},signal)
-      upload='/api/v1/uploads/'+encodeURIComponent(uploadId)
-      check()
-      await session.request(upload+'/content','PUT',blob,signal)
-      check()
-      finishStarted=true
-      await session.request(upload+'/finish','POST',undefined,signal)
-     }catch(error){
-      if(upload&&!finishStarted&&!signal.aborted)await session.request(upload,'DELETE',undefined,signal).catch(()=>{})
-      if(finishStarted)throw Error('Could not confirm the copy. Check your workspace before retrying.')
-      throw error
-     }
+     if(!await publisher.publish(bytes.slice(),destination,active,signal,'save'))throw Error('Could not save the PDF copy.')
     })
    },
    confirm:writer.confirm,

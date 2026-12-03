@@ -383,10 +383,11 @@ async function mount(){
     dyofficeRevealPdfCopy?:PresentWorkspaceCopy
     dyofficePdfCopySaved?:PresentWorkspaceCopy
    }
-   return open?grant.pageCopies(open,reveal,saved,language):undefined
+   return open?grant.pageCopies(language,open,reveal,saved):undefined
   }catch{return undefined}
  })()
  const workspaceCopies=canChooseWorkspaceFile?copies:undefined
+ const saveAsCopies=copies??grant.pageCopies(language)
  let ribbonBusy=false,ribbonPending=false,ribbonError=''
  async function deliverSignedCopy(bytes:Uint8Array<ArrayBuffer>,base:RevisionRef,signal:AbortSignal):Promise<SignWithCertificateResult>{
   const publisher=workspaceCopies
@@ -448,19 +449,20 @@ async function mount(){
  }
  async function ribbonCopy(path:string,run?:(client:NonNullable<typeof copies>)=>Promise<boolean>){
   const fail=(error:string)=>({ok:false as const,error})
-  if(path!==grant.path||disposed||!copies||ribbonBusy||redacting)return fail(copyText.copyUnavailable)
-  if(run&&(copies.hasPending()||review?.candidates.length))return fail(copyText.finishFirst)
+  const client=run?copies:saveAsCopies
+  if(path!==grant.path||disposed||!client||ribbonBusy||redacting)return fail(copyText.copyUnavailable)
+  if(run&&(client.hasPending()||review?.candidates.length))return fail(copyText.finishFirst)
   if(!run&&!ribbonPending)return fail(copyText.nothingPending)
   ribbonBusy=true;ribbonError=''
   try{
-   const ok=run?await run(copies):await copies.confirm(browserActions.signal)
+   const ok=run?await run(client):await client.confirm(browserActions.signal)
    if(!ok)return fail(copyText.copyUnavailable)
    ribbonPending=false
    if(!run)saveCopyNotice=prefs?.language==='en'?'Copy saved.':'副本已保存。'
-   return {ok:true as const,savedPath:copies.getReceipts().at(-1)!.fileId}
+   return {ok:true as const,savedPath:client.getReceipts().at(-1)!.fileId}
   }catch(error){
    ribbonError=error instanceof Error?error.message:copyText.confirmationFailed
-   ribbonPending=copies.hasPending()
+   ribbonPending=client.hasPending()
    return fail(ribbonError)
   }finally{
    ribbonBusy=false
@@ -1263,18 +1265,22 @@ async function mount(){
   }
  }
  const saveCopy: PdfHostSaveCopy = async (draft,count,modified,stamps,imageBakes)=>{
-  if(disposed||ribbonBusy||ribbonPending||redacting)return null
+  if(disposed||ribbonBusy||ribbonPending||redacting||saveAsCopies.hasPending())return null
   const locale=prefs?.language==='en'?'en':'zh',signal=browserActions.signal
   const base=grant.current()
-  ribbonBusy=true;saveCopyNotice=''
+  ribbonBusy=true;ribbonError='';saveCopyNotice=''
   try{
    const chosen=await confirmWorkspaceCopy(grant.path.split('/').pop()??'document.pdf',{locale,signal,request:grant.workspaceRequest,fileId})
    if(!chosen)return null
    if(disposed||base!==grant.current())throw Error('PDF copy authorization changed.')
    const name=copyName(chosen.name,'document')
-   const result=await grant.writer.saveCopy(draft,count,name,modified,stamps,imageBakes,signal,chosen.folderId)
+   const result=await grant.writer.saveCopy(draft,count,modified,stamps,imageBakes,saveAsCopies,{name,folderId:chosen.folderId},signal)
    if(result.ok)saveCopyNotice=locale==='zh'?`已保存副本：${name}`:`Saved copy: ${name}`
    return result
+  }catch(error){
+   if(!saveAsCopies.hasPending())throw error
+   ribbonPending=true;ribbonError=copyText.pending
+   return null
   }finally{ribbonBusy=false;if(!disposed)render()}
  }
  const render=()=>root.render(<LocaleProvider initial={prefs?.language??'zh'}>

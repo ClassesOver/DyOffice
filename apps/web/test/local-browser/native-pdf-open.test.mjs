@@ -840,7 +840,7 @@ test('native Web PDF autosaves after a manual save and follows live workspace pr
  assert.equal(await rotation(await head()),270)
 })
 
-test('native Web PDF Save As creates a workspace copy of unsaved page changes',{skip:!directory,timeout:60000},async t=>{
+for(const embedded of [false,true])test('native Web PDF Save As recovers the same copy of unsaved page changes in '+(embedded?'the workspace':'a standalone editor'),{skip:!directory,timeout:60000},async t=>{
  let app
  const server=createServer((req,res)=>app.routing(req,res))
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
@@ -854,19 +854,22 @@ test('native Web PDF Save As creates a workspace copy of unsaved page changes',{
  const {file}=await importFile(f,f.alice.token,original,'manual-save-as.pdf')
  const workspace=createWorkspaceService(f.transactions)
  const pdfFolder=await workspace.createFolder(f.alice.token,{name:'Review',parentId:null})
- app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
+ app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory,
+  localShellDirectory:process.env.DYOFFICE_TEST_LOCAL_SHELL_DIRECTORY??fileURLToPath(new URL('../../dist-local-shell',import.meta.url))})
  f.cleanup.unshift(()=>app.close())
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const page=await browser.newPage({viewport:{width:1280,height:720}})
  const csrf=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
  assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrf.csrfToken},data:{username:'alice',password}})).status(),200)
- await page.goto(origin+'/native-pdf/?fileId='+file.fileId)
- await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
- const dialog=page.getByRole('dialog',{name:'Save a copy to your workspace'})
+ if(embedded)await stubHomeHero(page)
+ await page.goto(embedded?origin+'/#/file/'+file.fileId:origin+'/native-pdf/?fileId='+file.fileId)
+ const editor=embedded?page.frameLocator(`iframe[data-document-id="${file.fileId}"]`):page
+ await expect(editor.locator('html')).toHaveAttribute('data-document-loading','ready')
+ const dialog=editor.getByRole('dialog',{name:'Save a copy to your workspace'})
  const name=dialog.getByRole('textbox',{name:'File name'})
  const openSaveAs=async()=>{
-  await page.getByRole('button',{name:'File',exact:true}).click()
-  const saveAs=page.locator('#pdf-web-file-menu').getByRole('button',{name:/^Save As/})
+  await editor.getByRole('button',{name:'File',exact:true}).click()
+  const saveAs=editor.locator('#pdf-web-file-menu').getByRole('button',{name:/^Save As/})
   await expect(saveAs).toBeEnabled()
   await saveAs.click()
   await expect(name).toHaveValue('manual-save-as.pdf')
@@ -875,13 +878,13 @@ test('native Web PDF Save As creates a workspace copy of unsaved page changes',{
  const uneditedName='Report-'+'x'.repeat(240)+'📈.pdf'
  await name.fill(uneditedName)
  await dialog.getByRole('button',{name:'Save copy',exact:true}).click()
- await expect(page.getByText('Saved copy: '+uneditedName,{exact:true})).toBeVisible({timeout:15000})
+ await expect(editor.getByText('Saved copy: '+uneditedName,{exact:true})).toBeVisible({timeout:15000})
  const unedited=(await f.files.listFiles(f.alice.token)).files.find(item=>item.name===uneditedName)
  assert.ok(unedited)
  assert.deepEqual(await f.files.readFile(f.alice.token,unedited.id,unedited.revision),original)
- await page.getByRole('button',{name:'Pages',exact:true}).click()
- await page.getByRole('button',{name:'Rotate right',exact:true}).click()
- const persistence=page.locator('.dyoffice-pdf-persistence-state')
+ await editor.getByRole('button',{name:'Pages',exact:true}).click()
+ await editor.getByRole('button',{name:'Rotate right',exact:true}).click()
+ const persistence=editor.locator('.dyoffice-pdf-persistence-state')
  await expect(persistence).toHaveAttribute('data-dirty','true')
  await openSaveAs()
  await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
@@ -892,12 +895,41 @@ test('native Web PDF Save As creates a workspace copy of unsaved page changes',{
  const rotatedStem='图'.repeat(82)+'📈'
  const rotatedName=rotatedStem+'.pdf'
  await name.fill(rotatedStem+'📈中文.PDF')
+ let published
+ const finishes=[],posts=[]
+ page.on('request',request=>{if(request.method()==='POST')posts.push(new URL(request.url()).pathname)})
+ await page.route('**/api/v1/uploads/*/finish',async route=>{
+  finishes.push(route.request().url())
+  if(finishes.length!==1)return route.continue()
+  const result=await route.fetch()
+  assert.equal(result.status(),200)
+  published=(await result.json()).file
+  await route.abort()
+ })
  await expect(dialog.getByRole('combobox',{name:'Folder',exact:true})).toHaveValue(pdfFolder.id)
  await dialog.getByRole('button',{name:'Save copy',exact:true}).click()
- await expect(page.getByText('Saved copy: '+rotatedName,{exact:true})).toBeVisible({timeout:15000})
+ const confirm=editor.getByRole('button',{name:'Confirm save outcome',exact:true})
+ await expect(confirm).toBeVisible({timeout:10000})
+ await confirm.focus()
+ await page.keyboard.press('ControlOrMeta+Shift+s')
+ await expect(dialog).toHaveCount(0)
+ assert.ok(published)
+ if(embedded){
+  const revisionUrl=origin+'/api/v1/files/'+published.fileId+'/revisions/'+published.revision
+  await page.route(revisionUrl,route=>route.fulfill({status:503,json:{message:'Revision verification interrupted'}}),{times:1})
+  await confirm.click()
+  await expect(editor.getByRole('alert').filter({hasText:'Revision verification interrupted'})).toBeVisible()
+ }
+ await confirm.click()
+ await expect(editor.getByText('Copy saved.',{exact:true})).toBeVisible()
+ await expect(confirm).toHaveCount(0)
+ assert.deepEqual(finishes,[finishes[0],finishes[0]])
+ assert.equal(posts.filter(path=>path.endsWith('/files/uploads')).length,1)
+ assert.equal(posts.filter(path=>path.endsWith('/pdf/apply-ops/query')).length,1)
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,3)
  const copy=(await f.files.listFiles(f.alice.token)).files.find(item=>item.name===rotatedName)
- assert.ok(copy)
+ assert.equal(copy?.id,published.fileId)
+ assert.equal(copy.revision,published.revision)
  assert.ok((await workspace.listFiles(f.alice.token,{folderId:pdfFolder.id})).files.some(item=>item.id===copy.id))
  const stored=await PDFDocument.load(await f.files.readFile(f.alice.token,copy.id,copy.revision))
  assert.equal(stored.getPage(0).getRotation().angle,90)
