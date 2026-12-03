@@ -105,22 +105,40 @@ for(const live of [false,true])test(`PPTX ${live?'saves real Codex artifacts wit
  }
  await openAssistant()
  async function dispatchTask(instruction,phase){
+  let turnStarted=false
   try{
    await composer.fill(instruction)
+   await expect(composer).toHaveValue(instruction)
+   const send=panel.getByRole('button',{name:'发送',exact:true})
+   await expect(send).toBeEnabled()
+   await send.focus()
+   await expect(send).toBeFocused()
    const [response]=await Promise.all([
     page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/agents/tasks'&&response.request().method()==='POST',{timeout:60000}),
-    panel.getByRole('button',{name:'发送',exact:true}).click(),
+    page.waitForRequest(request=>{
+     if(request.method()!=='POST'||new URL(request.url()).pathname!=='/api/v1/ai/turns')return false
+     const turn=request.postDataJSON()?.request
+     return turn?.format==='pptx'&&turn.messages.some(message=>message.role==='user'&&message.text.includes(instruction))
+    },{timeout:15000}).then(()=>{turnStarted=true}),
+    send.press('Enter'),
    ])
    return response
   }catch(cause){
    const tools=network?.wire?JSON.parse(network.wire.toString('utf8')).tools:[]
    const fixture=network?`, fixture requests: ${network.writes}, last request offered delegation: ${tools?.some(tool=>tool.function?.name==='delegate_agent_task')??false}`:''
-   throw Error(`PowerPoint task dispatch failed during ${phase} (browser errors: ${errors.length}${fixture}): ${cause.message.split('\n')[0]}`,{cause})
+   throw Error(`PowerPoint task dispatch failed during ${phase} (Office turn dispatched: ${turnStarted}, browser errors: ${errors.length}${fixture}): ${cause.message.split('\n')[0]}`,{cause})
   }
  }
  const deliveries=page.locator('.analysis-deliveries')
  if(network){
-  const first=await dispatchTask('委派一个等待取消的测试任务','cancellation')
+  const instruction='委派一个等待取消的测试任务'
+  await page.route('**/slides/history-batch-begin',route=>route.fulfill({status:503,json:{}}),{times:1})
+  await composer.fill(instruction)
+  await panel.getByRole('button',{name:'发送',exact:true}).press('Enter')
+  await expect(panel.locator('.ai-msg-error')).toBeVisible()
+  await expect(composer).toHaveValue(instruction)
+  assert.equal(network.writes,0)
+  const first=await dispatchTask(instruction,'cancellation')
   const turnId=first.request().postDataJSON().turnId
   assert.equal(first.status(),200)
   const card=panel.locator('.assistant-task-message:visible').filter({hasText:'Wait for the user to cancel this test task'})

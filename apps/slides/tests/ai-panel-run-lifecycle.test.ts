@@ -246,6 +246,44 @@ describe('AiPanel agent run lifecycle (slides)', () => {
     expect(container.querySelector(`button[aria-label="${t('aiStop')}"]`)).not.toBeNull()
   })
 
+  it('restores the Web composer and shows a retryable error when preparation fails', async () => {
+    vi.mocked(window.slidesApi.beginHistoryBatch).mockRejectedValueOnce(new Error('Batch unavailable'))
+    const { container } = mount(createElement(AiPanel, panelProps({ transport: {} })))
+    const composer = container.querySelector('textarea')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(composer, 'Review slide one')
+      composer.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const send = () => container.querySelector<HTMLButtonElement>(`button[aria-label="${t('aiSend')}"]`)!.click()
+    act(send)
+    await flushEffects()
+    expect(agentHarness.run).not.toHaveBeenCalled()
+    expect(composer.value).toBe('Review slide one')
+    expect(container.textContent).toContain('Batch unavailable')
+    act(send)
+    await flushEffects()
+    expect(agentHarness.run).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a newer draft when the previous request fails during preparation', async () => {
+    let rejectBatch!: (error: Error) => void
+    vi.mocked(window.slidesApi.beginHistoryBatch).mockReturnValueOnce(new Promise((_,reject) => { rejectBatch = reject }))
+    const { container } = mount(createElement(AiPanel, panelProps({ transport: {} })))
+    const composer = container.querySelector('textarea')!
+    const type = (text: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(composer, text)
+      composer.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    type('First request')
+    act(() => container.querySelector<HTMLButtonElement>(`button[aria-label="${t('aiSend')}"]`)!.click())
+    await flushEffects()
+    type('New draft')
+    await act(async () => rejectBatch(new Error('Batch unavailable')))
+    expect(composer.value).toBe('New draft')
+    expect(container.textContent).toContain('Batch unavailable')
+    expect(agentHarness.run).not.toHaveBeenCalled()
+  })
+
   it('does not start a pre-reset instruction when its delayed preparation completes', async () => {
     let finishPrevious!: () => void
     const before = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { finishPrevious = resolve }))

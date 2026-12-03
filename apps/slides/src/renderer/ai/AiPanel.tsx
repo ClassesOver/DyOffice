@@ -698,6 +698,15 @@ export function AiPanel({
     : 'Could not continue the original conversation. See the task card for its result.'
   const composerTextRef = useRef(input)
   composerTextRef.current = input
+  const restoreComposerDraft = () => {
+    const draft = recoverableDraftRef.current
+    recoverableDraftRef.current = undefined
+    if (draft && !composerTextRef.current && !attachmentsRef.current.length && !attachedSkillsRef.current.length) {
+      setInput(draft.text)
+      setAttachments(draft.attachments)
+      setAttachedSkills(draft.skills)
+    }
+  }
   const continueOfficeRunRef = useRef<(instruction: string, token?: string) => void>(() => {})
 
   const patchLastAssistant = (
@@ -1485,13 +1494,7 @@ export function AiPanel({
           const epoch = conversationEpoch.current
           if (resumedHarnessRun.current) setRecoveryError(recoveryFailed)
           resumedHarnessRun.current = false
-          const draft = recoverableDraftRef.current
-          recoverableDraftRef.current = undefined
-          if (draft && !composerTextRef.current && !attachmentsRef.current.length && !attachedSkillsRef.current.length) {
-            setInput(draft.text)
-            setAttachments(draft.attachments)
-            setAttachedSkills(draft.skills)
-          }
+          restoreComposerDraft()
           const runToken = assistantRunTokenRef.current
           assistantRunTokenRef.current = undefined
           logRunFailure('error', error)
@@ -1795,6 +1798,9 @@ export function AiPanel({
     lastAttachmentsRef.current = sentAtts
     // skills ride with this one message only: the chips clear like attachments do
     const sentSkills = opts?.retry ? lastSkillsRef.current : opts?.queuedSkills ?? (opts?.attachSkills ? attachedSkillsRef.current : [])
+    recoverableDraftRef.current = sharedTransport && opts?.composerDraft !== undefined
+      ? { text: opts.composerDraft, attachments: sentAtts, skills: sentSkills }
+      : undefined
     lastSkillsRef.current = sentSkills
     if (opts?.attachSkills && sentSkills.length > 0) setAttachedSkills([])
     if (!preserveComposer) inputEditedSinceRunRef.current = false
@@ -1862,16 +1868,15 @@ export function AiPanel({
           }
         }
         runStartingRef.current = false
-        const draft = opts?.composerDraft
-        recoverableDraftRef.current = sharedTransport && draft !== undefined
-          ? { text: draft, attachments: sentAtts, skills: sentSkills }
-          : undefined
         if(opts?.handoff)return loop.runDocumentHandoff(modelInstruction,opts.handoff)
         loop.run(modelInstruction, images,undefined,opts?.continuationToken?undefined:{text:shown,attachments:sentAtts,...(scope&&{scope})})
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (epoch !== conversationEpoch.current) return
         runStartingRef.current = false
+        restoreComposerDraft()
+        const message = t('aiErrRequestFailed', { msg: error instanceof Error ? error.message : String(error) })
+        patchLastAssistant({ streaming: false, error: message })
         const token = assistantRunTokenRef.current
         assistantRunTokenRef.current = undefined
         if (token) assistantControl?.endRun?.(token, {text:'The presentation task failed.',cancelled:false,failed:true})
