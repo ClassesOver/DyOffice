@@ -72,6 +72,39 @@ test('a sparse sheet displays the original row numbers and column letters',async
  expect(rows[1].querySelectorAll('td')[27].textContent).toBe('28')
 })
 
+test('workbook previews keep visible sheet order and original coordinates across hidden rows and columns',async()=>{
+ const zip=new JSZip()
+ const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+ const sheets=[['4','hidden'],['3','visible'],['2','veryHidden'],['1','visible']]
+ zip.file('xl/workbook.xml',`<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets>${sheets.map(([id,state])=>`<sheet name="Page ${id}" state="${state}" r:id="r${id}"/>`).join('')}</sheets></workbook>`)
+ zip.file('xl/_rels/workbook.xml.rels',`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map(([id])=>`<Relationship Id="r${id}" Type="${rel}/worksheet" Target="worksheets/sheet${id}.xml"/>`).join('')}</Relationships>`)
+ for(const [id] of sheets)zip.file(`xl/worksheets/sheet${id}.xml`,`<worksheet xmlns="${ns}"><cols><col min="2" max="3" hidden="1"/></cols><sheetData>
+  <row hidden="true"><c r="A12"><v>hidden row</v></c></row><row><c><v>${id}</v></c><c><v>hidden B</v></c><c><v>hidden C</v></c><c><v>D13</v></c></row>
+ </sheetData></worksheet>`)
+ vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
+ await mount(async()=>metadata())
+ await vi.waitFor(()=>expect(host.querySelector('table')).not.toBeNull())
+ const grids=[...host.querySelectorAll('table')]
+ expect(grids.map(grid=>[...grid.querySelectorAll('td')].map(cell=>cell.textContent))).toEqual([['3','D13'],['1','D13']])
+ for(const grid of grids){
+  expect([...grid.querySelectorAll('th[scope=col]')].map(header=>header.textContent)).toEqual(['A','D'])
+  expect([...grid.querySelectorAll('th[scope=row]')].map(header=>header.textContent)).toEqual(['13'])
+ }
+ expect(host.textContent).not.toContain('Page 4')
+ expect(host.textContent).not.toContain('Page 2')
+})
+
+test('hidden rows and columns do not consume the visible preview window',async()=>{
+ const zip=new JSZip()
+ zip.file('xl/worksheets/sheet1.xml',`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetFormatPr zeroHeight="1"/><cols><col min="1" max="200" hidden="true"/></cols><sheetData>${'<row/>'.repeat(200)}<row hidden="0"><c r="GS201"><v>visible</v></c></row></sheetData></worksheet>`)
+ vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
+ await mount(async()=>metadata())
+ await vi.waitFor(()=>expect(host.querySelector('table')).not.toBeNull())
+ expect(host.querySelector('th[scope=col]')?.textContent).toBe('GS')
+ expect(host.querySelector('th[scope=row]')?.textContent).toBe('201')
+ expect(host.querySelector('td')?.textContent).toBe('visible')
+})
+
 test.each([
  ['http://schemas.openxmlformats.org/presentationml/2006/main','http://schemas.openxmlformats.org/drawingml/2006/main'],
  ['http://purl.oclc.org/ooxml/presentationml/main','http://purl.oclc.org/ooxml/drawingml/main'],

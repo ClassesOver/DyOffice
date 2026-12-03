@@ -77,6 +77,8 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 ### 其他定向复验
 
+Excel 只读预览按工作簿顺序展示可见工作表，省略隐藏行列，保留原单元格坐标。Chromium 验证下载重试后标记为 `veryHidden` 的工作表、第 99 行和 G 至 Z 列均未显示，AA100 仍显示 27。组件回归覆盖普通隐藏工作表、隐式行列坐标，以及前 200 行和列都隐藏时的 GS201。[工作区只读预览](../../../apps/web/test/local-browser/workspace-print.test.mjs) [可见范围与坐标](../../../apps/web/test/shell/document-preview-retry.test.ts)
+
 Chromium 在浅色和深色主题下打开两页 PPTX，其中第二页使用单引号和布尔值 `show = 'false'` 标记隐藏。放映计数均为 `1 / 1`，下载的 PNG 和 JPEG 压缩包均只含第一页。引擎回归同时核对取消隐藏和重复设置时的 XML 属性。[浏览器放映与图片导出](../../../apps/web/test/native-slides/image-export.test.mjs) [引擎可见性测试](../../../packages/pptx-engine/tests/hidden-slide.test.ts)
 
 Chromium 打开含粗体文字和手动换行的 PPTX，确认标题仍在同一段内换行，下载链接与原件字节对应同一修订。组件回归覆盖 Transitional 和 Strict 两种格式中的文字字段、空段落和表格单元格文字。[工作区只读预览回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [段落回归](../../../apps/web/test/shell/document-preview-retry.test.ts)

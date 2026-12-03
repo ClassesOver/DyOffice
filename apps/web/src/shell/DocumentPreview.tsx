@@ -6,7 +6,7 @@ import {readCellNumberFormatCodes} from '../../../../packages/xlsx-gateway/src/g
 import {workbookPartPath} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-workbook-parts'
 import {formatWorkbookNumber} from '../../../../packages/xlsx-gateway/src/shared/format-workbook-number'
 import {finiteDecimalCellValue} from '../../../../packages/xlsx-gateway/src/shared/decimal-cell-value'
-import {MAX_GRID_ROWS} from '../../../../packages/xlsx-gateway/src/shared/grid-bounds'
+import {MAX_GRID_COLUMNS,MAX_GRID_ROWS} from '../../../../packages/xlsx-gateway/src/shared/grid-bounds'
 import {columnLabel,parseAddress} from '../../../../packages/xlsx-gateway/src/domain/cell-address'
 import type {SettingsRequest} from '../../../../packages/browser-host/src/preferences'
 import {CitedRevisionChanged} from '../../../../packages/browser-host/src/session-files'
@@ -39,6 +39,26 @@ function previewElements(node: Document | Element, family: keyof typeof previewN
 
 function directChildren(parent:Element,name:string){
  return Array.from(parent.children).filter(child=>child.namespaceURI===parent.namespaceURI&&child.localName===name)
+}
+
+function previewColumns(worksheet:Element){
+ const ranges=new Map<number,number>()
+ for(const group of directChildren(worksheet,'cols')){
+  for(const col of directChildren(group,'col')){
+   if(booleanCellValue(col.getAttribute('hidden')??'')!==true)continue
+   const first=Number(col.getAttribute('min')),last=Number(col.getAttribute('max'))
+   if(!Number.isInteger(first)||!Number.isInteger(last)||first<1||last<first)continue
+   ranges.set(first-1,(ranges.get(first-1)??0)+1)
+   ranges.set(last,(ranges.get(last)??0)-1)
+  }
+ }
+ const columns:number[]=[]
+ let hidden=0
+ for(let column=0;column<MAX_GRID_COLUMNS&&columns.length<200;column++){
+  hidden+=ranges.get(column)??0
+  if(!hidden)columns.push(column)
+ }
+ return columns
 }
 
 function worksheetString(container:Element){
@@ -75,7 +95,7 @@ function previewCellValue(cell:Element,shared:string[],formats:(string|undefined
 }
 
 type PreviewRow={number?:number;values:string[]}
-type PreviewPage={name:string;rows:PreviewRow[]}
+type PreviewPage={name:string;rows:PreviewRow[];columns?:number[]}
 type Metadata={file:{fileId:string;revision:string};downloadEndpoint:string}
 export function resolvePreviewContentUrl(fileId:string,metadata:Metadata){
  const revision=metadata?.file?.revision
@@ -110,10 +130,15 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
  const base=format==='xlsx'?'xl':'ppt',indexPath=format==='xlsx'?'workbook':'presentation'
  const index=await xml(`${base}/${indexPath}.xml`),relsXml=await xmlText(`${base}/_rels/${indexPath}.xml.rels`)
  const relationships=parseXml(relsXml)
+ const workbook=index?.documentElement
  if(index){
   if(!relationships)throw Error('文档页索引缺失，请下载原件。')
-  const nodes=format==='xlsx'?previewElements(index,'spreadsheet','sheet'):previewElements(index,'presentation','sldId')
-  paths=nodes.map(node=>{
+  const sheets=format==='xlsx'&&workbook?.localName==='workbook'&&previewNamespaces.spreadsheet.includes(workbook.namespaceURI??'')
+   ?directChildren(workbook,'sheets')[0]:undefined
+  const nodes=format==='pptx'?previewElements(index,'presentation','sldId'):sheets?directChildren(sheets,'sheet'):[]
+  if(nodes.length>100)throw Error('文档页数超过预览限制。')
+  const visibleNodes=format==='xlsx'?nodes.filter(node=>!['hidden','veryHidden'].includes(node.getAttribute('state')??'')):nodes
+  paths=visibleNodes.map(node=>{
    const id=previewNamespaces.relationshipIds.map(namespace=>node.getAttributeNS(namespace,'id')).find(value=>value!==null)
    const relationship=previewElements(relationships,'relationships','Relationship').find(item=>item.getAttribute('Id')===id)
    const target=relationship?.getAttribute('Target')??''
@@ -126,7 +151,6 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
  if(paths.length>100)throw Error('文档页数超过预览限制。')
  const styles=format==='xlsx'?await xmlText(workbookPartPath(relsXml??'','styles')):null
  const formats=styles?readCellNumberFormatCodes(styles):[]
- const workbook=index?.documentElement
  const date1904=format==='xlsx'&&workbook?.localName==='workbook'&&previewNamespaces.spreadsheet.includes(workbook.namespaceURI??'')&&
   booleanCellValue(directChildren(workbook,'workbookPr')[0]?.getAttribute('date1904')??'')===true
  const strings=format==='xlsx'?await xml(workbookPartPath(relsXml??'','sharedStrings')):null
@@ -135,27 +159,40 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
  let cells=0
  for(const path of paths){const doc=await xml(path.path);if(!doc)continue
   const rows:PreviewRow[]=[]
-  if(format==='xlsx')for(const row of previewElements(doc,'spreadsheet','row').slice(0,200)){
-   const values:string[]=[]
-   let rowNumber=row.hasAttribute('r')?Number(row.getAttribute('r')):undefined
-   let nextColumn=0
-   for(const cell of previewElements(row,'spreadsheet','c')){
-    if(++cells>20000)throw Error('单元格数量超过预览限制。')
-    const ref=cell.getAttribute('r')
-    const address=ref?parseAddress(ref):undefined
-    if(address){
-     rowNumber??=address.row+1
-     if(address.row+1!==rowNumber)throw Error('单元格行号与工作表不一致。')
+  let columns:number[]|undefined
+  if(format==='xlsx'){
+   const worksheet=doc.documentElement
+   columns=previewColumns(worksheet)
+   const positions=new Map(columns.map((column,index)=>[column,index]))
+   const defaultHidden=booleanCellValue(directChildren(worksheet,'sheetFormatPr')[0]?.getAttribute('zeroHeight')??'')===true
+   const data=directChildren(worksheet,'sheetData')[0]
+   let previousRow=0
+   for(const row of data&&previewNamespaces.spreadsheet.includes(worksheet.namespaceURI??'')?directChildren(data,'row'):[]){
+    if(rows.length===200)break
+    const values:string[]=[]
+    let rowNumber=row.hasAttribute('r')?Number(row.getAttribute('r')):undefined
+    const rowHidden=booleanCellValue(row.getAttribute('hidden')??'')??defaultHidden
+    let nextColumn=0
+    for(const cell of directChildren(row,'c')){
+     if(++cells>20000)throw Error('单元格数量超过预览限制。')
+     const ref=cell.getAttribute('r')
+     const address=ref?parseAddress(ref):undefined
+     if(address){
+      rowNumber??=address.row+1
+      if(address.row+1!==rowNumber)throw Error('单元格行号与工作表不一致。')
+     }
+     const index=address?.column??nextColumn
+     nextColumn=index+1
+     const position=positions.get(index)
+     if(rowHidden||position===undefined)continue
+     while(values.length<position)values.push('')
+     values[position]=previewCellValue(cell,shared,formats,date1904)
     }
-    const index=address?.column??nextColumn
-    nextColumn=index+1
-    if(index>=200)continue
-    while(values.length<index)values.push('')
-    values[index]=previewCellValue(cell,shared,formats,date1904)
+    rowNumber??=previousRow+1
+    if(!Number.isInteger(rowNumber)||rowNumber<1||rowNumber>MAX_GRID_ROWS)throw Error('工作表行号无效。')
+    previousRow=rowNumber
+    if(!rowHidden)rows.push({number:rowNumber,values})
    }
-   rowNumber??=(rows.at(-1)?.number??0)+1
-   if(!Number.isInteger(rowNumber)||rowNumber<1||rowNumber>MAX_GRID_ROWS)throw Error('工作表行号无效。')
-   rows.push({number:rowNumber,values})
   }
   else for(const paragraph of previewElements(doc,'drawing','p')){
    const body=paragraph.parentElement
@@ -171,7 +208,7 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
    if(!parts.length&&++cells>20000)throw Error('文本数量超过预览限制。')
    rows.push({values:[parts.join('')]})
   }
-  pages.push({name:path.name||(format==='xlsx'?`工作表 ${pages.length+1}`:`幻灯片 ${pages.length+1}`),rows})
+  pages.push({name:path.name||(format==='xlsx'?`工作表 ${pages.length+1}`:`幻灯片 ${pages.length+1}`),rows,...(columns?{columns}:{})})
  }
  if(!pages.length)throw Error('此文档没有可预览的内容，请下载原件。')
  return pages
@@ -237,7 +274,7 @@ export function DocumentPreview({fileId,name,format,request,sourceRevision}:{fil
      ]}/>
      {pages.map((page,index)=><Card key={index} title={page.name} style={{marginTop:16}}>
       <div style={{overflow:'auto'}}><table>
-       {format==='xlsx'&&<thead><tr><th aria-hidden="true"/>{Array.from({length:Math.max(0,...page.rows.map(row=>row.values.length))},(_,column)=><th key={column} scope="col">{columnLabel(column)}</th>)}</tr></thead>}
+       {format==='xlsx'&&<thead><tr><th aria-hidden="true"/>{Array.from({length:Math.max(0,...page.rows.map(row=>row.values.length))},(_,column)=><th key={column} scope="col">{columnLabel(page.columns?.[column]??column)}</th>)}</tr></thead>}
        <tbody>{page.rows.map((row,rowIndex)=><tr key={rowIndex}>
         {row.number!==undefined&&<th scope="row">{row.number}</th>}
         {row.values.map((value,column)=><td key={column} style={{border:'1px solid var(--border)',padding:'6px 10px',whiteSpace:'pre-wrap'}}>{value}</td>)}
