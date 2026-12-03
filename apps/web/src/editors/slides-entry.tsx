@@ -7,7 +7,7 @@ import {mountDocumentHandoff} from './document-handoff'
 import {createAnalysisDocumentTarget} from '../../../../packages/browser-host/src/analysis-document-target.ts'
 import {reportDocumentOpenError,reportDocumentLoading,registerDisplayedRevision} from './document-loading-state'
 import {DocumentNotifications} from './document-notifications'
-import {createEditorCloseLifecycle,installEditorCloseLifecycle} from './editor-close-lifecycle'
+import {editorCloseDialogs,createEditorCloseLifecycle,installEditorCloseLifecycle} from './editor-close-lifecycle'
 import ReactDOM from 'react-dom/client'
 import {createPortal} from 'react-dom'
 import {useEffect,useState} from 'react'
@@ -543,7 +543,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     unsubscribeSave()
     sharedAssistant?.dispose();realtime.dispose();stop();unsubscribe();root.unmount();bridge.dispose()
   }
-  const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:()=>editor?.waitForSave()??bridge.waitForSave(),save:()=>editor?.saveAndWait()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;container.inert=value;if(!value)changed()},confirm:()=>stage.confirm('演示文稿有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>stage.alert('保存仍在进行或结果待确认，请先在演示文稿中核对后再关闭。')})
+  const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:()=>editor?.waitForSave()??bridge.waitForSave(),save:()=>editor?.saveAndWait()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;container.inert=value;if(!value)changed()},...editorCloseDialogs(stage,locale,()=>host.getState(fileId).name)})
   return {save:()=>editor?.saveAndWait()??Promise.resolve(false),canClose:lifecycle.canClose,canSleep:()=>!screenRecordingActive&&!audience.current()&&!bridge.videoExportActive()&&!exportingImageFolder&&!exportingPdf&&!copying&&!copies?.hasPending(),dispose:lifecycle.dispose,unload(){void host.releaseLease(fileId,true).catch(()=>{});cleanup()}}
 }
 async function bootstrap() {

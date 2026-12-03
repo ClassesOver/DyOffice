@@ -11,7 +11,7 @@ import {reportDocumentLoading,registerDisplayedRevision} from './document-loadin
 import {LocalDraftCopy} from './local-draft-copy'
 import {confirmDraftCopy,type PendingDraftCopy,type DraftCopyAuthority} from './draft-copy-authority'
 import {DocumentNotifications} from './document-notifications'
-import {createEditorCloseLifecycle} from './editor-close-lifecycle'
+import {editorCloseDialogs,createEditorCloseLifecycle} from './editor-close-lifecycle'
 import {createAnalysisDocumentTarget} from '../../../../packages/browser-host/src/analysis-document-target.ts'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -754,7 +754,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
   }
   window.addEventListener('beforeunload',beforeUnload)
   const cleanup=()=>{if(disposed)return;disposed=true;stopAuthor();unlockedBytes=undefined;if(passwordProtected())void host.closeDocxEdit(fileId).catch(()=>{});clearTimeout(grantExpiry);copyLifetime.abort();clearTimeout(peerSaveTimer);wordSync?.dispose();stopFollowup?.();stopExternalWriting?.();unregisterAnalysis?.();analysisTarget.dispose();window.removeEventListener('beforeunload',beforeUnload);imageAttachments.set([]);assistant?.dispose();realtime.dispose();stop();unsubscribe();root.unmount();bridge.dispose()}
-  const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:bridge.waitForSave,save:()=>editorHandle?.save()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;element.inert=value;if(!value)changed()},confirm:()=>window.confirm('文档有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>window.alert('保存仍在进行或结果待确认，请先在文档中核对后再关闭。')})
+  const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:bridge.waitForSave,save:()=>editorHandle?.save()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;element.inert=value;if(!value)changed()},...editorCloseDialogs(window,locale,()=>host.getState(fileId).name)})
   return {
     canClose:lifecycle.canClose,
     canSleep:()=>!copying&&!pendingCopy&&!mailMergeOutput?.recovery(),

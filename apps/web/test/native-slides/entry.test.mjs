@@ -324,8 +324,10 @@ test('tab close refuses dirty discard and releases its lease before clean dispos
  t.after(()=>{mounted.unload();host.dispose()})
  await until(()=>container.querySelector('[data-slides-app]')?.textContent==='2 slides','mounted')
  window.__slidesEntryProbe.dirty=true
- dom.window.confirm=()=>false
+ let message
+ dom.window.confirm=text=>{message=text;return false}
  assert.equal(await mounted.canClose(),false)
+ assert.equal(message,'Save changes to “deck.pptx” before closing? Cancel to keep this tab open.')
  assert.equal(await mounted.dispose(),false)
  assert.ok(container.querySelector('[data-slides-app]'))
  assert.ok(host.getState(id).lease)

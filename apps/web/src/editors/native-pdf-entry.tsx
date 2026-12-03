@@ -32,7 +32,7 @@ import {loadEditorAssistant,editorAssistantNotice} from './editor-assistant-stat
 import {resolveTurnImageAttachment,SharedEditorAssistant} from './shared-editor-assistant'
 import {createEditorBridge} from '../../../../packages/browser-host/src/editor-bridge'
 import type {AnalysisDocumentTarget,AnalysisTargetCapture} from '../../../../packages/web-contracts/src/analysis-document'
-import {createEditorCloseLifecycle,installEditorCloseLifecycle} from './editor-close-lifecycle'
+import {editorCloseDialogs,createEditorCloseLifecycle,installEditorCloseLifecycle} from './editor-close-lifecycle'
 import {reportDocumentLoading,reportDocumentOpenError,registerDisplayedRevision,type DocumentLoadingState} from './document-loading-state'
 import {createPdfCreateDocumentSkill,createPdfDocumentCreator,type PreparedAiDocumentCreator} from '../shell/pdf-create-document-skill'
 import {createNativePdfPageCopies} from './native-pdf-page-copies'
@@ -707,8 +707,7 @@ async function mount(){
   waitForSave:()=>editor?.waitForSave?.(),
   save:()=>editor?.saveForClose()??Promise.resolve(false),
   release:async()=>{},cleanup,
-  confirm:()=>window.confirm('PDF 有未保存修改。保存并关闭？'),
-  notify:()=>window.alert('PDF 保存尚未完成，请在文档中核对保存结果。'),
+  ...editorCloseDialogs(window,language,()=>grant.path.split('/').at(-1)!),
  }))
  let captured:AnalysisTargetCapture|undefined,applied:{id:string;matches:()=>boolean}|undefined
  const target:AnalysisDocumentTarget={

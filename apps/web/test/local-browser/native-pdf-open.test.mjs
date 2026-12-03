@@ -1319,6 +1319,12 @@ test('native Web PDF prevents a 101st draft page and saves the existing edits',{
  await page.locator('.pdf-thumb-box').first().click({button:'right'})
  await expect(page.locator('.thumb-menu').getByRole('button',{name:'Insert blank page',exact:true})).toBeDisabled()
  await page.keyboard.press('Escape')
+ const [prompt,canClose]=await Promise.all([
+  page.waitForEvent('dialog',{timeout:5000}).then(async dialog=>{await dialog.dismiss();return dialog.message()}),
+  page.evaluate(()=>window.dyofficeEditorCanClose()),
+ ])
+ assert.equal(prompt,'Save changes to “page-limit.pdf” before closing? Cancel to keep this tab open.')
+ assert.equal(canClose,false)
  await page.keyboard.press('Control+s')
  const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
  await expect.poll(head,{timeout:40000}).not.toBe(file.revision)

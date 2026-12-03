@@ -218,10 +218,10 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  const confirmCopy=frame.getByRole('button',{name:'Confirm copy save',exact:true})
  await expect(confirmCopy).toBeEnabled()
  const [closePrompt]=await Promise.all([
-  page.waitForEvent('dialog',{timeout:5000}).then(async prompt=>{await prompt.dismiss();return prompt.type()}),
+  page.waitForEvent('dialog',{timeout:5000}).then(async prompt=>{await prompt.dismiss();return {kind:prompt.type(),message:prompt.message()}}),
   page.evaluate(id=>window.aiOfficeTabs.close(id),file.id),
  ])
- assert.equal(closePrompt,'alert')
+ assert.deepEqual(closePrompt,{kind:'alert',message:'An operation in “Ledger.CSV” is in progress or awaiting confirmation. Check its status before closing.'})
  await expect(tab).toHaveAttribute('aria-selected','true')
  await page.route('**/files/'+published.fileId+'/revisions/'+published.revision,route=>route.fulfill({json:{...published,sha256:'0'.repeat(64)}}),{times:1})
  await confirmCopy.click()
@@ -1262,7 +1262,7 @@ test('workspace file menus, shortcuts and tab recovery work across four native e
   const pendingPrompt=page.waitForEvent('dialog',{timeout:15000})
   const click=move.click()
   const dialog=await pendingPrompt
-  assert.equal(dialog.message(),'PDF 有未保存修改。保存并关闭？')
+  assert.equal(dialog.message(),`Save changes to “${pdfTab.name}” before closing? Cancel to keep this tab open.`)
   if(accept)await dialog.accept()
   else await dialog.dismiss()
   await click
@@ -1562,7 +1562,7 @@ test('pinned workspace tabs support copying, splitting and safe window moves',{s
  const closePrompt=page.waitForEvent('dialog',{timeout:15000})
  const keyboardClose=tab(names[0]).press('Delete')
  const closeDialog=await closePrompt
- assert.equal(closeDialog.message(),'PDF 有未保存修改。保存并关闭？')
+ assert.equal(closeDialog.message(),`Save changes to “${names[0]}” before closing? Cancel to keep this tab open.`)
  await closeDialog.dismiss()
  await keyboardClose
  await expect(tab(names[0])).toBeFocused()
@@ -1617,7 +1617,7 @@ test('pinned workspace tabs support copying, splitting and safe window moves',{s
   const prompt=page.waitForEvent('dialog',{timeout:15000})
   const move=moveDocument()
   const dialog=await prompt
-  assert.equal(dialog.message(),'PDF 有未保存修改。保存并关闭？')
+  assert.equal(dialog.message(),`Save changes to “${names[0]}” before closing? Cancel to keep this tab open.`)
   if(accept)await dialog.accept()
   else await dialog.dismiss()
   await move
@@ -1663,7 +1663,7 @@ test('pinned workspace tabs support copying, splitting and safe window moves',{s
   const prompt=moved.waitForEvent('dialog',{timeout:15000})
   const click=action.click().catch(error=>{if(!moved.isClosed())throw error})
   const dialog=await prompt
-  assert.equal(dialog.message(),'PDF 有未保存修改。保存并关闭？')
+  assert.equal(dialog.message(),`Save changes to “${names[0]}” before closing? Cancel to keep this tab open.`)
   if(accept)await dialog.accept()
   else await dialog.dismiss()
   await click

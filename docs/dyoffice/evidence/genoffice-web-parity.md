@@ -77,6 +77,8 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 ### 其他定向复验
 
+在英文工作区关闭已旋转页面的 PDF，提示显示当前文件名和英文保存选项。取消关闭后继续保存，读回工作区修订可见页面已旋转。固定标签页移到独立窗口、再移回工作区时，也按对应文件确认保存。组件测试核对中英文提示，也验证标签页更名后提示会使用新名称。[PDF 保存回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) [标签页移动回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [关闭提示用例](../../../apps/web/test/shell/editor-close-lifecycle.test.ts)
+
 Word 和 PowerPoint 的“重新生成”沿用上一条问题的技能和附件。Chromium 先发送带文件和技能的问题，再为下一条草稿选择另一项技能。点击重新生成后，模拟模型收到原问题和原技能正文，消息显示原附件名称，输入框内的草稿及其技能保留，文件修订号保持一致。[Word 和 PowerPoint 重新生成回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)
 
 PDF 助手的失败消息可在用户另写草稿时重试。Chromium 中选中 “Selected text” 并提问，模拟连接失败后改选其他文字，再输入另一条问题。点击原消息的 Retry 后，模型请求和消息引用仍使用原选区，另一条问题留在输入框，PDF 修订号和原件字节保持一致。失败原因显示在对应问题旁。组件测试让两个不同问题先后失败，再重试第一条，第二条的问题、失败原因和草稿仍保留。另覆盖首次失败前已开始编辑、连续两次失败和原消息没有选区的情况。[PDF 浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) [助手组件回归](../../../apps/web/test/shell/shared-editor-assistant.test.ts)
