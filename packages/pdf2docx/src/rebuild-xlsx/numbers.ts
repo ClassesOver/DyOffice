@@ -47,19 +47,18 @@ const PERCENT = /^(-?[0-9.,]+)\s?%$/
  */
 const MAX_INTEGER_DIGITS = 15
 
-/** '¥' normalizes over the full-width '￥' (same currency, one style pool entry) */
-const CURRENCY_FMT: Record<string, { int: string; dec: string }> = {
-  $: { int: '"$"#,##0', dec: '"$"#,##0.00' },
-  '¥': { int: '"¥"#,##0', dec: '"¥"#,##0.00' },
-  '€': { int: '"€"#,##0', dec: '"€"#,##0.00' },
-  '£': { int: '"£"#,##0', dec: '"£"#,##0.00' },
-  元: { int: '#,##0"元"', dec: '#,##0.00"元"' },
-}
-
 /** digits after the decimal point in the source text (0 = integer) */
 function decimalDigits(text: string): number {
   const dot = text.indexOf('.')
   return dot < 0 ? 0 : text.length - dot - 1
+}
+
+function groupedFormat(text: string, currency = ''): string {
+  const digits = decimalDigits(text)
+  const number = digits ? `#,##0.${'0'.repeat(digits)}` : '#,##0'
+  if (!currency) return number
+  if (currency === '元') return `${number}"元"`
+  return `"${currency === '￥' ? '¥' : currency}"${number}`
 }
 
 function significantIntegerDigits(text: string): number {
@@ -119,9 +118,7 @@ export function parseCellValue(raw: string): ParsedCell {
       kind: 'number',
       value: bare.value,
       numFmt: bare.grouped
-        ? text.includes('.')
-          ? '#,##0.00'
-          : '#,##0'
+        ? groupedFormat(text)
         : dec
           ? `0.${'0'.repeat(dec[1]!.length)}`
           : 'General',
@@ -151,11 +148,10 @@ export function parseCellValue(raw: string): ParsedCell {
     if (prefix[1] === '-' && prefix[3]!.startsWith('-')) return asText
     const num = parseBareNumber(prefix[3]!)
     if (num) {
-      const fmt = CURRENCY_FMT[prefix[2] === '￥' ? '¥' : prefix[2]!]!
       return {
         kind: 'number',
         value: prefix[1] === '-' ? -num.value : num.value,
-        numFmt: decimalDigits(prefix[3]!) > 0 ? fmt.dec : fmt.int,
+        numFmt: groupedFormat(prefix[3]!, prefix[2]!),
       }
     }
     return asText
@@ -165,11 +161,10 @@ export function parseCellValue(raw: string): ParsedCell {
   if (suffix) {
     const num = parseBareNumber(suffix[1]!)
     if (num) {
-      const fmt = CURRENCY_FMT[suffix[2]!]!
       return {
         kind: 'number',
         value: num.value,
-        numFmt: decimalDigits(suffix[1]!) > 0 ? fmt.dec : fmt.int,
+        numFmt: groupedFormat(suffix[1]!, suffix[2]!),
       }
     }
     return asText

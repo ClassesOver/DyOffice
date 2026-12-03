@@ -147,3 +147,18 @@ test('Excel conversion writes Arabic and Persian numbers as numeric cells',{skip
  assert.match(sheet,/<v>0\.453<\/v>/)
  assert.match(sheet,/>٠٠٧</)
 })
+
+test('Excel conversion retains the displayed decimal places of a PDF price',async()=>{
+ const pdf=await PDFDocument.create()
+ pdf.addPage().drawText('$0.0050',{x:100,y:700})
+ const job=createIsolatedPdfOfficeConversionJob()
+ const {bytes}=await job.execute(Buffer.from(await pdf.save()),JSON.stringify({version:1,action:'convertOffice',operation:{format:'xlsx'}}))
+ const workbook=await JSZip.loadAsync(bytes)
+ const sheet=await workbook.file('xl/worksheets/sheet1.xml').async('string')
+ const styles=await workbook.file('xl/styles.xml').async('string')
+ const cell=/<c\b[^>]*\bs="(\d+)"[^>]*><v>0\.005<\/v><\/c>/.exec(sheet)
+ assert.ok(cell,'expected a numeric price with a cell style')
+ const formats=/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)[1].match(/<xf\b[^>]*>/g)
+ const id=/numFmtId="(\d+)"/.exec(formats[Number(cell[1])])[1]
+ assert.ok(styles.includes('<numFmt numFmtId="'+id+'" formatCode="&quot;$&quot;#,##0.0000"/>'))
+})

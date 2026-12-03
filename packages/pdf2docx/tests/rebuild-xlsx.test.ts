@@ -96,6 +96,12 @@ describe('parseCellValue', () => {
     expect(parseCellValue(' 42 ')).toEqual(num(42))
   })
 
+  it('preserves the printed decimal places for grouped numbers and currencies', () => {
+    expect(parseCellValue('1,234.5670')).toEqual(num(1234.567, '#,##0.0000'))
+    expect(parseCellValue('$0.005')).toEqual(num(0.005, '"$"#,##0.000'))
+    expect(parseCellValue('-1,234.5 元')).toEqual(num(-1234.5, '#,##0.0"元"'))
+  })
+
   it('recognizes Arabic and Persian numerals while retaining source identifiers', () => {
     expect(parseCellValue('١٬٢٣٤٫٥٠')).toEqual(num(1234.5, '#,##0.00'))
     expect(parseCellValue('۴۵٫۳٪')).toEqual(num(0.453, '0.0%'))

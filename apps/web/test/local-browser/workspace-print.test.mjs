@@ -1032,7 +1032,9 @@ test('workspace converts a PDF into named editable Office copies in the selected
  f.cleanup.unshift(()=>app.close())
  await app.listen({port,host:'127.0.0.1'})
  const pdf=await PDFDocument.create()
- pdf.addPage([600,800]).drawText('Quarterly revenue example',{x:65,y:710,size:18})
+ const summary=pdf.addPage([600,800])
+ summary.drawText('$0.0050',{x:65,y:590,size:14})
+ summary.drawText('Quarterly revenue example',{x:65,y:710,size:18})
  const [tablePage]=await pdf.copyPages(await PDFDocument.load(await buildTablePdf()),[0])
  pdf.addPage(tablePage)
  const hebrewFont=await readFile(new URL('../../../docs/src/renderer/fonts/DavidGO-Regular.ttf',import.meta.url))
@@ -1115,6 +1117,10 @@ test('workspace converts a PDF into named editable Office copies in the selected
   await expect(html,tabName).toHaveAttribute('data-document-loading','ready',{timeout:30000})
   copies.push({format,part,tabName,entry,saved,converted})
  }
+ const displayedPrice=html=>html.evaluate(()=>{
+  const cell=window.__genofficeDebug.univerAPI.getActiveWorkbook().getSheetByName('Page 1').getRange('A2')
+  return [cell.getRawValue(),cell.getDisplayValue()]
+ })
  const marker='Reviewed converted report'
  const body='.tiptap.doc-page[contenteditable="true"]',notes='.notes-pane textarea'
  for(const {format,part,tabName,entry,saved,converted} of copies){
@@ -1130,6 +1136,7 @@ test('workspace converts a PDF into named editable Office copies in the selected
    await page.keyboard.insertText(marker)
    await expect(editor.locator('.dyoffice-docs-persistence-state')).toHaveAttribute('data-dirty','true')
   }else if(format==='xlsx'){
+   await expect.poll(()=>displayedPrice(html)).toEqual([0.005,'$0.0050'])
    await html.evaluate(()=>{
     const workbook=window.__genofficeDebug.univerAPI.getActiveWorkbook()
     workbook.getActiveSheet().getRange('D4').setValue(517)
@@ -1210,6 +1217,7 @@ test('workspace converts a PDF into named editable Office copies in the selected
    await expect(copy.locator('.tiptap.doc-page').first()).toContainText(marker)
    await expect(copy.locator('td[colspan="2"]').filter({hasText:'wide merged cell verified'})).toHaveCount(1)
   }else if(format==='xlsx'){
+   await expect.poll(()=>displayedPrice(copy.locator('html'))).toEqual([0.005,'$0.0050'])
    await expect.poll(()=>copy.locator('html').evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getSheetByName('Page 1').getRange('D4').getValue())).toBe(517)
    await expect.poll(()=>copy.locator('html').evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getSheetByName('Page 2').getRange('B3').getValue())).toBe('Verified total')
    await copy.locator('html').evaluate(()=>{
