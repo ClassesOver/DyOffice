@@ -198,12 +198,14 @@ export function PresenterView({
     window.slidesApi.presenterSync(state)
   }, [player.epoch, player.played, player.playing, ended, blank])
 
-  // Clear ink on page turn (the audience side clears in sync)
-  useEffect(() => {
+  const clearInk = useCallback(() => {
+    drawingRef.current = false
     setStrokes([])
     setLaser(null)
     window.slidesApi.presenterInk({ type: 'clear' })
-  }, [pos])
+  }, [])
+
+  useLayoutEffect(clearInk, [currentSlideIndex, clearInk])
 
   const exitRef = useRef(() => {})
   exitRef.current = () => onExit(order[Math.min(pos, order.length - 1)] ?? startAt)
@@ -363,12 +365,6 @@ export function PresenterView({
       ?.querySelector('.pv-film-cur')
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
   }, [pos])
-
-  const clearInk = useCallback(() => {
-    setStrokes([])
-    setLaser(null)
-    window.slidesApi.presenterInk({ type: 'clear' })
-  }, [])
 
   // ── Ink pointer events (normalized coordinates, each side restores its own) ────────────
   const normPoint = useCallback((e: React.PointerEvent): { x: number; y: number } | null => {
@@ -673,7 +669,7 @@ export function PresenterView({
           </div>
         ))}
       </div>
-      {browserAudience?.render?.({ slides, images, animationsForSlide: index => pages.get(index)?.animations })}
+      {browserAudience?.render?.({ slides, images, ink: { strokes, laser }, animationsForSlide: index => pages.get(index)?.animations })}
     </div>
   )
 }

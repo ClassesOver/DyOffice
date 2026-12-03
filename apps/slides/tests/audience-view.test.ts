@@ -2,7 +2,8 @@ import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { RenderSlide } from '@genoffice/pptx-render'
-import type { AnimationItem, ShowSyncState } from '../src/shared/ipc'
+import type { AnimationItem, ShowInkEvent, ShowSyncState } from '../src/shared/ipc'
+import type { ShowInkState } from '../src/renderer/components/ShowInk'
 import type { AnimPlayer } from '../src/renderer/components/AnimatedSlide'
 
 vi.mock('react-konva', () => {
@@ -14,7 +15,9 @@ vi.mock('../src/renderer/components/AnimatedSlide', async importOriginal => ({
   AnimatedSlideStage: ({ states }: Pick<AnimPlayer, 'states'>) =>
     createElement('output', null, states.get('title')?.hidden ? 'hidden' : 'visible'),
 }))
-vi.mock('../src/renderer/components/ShowInk', () => ({ InkLayer: () => null }))
+vi.mock('../src/renderer/components/ShowInk', () => ({
+  InkLayer: ({ strokes, laser }: ShowInkState) => createElement('samp', null, JSON.stringify({ strokes, laser })),
+}))
 
 import { AudienceView } from '../src/renderer/components/AudienceView'
 
@@ -49,5 +52,39 @@ it('loads the synced desktop audience slide first and reapplies edits at the sam
     expect(container.querySelector('output')?.textContent).toBe('visible')
   } finally {
     await act(async () => { finishBackground([]); root.unmount() })
+  }
+})
+
+it('mirrors desktop pen and laser events until the presenter clears ink or turns the page', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const slide = { widthPx: 960, heightPx: 540, nodes: [] } as unknown as RenderSlide
+  const initial: ShowSyncState = { idx: 0, fresh: true, played: 0, playing: false, black: false, ended: false }
+  let ink!: (event: ShowInkEvent) => void
+  let sync!: (state: ShowSyncState) => void
+  vi.stubGlobal('slidesApi', {
+    getRenderSlides: async () => [slide, slide], getAnimations: async () => [],
+    getTransition: async () => 'none', getShapeKeys: async () => [], audienceReady: async () => initial,
+    onShowInk: (listener: typeof ink) => { ink = listener; return () => {} },
+    onShowSync: (listener: typeof sync) => { sync = listener; return () => {} },
+  })
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const shownInk = () => JSON.parse(container.querySelector('samp')!.textContent!)
+  try {
+    await act(async () => { root.render(createElement(AudienceView)) })
+    act(() => {
+      ink({ type: 'stroke-start', color: 'red', x: 0.1, y: 0.2 })
+      ink({ type: 'stroke-move', x: 0.3, y: 0.4 })
+      ink({ type: 'laser', x: 0.7, y: 0.8 })
+    })
+    expect(shownInk()).toEqual({ strokes: [{ color: 'red', points: [0.1, 0.2, 0.3, 0.4] }], laser: { x: 0.7, y: 0.8 } })
+    act(() => { ink({ type: 'clear' }) })
+    expect(shownInk()).toEqual({ strokes: [], laser: null })
+    act(() => { ink({ type: 'stroke-start', color: 'red', x: 0.5, y: 0.6 }) })
+    expect(shownInk().strokes).toHaveLength(1)
+    await act(async () => { sync({ ...initial, idx: 1 }) })
+    expect(shownInk()).toEqual({ strokes: [], laser: null })
+  } finally {
+    act(() => root.unmount())
   }
 })

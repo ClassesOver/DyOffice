@@ -17,7 +17,7 @@ import { AnimatedSlideStage, useAnimPlayer } from './AnimatedSlide'
 import { ShowMediaLayer } from './ShowMediaLayer'
 import { useI18n } from '../i18n/locale'
 import { MorphStage } from './MorphStage'
-import { InkLayer, type InkStroke } from './ShowInk'
+import { InkLayer, type InkStroke, type ShowInkState } from './ShowInk'
 import { mergeBroadcastUpdate } from '../../shared/slide-update'
 import { useShowPageData } from '../use-show-page-data'
 import { setImageSource } from '../image-loader'
@@ -98,6 +98,32 @@ export function AudienceView() {
   const sync = useShowSync()
   const index = sync && slides?.[sync.idx] ? sync.idx : undefined
   const animations = useShowPageData(slides ?? EMPTY_SLIDES, index, readAnimations)
+  const [strokes, setStrokes] = useState<InkStroke[]>([])
+  const [laser, setLaser] = useState<{ x: number; y: number } | null>(null)
+  useLayoutEffect(() => {
+    setStrokes([])
+    setLaser(null)
+  }, [sync?.idx])
+  useEffect(() => {
+    const offInk = window.slidesApi.onShowInk((ev) => {
+      if (ev.type === 'clear') {
+        setStrokes([])
+        setLaser(null)
+      } else if (ev.type === 'laser') {
+        setLaser(ev.x < 0 ? null : { x: ev.x, y: ev.y })
+      } else if (ev.type === 'stroke-start') {
+        setStrokes((ss) => [...ss, { color: ev.color, points: [ev.x, ev.y] }])
+      } else if (ev.type === 'stroke-move') {
+        setStrokes((ss) => {
+          const last = ss[ss.length - 1]
+          if (!last) return ss
+          return [...ss.slice(0, -1), { ...last, points: [...last.points, ev.x, ev.y] }]
+        })
+      }
+    })
+    return offInk
+  }, [])
+
   // Document load: session already shared; retry covers the occasional timing where the window beats the sharing
   useEffect(() => {
     let stop = false
@@ -135,10 +161,11 @@ export function AudienceView() {
     [],
   )
 
-  return <AudienceScreen target={window} slides={slides} images={images} sync={sync} animations={animations.get(index!)} />
+  return <AudienceScreen target={window} slides={slides} images={images} sync={sync} animations={animations.get(index!)} ink={{ strokes, laser }} />
 }
 
 export interface BrowserAudienceDeck {
+  ink: ShowInkState
   slides: RenderSlide[]
   images: Map<string, HTMLImageElement>
   animationsForSlide: (index: number) => AnimationItem[] | undefined
@@ -146,11 +173,12 @@ export interface BrowserAudienceDeck {
 
 export function BrowserAudienceView({ target, deck }: { target: Window; deck: BrowserAudienceDeck }) {
   const sync = useShowSync()
-  return <AudienceScreen target={target} slides={deck.slides} images={deck.images} sync={sync}
+  return <AudienceScreen target={target} slides={deck.slides} images={deck.images} sync={sync} ink={deck.ink}
     animations={sync ? deck.animationsForSlide(sync.idx) : undefined} />
 }
 
-function AudienceScreen({ target, slides, images, sync, animations }: {
+function AudienceScreen({ target, slides, images, sync, animations, ink }: {
+  ink: ShowInkState
   target: Window
   slides: RenderSlide[] | null
   images: Map<string, HTMLImageElement>
@@ -166,8 +194,6 @@ function AudienceScreen({ target, slides, images, sync, animations }: {
     nonce: 0,
   })
   const [morph, setMorph] = useState<{ fromIdx: number; toIdx: number; nonce: number } | null>(null)
-  const [strokes, setStrokes] = useState<InkStroke[]>([])
-  const [laser, setLaser] = useState<{ x: number; y: number } | null>(null)
 
   useEffect(() => {
     if (!slides) return
@@ -182,26 +208,6 @@ function AudienceScreen({ target, slides, images, sync, animations }: {
       cancelled = true
     }
   }, [slides])
-
-  useEffect(() => {
-    const offInk = window.slidesApi.onShowInk((ev) => {
-      if (ev.type === 'clear') {
-        setStrokes([])
-        setLaser(null)
-      } else if (ev.type === 'laser') {
-        setLaser(ev.x < 0 ? null : { x: ev.x, y: ev.y })
-      } else if (ev.type === 'stroke-start') {
-        setStrokes((ss) => [...ss, { color: ev.color, points: [ev.x, ev.y] }])
-      } else if (ev.type === 'stroke-move') {
-        setStrokes((ss) => {
-          const last = ss[ss.length - 1]
-          if (!last) return ss
-          return [...ss.slice(0, -1), { ...last, points: [...last.points, ev.x, ev.y] }]
-        })
-      }
-    })
-    return offInk
-  }, [])
 
   useEffect(() => {
     const onResize = () => setSize({ w: target.innerWidth, h: target.innerHeight })
@@ -269,8 +275,6 @@ function AudienceScreen({ target, slides, images, sync, animations }: {
         setMorph(null)
         setAnim((a) => ({ kind, nonce: a.nonce + 1 }))
       }
-      setStrokes([])
-      setLaser(null)
     }
     // player.seek has a stable reference
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -333,7 +337,7 @@ function AudienceScreen({ target, slides, images, sync, animations }: {
               </div>
             </div>
           )}
-          <InkLayer strokes={strokes} laser={laser} width={fitW} height={fitH} />
+          <InkLayer {...ink} width={fitW} height={fitH} />
         </div>
       )}
       {!sync.ended && (sync.black || sync.white) && (
