@@ -3,6 +3,7 @@ import {isEncryptedOfficeFormat,type EncryptedOfficeFormat} from '../../../../pa
 import {workspaceConversionTarget,type ConvertedCopyDestination} from '../../../../packages/web-contracts/src/file-imports'
 export type SessionEndReason='expired'|'logout_failed'
 export class IncorrectOfficeUploadPassword extends Error {}
+const isLocalApiPath=(path:string)=>path.startsWith('/api/v1/')&&!path.includes('\\')&&!path.includes('#')
 /** Local mode only: HttpOnly session cookies, ephemeral CSRF, no bearer/JSON fallback. */
 export function createLocalShellClient(send:typeof fetch=fetch) {
  let csrf:string|undefined
@@ -24,7 +25,7 @@ export function createLocalShellClient(send:typeof fetch=fetch) {
   pending.clear()
  }
  async function perform<T=unknown>(path:string,method='GET',body?:unknown,stamp=generation,sessionProof?:string,signal?:AbortSignal,decode?: (response:Response)=>Promise<T>,encryptedFormat?:EncryptedOfficeFormat):Promise<T>{
-  if(!path.startsWith('/api/v1/')||path.includes('\\')||path.includes('#'))throw new Error('Expected same-origin local API path')
+  if(!isLocalApiPath(path))throw new Error('Expected same-origin local API path')
   assertCurrent(stamp)
   signal?.throwIfAborted()
   const write=!['GET','HEAD'].includes(method)
@@ -73,6 +74,13 @@ export function createLocalShellClient(send:typeof fetch=fetch) {
    }
    return {
     proof:csrfToken,
+    postOnClose(path:string,body:unknown){
+     if(stamp!==generation||authTransition||!isLocalApiPath(path))return
+     // Start synchronously on pagehide. The editor disposes its ordinary requests immediately afterward.
+     void send(path,{method:'POST',credentials:'same-origin',redirect:'error',keepalive:true,
+       headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify(body)})
+       .then(response=>response.body?.cancel()).catch(()=>{})
+    },
     async request<T=unknown>(path:string,method='GET',body?:unknown,requestSignal?:AbortSignal,encryptedFormat?:EncryptedOfficeFormat){
      const result=await perform<T>(path,method,body,stamp,csrfToken,requestSignal,undefined,encryptedFormat)
      await verifySession(requestSignal)

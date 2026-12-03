@@ -202,3 +202,31 @@ test('two editor loops alternate follow-ups on one thread and both drop the old 
   assert.equal(pc.requests.length+mobile.requests.length,5)
   assert.equal(reopened.requests.length,0)
 })
+
+test('an unload interruption preserves the last shared text and leaves a concurrent device turn running',async t=>{
+  const f=await fileFixture(t)
+  const {file:{fileId}}=await importFile(f,f.alice.token,await docxBytes())
+  const phone=(await f.sessions.login('alice',password)).token
+  const sync=(token,updates)=>f.files.syncAssistantChat(token,fileId,{thread:0,updates})
+  const start=text=>{
+    const turnId=randomUUID()
+    return [{turnId,role:'user',state:'done',seq:0,text:'Question'},
+      {turnId,role:'assistant',state:'streaming',seq:3,text}]
+  }
+  const desktopTurn=start('中文段落'.repeat(6000)),phoneTurn=start('Phone is still answering')
+  await Promise.all([sync(f.alice.token,desktopTurn),sync(phone,phoneTurn)])
+  const interrupt={turnId:desktopTurn[0].turnId,role:'assistant',state:'failed',seq:4}
+  await sync(f.alice.token,[interrupt])
+  const reply=await sync(f.alice.token,[interrupt,{...interrupt,turnId:randomUUID()}])
+  const states=reply.messages.filter(m=>m.role==='assistant').map(m=>[m.turnId,m.state,m.text])
+  assert.equal(states.length,2)
+  assert.deepEqual(states.find(([id])=>id===interrupt.turnId),[interrupt.turnId,'failed',desktopTurn[1].text])
+  assert.deepEqual(states.find(([id])=>id===phoneTurn[0].turnId),[phoneTurn[0].turnId,'streaming',phoneTurn[1].text])
+  await sync(phone,[{...phoneTurn[1],state:'done',seq:4,text:'Finished on phone'}])
+  const done=await sync(phone,[{...interrupt,turnId:phoneTurn[0].turnId,seq:5}])
+  const final=done.messages.find(m=>m.turnId===phoneTurn[0].turnId&&m.role==='assistant')
+  assert.deepEqual([final.state,final.text],['done','Finished on phone'])
+  for(const invalid of [{...interrupt,state:'done'},{...interrupt,role:'user'}]){
+    assert.throws(()=>sync(phone,[invalid]),error=>error.statusCode===400)
+  }
+})

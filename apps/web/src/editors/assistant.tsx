@@ -88,7 +88,7 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
   let insertDisposed=false
   const analysisInsert=insertFormat?createAnalysisInsertSkill({format:insertFormat,request:bound.request,documents,deliveries,disposed:()=>insertDisposed,
     dataResults:()=>assistant.catalog.sourceMode==='read-only-analysis',images:()=>!!assistant.coding}):undefined
-  const fileChat=channelOptions?createFileChat(channelOptions.fileId,assistant.transport,bound.request):undefined
+  const fileChat=channelOptions?createFileChat(channelOptions.fileId,assistant.transport,bound.request,bound.postOnClose):undefined
   const conversationId=channelOptions?.conversationId??new URLSearchParams(location.search).get('channel')??undefined
   const channel=assistant.catalog.assistantChannels&&channelOptions&&conversationId
     ?createAssistantChannelClient({...channelOptions,conversationId,currentRunModel:assistant.currentRunModel,selectedModel:assistant.selected,request:bound.request,csrfToken:bound.proof}):undefined

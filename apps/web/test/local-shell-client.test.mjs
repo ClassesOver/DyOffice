@@ -85,7 +85,7 @@ test('logout fences a delayed prior-user response even when the transport ignore
 
 test('old CSRF response cannot dispatch a write after logout',async()=>{
  let firstCsrf,reads=0;const writes=[]
- const client=createLocalShellClient(async(path,init)=>{
+ const client=createLocalShellClient(async path=>{
   if(path.endsWith('/csrf')){reads++;return reads===1?new Promise(resolve=>{firstCsrf=resolve}):json({csrfToken:'new-session'})}
   writes.push(path);return new Response(null,{status:204})
  })
@@ -154,4 +154,25 @@ test('upload without an initiating workspace proof makes no request',async()=>{
  let calls=0;const client=createLocalShellClient(async()=>{calls++;throw Error('must not call')})
  await assert.rejects(client.upload(new File(['x'],'a.pdf'),undefined),{code:'stale_session'})
  assert.equal(calls,0)
+})
+
+test('a closing editor posts with its bound session before teardown and cannot post after invalidation',async()=>{
+ const proof='s'.repeat(43),calls=[]
+ const client=createLocalShellClient(async(path,init)=>{
+  if(path.endsWith('/session-proof'))return json({csrfToken:proof})
+  calls.push({path,init})
+  return json({})
+ })
+ const session=await client.bindSession(),path='/api/v1/files/file/assistant-chat'
+ const notice={thread:1,updates:[]}
+ session.postOnClose(path,notice)
+ client.invalidateSession()
+ session.postOnClose(path,notice)
+ assert.equal(calls.length,1)
+ const {init}=calls[0]
+ assert.equal(init.keepalive,true)
+ assert.equal(init.redirect,'error')
+ assert.equal(init.credentials,'same-origin')
+ assert.equal(init.headers['X-CSRF-Token'],proof)
+ assert.deepEqual(JSON.parse(init.body),notice)
 })

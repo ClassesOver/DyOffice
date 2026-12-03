@@ -445,8 +445,8 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
         }}>{chinese?'全屏放映':'Enter Full Screen'}</button>
       </>,audienceWindow.document.body)}
       {editorMounted ? <App host={hostProps} /> : showAssistant && sharedAssistant &&
-        <section className="ai-chat" aria-label={locale==='zh'?'Office 助手对话':'Office assistant conversation'}>
-          {sharedAssistant.workspace.conversation(null)}
+        <section className="dyoffice-slides-standby-chat" aria-label={locale==='zh'?'Office 助手对话':'Office assistant conversation'}>
+          <div className="ai-chat">{sharedAssistant.workspace.conversation(null)}</div>
           {historical&&!signed&&sharedAssistant.readOnlyWorkspace.composer&&<>
             <button type="button" onClick={()=>sharedAssistant?.workspace.fileHistory?.reset()}>{chinese?'新对话':'New chat'}</button>
             {sharedAssistant.readOnlyWorkspace.composer}

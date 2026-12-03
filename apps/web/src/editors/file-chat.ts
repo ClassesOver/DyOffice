@@ -15,7 +15,7 @@ function temporaryVerificationFailure(cause: unknown): boolean {
 
 /** The server owns the transcript. Only explicit foreground chat messages are
  * published; receiving messages never submits them to an editor or model. */
-export function createFileChat(fileId:string,transport:AgentTransport,request:Request){
+export function createFileChat(fileId:string,transport:AgentTransport,request:Request,postOnClose?:(path:string,body:unknown)=>void){
   const path='/api/v1/files/'+fileId+'/assistant-chat'
   const owner=new AbortController()
   const listeners=new Set<()=>void>(),threadListeners=new Set<()=>void>()
@@ -165,8 +165,24 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     for(const notify of listeners)notify()
     void refresh()
   }
+  function dispose(){
+    if(!closed&&!verifyBeforeWrite&&postOnClose){
+      for(const view of pending){
+        if(view.id===null)continue
+        // Send only explicit interruptions. A resumable turn can outlive the editor.
+        const updates=[...view.outbox.values()]
+          .filter(m=>m.role==='assistant'&&m.state==='failed')
+          .map(({turnId,role,state,seq})=>({turnId,role,state,seq}))
+        for(let index=0;index<updates.length;index+=8){
+          postOnClose(path,{thread:view.id,after:cursor,updates:updates.slice(index,index+8)})
+        }
+      }
+    }
+    unbind();closed=true;clearTimeout(timer);owner.abort()
+    pending.clear();switches.length=0;listeners.clear();threadListeners.clear()
+  }
   const unbind=bindFileChat(transport,start)
   void refresh()
   return {resume,reset,viewKey:()=>current.key,onThreadChange(listener:()=>void){threadListeners.add(listener);return ()=>{threadListeners.delete(listener)}},read:()=>remote,subscribe:(listener:()=>void)=>{listeners.add(listener);return ()=>{listeners.delete(listener)}},
-    dispose(){unbind();closed=true;clearTimeout(timer);owner.abort();pending.clear();switches.length=0;listeners.clear();threadListeners.clear()}}
+    dispose}
 }
