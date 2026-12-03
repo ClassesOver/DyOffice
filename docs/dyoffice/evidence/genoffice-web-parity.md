@@ -105,7 +105,7 @@ Chromium 将工作区的 `销售.xlsx` 改名后，从“本月数据”工作�
 
 PowerPoint 第二个标签页接管编辑后，第一个标签页可下载带有未保存备注的 PPTX 草稿。Chromium 按包含 80 个汉字、一个表情及 `-draft.pptx` 后缀的 255 字节文件名写入磁盘并读取备注 XML，同时核对接管会话的备注、原件修订及原件字节。[双标签页草稿恢复](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
 
-Word 的本地恢复草稿按 UTF-8 字节为 `-unsaved-draft.docx` 预留空间。Chromium 在加密文档的保存回执丢失后下载草稿，以含 77 个汉字和一个表情的建议名实际写入磁盘，再用原密码解密，读回服务器修订中尚未包含的正文。[加密草稿回归](../../../apps/web/test/native-docs/roundtrip.test.mjs)
+Word 的本地恢复草稿按 UTF-8 字节为 `-unsaved-draft.docx` 预留空间。Chromium 在加密文档的保存回执丢失后下载草稿。源文件名以 Windows 保留名 `CON.` 开头。浏览器建议的恢复文件名以 `_CON.` 开头，保留 75 个汉字和一个表情，连同后缀共 253 个 UTF-8 字节。测试用该名称写入磁盘，再用原密码解密，读回服务器修订中尚未包含的正文。[加密草稿回归](../../../apps/web/test/native-docs/roundtrip.test.mjs)
 
 Word 工作区标签页改名后，“另存为”建议当前名称。Chromium 将 `Revised minutes.docx` 导出为 `Revised minutes.html` 并核对未保存的正文，再以自选名称保存 DOCX。副本的 `word/document.xml` 和工作区重开后的编辑器均包含该正文，原件保持原修订。[Word 副本与重开回归](../../../apps/web/test/native-docs/roundtrip.test.mjs)
 

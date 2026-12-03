@@ -31,6 +31,11 @@ test('download preserves an emoji spanning the former 80-character cutoff',async
  await act(async()=>f.button().click())
  expect(filenames).toEqual([stem+'-unsaved-draft.docx'])
 })
+test('a dotted Windows device name produces a portable recovery filename',async()=>{
+ const f=await fixture(async()=>new Uint8Array([80,75]),undefined,undefined,'CON.minutes.docx')
+ await act(async()=>f.button().click())
+ expect(filenames).toEqual(['_CON.minutes-unsaved-draft.docx'])
+})
 test('pending duplicate clicks serialize once and removed editor cannot download',async()=>{
  let finish!:(bytes:Uint8Array)=>void
  const serialize=vi.fn(()=>new Promise<Uint8Array>(r=>finish=r)),f=await fixture(serialize)

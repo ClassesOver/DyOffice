@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import type {DocsEditorHandle} from '../../../docs/src/renderer/file-actions'
-import {fitExportStem} from '../../../../packages/ui/src/export-image-names'
+import {fitPortableStem} from '../../../../packages/ui/src/export-image-names'
 import type {DraftCopyAuthority} from './draft-copy-authority'
 type DraftEditor=Pick<DocsEditorHandle,'serialize'>
 type SealDraft=(bytes:Uint8Array)=>Promise<Uint8Array>
@@ -11,7 +11,7 @@ const copyText={
 function filename(name:string){
  const stem=name.replace(/\.docx$/i,'').replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g,' ').replace(/^\.+|\.+$/g,'').trim()||'document'
  const suffix='-unsaved-draft.docx'
- return fitExportStem(stem,suffix)+suffix
+ return fitPortableStem(stem,suffix)+suffix
 }
 /** No host save/lease/reconcile capability: only an explicitly requested local snapshot. */
 export function LocalDraftCopy({name,locale,getEditor,authority,seal}:{name:string;locale:'zh'|'en';getEditor():DraftEditor|null;authority:DraftCopyAuthority;seal?:SealDraft}){
