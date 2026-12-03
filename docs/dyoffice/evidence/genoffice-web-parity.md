@@ -24,6 +24,10 @@ PowerPoint 助手在发送前会先为本轮编辑打开撤销批次。Chromium 
 
 在等待文件对话历史时点击「停止」，本轮不会发起摘要请求。若摘要已经开始，停止后可以立即发送下一条消息，助手仍以完整的原始历史生成摘要。核心回归和 Web 面板组件回归使用模拟模型传输，覆盖只收到部分摘要以及旧请求延迟结束的情况。[核心回归](../../../packages/agent-core/tests/compaction-reset.test.ts) [Web 面板回归](../../../apps/web/test/shell/shared-editor-assistant.test.ts)
 
+### Word 助手在发送前停止
+
+Chromium 在读取私有技能正文时暂缓 HTTP 响应。点击「停止」后，在放行响应之前，输入框已恢复原文，停止按钮已消失。取消的请求未调用上游模型。随后发送时，已恢复的技能随消息到达 Provider Gateway，下一轮普通消息也成功结算。此回归使用模拟上游模型。组件测试另覆盖等待长文档加载时立即重试，以及保留用户在等待期间另写的草稿。[浏览器回归](../../../apps/web/test/native-docs/assistant.test.mjs) [Word 面板回归](../../../apps/docs/tests/ai-panel-collapse.test.ts)
+
 ### PDF 跨窗口新对话与未发送草稿
 
 在两个独立登录的 Chromium 窗口中打开同一 PDF，分别使用 1440 和 390 像素宽的视口。窄窗口输入草稿后，宽窗口新建对话。窄窗口清空旧消息并保留原草稿，模型请求数仍为两次。用户随后发送保留的草稿，模型请求包含新会话的上一条回答。刷新后两个窗口都只显示新会话的四条消息。此用例使用真实 PostgreSQL 和模拟模型。[跨窗口浏览器回归](../../../apps/web/test/local-browser/file-assistant-thread.test.mjs)

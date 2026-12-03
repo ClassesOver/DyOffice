@@ -449,7 +449,7 @@ export function AiPanel({
   /** Wall-clock start of the current run, drives the elapsed badge */
   const runStartedAtRef = useRef(0)
   /** a send waiting on a phased open's tail; Stop / New chat abort it before it runs */
-  const pendingSendRef = useRef<{ aborted: boolean } | null>(null)
+  const pendingSendRef = useRef<{ stop(): void } | null>(null)
   // snapshot of the starred files feeding the knowledge-base skill; refreshed
   // on mount and before each send so a freshly starred file is answerable
   const kbFilesRef = useRef<KbFileInfo[]>([])
@@ -1021,13 +1021,7 @@ export function AiPanel({
             setBusy(false)
             return
           }
-          const draft = recoverableDraftRef.current
-          recoverableDraftRef.current = undefined
-          if (draft && !composerTextRef.current && !attachmentsRef.current.length && !attachedSkillsRef.current.length) {
-            setInput(draft.text)
-            setAttachments(draft.attachments)
-            setAttachedSkills(draft.skills)
-          }
+          restoreRecoverableDraft()
           runImagesRef.current = new Map()
           const runToken = assistantRunTokenRef.current
           assistantRunTokenRef.current = undefined
@@ -1293,6 +1287,16 @@ export function AiPanel({
     })
   }, [assistantControl])
 
+  const restoreRecoverableDraft = () => {
+    const draft = recoverableDraftRef.current
+    recoverableDraftRef.current = undefined
+    if (draft && !composerTextRef.current && !attachmentsRef.current.length && !attachedSkillsRef.current.length) {
+      setInput(draft.text)
+      setAttachments(draft.attachments)
+      setAttachedSkills(draft.skills)
+    }
+  }
+
   const runWith = (
     instruction: string,
     displayInstruction = instruction,
@@ -1356,7 +1360,17 @@ export function AiPanel({
     setBusy(true)
     // claimed before the async image read so Stop / New chat can flag this send at any point
     const generation = currentDocGeneration()
-    const pending = { aborted: false }
+    recoverableDraftRef.current = transport && composerDraft !== undefined
+      ? { text: composerDraft, attachments: sentAtts, skills: sentSkills }
+      : undefined
+    const pending = {
+      stop() {
+        pendingSendRef.current = null
+        restoreRecoverableDraft()
+        patchLastAssistant({ streaming: false, text: t('aiStopped') })
+        setBusy(false)
+      },
+    }
     pendingSendRef.current = pending
     persistMessage('user', instruction, undefined, sentAtts, scope)
     // a rejected image read must not strand the run (busy would stay true forever): degrade to a no-image send
@@ -1368,16 +1382,14 @@ export function AiPanel({
       })
       // a phased open still streaming its tail: the context must describe the whole document
       .then(async (images) => {
+        if (pendingSendRef.current !== pending) return
         await Promise.all([waitForFullContent(), refreshKbFiles()])
-        const modelInstruction = !pending.aborted && pendingSendRef.current === pending
-          ? await withSkillBodies(instruction, sentSkills)
-          : instruction
-        // a newer send (after New chat) owns the panel now: leave its state alone
+        if (pendingSendRef.current !== pending) return
+        const modelInstruction = await withSkillBodies(instruction, sentSkills)
         if (pendingSendRef.current !== pending) return
         pendingSendRef.current = null
-        // the wait ended because another document replaced this one, or the
-        // user stopped / reset the chat meanwhile: nothing to run
-        if (pending.aborted || currentDocGeneration() !== generation) {
+        if (currentDocGeneration() !== generation) {
+          recoverableDraftRef.current = undefined
           setChat((prev) =>
             prev.filter(
               (m, i) => !(i === prev.length - 1 && m.role === 'assistant' && m.streaming),
@@ -1388,15 +1400,12 @@ export function AiPanel({
         }
         const runToken = assistantControl?.beginRun?.(instruction, continuationToken)
         if (assistantControl?.beginRun && !runToken) {
+          restoreRecoverableDraft()
           patchLastAssistant({streaming: false})
           setBusy(false)
           return
         }
         assistantRunTokenRef.current = runToken
-        const draft = composerDraft
-        recoverableDraftRef.current = transport && draft !== undefined
-          ? { text: draft, attachments: sentAtts, skills: sentSkills }
-          : undefined
         if (transport) runImagesRef.current = images
         if(handoff)return loop.runDocumentHandoff(modelInstruction,handoff)
         const attached = [...images.values()]
@@ -1465,7 +1474,7 @@ export function AiPanel({
 
   const cancel = () => {
     msgQueue.hold()
-    if (pendingSendRef.current) pendingSendRef.current.aborted = true
+    pendingSendRef.current?.stop()
     recovering.current?.abort()
     loopRef.current?.cancel()
   }
@@ -1527,10 +1536,8 @@ export function AiPanel({
     assistantControl?.resetConversation?.()
     assistantRunTokenRef.current = undefined
     msgQueue.clear()
-    if (pendingSendRef.current) {
-      pendingSendRef.current.aborted = true
-      pendingSendRef.current = null
-    }
+    pendingSendRef.current = null
+    recoverableDraftRef.current = undefined
     abandonWriter()
     loopRef.current?.reset()
     setBusy(false)
