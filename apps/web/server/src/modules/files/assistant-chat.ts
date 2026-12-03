@@ -1,3 +1,4 @@
+import {TEXT_ATTACHMENT_EXTENSIONS} from '../../../../../../packages/file-parse/src/text-extensions.ts'
 import type { PrincipalTransactions } from '../../db/context.ts'
 import { authError } from '../auth/sessions.ts'
 import { uuidSchema } from './http-schema.ts'
@@ -18,7 +19,7 @@ export const chatBodySchema={type:'object',additionalProperties:false,properties
     }},
     attachments:{type:'array',maxItems:20,items:{type:'object',additionalProperties:false,required:['name','ext','sizeBytes'],properties:{
       name:{type:'string',minLength:1,maxLength:255},ext:{type:'string',pattern:'^[a-z0-9]{1,12}$'},
-      sizeBytes:{type:'integer',minimum:1,maximum:maxAttachmentBytes},
+      sizeBytes:{type:'integer',minimum:0,maximum:maxAttachmentBytes},
     }}},
   }}},
 }}
@@ -46,7 +47,7 @@ export function syncFileAssistantChat(tx:PrincipalTransactions,token:string,file
       m.attachments.some(a=>!a||Object.keys(a).some(key=>!['name','ext','sizeBytes'].includes(key))||
         typeof a.name!=='string'||!a.name.length||a.name.length>255||a.name.includes('\0')||
         typeof a.ext!=='string'||!/^[a-z0-9]{1,12}$/.test(a.ext)||
-        !Number.isSafeInteger(a.sizeBytes)||a.sizeBytes<1||a.sizeBytes>maxAttachmentBytes)))throw authError(400)
+        !Number.isSafeInteger(a.sizeBytes)||a.sizeBytes<0||(a.sizeBytes===0&&!TEXT_ATTACHMENT_EXTENSIONS.has(a.ext))||a.sizeBytes>maxAttachmentBytes)))throw authError(400)
   }
   return runFileTransaction(tx,token,updates.length?'files:write':'files:read',async(c,p)=>{
     await loadFile(c,p,id,false,updates.length?'UPDATE':'SHARE')

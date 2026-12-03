@@ -1664,6 +1664,12 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
   assert.equal(requests.length,1)
  }finally{release()}
  await reply(1)
+ await composer.evaluate(input=>{
+  const transfer=new DataTransfer()
+  transfer.items.add(new File([],'blank.md',{type:'text/markdown'}))
+  input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}))
+ })
+ await expect(assistant.getByRole('button',{name:'Remove attachment blank.md'})).toBeVisible()
  await assistant.getByRole('button',{name:'Send',exact:true}).click()
  await reply(2)
  assert.match(requests[1],/Keep this draft\..*extract the key points/s)
@@ -1727,6 +1733,9 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
  await page.reload()
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
  if(!await assistant.isVisible())await action('Open AI assistant').click()
+ const restoredAttachment=assistant.locator('.ai-msg-user').filter({hasText:'Keep this draft.'}).locator('.ai-attachment-card')
+ await expect(restoredAttachment).toHaveAttribute('title','blank.md')
+ await expect(restoredAttachment.locator('.ai-attachment-card-size')).toHaveText('0.00 KB')
  await expect(sent.locator('.ai-msg-scope-text')).toHaveText('Selected text for the assistant')
  await expect(sent.locator('.ai-msg-scope-label')).toHaveText('Selected on page 1: 5 words')
  await expect(assistant.locator('.ai-msg-user').filter({hasText:'Please summarize the main content of this document.'}).locator('.ai-msg-scope')).toHaveCount(0)

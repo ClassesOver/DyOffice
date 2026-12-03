@@ -26,6 +26,19 @@ function transcript({gate,pageSize=32}={}){
 }
 const texts=messages=>messages.map(message=>message.text)
 
+test('reopening file chat restores empty text attachments alongside nonempty files',async t=>{
+  const server=transcript(),transport={}
+  const local=createFileChat('file',transport,server.request)
+  t.after(()=>local.dispose())
+  const attachments=[{name:'空白.md',ext:'md',sizeBytes:0},{name:'notes.txt',ext:'txt',sizeBytes:4}]
+  const turn=startFileChat(transport,{text:'Read the notes',attachments:[...attachments,{name:'invalid.pdf',ext:'pdf',sizeBytes:0}]},{})
+  await turn.history()
+  const reopened=createFileChat('file',{},server.request)
+  t.after(()=>reopened.dispose())
+  await reopened.resume(turn.turnId,{})
+  assert.deepEqual(reopened.read().find(message=>message.role==='user').attachments,attachments)
+})
+
 test('reset hides earlier turns from the open page and model while preserving file history',async t=>{
   const server=transcript(),transport={}
   server.add('archived','partial','streaming')

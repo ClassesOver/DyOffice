@@ -1,3 +1,4 @@
+import {TEXT_ATTACHMENT_EXTENSIONS} from '../../../../packages/file-parse/src/text-extensions'
 import {bindFileChat,type AgentMessage,type AgentTransport,type FileChatTurn,type VisibleChatAttachment,type VisibleChatMessage} from '@genoffice/agent-core'
 
 type Message={turnId:string;role:'user'|'assistant';text:string;seq:number;state:'streaming'|'done'|'failed';sender?:'dsh';scope?:VisibleChatMessage['scope'];attachments?:VisibleChatAttachment[]}
@@ -89,7 +90,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     local.add(turnId)
     const attachments=message.attachments?.slice(0,20).map(({name,ext,sizeBytes})=>({
       name:name.replace(/\0/g,'').slice(0,255).replace(/[\uD800-\uDBFF]$/u,''),ext,sizeBytes,
-    })).filter(a=>a.name&&/^[a-z0-9]{1,12}$/.test(a.ext)&&Number.isSafeInteger(a.sizeBytes)&&a.sizeBytes>0&&a.sizeBytes<=50*1024*1024)
+    })).filter(a=>a.name&&/^[a-z0-9]{1,12}$/.test(a.ext)&&Number.isSafeInteger(a.sizeBytes)&&(a.sizeBytes>0||(a.sizeBytes===0&&TEXT_ATTACHMENT_EXTENSIONS.has(a.ext)))&&a.sizeBytes<=50*1024*1024)
     // Only the visible quote is part of the transcript; the model's selection context can be much larger.
     const quote=message.scope
     const cleanQuote=(value:string,limit:number)=>value.replace(/\0/g,'').slice(0,limit).replace(/[\uD800-\uDFFF]/gu,'�')

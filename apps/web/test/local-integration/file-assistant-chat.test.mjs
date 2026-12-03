@@ -15,13 +15,14 @@ test('two authenticated sessions share a file conversation without replaying, re
   const post=(token,body,id=fileId,proof=csrf.sessionToken(token))=>f.app.inject({method:'POST',url:'/api/v1/files/'+id+'/assistant-chat',
     headers:{origin,cookie:SESSION_COOKIE+'='+token,'x-csrf-token':proof},payload:body})
   const turnId=randomUUID(),question={turnId,role:'user',sender:'dsh',text:'Hello',seq:0,state:'done'}
-  const attachments=[{name:'季度报告.docx',ext:'docx',sizeBytes:20040}]
+  const attachments=[{name:'季度报告.docx',ext:'docx',sizeBytes:20040},{name:'空白.md',ext:'md',sizeBytes:0}]
   const assistant={turnId,role:'assistant',text:'Working',seq:0,state:'streaming'}
   assert.equal((await post(f.alice.token,{updates:[question]},fileId,'invalid')).statusCode,403)
   assert.equal((await post(f.bob.token,{})).statusCode,404)
   assert.equal((await post(f.alice.token,{updates:[{...assistant,sender:'dsh'}]})).statusCode,400)
   assert.equal((await post(f.alice.token,{updates:[{...assistant,toolArguments:{private:true}}]})).statusCode,400)
   assert.equal((await post(f.alice.token,{updates:[{...assistant,attachments}]})).statusCode,400)
+  assert.equal((await post(f.alice.token,{updates:[{...question,attachments:[{name:'invalid.pdf',ext:'pdf',sizeBytes:0}]}]})).statusCode,400)
   const scope={label:'Page 1 · 2 words',text:'Quoted passage'}
   for(const update of [{...assistant,scope},{...question,scope:{...scope,text:'x'.repeat(202)}},{...question,scope:{...scope,text:'invalid\0quote'}}]){
     assert.equal((await post(f.alice.token,{updates:[update]})).statusCode,400)
