@@ -7,6 +7,7 @@ import {fileFixture,docxBytes,importFile} from '../helpers/files.mjs'
 import {backgroundDocumentBytes} from '../helpers/background-documents.mjs'
 import {restrictedOrigin} from '../helpers/restricted.mjs'
 import {createAssistantChannelService} from '../../server/src/modules/assistant-channel/service.ts'
+import {createPrincipalTransactions} from '../../server/src/db/context.ts'
 import {createCodingTaskRecoveryStore} from '../../server/src/modules/coding/task-recovery-store.ts'
 import {createCsrfService} from '../../server/src/modules/auth/csrf.ts'
 import {registerAssistantChannelRoutes} from '../../server/src/modules/assistant-channel/routes.ts'
@@ -267,6 +268,36 @@ test('task runtime status distinguishes executors with colliding IDs and enforce
   c.query("UPDATE task_runtime_codex SET lease_until=clock_timestamp()-interval '1 second' WHERE turn_id=$1",[f.taskId]))
  assert.equal((await coding.events(f.alice.token,f.file.fileId,f.taskId,0)).state,'unknown_outcome')
  assert.equal((await query(f.alice.token))[0].state,'queued')
+})
+test('the assistant channel becomes available after a temporary error in its first business pool check',async t=>{
+ const f=await queued(t)
+ const transactions=createPrincipalTransactions({pool:f.businessPool,deploymentId:f.deploymentId})
+ const service=createAssistantChannelService({transactions,credentialKey:f.csrfKey})
+ const query=t.mock.method(f.businessPool,'query')
+ const disconnect=Object.assign(Error('Database connection reset'),{code:'ECONNRESET'})
+ query.mock.mockImplementationOnce(async()=>{throw disconnect})
+ const read=()=>service.snapshot(f.alice.token,f.conversationId)
+ const rejected=await Promise.allSettled([read(),read()])
+ for(const result of rejected){assert.equal(result.status,'rejected');assert.equal(result.reason,disconnect)}
+ assert.equal(query.mock.callCount(),1)
+ assert.equal((await read()).conversationId,f.conversationId)
+ const verified=query.mock.callCount()
+ assert.equal((await read()).conversationId,f.conversationId)
+ assert.equal(query.mock.callCount(),verified)
+})
+test('a worker retries its initial database check after a transient disconnect',async t=>{
+ const f=await queued(t)
+ const query=t.mock.method(f.workerPool,'query')
+ const disconnect=Object.assign(Error('Database connection reset'),{code:'ECONNRESET'})
+ query.mock.mockImplementationOnce(async()=>{throw disconnect})
+ let answers=0
+ const runner=f.runner(async()=>{answers++;return 'Read after reconnect'})
+ await assert.rejects(runner.runOnce(),error=>error===disconnect)
+ assert.equal((await f.service.memberTask(f.member.token,f.taskId)).state,'queued')
+ assert.equal(await runner.runOnce(),true)
+ assert.equal(await runner.runOnce(),false)
+ assert.equal((await f.service.memberTask(f.member.token,f.taskId)).state,'succeeded')
+ assert.equal(answers,1)
 })
 test('two server instances execute a durable queued task once',async t=>{
  const f=await queued(t);let calls=0

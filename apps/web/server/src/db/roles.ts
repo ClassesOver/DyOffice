@@ -114,7 +114,18 @@ export async function provisionRuntimeRoles(pool: Pool, options: { authRole: str
   } finally { connection.release(discard) }
 }
 
-export async function assertRuntimePool(pool: Pool, kind: 'auth' | 'business' | 'worker') {
+type RuntimePoolKind = 'auth' | 'business' | 'worker'
+
+/** Share the initial role check across callers. A failed check leaves the next call free to retry. */
+export function createRuntimePoolCheck(pool: Pool, kind: RuntimePoolKind) {
+  let pending: ReturnType<typeof assertRuntimePool> | undefined
+  return () => pending ??= assertRuntimePool(pool, kind).catch(error => {
+    pending = undefined
+    throw error
+  })
+}
+
+export async function assertRuntimePool(pool: Pool, kind: RuntimePoolKind) {
   const { rows: [role] } = await pool.query('SELECT current_user AS name,session_user AS login,current_schema() AS schema,rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,rolreplication,rolinherit FROM pg_roles WHERE rolname=current_user')
   if (role.name !== role.login || ['rolsuper','rolbypassrls','rolcreatedb','rolcreaterole','rolreplication','rolinherit'].some(key => role[key])) throw new Error('Runtime connection must use a restricted login role')
   const inherited = await pool.query('SELECT 1 FROM pg_roles WHERE rolname<>current_user AND pg_has_role(current_user,oid,\'MEMBER\')')

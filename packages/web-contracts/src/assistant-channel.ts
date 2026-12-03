@@ -2,7 +2,7 @@ import type {ContinuationOrigin} from './task-continuation.ts'
 import type {HarnessDataInputs} from './harness-data.ts'
 export const dshTokenExpiryOptions:readonly number[]=[60,1440,10080,43200]
 export const defaultDshTokenExpiryMinutes = 1440
-export const CHANNEL_LIMITS=Object.freeze({maxContentBytes:32768,maxMembers:4,maxActiveTasks:32,maxDepth:4,maxChildren:16,deadlineMs:600000})
+export const CHANNEL_LIMITS=Object.freeze({maxContentBytes:32768,maxActionBytes:65536,maxMembers:4,maxActiveTasks:32,maxDepth:4,maxChildren:16,deadlineMs:600000})
 export type TaskState='queued'|'running'|'waiting_peer'|'cancel_requested'|'succeeded'|'failed'|'cancelled'|'unknown_outcome'
 export type AgentCapability='chat'|'office.read'|'harness.execute'
 export type AgentAction=

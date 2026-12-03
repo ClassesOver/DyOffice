@@ -1,7 +1,7 @@
 import { streamTaskEvents } from '../tasks/event-stream.ts'
 import type {FastifyInstance,FastifyRequest} from 'fastify'
 import {cookies,uniqueHeader,type createCsrfService} from '../auth/csrf.ts'
-import {channelObject as object,channelUuid as uuid,decodeContinuationOrigin,decodeDelegationOrigin,decodeAgentAction} from '../../../../../../packages/web-contracts/src/assistant-channel.ts'
+import {CHANNEL_LIMITS,channelObject as object,channelUuid as uuid,decodeContinuationOrigin,decodeDelegationOrigin,decodeAgentAction} from '../../../../../../packages/web-contracts/src/assistant-channel.ts'
 import type {createHarnessDataAccess} from '../coding/data-access.ts'
 import type {createAssistantChannelService} from './service.ts'
 import type {ObjectStore} from '../../storage/object-store.ts'
@@ -83,7 +83,7 @@ export function registerAssistantChannelRoutes(app:FastifyInstance,service:Retur
    if(operation==='yield')return service.yieldTask(credential,id,{taskId:uuid(value.taskId),claimId:uuid(value.claimId),connectionEpoch:value.connectionEpoch as number,childTaskIds:value.childTaskIds as string[]})
    return service.reconcile(credential,id,{taskId:uuid(value.taskId),claimId:uuid(value.claimId),connectionEpoch:value.connectionEpoch as number,outcome:value.outcome as 'succeeded'|'failed'|'cancelled',summary:value.summary as string})
   })
-  api.post(base+'/actions',{bodyLimit:65536},request=>service.submit({kind:'owner',token:owner(request)},decodeAgentAction(request.body)))
+  api.post(base+'/actions',{bodyLimit:CHANNEL_LIMITS.maxActionBytes},request=>service.submit({kind:'owner',token:owner(request)},decodeAgentAction(request.body)))
   api.post(base+'/applications',{bodyLimit:8192},request=>{
    const value=body(request,['inviteToken','name','kind'])
    return service.apply(value.inviteToken as string,{displayName:value.name as string,kind:value.kind as string})
@@ -183,7 +183,7 @@ export function registerAssistantChannelRoutes(app:FastifyInstance,service:Retur
    if(operation==='yield')return service.yieldTask(credential,id,{taskId:uuid(value.taskId),claimId:uuid(value.claimId),connectionEpoch:value.connectionEpoch as number,childTaskIds:value.childTaskIds as string[]})
    return service.reconcile(credential,id,{taskId:uuid(value.taskId),claimId:uuid(value.claimId),connectionEpoch:value.connectionEpoch as number,outcome:value.outcome as 'succeeded'|'failed'|'cancelled',summary:value.summary as string})
   })
-  api.post<{Params:{id:string}}>(base+'/members/:id/actions',{bodyLimit:65536},async request=>{
+  api.post<{Params:{id:string}}>(base+'/members/:id/actions',{bodyLimit:CHANNEL_LIMITS.maxActionBytes},async request=>{
    const {snapshot,credential}=await member(request,request.params.id),value=decodeAgentAction(request.body)
    if(value.conversationId!==snapshot.conversationId)throw Object.assign(Error('Channel unavailable'),{statusCode:403})
    return service.submit(credential,value)

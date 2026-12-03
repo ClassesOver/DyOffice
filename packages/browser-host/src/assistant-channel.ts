@@ -3,7 +3,7 @@ import {followChannelEvents} from './channel-event-stream.ts'
 import type {SettingsRequest} from './preferences.ts'
 import type {AgentSkill} from '../../agent-core/src/skill.ts'
 import type {AssistantControl} from '../../ui/src/assistant-control.ts'
-import {decodeChannelDataInputs,type AgentReceipt,type ChannelTask} from '../../web-contracts/src/assistant-channel.ts'
+import {CHANNEL_LIMITS,decodeChannelDataInputs,type AgentReceipt,type ChannelTask} from '../../web-contracts/src/assistant-channel.ts'
 import {ASSISTANT_READ_TOOLS} from '../../web-contracts/src/assistant.ts'
 
 export interface ChannelSnapshot {
@@ -14,6 +14,8 @@ export interface ChannelSnapshot {
  tasks:ChannelTask[]
 }
 const base='/api/v1/assistant-channels'
+const encoder = new TextEncoder()
+const RESULT_EXCERPT_LENGTH = 6000
 export const REFRESH_GIVE_UP_MS=25_000
 const REFRESH_RETRY_MAX_MS=8_000
 /** Optional collaboration uses the existing editor's notification channel and
@@ -40,7 +42,7 @@ export function createAssistantChannelClient(options:{request:SettingsRequest;cs
    }else{
     if(result.cancelled)await sendAction('office',{kind:'cancel',taskId:parent.taskId})
     if(disposed||run.generation!==localGeneration||snapshot?.conversationId!==run.channelId)return
-    await sendAction('office',{kind:'result',taskId:parent.taskId,claimId:parent.claimId,connectionEpoch:parent.connectionEpoch,summary:(result.text||'Office run ended').slice(0,6000),outcome:result.cancelled||result.failed?'failed':'succeeded'})
+    await sendResult('office',parent,result.text.trim() ? result.text : 'Office run ended',result.cancelled||result.failed?'failed':'succeeded',RESULT_EXCERPT_LENGTH)
    }
    if(run.generation===localGeneration)await refresh()
   }catch{if(!disposed&&run.generation===localGeneration){error='Office task receipt unavailable; refresh its durable status.';notify()}}
@@ -68,7 +70,23 @@ export function createAssistantChannelClient(options:{request:SettingsRequest;cs
    }
   }
  }
- const sendAction=(to:string,action:unknown,requestId=crypto.randomUUID())=>request(base+'/actions','POST',{requestId,conversationId:snapshot!.conversationId,to,action})
+ const actionBody = <T>(to: string, action: T) => ({
+  requestId: crypto.randomUUID(), conversationId: snapshot!.conversationId, to, action,
+ })
+ const sendAction = (to: string, action: unknown) => request(base+'/actions','POST',actionBody(to,action))
+ function sendResult(to: string, task: ChannelTask, text: string, outcome: 'succeeded'|'failed', maxLength: number = CHANNEL_LIMITS.maxContentBytes) {
+  // JSONB cannot store NUL or unpaired surrogates. The Unicode regex preserves valid pairs.
+  const summary = text.replaceAll('\0','\uFFFD').replace(/[\uD800-\uDFFF]/gu,'\uFFFD')
+  const body = actionBody(to, {
+   kind: 'result', taskId: task.taskId, claimId: task.claimId, connectionEpoch: task.connectionEpoch, summary, outcome,
+  })
+  if (summary.length > maxLength || encoder.encode(summary).length > CHANNEL_LIMITS.maxContentBytes ||
+      encoder.encode(JSON.stringify(body)).length > CHANNEL_LIMITS.maxActionBytes) {
+   // Even a prefix made entirely of JSON escape sequences fits the action envelope.
+   body.action.summary = summary.slice(0, RESULT_EXCERPT_LENGTH - 1).replace(/[\uD800-\uDBFF]$/, '') + '…'
+  }
+  return request(base+'/actions','POST',body)
+ }
  function canResume(task:ChannelTask){
   const origin=task.continuationOrigin
   return !origin||matchesContinuation(origin,{revision:options.continuationRevision?.(),modelId:options.selectedModel?.(),callId:origin.callId})
@@ -147,13 +165,13 @@ export function createAssistantChannelClient(options:{request:SettingsRequest;cs
     const failure=result.cancelled?'Office task cancelled'
      :result.truncated?'Office model reached the output length limit'
      :result.turnLimit?'Office task reached the step limit':''
-    summary=failure||result.text||'Office task completed without findings'
+    summary=failure||(result.text.trim()?result.text:'Office task completed without findings')
     if(failure)outcome='failed'
    } catch {summary='Office delegated read could not complete';outcome='failed'}
    if(disposed||localGeneration!==taskGeneration||snapshot?.conversationId!==channelId)return
    // Persist a result once. A lost response is reconciled from the durable
    // snapshot; never automatically re-run a started Office task.
-   await sendAction(claim.from,{kind:'result',taskId:claim.taskId,claimId:claim.claimId,connectionEpoch:claim.connectionEpoch,summary,outcome})
+   await sendResult(claim.from,claim,summary,outcome)
   } catch {if(!disposed&&taskGeneration===localGeneration){error='Collaboration task unavailable; refresh its durable status.';notify()}}
   finally {if(taskGeneration===localGeneration){running=undefined;pumping=false;if(!disposed)void refresh()}}
  }

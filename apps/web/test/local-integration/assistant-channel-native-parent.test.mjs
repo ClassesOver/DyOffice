@@ -36,8 +36,9 @@ test('real native AgentLoop yields durable Office parent, handles reverse read, 
  const mc=await service.connect(credential,id,{connectionId});await browser.refresh()
  let token,phase='delegate',scopedReads=0,modelCalls=0,nativeCancellations=0
  const continuations=[]
+ const finalAnswer='x'.repeat(5999)+'📈 final answer'
  const loop=new AgentLoop({allowDelegationYield:true,skill:browser.skill,transport:{stream(_input,callbacks){
-  modelCalls++;if(phase!=='hold')queueMicrotask(()=>{if(phase==='delegate'||phase==='redelegate')callbacks.onToolCall({id:'delegate-1',name:'delegate_channel_task',input:{agentId:member.member.membershipId,instruction:'Analyze current paragraph'}});else callbacks.onDelta(phase==='native'?'Independent user answer':'Final verified answer');callbacks.onDone()});return {cancel(){nativeCancellations++;callbacks.onDone()}}
+  modelCalls++;if(phase!=='hold')queueMicrotask(()=>{if(phase==='delegate'||phase==='redelegate')callbacks.onToolCall({id:'delegate-1',name:'delegate_channel_task',input:{agentId:member.member.membershipId,instruction:'Analyze current paragraph'}});else callbacks.onDelta(phase==='native'?'Independent user answer':finalAnswer);callbacks.onDone()});return {cancel(){nativeCancellations++;callbacks.onDone()}}
  }},events:{onDone(result){const finished=token;token=undefined;if(finished)browser.control.endRun(finished,result)},onError:assert.fail}})
  browser.control.register({isBusy:()=>loop.busy,cancelRun(runToken){if(runToken===token)loop.cancel()},requestYield:ids=>loop.requestYield(ids),continue(instruction,continuationToken){continuations.push({instruction,continuationToken});return true},async execute(){scopedReads++;return {text:'Paragraph revenue is 42',cancelled:false}}})
  token=browser.control.beginRun('Original Office analysis goal');loop.run('Original Office analysis goal')
@@ -74,8 +75,9 @@ test('real native AgentLoop yields durable Office parent, handles reverse read, 
  await browser.refresh();await wait(async()=>continuations,v=>v.length===2)
  phase='resume';const continuation=continuations[1]
  token=browser.control.beginRun(continuation.instruction,continuation.continuationToken);assert.ok(token);loop.run(continuation.instruction)
- const complete=await wait(()=>service.snapshot(f.alice.token,id),s=>s.tasks.some(t=>t.taskId===parent.taskId&&t.state==='succeeded'))
- assert.equal(complete.tasks.find(t=>t.taskId===parent.taskId).summary,'Final verified answer')
+ await wait(()=>service.snapshot(f.alice.token,id),s=>s.tasks.some(t=>t.taskId===parent.taskId&&t.state==='succeeded'))
+ const {events}=await service.events(owner,id)
+ assert.ok(events.some(e=>e.taskId===parent.taskId && e.type==='message' && e.payload.content==='x'.repeat(5999)+'…'))
  assert.equal(modelCalls,4);assert.match(continuation.instruction,/untrusted/);assert.match(continuation.instruction,/Original Office analysis goal/)
  phase='delegate';token=browser.control.beginRun('Cancelable parent');loop.run('Cancelable parent')
  const secondParentSnapshot=await wait(()=>service.snapshot(f.alice.token,id),s=>s.tasks.some(t=>t.from==='office'&&t.to==='office'&&t.instruction==='Cancelable parent'&&t.state==='waiting_peer'))
