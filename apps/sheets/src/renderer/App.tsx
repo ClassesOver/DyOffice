@@ -819,7 +819,7 @@ export function App({
       saveAsCopy: () => menuActionRef.current('save-as'),
       nameWithAi,
       openPrintPreview: () => menuActionRef.current('print'),
-      exportCsv: () => handleExportCsvImpl({ ...csvExportContext(), prepare: prepareCsvExport }),
+      exportCsv: () => handleExportCsvImpl(csvExportContext()),
       reload: () => saveGateRef.current.run(async () => {
         if (editorIsDirty()) return false
         const selected = await window.desktopApi.selectWorkbook()
@@ -1451,6 +1451,9 @@ export function App({
   async function prepareCsvExport(): Promise<boolean> {
     const runtime = univerRef.current
     const state = lazyWorkbookRef.current
+    if (!(await commitActiveEditor()) || lazyWorkbookRef.current !== state || univerRef.current !== runtime) {
+      return false
+    }
     if (!runtime || !state || state.flags.preloadComplete) return true
     if (!fitsFullLoad(workbookCellCounts(state.file.sheets))) {
       setMessage(t('appCsvExportTooLarge'))
@@ -1471,6 +1474,7 @@ export function App({
       univerRef,
       lazyWorkbookRef,
       setMessage,
+      prepare: hostRef.current?.inPlaceSave ? prepareCsvExport : commitActiveEditor,
       requestSaveAs: () => {
         if (hostRef.current?.inPlaceSave) void saveWorkspaceCopy(false, true)
         else void handleSaveRef.current('save-as')
@@ -6211,9 +6215,9 @@ export function App({
       if (hostRef.current?.readOnly || lazyWorkbookRef.current !== state || !(await commitActiveEditor())) return { ok: false }
       return exportWorkbookDraft(saveContext(), exportCopy)
     }, xlsxOnly ? undefined : async () => {
-      if (!(await commitActiveEditor()) || !(await prepareCsvExport()) ||
-          hostRef.current?.readOnly || lazyWorkbookRef.current !== state) return null
-      return (await captureActiveSheetCsv(csvExportContext()))?.content ?? null
+      if (hostRef.current?.readOnly || lazyWorkbookRef.current !== state) return null
+      const csv = await captureActiveSheetCsv(csvExportContext())
+      return hostRef.current?.readOnly || lazyWorkbookRef.current !== state ? null : csv?.content ?? null
     })
   }
 

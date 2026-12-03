@@ -4,11 +4,13 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { parseCsv } from '@genoffice/xlsx-gateway/gateway/csv-import'
+import { CellValueType, type ICellData } from '@univerjs/core'
 import { INumfmtService } from '@univerjs/sheets'
 import { ConditionalFormattingService } from '@univerjs/preset-sheets-conditional-formatting'
 
 import {
   type CellNumberFormat,
+  type CsvWorksheet,
   cellPatternLookup,
   csvField,
   csvFromDisplayRows,
@@ -71,7 +73,10 @@ describe('csvFromDisplayRows', () => {
   })
 })
 
-function fakeCsvSheet(rows: string[][], raws?: unknown[][]) {
+function fakeCsvSheet(
+  rows: string[][],
+  raws: (string | number | boolean | ICellData)[][] = rows,
+): CsvWorksheet {
   const columns = Math.max(1, ...rows.map((row) => row.length))
   return {
     getLastRow: () => rows.length - 1,
@@ -85,21 +90,35 @@ function fakeCsvSheet(rows: string[][], raws?: unknown[][]) {
           .map((cells) =>
             Array.from({ length: numColumns }, (_, offset) => cells[column + offset] ?? ''),
           ),
-      getRawValues: () =>
-        (raws ?? rows)
-          .slice(row, row + numRows)
-          .map((cells) =>
-            Array.from({ length: numColumns }, (_, offset) => cells[column + offset] ?? ''),
-          ),
     }),
-    getSheet: () => ({ getCellMatrix: () => ({ forValue: () => undefined }) }),
+    getSheet: () => ({
+      getCellMatrix: () => ({
+        getValue: (row, column) => {
+          const value = raws[row]?.[column]
+          return typeof value === 'object' ? value : { v: value ?? null }
+        },
+        forValue: () => undefined,
+      }),
+    }),
   }
 }
 
 describe('serializeActiveSheetCsv', () => {
+  it('removes only the rich document terminator and preserves user line breaks', () => {
+    const rich = (text: string, v?: string): ICellData => ({
+      p: { id: 'rich', body: { dataStream: text }, documentStyle: {} },
+      ...(v === undefined ? {} : { v }),
+    })
+    const sheet = fakeCsvSheet(
+      [['one\r\r\n', 'joined\r\n', 'new\r\n', 'plain\r\n']],
+      [[rich('one\r\r\n'), rich('joined\r\n', 'join\ned'), rich('new\r\n', 'old'), 'plain\r\n']],
+    )
+    expect(serializeActiveSheetCsv(sheet, null)).toBe('"one\n","join\ned",new,"plain\n"\r\n')
+  })
+
   it('serializes the display grid with quoting and rectangular padding', () => {
     const sheet = fakeCsvSheet([['name', 'note'], ['a,b', 'say "hi"', 'extra'], ['solo']])
-    expect(serializeActiveSheetCsv(sheet as never, null)).toBe(
+    expect(serializeActiveSheetCsv(sheet, null)).toBe(
       'name,note,\r\n"a,b","say ""hi""",extra\r\nsolo,,\r\n',
     )
   })
@@ -114,24 +133,25 @@ describe('serializeActiveSheetCsv precision', () => {
     // a narrow General column renders 645577.79 as "645577.8": exporting that
     // display string silently loses precision in the written file
     const sheet = fakeCsvSheet([['Debit'], ['645577.8']], [['Debit'], [645577.79]])
-    expect(serializeActiveSheetCsv(sheet as never, null, () => null)).toBe('Debit\r\n645577.79\r\n')
+    expect(serializeActiveSheetCsv(sheet, null, () => null)).toBe('Debit\r\n645577.79\r\n')
   })
 
   it('keeps the formatted text of explicitly formatted cells (values as displayed)', () => {
     const sheet = fakeCsvSheet([['645577.8', '645,577.79']], [[645577.79, 645577.79]])
-    expect(serializeActiveSheetCsv(sheet as never, null, explicit('0.0'))).toBe(
-      '645577.8,"645,577.79"\r\n',
-    )
+    expect(serializeActiveSheetCsv(sheet, null, explicit('0.0'))).toBe('645577.8,"645,577.79"\r\n')
   })
 
   it('leaves non-numeric cells alone even under the default format', () => {
-    const sheet = fakeCsvSheet([['TRUE', 'note']], [[true, 'note']])
-    expect(serializeActiveSheetCsv(sheet as never, null, () => null)).toBe('TRUE,note\r\n')
+    const sheet = fakeCsvSheet(
+      [['TRUE', 'note']],
+      [[{ v: true, t: CellValueType.BOOLEAN }, 'note']],
+    )
+    expect(serializeActiveSheetCsv(sheet, null, () => null)).toBe('TRUE,note\r\n')
   })
 
   it('re-renders a hash-overflow display from the cell pattern, width-free', () => {
     const sheet = fakeCsvSheet([['########']], [[645577.79]])
-    expect(serializeActiveSheetCsv(sheet as never, null, explicit('0.000'))).toBe('645577.790\r\n')
+    expect(serializeActiveSheetCsv(sheet, null, explicit('0.000'))).toBe('645577.790\r\n')
   })
 
   it('formats a hash-overflow date from the lookup serial (1904 workbooks shift it)', () => {
@@ -140,18 +160,18 @@ describe('serializeActiveSheetCsv precision', () => {
       pattern: 'yyyy-mm-dd',
       renderValue: raw + 1462,
     })
-    expect(serializeActiveSheetCsv(sheet as never, null, lookup)).toBe('1904-01-02\r\n')
+    expect(serializeActiveSheetCsv(sheet, null, lookup)).toBe('1904-01-02\r\n')
   })
 
   it('keeps a genuine hash display when the lookup says the value has no rendering', () => {
     const sheet = fakeCsvSheet([['########']], [[-1]])
     const lookup = () => ({ pattern: 'yyyy-mm-dd', renderValue: null })
-    expect(serializeActiveSheetCsv(sheet as never, null, lookup)).toBe('########\r\n')
+    expect(serializeActiveSheetCsv(sheet, null, lookup)).toBe('########\r\n')
   })
 
   it('exports the display grid unchanged when no format lookup is supplied', () => {
     const sheet = fakeCsvSheet([['645577.8']], [[645577.79]])
-    expect(serializeActiveSheetCsv(sheet as never, null)).toBe('645577.8\r\n')
+    expect(serializeActiveSheetCsv(sheet, null)).toBe('645577.8\r\n')
   })
 })
 
