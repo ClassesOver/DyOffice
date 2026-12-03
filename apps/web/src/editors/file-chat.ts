@@ -74,8 +74,8 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
           }
           if(received===current){
             for(const m of batch.messages){
+              if(!current.local.has(m.turnId)||!records.has(key(m)))changed=true
               records.set(key(m),m)
-              if(!current.local.has(m.turnId))changed=true
             }
             cursor=batch.cursor
             if(batch.hasMore)continue
@@ -113,24 +113,29 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     view.outbox.set(key(message),message)
     pending.add(view)
   }
+  const orderOf=(turnId:string)=>records.get(turnId+':user')?.order??records.get(turnId+':assistant')?.order
   function attach(view:Thread,turnId:string,loop:object,seq=0,last=''):FileChatTurn {
     const consumed=view.consumed
     const seen=consumed.get(loop)??new Set<string>()
     consumed.set(loop,seen);seen.add(turnId)
     const update=(text:string,state:Message['state'])=>put(view,{turnId,role:'assistant',text:bounded(text),state,seq:++seq})
     return {
-      turnId,
+      turnId,orderOf,
       consumedTurns:()=>[...seen],
       restoreConsumedTurns(ids){for(const id of ids)seen.add(id)},
-      async history(signal){
+      async history(signal,identifyUser){
         await refresh()
         if(signal?.aborted||closed||view!==current)return []
         const additions:AgentMessage[]=[]
+        const ownOrder=orderOf(turnId)
         for(const user of [...records.values()].filter(m=>m.role==='user').sort((a,b)=>a.order-b.order)){
+          if(ownOrder!==undefined&&user.order>=ownOrder)break
           const answer=records.get(user.turnId+':assistant')
           if(!seen.has(user.turnId)&&answer?.state==='done'&&answer.text){
             seen.add(user.turnId)
-            additions.push({role:'user',text:user.text},{role:'assistant',text:answer.text})
+            const question:AgentMessage={role:'user',text:user.text}
+            identifyUser?.(question,user.turnId)
+            additions.push(question,{role:'assistant',text:answer.text})
           }
         }
         return additions
@@ -140,7 +145,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     }
   }
   function start(message:VisibleChatMessage,loop:object):FileChatTurn {
-    const turnId=crypto.randomUUID()
+    const turnId=message.turnId??crypto.randomUUID()
     const view=current
     if(!message.renderFromTranscript)view.local.add(turnId)
     const attachments=message.attachments?.slice(0,20).map(({name,ext,sizeBytes})=>({
@@ -192,6 +197,6 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
   }
   const unbind=bindFileChat(transport,start)
   void refresh()
-  return {resume,reset,viewKey:()=>current.key,onThreadChange(listener:()=>void){threadListeners.add(listener);return ()=>{threadListeners.delete(listener)}},read:()=>remote,subscribe:(listener:()=>void)=>{listeners.add(listener);return ()=>{listeners.delete(listener)}},
+  return {resume,reset,orderOf,viewKey:()=>current.key,onThreadChange(listener:()=>void){threadListeners.add(listener);return ()=>{threadListeners.delete(listener)}},read:()=>remote,subscribe:(listener:()=>void)=>{listeners.add(listener);return ()=>{listeners.delete(listener)}},
     dispose}
 }

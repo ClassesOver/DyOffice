@@ -107,6 +107,8 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
    assert.doesNotMatch(JSON.stringify(observed.at(-1)),/OLD-QUESTION|OLD-REPLY/)
    await expect(reset).toBeVisible()
    await expect.poll(async()=>(await syncFileAssistantChat(f.transactions,f.alice.token,file.fileId,{thread:null})).messages.map(m=>m.text)).toEqual(['FRESH-QUESTION-'+format,report])
+   const active=await syncFileAssistantChat(f.transactions,f.alice.token,file.fileId,{thread:null})
+   for(const role of ['user','assistant'])await expect(panel.locator('.ai-msg-'+role)).toHaveAttribute('data-file-chat-turn',active.messages[0].turnId)
    assert.deepEqual((await history([])).messages.map(m=>m.text),['OLD-QUESTION','OLD-REPLY','OLD-PEER-'+format,report])
    await expect(peerPanel.locator('.ai-msg-user')).toHaveText(['FRESH-QUESTION-'+format])
    await peerPanel.locator('textarea').fill('PEER-FOLLOWUP-'+format)

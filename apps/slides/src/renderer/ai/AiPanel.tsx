@@ -130,6 +130,7 @@ function safeJsonInput(input: unknown): string | undefined {
 }
 
 interface ChatEntry {
+  chatTurnId?: string | undefined
   sender?: 'dsh'
   role: 'user' | 'assistant'
   text: string
@@ -1403,7 +1404,7 @@ export function AiPanel({
           // The resumed turn is already rendered by the persisted transcript.
           if (groupByRequest || resumedHarnessRun.current) return
           patchLastAssistant({ streaming: false })
-          setChat((prev) => [...prev, { role: 'assistant', text: '', streaming: true }])
+          setChat((prev) => [...prev, { role: 'assistant', chatTurnId: prev.at(-1)?.chatTurnId, text: '', streaming: true }])
         },
         onUsage: (usage) => {
           runUsageRef.current = addTokenUsage(runUsageRef.current, usage)
@@ -1810,18 +1811,20 @@ export function AiPanel({
             }
           : undefined))
     lastScopeRef.current = scope
+    const chatTurnId = sharedTransport && (!opts?.continuationToken || opts?.handoff) ? crypto.randomUUID() : undefined
     setChat((prev) => [
       // Fallback: clear leftover streaming flags on history entries, avoiding orphan "thinking" placeholders
       ...prev.map((e) => (e.role === 'assistant' && e.streaming ? { ...e, streaming: false } : e)),
       {
         role: 'user',
+        chatTurnId,
         text: shown,
           ...(opts?.handoff && {sender:'dsh' as const}),
         ...(sentAtts.length > 0 ? { attachments: sentAtts } : {}),
         ...(sentSkills.length > 0 ? { skills: sentSkills } : {}),
         ...(scope ? { scope } : {}),
       },
-      { role: 'assistant', text: '', streaming: true },
+      { role: 'assistant', chatTurnId, text: '', streaming: true },
     ])
     runStartedAtRef.current = Date.now()
     setBusy(true)
@@ -1857,8 +1860,8 @@ export function AiPanel({
         recoverableDraftRef.current = sharedTransport && draft !== undefined
           ? { text: draft, attachments: sentAtts, skills: sentSkills }
           : undefined
-        if(opts?.handoff)return loop.runDocumentHandoff(modelInstruction,opts.handoff)
-        loop.run(modelInstruction, images,undefined,opts?.continuationToken?undefined:{text:shown,attachments:sentAtts})
+        if(opts?.handoff)return loop.runDocumentHandoff(modelInstruction,opts.handoff,chatTurnId)
+        loop.run(modelInstruction, images,undefined,opts?.continuationToken?undefined:{turnId:chatTurnId,text:shown,attachments:sentAtts})
       })
       .catch(() => {
         if (epoch !== conversationEpoch.current) return
@@ -2425,6 +2428,7 @@ export function AiPanel({
           return (
             <div
               key={i}
+              data-file-chat-turn={entry.chatTurnId}
               data-sender={entry.sender}
               className={`ai-msg ai-msg-${entry.role}${entry.role === 'assistant' && entry.streaming ? ' ai-msg-streaming' : ''}`}
             >

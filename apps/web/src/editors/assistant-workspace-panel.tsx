@@ -346,12 +346,14 @@ export function AssistantTeamConversation({
   lang,
   accountName,
   fileMessages = [],
+  fileTurnOrder,
   children,
 }: {
   client: AssistantWorkspaceClient
   lang: 'zh' | 'en'
   accountName?: string
   fileMessages?: readonly ReactElement[]
+  fileTurnOrder?: ((id: string) => number | undefined) | undefined
   children: ReactNode
 }) {
   const snapshot = useWorkspace(client),
@@ -373,8 +375,8 @@ export function AssistantTeamConversation({
         node.props.className?.includes('ai-chat-empty')
       ),
   )
-  const fileRows = fileMessages.map(node => ({ id: 'file:' + node.key, node, fromFile: true }))
-  const items: { id: string; node: ReactNode; fromFile?: boolean }[] = [...fileRows, ...native.map((node, index) => ({
+  const fileRows = fileMessages.map(node => ({ id: 'file:' + node.key, node }))
+  const items: { id: string; node: ReactNode }[] = [...fileRows, ...native.map((node, index) => ({
     id: 'office:' + (isValidElement(node) ? (node.key ?? index) : index),
     node,
   }))]
@@ -385,12 +387,20 @@ export function AssistantTeamConversation({
     })
   for (const item of items)
     if (!order.current.has(item.id)) order.current.set(item.id, next.current++)
+  // Local bubbles retain their controls and become sortable as soon as the server
+  // acknowledges the turn. Tasks and unpublished rows keep their original slots.
+  const positions = new Map<string, number>()
+  for (const {id, node} of items) {
+    const turnId = isValidElement<{'data-file-chat-turn'?: string}>(node) && node.props['data-file-chat-turn']
+    const position = turnId ? fileTurnOrder?.(turnId) : undefined
+    if (position !== undefined) positions.set(id, position)
+  }
+  const ranked = items.filter(item => positions.has(item.id))
+    .sort((a, b) => positions.get(a.id)! - positions.get(b.id)!)
   items.sort((a, b) => order.current.get(a.id)! - order.current.get(b.id)!)
-  // A later page can restore an earlier reply. Fill file-message slots in server order
-  // while keeping the native editor rows and team tasks at their existing positions.
-  let fileIndex = 0
+  let rankedIndex = 0
   for (let i = 0; i < items.length; i++) {
-    if (items[i]!.fromFile) items[i] = fileRows[fileIndex++]!
+    if (positions.has(items[i]!.id)) items[i] = ranked[rankedIndex++]!
   }
   // Reveal a task once per "view in conversation" request; returning to the
   // chat tab later must not pull focus off the tab or composer.

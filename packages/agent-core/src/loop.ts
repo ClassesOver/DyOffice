@@ -99,6 +99,8 @@ export interface AgentLoopOptions<TSnapshot = unknown> {
 export interface HarnessCheckpoint {
   chatTurnId?: string
   consumedChatTurnIds?: readonly string[]
+  /** File turn IDs keyed by the corresponding user message index in this checkpoint. */
+  chatUserAnchors?: readonly (readonly [number, string])[]
   messages: readonly AgentMessage[]
   userIndex: number
   turns: number
@@ -540,6 +542,7 @@ export class AgentLoop<TSnapshot = unknown> {
   private scopedReset: (() => void) | undefined
   private nativeModelResetPending = false
   private history: AgentMessage[] = []
+  private readonly chatUserIds = new WeakMap<AgentMessage, string>()
   private handle: AgentStreamHandle | null = null
   private running = false
   private cancelled = false
@@ -622,6 +625,12 @@ export class AgentLoop<TSnapshot = unknown> {
     this.resumeGuard = options?.canContinue
     this.history = history
     this.runUserMsg = history[userIndex]!
+    if (this.fileTurn) {
+      for (const [index, id] of checkpoint.chatUserAnchors ?? []) {
+        if (history[index]?.role === 'user') this.chatUserIds.set(history[index]!, id)
+      }
+      if (this.fileTurn.turnId) this.chatUserIds.set(this.runUserMsg, this.fileTurn.turnId)
+    }
     this.executedCalls = [...executedCalls, { name: call.name, ok: !result.isError }]
     this.history.push({ role: 'tool', results: [{ ...result }] })
     this.turns = turns + 1
@@ -672,7 +681,7 @@ export class AgentLoop<TSnapshot = unknown> {
 
   /** Submit through the foreground conversation, retaining its history, context
    * and UI callbacks. The peer grant still limits tools to this document. */
-  async runDocumentHandoff(instruction:string,input:DocumentHandoffOptions):Promise<AgentRunResult> {
+  async runDocumentHandoff(instruction:string,input:DocumentHandoffOptions,turnId?:string):Promise<AgentRunResult> {
     if(this.running||this.scopedReset||this.handoffReset||!instruction.trim()||!input.check()||input.signal.aborted)
       throw new Error('Office conversation unavailable')
     const original=this.options,native=original.skill,events=original.events,allowed=new Set(input.tools)
@@ -699,7 +708,7 @@ export class AgentLoop<TSnapshot = unknown> {
       }}
       input.signal.addEventListener('abort',abort,{once:true})
       const prompt=input.skill ? instruction+'\n\nDSH task reference ('+input.skill.name+'). Use only the current Office document tools:\n'+input.skill.content : instruction
-      this.run(prompt,undefined,input.skill?instruction:undefined,{text:instruction,sender:'dsh'})
+      this.run(prompt,undefined,input.skill?instruction:undefined,{turnId,text:instruction,sender:'dsh'})
     })
   }
 
@@ -849,7 +858,7 @@ export class AgentLoop<TSnapshot = unknown> {
       this.transientInstruction = null
       const priorIndex = prior ? this.history.indexOf(prior.message) : -1
       if (prior && priorIndex >= 0 && prior.message.role === 'user') {
-        this.history[priorIndex] = {...prior.message, text: sanitizeAgentPayload(prior.text)}
+        this.replaceUserText(priorIndex, prior.message, sanitizeAgentPayload(prior.text))
       }
       const fresh = this.options.skill.buildContext?.() ?? ''
       // no fresh snapshot to supersede the old ones: they must not stay in view
@@ -896,12 +905,39 @@ export class AgentLoop<TSnapshot = unknown> {
     if (!force && !cold && !bulky && !overBudget) return
     for (const { msg, instruction } of stale) {
       if (msg.role !== 'user') continue
-      this.history[this.history.indexOf(msg)] = {
-        ...msg,
-        text: this.formatUser(sanitizeAgentPayload(instruction), CONTEXT_OMITTED_NOTE),
-      }
+      this.replaceUserText(this.history.indexOf(msg), msg, this.formatUser(sanitizeAgentPayload(instruction), CONTEXT_OMITTED_NOTE))
     }
     this.staleContexts = []
+  }
+
+  private replaceUserText(index: number, previous: Extract<AgentMessage, {role: 'user'}>, text: string): void {
+    const replacement = {...previous, text}
+    this.history[index] = replacement
+    const id = this.chatUserIds.get(previous)
+    if (id) this.chatUserIds.set(replacement, id)
+  }
+
+  /** Keep each question, its tool exchanges and its final answer together when
+   * an earlier peer finishes late or an offline question receives its position. */
+  private mergeFileHistory(additions: AgentMessage[], turn: FileChatTurn): void {
+    this.history.push(...additions)
+    if (!turn.orderOf) return
+    const prefix: AgentMessage[] = []
+    const groups: {position: number | undefined; messages: AgentMessage[]}[] = []
+    let messages = prefix
+    for (const message of this.history) {
+      const id = this.chatUserIds.get(message)
+      if (id) {
+        messages = []
+        groups.push({position: turn.orderOf(id), messages})
+      }
+      messages.push(message)
+    }
+    const ranked = groups.filter(group => group.position !== undefined)
+      .sort((a, b) => a.position! - b.position!)
+    let next = 0
+    this.history = prefix.concat(...groups.map(group =>
+      group.position === undefined ? group.messages : ranked[next++]!.messages))
   }
 
   private clock(): number {
@@ -914,12 +950,12 @@ export class AgentLoop<TSnapshot = unknown> {
     // reset before compaction so the summary turn's billing folds into this run
     this.runUsage = null
     try {
-      if(this.fileTurn){
-        // The history fetch has no timeout of its own; Stop must still settle the run promptly.
-        const signal=this.abortController?.signal
-        const older=await untilAborted(this.fileTurn.history(signal),signal,[])
-        if(generation!==this.generation)return
-        this.history.push(...older)
+      const turn = this.fileTurn
+      if (turn) {
+        const signal = this.abortController?.signal
+        const older = await untilAborted(turn.history(signal, (user, id) => this.chatUserIds.set(user, id)), signal, [])
+        if (generation !== this.generation) return
+        this.mergeFileHistory(older, turn)
       }
       await this.maybeCompact()
     } catch {
@@ -945,6 +981,7 @@ export class AgentLoop<TSnapshot = unknown> {
     if (userMsg.role === 'user') {
       userMsg = { ...userMsg, text: sanitizeAgentPayload(userMsg.text) }
     }
+    if (this.fileTurn?.turnId) this.chatUserIds.set(userMsg, this.fileTurn.turnId)
     this.runUserMsg = userMsg
     if (historyInstruction !== undefined) this.transientInstruction = {message: userMsg, text: historyInstruction}
     if (instruction !== null) this.staleContexts.push({ msg: userMsg, instruction })
@@ -1531,7 +1568,13 @@ export class AgentLoop<TSnapshot = unknown> {
           // A checkpoint is optional; serialization must never block the original task.
           try {
             const consumedChatTurnIds = this.fileTurn?.consumedTurns?.()
+            const chatUserAnchors: [number, string][] = []
+            if (this.fileTurn) this.history.forEach((message, index) => {
+              const id = this.chatUserIds.get(message)
+              if (id) chatUserAnchors.push([index, id])
+            })
             const encoded = JSON.stringify({
+              ...(chatUserAnchors.length ? {chatUserAnchors} : {}),
               ...(this.fileTurn?.turnId ? {chatTurnId:this.fileTurn.turnId} : {}),
               ...(consumedChatTurnIds ? { consumedChatTurnIds } : {}),
               messages: this.history, userIndex: this.history.indexOf(this.runUserMsg),

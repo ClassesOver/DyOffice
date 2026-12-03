@@ -1,12 +1,15 @@
 import type {AgentMessage,AgentTransport} from './types'
 
 export interface VisibleChatAttachment {readonly name:string;readonly ext:string;readonly sizeBytes:number}
-export interface VisibleChatMessage {text:string; renderFromTranscript?:boolean; sender?:'dsh'; attachments?:readonly VisibleChatAttachment[]}
+export interface VisibleChatMessage {turnId?:string | undefined; text:string; renderFromTranscript?:boolean; sender?:'dsh'; attachments?:readonly VisibleChatAttachment[]}
 export interface FileChatTurn {
   readonly turnId?: string
   consumedTurns?(): readonly string[]
   restoreConsumedTurns?(ids: readonly string[]): void
-  history(signal?:AbortSignal):Promise<AgentMessage[]>
+  /** Stable server order once a question has been acknowledged. */
+  orderOf?(turnId: string): number | undefined
+  /** Completed exchanges preceding this turn. Identify their questions without adding metadata to provider messages. */
+  history(signal?: AbortSignal, identifyUser?: (user: AgentMessage, turnId: string) => void): Promise<AgentMessage[]>
   text(text:string):void
   finish(text:string,failed:boolean):void
 }

@@ -23,6 +23,8 @@ test('desktop and mobile continue the same Office thread, including after New ch
  const browser=await launchTestBrowser()
  f.cleanup.unshift(()=>browser.close())
  const prompts=['First desk question','Phone follow up','Fresh desk question','Fresh phone follow up','Continue with the saved answer','Continue with the restored history']
+ const overlap=['Desk starts first','Phone starts second','Phone follows both']
+ const deskStarted=Promise.withResolvers(),deskMayFinish=Promise.withResolvers()
  const closePrompt='Finish just before reload'
  const finalText='完整回复'.repeat(5998)+'🌐END'
  const calls=[]
@@ -30,11 +32,12 @@ test('desktop and mobile continue the same Office thread, including after New ch
   const page=await browser.newPage({viewport})
   await stubHomeHero(page)
   await page.route('**/api/v1/ai/catalog',r=>r.fulfill({json:{entries:[{id:'mock',label:'Office test model'}],defaultId:'mock'}}))
-  await page.route('**/api/v1/ai/turns',r=>{
+  await page.route('**/api/v1/ai/turns',async r=>{
    const {format,messages}=r.request().postDataJSON().request
    if(format!=='pdf')return r.fallback()
-   const prompt=[...prompts,closePrompt].find(p=>messages.at(-1).text.includes(p))
+   const prompt=[...prompts,...overlap,closePrompt].find(p=>messages.at(-1).text.includes(p))
    calls.push(messages.map(m=>m.text))
+   if(prompt===overlap[0]){deskStarted.resolve();await deskMayFinish.promise}
    return r.fulfill({contentType:'text/event-stream',body:'event: delta\ndata: '+JSON.stringify({text:prompt===closePrompt?finalText:'Answer for '+prompt})+'\n\nevent: done\ndata: {}\n\n'})
   })
   await page.goto(origin)
@@ -125,5 +128,41 @@ test('desktop and mobile continue the same Office thread, including after New ch
   assert.equal(calls.length,6)
   await phone.ask(prompts[5])
   assert.deepEqual(calls.at(-1).slice(0,-1),expected)
+ })
+
+ await t.test('overlapping questions keep server order on both screens and in the next model request',async()=>{
+  await pc.panel.getByRole('button',{name:'新对话',exact:true}).click()
+  await expect(phone.panel.locator('.ai-msg')).toHaveCount(0)
+  const paused=Promise.withResolvers(),release=Promise.withResolvers()
+  const pausePoll=async route=>{paused.resolve();await release.promise;await route.continue()}
+  await phone.page.route(chatUrl,pausePoll)
+  try{
+   await paused.promise
+   const first=pc.ask(overlap[0])
+   await deskStarted.promise
+   const second=phone.ask(overlap[1])
+   await expect(phone.panel.getByText(overlap[1],{exact:true})).toBeVisible()
+   release.resolve()
+   await second
+   deskMayFinish.resolve()
+   await first
+  }finally{
+   release.resolve();deskMayFinish.resolve()
+   await phone.page.unroute(chatUrl,pausePoll)
+  }
+  const expected=overlap.slice(0,2).flatMap(p=>[p,'Answer for '+p])
+  for(const device of [pc,phone]){
+   await expect(device.panel.locator('.ai-msg')).toHaveCount(4)
+   await expect(device.panel.getByText(expected[1],{exact:true})).toBeVisible()
+  }
+  await expect.poll(async()=>{
+   const {messages}=await f.files.syncAssistantChat(f.alice.token,fileId,{thread:null})
+   return messages.filter(m=>m.role==='assistant').map(m=>m.state)
+  }).toEqual(['done','done'])
+  await phone.ask(overlap[2])
+  const history=calls.at(-1).slice(0,-1).map(text=>text.split('\n')[0])
+  const visible=async device=>(await device.panel.locator('.ai-msg').allTextContents()).slice(0,4)
+  assert.deepEqual({desktop:await visible(pc),phone:await visible(phone),history},
+    {desktop:expected,phone:expected,history:expected})
  })
 })
