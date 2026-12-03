@@ -17,7 +17,7 @@
 import {
   ensureCreationId,
   materializeSlide,
-  refreshSlideParagraphStyles,
+  refreshSlideStyles,
   patchSlideXml,
   type OpenedPptx,
   type Slide,
@@ -145,16 +145,16 @@ function withUsage(op: Op, msg: string): string {
 
 // Resolve inherited styles against the final slide order, once per affected page.
 function refreshEditedSlides(opened: OpenedPptx, ctx: OpContext, records: OpRecord[]): void {
-  const changedLevels = new Set<string>()
+  const changedStyles = new Set<string>()
   for (const { op, slideId } of records) {
     if (
-      slideId && op.op === 'setParagraphFormat' &&
-      (op.format as { indentDelta?: number }).indentDelta
+      slideId && (op.op === 'setTableStyle' ||
+        (op.op === 'setParagraphFormat' && (op.format as { indentDelta?: number }).indentDelta))
     ) {
-      changedLevels.add(slideId)
+      changedStyles.add(slideId)
     }
   }
-  if (!changedLevels.size && !ctx.touchedParts.size) return
+  if (!changedStyles.size && !ctx.touchedParts.size) return
   // Flush master/layout edits before reparsing any slide that inherits from them.
   const entries = opened.archive.entries as Map<string, unknown>
   for (const part of ctx.touchedParts) {
@@ -162,7 +162,7 @@ function refreshEditedSlides(opened: OpenedPptx, ctx: OpContext, records: OpReco
     if (slide) entries.set(part, Buffer.from(patchSlideXml(slide), 'utf8'))
   }
   for (const [i, slide] of opened.deck.slides.entries()) {
-    if (changedLevels.has(slideDurableId(slide))) refreshSlideParagraphStyles(opened, i)
+    if (changedStyles.has(slideDurableId(slide))) refreshSlideStyles(opened, i)
     else if (ctx.touchedParts.size) materializeSlide(opened, i)
   }
 }

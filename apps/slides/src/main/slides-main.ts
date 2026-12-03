@@ -1142,8 +1142,8 @@ export function applySessionTxn(session: Session, req: ApplyTxnOp): ApplyTxnResu
   // covers the archive-only ones.
   markMetaDirty(session)
   // Post-pass mirroring the dedicated shims (autofit/reparse are render concerns and live
-  // outside the executor): text ops get autofit resize + fontScale write-back, and XML-patching
-  // ops reparse the page. Paragraph level changes were resolved by the transaction.
+  // outside the executor): text ops get autofit resize + fontScale write-back, and
+  // chart edits reparse the page. Table styles and paragraph levels were resolved by the transaction.
   // Slides are re-found by the executor-stamped durable id: a numeric target.slide drifts
   // when a later structural op (deleteSlide/moveSlide/duplicateSlide) shifts pages.
   const slideIdxOf = (rec: OpRecord): number => {
@@ -1156,7 +1156,7 @@ export function applySessionTxn(session: Session, req: ApplyTxnOp): ApplyTxnResu
     const o = rec.op
     const idx = slideIdxOf(rec)
     if (idx < 0) continue
-    if (o.op === 'setTableStyle' || o.op === 'setChart') {
+    if (o.op === 'setChart') {
       rebuildSlideWithReparse(session, idx)
       renderedByIdx.delete(idx)
       continue
@@ -3166,7 +3166,6 @@ export function registerSlidesIpc(): void {
     if (!session) return null
     const slide = session.opened.deck.slides[op.slideIndex]
     if (!slide) return null
-    // A reparse regenerates element ids: look up the new id by element index; the renderer uses it to keep the selection
     const elIdx = slide.elements.findIndex((el) => matchesElementRef(el, op.sourceId))
     pushHistory(session)
     const { slideIndex, sourceId, ...style } = op
@@ -3177,8 +3176,7 @@ export function registerSlidesIpc(): void {
       session.undoStack.pop()
       return null
     }
-    // The patch is written on anchor.originalXml; a materialize reparse is needed before it shows in the render model
-    const rebuilt = rebuildSlideWithReparse(session, op.slideIndex)
+    const rebuilt = rebuildSlide(session, op.slideIndex)
     if (!rebuilt) return null
     const newId = session.opened.deck.slides[op.slideIndex]?.elements[elIdx]?.id ?? null
     return { slide: rebuilt, sourceId: newId }

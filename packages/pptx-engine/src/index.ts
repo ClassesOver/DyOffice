@@ -2495,9 +2495,8 @@ export function materializeSlide(opened: OpenedPptx, slideIndex: number): Slide 
   return fresh
 }
 
-// A paragraph-level change needs the full layout/master/style cascade again. It
-// does not replace shapes: selection and subsequent edits still use their live IDs.
-export function refreshSlideParagraphStyles(opened: OpenedPptx, slideIndex: number): void {
+// Re-read edited XML and inherited styles while keeping selection and edit targets live.
+export function refreshSlideStyles(opened: OpenedPptx, slideIndex: number): void {
   const previous = opened.deck.slides[slideIndex]
   if (!previous) return
   const fresh = materializeSlide(opened, slideIndex)
@@ -2515,6 +2514,8 @@ export function refreshSlideParagraphStyles(opened: OpenedPptx, slideIndex: numb
   keepIds(previous.elements, fresh.elements)
   if (previous.decorations && fresh.decorations) keepIds(previous.decorations, fresh.decorations)
 }
+
+export { refreshSlideStyles as refreshSlideParagraphStyles }
 
 // ── Connector move-following ────────────────────────────────────────────
 

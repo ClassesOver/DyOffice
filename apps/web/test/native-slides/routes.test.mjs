@@ -46,17 +46,30 @@ test('Web keeps the edited table selected through row insertion, merge, split an
   return result.sourceId
  }
  const original=selected(added)
+ const cell=(slide,id)=>slide.nodes.find(node=>node.sourceId===id).cells.find(c=>c.row===0&&c.col===1)
+ const before=cell(added.slide,original).fill
+ const styled=await bridge.api.editTableStyle({slideIndex:0,sourceId:original,firstRow:false,bandRow:false,shadingColor:'#A91D42',cells:[{row:0,col:1}]})
+ assert.equal(selected(styled),original)
+ const flags=styled.slide.nodes.find(node=>node.sourceId===original).styleFlags
+ assert.equal(flags.firstRow,false)
+ assert.equal(flags.bandRow,false)
+ const fill=cell(styled.slide,original).fill
+ assert.equal(fill.kind,'solid')
+ assert.equal(fill.color.toUpperCase(),'#A91D42')
+ assert.deepEqual(cell((await bridge.api.undo())[0],original).fill,before)
+ assert.deepEqual(cell((await bridge.api.redo())[0],original).fill,fill)
  const inserted=await bridge.api.tableStructure({slideIndex:0,sourceId:original,kind:'insert-row',index:1})
  const merged=await bridge.api.tableMerge({slideIndex:0,sourceId:selected(inserted),kind:'merge-right',row:0,col:0})
  const split=await bridge.api.tableMerge({slideIndex:0,sourceId:selected(merged),kind:'split',row:0,col:0})
  await bridge.api.editTableCell({slideIndex:0,sourceId:selected(split),row:2,col:1,paragraphs:[{runs:[{text:'单元格文字',bold:true}]}]})
- const exported=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/export`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:6}})
+ const exported=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/export`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:9}})
  assert.equal(exported.statusCode,200)
  const xml=await (await JSZip.loadAsync(exported.rawPayload)).file(added.slide.partPath).async('string')
  const tables=xml.match(/<a:tbl>[\s\S]*?<\/a:tbl>/g)
  assert.equal(tables.at(-2).includes('单元格文字'),false)
  const rows=tables.at(-1).match(/<a:tr [^>]*>[\s\S]*?<\/a:tr>/g)
  assert.equal(rows.length,3)
+ assert.match(rows[0],/<a:srgbClr val="A91D42"/)
  const cells=rows[2].match(/<a:tc(?:\s[^>]*)?>[\s\S]*?<\/a:tc>/g)
  assert.match(cells[1],/<a:rPr[^>]* b="1"[^>]*>[\s\S]*?单元格文字/)
 })
