@@ -362,30 +362,16 @@ test('actual Ribbon size plus mounted link, run link, animation and chart APIs s
  assert.deepEqual(errors,[],JSON.stringify(responses.filter(([status])=>status>=400)))
 })
 
-test('PowerPoint assistant receives the edited shape and font-size change after a slide move',{timeout:90_000},async t=>{
- const source=await JSZip.loadAsync(await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)))
- const part='ppt/slides/slide1.xml',xml=await source.file(part).async('string')
- const title='<a:rPr/><a:t>Acceptance title</a:t>'
- assert.ok(xml.includes(title))
- source.file(part,xml.replace(title,'<a:rPr sz="1800"/><a:t>Acceptance title</a:t>'))
- const {page,f,id,file,original}=await openPresentation(t,await source.generateAsync({type:'nodebuffer'}))
+async function runAssistantEdits(page,prompt,nextTool){
  await page.route('**/api/v1/ai/catalog',route=>route.fulfill({json:{entries:[{id:'fixture',label:'Editor fixture'}],defaultId:'fixture'}}))
- const replies=[],text='Quarterly update'
- const edit=(target,fontSize)=>({op:'setText',target,paragraphs:[{runs:[{text,fontSize}]}]})
- const target={slide:0,el:'e_904989a1'}
- await page.route('**/api/v1/ai/turns',route=>{
+ const replies=[]
+ await page.route('**/api/v1/ai/turns',async route=>{
   const {messages}=route.request().postDataJSON().request
   const results=messages.flatMap(message=>message.results??[])
-  let ops
-  if(!results.length)ops=[edit(target,12),{op:'moveSlide',target:{slide:0},to:1}]
-  else{
-   const reply=results.at(-1).output
-   replies.push(reply)
-   const changed=/setText @(\d+)\/(\w+)/.exec(reply),originalSize=/font size changed (\d+)pt → 12pt/.exec(reply)
-   if(results.length===1&&changed&&originalSize)ops=[edit({slide:Number(changed[1]),el:changed[2]},Number(originalSize[1]))]
-  }
-  const event=ops?'tool_call':'delta'
-  const data=ops?{id:'edit-'+results.length,name:'apply_ops',input:{ops}}:{text:'Edit sequence finished.'}
+  if(results.length)replies.push(results.at(-1).output)
+  const tool=await nextTool(replies)
+  const event=tool?'tool_call':'delta'
+  const data=tool?{id:'edit-'+results.length,...tool}:{text:'Edit sequence finished.'}
   return route.fulfill({contentType:'text/event-stream',body:'event: '+event+'\ndata: '+JSON.stringify(data)+'\n\nevent: done\ndata: {}\n\n'})
  })
  await page.reload()
@@ -393,9 +379,29 @@ test('PowerPoint assistant receives the edited shape and font-size change after 
  const panel=page.locator('.ai-panel'),composer=panel.locator('textarea'),rail=page.getByRole('button',{name:'Expand AI assistant',exact:true})
  await expect(composer.or(rail)).toBeVisible()
  if(await rail.isVisible())await rail.click()
- await composer.fill('Retitle the first slide Quarterly update and move it to the end. Preserve the original font size.')
+ await composer.fill(prompt)
  await panel.getByRole('button',{name:'Send',exact:true}).click()
  await expect(panel.getByText('Edit sequence finished.',{exact:true})).toBeVisible({timeout:30_000})
+ return replies
+}
+
+test('PowerPoint assistant receives the edited shape and font-size change after a slide move',{timeout:90_000},async t=>{
+ const source=await JSZip.loadAsync(await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)))
+ const part='ppt/slides/slide1.xml',xml=await source.file(part).async('string')
+ const title='<a:rPr/><a:t>Acceptance title</a:t>'
+ assert.ok(xml.includes(title))
+ source.file(part,xml.replace(title,'<a:rPr sz="1800"/><a:t>Acceptance title</a:t>'))
+ const {page,f,id,file,original}=await openPresentation(t,await source.generateAsync({type:'nodebuffer'}))
+ const text='Quarterly update'
+ const edit=(target,fontSize)=>({op:'setText',target,paragraphs:[{runs:[{text,fontSize}]}]})
+ const target={slide:0,el:'e_904989a1'}
+ const replies=await runAssistantEdits(page,'Retitle the first slide Quarterly update and move it to the end. Preserve the original font size.',previous=>{
+  if(!previous.length)return {name:'apply_ops',input:{ops:[edit(target,12),{op:'moveSlide',target:{slide:0},to:1}]}}
+  if(previous.length===1){
+   const changed=/setText @(\d+)\/(\w+)/.exec(previous[0]),originalSize=/font size changed (\d+)pt → 12pt/.exec(previous[0])
+   if(changed&&originalSize)return {name:'apply_ops',input:{ops:[edit({slide:Number(changed[1]),el:changed[2]},Number(originalSize[1]))]}}
+  }
+ })
  assert.match(replies[0],/setText @1\/e_904989a1/)
  assert.match(replies[0],/1\/e_904989a1: font size changed 18pt → 12pt/)
  assert.match(replies[1],/font size changed 12pt → 18pt/)
@@ -409,6 +415,50 @@ test('PowerPoint assistant receives the edited shape and font-size change after 
  await page.reload()
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30_000})
  assert.deepEqual(await page.evaluate(async()=>(await window.slidesApi.getRenderSlides()).map(s=>s.partPath)),['ppt/slides/slide2.xml',part])
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+})
+
+test('PowerPoint assistant can correct a rejected atomic edit script using the native error',{timeout:90_000},async t=>{
+ const {addElement,openPptx,savePptx}=await import('@genoffice/pptx-engine')
+ const deck=await openPptx(await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)))
+ addElement(deck.deck.slides[0],{kind:'line',offset:{x:3500000,y:3500000,cx:500000,cy:150000}})
+ const {page,f,id,file,original}=await openPresentation(t,Buffer.from(await savePptx(deck)))
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30_000})
+ const stale=await page.evaluate(()=>window.slidesApi.applyEditScript({
+  slideIndex:0,fitWidthPx:960,boxes:[],edits:[{kind:'text',id:'removed-title',paragraphs:[{runs:[{text:'Unused'}]}]}],
+ }))
+ assert.match(stale.error,/no element "removed-title".*Available:/)
+ const script=code=>({name:'execute_slide_script',input:{slideIndex:0,code}})
+ const titleEdit='setText(els.find(e => e.text === "Acceptance title").id, "Revised title");'
+ let afterRejection
+ const replies=await runAssistantEdits(page,'Revise the title and label the connector if it supports text.',async previous=>{
+  if(!previous.length)return script(titleEdit+' setText(els[els.length - 1].id, "Connector label");')
+  if(previous.length===1){
+   afterRejection=await page.evaluate(async()=>({
+    dirty:await window.slidesApi.isDirty(),
+    text:(await window.slidesApi.getRenderSlides())[0].nodes.flatMap(node=>node.text?.lines.flatMap(line=>line.runs.map(run=>run.text))??[]).join(''),
+   }))
+   if(previous[0].includes('is a connector, which cannot hold text'))return script(titleEdit)
+  }
+ })
+ assert.match(replies[0],/op "setText": element "[^"]+" is a connector, which cannot hold text/)
+ assert.match(replies[0],/Fix the script and resend it whole/)
+ assert.equal(afterRejection.dirty,false)
+ assert.match(afterRejection.text,/Acceptance title/)
+ assert.doesNotMatch(afterRejection.text,/Revised title/)
+ assert.equal(replies.length,2)
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision,{timeout:15_000}).not.toBe(file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ const xml=await saved.file('ppt/slides/slide1.xml').async('string')
+ assert.match(xml,/<a:t>Revised title<\/a:t>/)
+ assert.doesNotMatch(xml,/Connector label/)
+ const source=await JSZip.loadAsync(original)
+ const connector=slide=>slide.match(/<p:cxnSp>.*?<\/p:cxnSp>/s)?.[0]
+ const originalConnector=connector(await source.file('ppt/slides/slide1.xml').async('string'))
+ assert.ok(originalConnector)
+ assert.equal(connector(xml),originalConnector)
  assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
 })
 

@@ -1025,6 +1025,9 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       const ops = mapScriptOpsForWidth(current.size.cx, input)
       if (ops.length === 0) return null
       const applied = await applyOps(ops)
+      if (applied?.transaction?.applied === false) {
+        return {error: applied.transaction.failures?.[0]?.error ?? 'the transaction could not be applied'}
+      }
       if (!applied?.changed?.includes(input.slideIndex)) return null
       const notes = (applied.transaction?.records ?? []).flatMap(record =>
         record.note ? [`${record.elementId ?? record.op.op}: ${record.note}`] : [],
