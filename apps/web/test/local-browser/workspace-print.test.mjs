@@ -148,6 +148,17 @@ test('workspace Sheets imports text into a selection and saves a review thread w
  await expect.poll(()=>values(['J18','K18'])).toEqual(['A, B, C, D, E',57])
 })
 
+async function renameSpreadsheetTab(page,tab,stem,extension){
+ await tab.dblclick()
+ const input=page.locator('.tab-rename-input')
+ await input.fill(stem)
+ await input.press('Enter')
+ const name=stem+'.'+extension
+ const renamed=page.getByRole('tab',{name,exact:true})
+ await expect(renamed).toBeVisible()
+ return renamed
+}
+
 async function checkSavedTabDownload(page,tab,name,expected){
  await tab.click({button:'right'})
  const [download]=await Promise.all([
@@ -279,7 +290,12 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  await page.reload()
  await expect(workbook).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  await expect.poll(values).toEqual(['Name','Beta','007'])
- await checkSavedTabDownload(page,tab,file.name,await f.files.readFile(token,file.id,await head()))
+ const renamedTab=await renameSpreadsheetTab(page,tab,'Revised ledger','CSV')
+ await checkSavedTabDownload(page,renamedTab,'Revised ledger.CSV',await f.files.readFile(token,file.id,await head()))
+ await renamedTab.focus()
+ await page.keyboard.press('ControlOrMeta+Shift+s')
+ await expect(csvCopyDialog.getByLabel('File name')).toHaveValue('Revised ledger.xlsx')
+ await csvCopyDialog.getByRole('button',{name:'Cancel',exact:true}).click()
 
  await page.getByRole('tab',{name:'首页',exact:true}).click()
  await page.getByRole('button',{name:/^(打开本地文件|Open local files?)/i}).click()
@@ -305,9 +321,9 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  const sourceRevision=await blankHead()
  const generatedText='Label,Code\r\n"West, coast",007\r\n'
  const generated=await emptyWorkbook.evaluate((_node,content)=>window.desktopApi.createDocument({
-  type:'csv',title:'Ledger',content,
+  type:'csv',title:'Revised ledger',content,
  }),generatedText)
- assert.deepEqual(generated,{ok:true,name:'Ledger-2.csv'})
+ assert.deepEqual(generated,{ok:true,name:'Revised ledger-2.csv'})
  assert.equal(await blankHead(),sourceRevision)
  await expect(page.getByRole('tab',{name:generated.name,exact:true})).toHaveAttribute('aria-selected','true')
  const generatedFile=(await f.files.listFiles(token)).files.find(item=>item.name===generated.name)
@@ -373,14 +389,16 @@ test('workspace opens XLSM, writes cell edits and saves XLSM copies with the ori
  await checkSavedTabDownload(page,tab,file.name,await f.files.readFile(token,file.id,await head()))
  await verify(file.id,await head())
  assert.deepEqual(await f.files.readFile(token,file.id,file.revision),original)
+ const renamedTab=await renameSpreadsheetTab(page,tab,'Macro ledger','XLSM')
+ await checkSavedTabDownload(page,renamedTab,'Macro ledger.XLSM',await f.files.readFile(token,file.id,await head()))
  const workspace=createWorkspaceService(f.transactions)
  const parent=await workspace.createFolder(token,{name:'Reports',parentId:null})
  const folder=await workspace.createFolder(token,{name:'Macros',parentId:parent.id})
  await workspace.moveFile(token,file.id,{folderId:folder.id})
- await tab.focus()
+ await renamedTab.focus()
  await page.keyboard.press('ControlOrMeta+Shift+s')
  const dialog=editor.getByRole('dialog',{name:'Save a copy to your workspace'})
- await expect(dialog.getByLabel('File name')).toHaveValue('Ledger.xlsm')
+ await expect(dialog.getByLabel('File name')).toHaveValue('Macro ledger.xlsm')
  const location=dialog.getByRole('combobox',{name:'Folder',exact:true})
  await expect(location.getByRole('option',{name:'Reports / Macros',exact:true})).toHaveCount(1)
  await expect(location).toHaveValue(folder.id)

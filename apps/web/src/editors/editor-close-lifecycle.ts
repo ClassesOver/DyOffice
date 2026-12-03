@@ -1,6 +1,10 @@
 /** Use the workspace tab title when the editor is embedded, including after a rename. */
+export function editorDocumentName(stage:Window,fallback:()=>string){
+ return stage.frameElement?.getAttribute('title')||fallback()
+}
+
 export function editorCloseDialogs(stage:Window,language:'zh'|'en',documentName:()=>string){
- const name=()=>stage.frameElement?.getAttribute('title')||documentName()
+ const name=()=>editorDocumentName(stage,documentName)
  return {
   confirm:()=>stage.confirm(language==='en'
    ? `Save changes to “${name()}” before closing? Cancel to keep this tab open.`

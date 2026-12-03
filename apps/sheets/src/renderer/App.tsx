@@ -662,6 +662,7 @@ export interface SheetsEditorHandle {
 export interface SheetsEditorHost {
   /** Stable browser storage identity for this workspace workbook. */
   documentStorageScope?: string
+  getDocumentName?: () => string
   getSupportedCreateDocumentTypes?: () => readonly import('../shared/desktop-api').WorkbookCreateDocumentRequest['type'][]
   setImageAttachments?: (files: readonly { name: string; image: AgentImage }[]) => string
   supportedMergeExtensions?: readonly string[]
@@ -6212,7 +6213,7 @@ export function App({
     const extension = /\.(xlsx|xlsm|csv)$/i
     const stem = namedByAi
       ? await modelSaveAsName(readContext(), copy.suggest)
-      : state.file.name.replace(extension, '')
+      : (web.getDocumentName?.() ?? state.file.name).replace(extension, '')
     if (!stem || hostRef.current?.readOnly || lazyWorkbookRef.current !== state) return
     await copy.save(stem, async (exportCopy) => {
       if (hostRef.current?.readOnly || lazyWorkbookRef.current !== state || !(await commitActiveEditor())) return { ok: false }

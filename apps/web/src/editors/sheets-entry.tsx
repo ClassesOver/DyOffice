@@ -7,7 +7,7 @@ import {mountDocumentHandoff} from './document-handoff'
 import './zod-csp'
 import {reportDocumentOpenError,reportDocumentLoading,registerDisplayedRevision} from './document-loading-state'
 import {DocumentNotifications} from './document-notifications'
-import {editorCloseDialogs,createEditorCloseLifecycle,installEditorCloseLifecycle} from './editor-close-lifecycle'
+import {editorDocumentName,editorCloseDialogs,createEditorCloseLifecycle,installEditorCloseLifecycle} from './editor-close-lifecycle'
 import {createAnalysisDocumentTarget} from '../../../../packages/browser-host/src/analysis-document-target.ts'
 import ReactDOM from 'react-dom/client'
 import {useEffect,useRef,useState} from 'react'
@@ -134,6 +134,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
     clean:()=>!dirty()&&!bridge.isDirty(),revision:()=>host.getState(fileId).revision.revision,
     save:check=>bridge.guardedSave(check,async()=>!!editor&&await editor.saveAndWait()&&!editor.isDirty()&&!bridge.needsConfirmation()),
   })
+  const getDocumentName=()=>editorDocumentName(window,()=>host.getState(fileId).name)
   async function saveAndDownload() {
     if(!editor || downloading || takingOver || disposed)return
     downloading=true;actionError='';changed()
@@ -144,7 +145,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
       // old head or a fallback link while there are unsaved/unknown changes.
       const anchor=document.createElement('a')
       anchor.href=`/api/v1/files/${fileId}/content?revision=${receipt.revision}&download=1`
-      anchor.download=host.getState(fileId).name
+      anchor.download=getDocumentName()
       anchor.hidden=true;container.append(anchor);anchor.click();anchor.remove()
     } catch {if(!disposed)actionError=text.saveFailed}
     finally {downloading=false;if(!disposed)changed()}
@@ -290,7 +291,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
       return <div className="dyoffice-native-sheets">
         <DocumentNotifications locale={locale} items={[{id:'workbook-locked',level:'warning',title:locale==='en'?'Password-protected workbook':'受密码保护的工作簿',message:locale==='en'?'Unlock the workbook to view its sheets.':'解锁后可查看工作表。',actions:<>
           <button type="button" onClick={()=>{setUnlockError(null);setPasswordPrompt(true)}}>{locale==='en'?'Unlock workbook':'解锁工作簿'}</button>
-          <a href={originalDownload} download={state.name}>{text.downloadReadOnly}</a>
+          <a href={originalDownload} download={getDocumentName()}>{text.downloadReadOnly}</a>
         </>}]} />
         {passwordPrompt&&<EncryptedWorkbookPasswordDialog error={unlockError} busy={unlockBusy} maxLength={255} onSubmit={password=>{void unlock(password)}} onClose={()=>{if(!unlocking)setPasswordPrompt(false)}} />}
       </div>
@@ -327,7 +328,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
         }}>{tFor(locale,'dlgPrintButton')}</button>
         <button type="button" disabled={csvDisabled} onClick={()=>{setFileOpen(false);fileButton.current?.focus();void exportCsv()}}>{exportCsvLabel}</button>
         {workspaceCopy?.suggest&&!pendingCopy&&<button type="button" disabled={!loaded||!canCopy()||readOnly||copying} onClick={()=>{setFileOpen(false);void editor?.nameWithAi()}}>{locale==='zh'?'用 AI 命名副本…':'Name a copy with AI…'}</button>}
-        {lockedToViewing&&historical&&<a href={originalDownload} download={state.name}>{text.download}</a>}
+        {lockedToViewing&&historical&&<a href={originalDownload} download={getDocumentName()}>{text.download}</a>}
       </div>}
     </div>
     const saveDownload = <><button type="button" className="dyoffice-sheets-download qa-btn" aria-label={text.saveDownload} data-tip={text.saveDownload}
@@ -341,12 +342,12 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
         ...(signed ? [{id:'office-signature',level:'info' as const,...officeSignatureNotice[locale]}] : []),
         ...(passwordProtected ? [{id:'workbook-unlocked',level:'info' as const,title:locale==='en'?'Workbook unlocked':'工作簿已解锁',message:locale==='en'?'Saved revisions keep password protection.':'保存的版本会继续受密码保护。'}] : []),
         ...(assistantNotice ? [{id:'assistant',level:'warning' as const,title:locale === 'zh' ? 'AI 助手' : 'AI Assistant',message:assistantNotice}] : []),
-        ...(warning ? [{id:'document-state',level:'error' as const,title:locale === 'zh' ? '文档需要处理' : 'Document needs attention',message:warning,actions:<>{!lockedToViewing && !state.lease && !failed && state.status!=='unauthorized' && <button disabled={!loaded || !editor || downloading || takingOver || dirty() || state.status==='unknown' || bridge.needsConfirmation()} onClick={()=>{void takeOver()}}>{text.takeover}</button>}{historical && <a href={originalDownload} download={state.name}>{text.downloadReadOnly}</a>}{bridge.needsConfirmation() && <button data-save-fence-allow="confirm" disabled={confirming} onClick={()=>{void confirmSave()}}>{text.retry}</button>}</>}] : []),
+        ...(warning ? [{id:'document-state',level:'error' as const,title:locale === 'zh' ? '文档需要处理' : 'Document needs attention',message:warning,actions:<>{!lockedToViewing && !state.lease && !failed && state.status!=='unauthorized' && <button disabled={!loaded || !editor || downloading || takingOver || dirty() || state.status==='unknown' || bridge.needsConfirmation()} onClick={()=>{void takeOver()}}>{text.takeover}</button>}{historical && <a href={originalDownload} download={getDocumentName()}>{text.downloadReadOnly}</a>}{bridge.needsConfirmation() && <button data-save-fence-allow="confirm" disabled={confirming} onClick={()=>{void confirmSave()}}>{text.retry}</button>}</>}] : []),
         ...(notice ? [{id:'version',level:'info' as const,title:locale === 'zh' ? '版本同步' : 'Version updates',message:notice}] : []),
         ...(pendingCopy ? [{id:'pending-copy',level:'warning' as const,title:locale==='zh'?'副本待确认':'Copy unconfirmed',message:pendingCopy.name,actions:<button disabled={copying} onClick={()=>void retryCopy()}>{locale==='zh'?'确认副本保存结果':'Confirm copy save'}</button>}] : []),
         ...(copyNotice ? [{id:'named-copy',level:'info' as const,title:locale==='zh'?'副本已保存':'Copy saved',message:copyNotice}] : []),
       ]} />
-      <App queuedWorkbookAtBoot host={{readOnly,saveDownload,fileMenu,documentStorageScope:`workspace:${fileId}`,
+      <App queuedWorkbookAtBoot host={{readOnly,getDocumentName,saveDownload,fileMenu,documentStorageScope:`workspace:${fileId}`,
         ...(fetchClipboardPicture?{fetchClipboardPicture}:{}),
         ...(passwordProtected?{workbookPasswordLimit:255}:{}),
         ...(passwordProtected&&bridge.needsConfirmation()?{confirmWorkbookPasswordSave:{label:text.retry,busy:confirming,...(actionError?{error:actionError}:{}),run:()=>{void confirmSave()}}}:{}),
