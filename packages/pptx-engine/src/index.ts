@@ -262,6 +262,7 @@ export {
   BUILTIN_LAYOUTS,
   BUILTIN_LAYOUT_PREFIX,
   builtinLayoutInfos,
+  builtinLayoutKey,
   ensureBuiltinLayout,
   shouldOfferBuiltinLayouts,
   type BuiltinLayoutDef,

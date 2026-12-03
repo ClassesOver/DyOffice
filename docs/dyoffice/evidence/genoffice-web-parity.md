@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+PowerPoint 网页版在只有空白版式的文稿中插入摘要缩放，会把“标题和内容”版式写入 PPTX。Chromium 选择原第 1、3 页，复验一次撤销和重做后保存。重开后的摘要页位于最前，原三页顺序保留，摘要分节及两个目标分节的成员正确；两张缩略图链接到新的第 2、4 页，放映中点击第二张可到达第 4 页。工作区保留的原件按字节核对一致。独立原生会话验证了预演和失败事务均保持原版式，成功更换版式并插页时，两页共用同一个版式部件。[摘要缩放浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [版式事务回归](../../../apps/web/test/native-slides/session-host.test.mjs)
+
 在 PowerPoint 网页版插入两张幻灯片缩放缩略图后，Chromium 复验了一次撤销和重做，再保存并重开。按 1280×720 画布换算，PPTX 中两张缩略图均为 320×180，左上角分别为 (472, 262) 和 (488, 278)，与 PC 默认布局一致。缩略图图像、对象名和链接与各自目标页匹配。在放映模式点击重叠处，跳到上层缩略图指向的第三页。历史原件经字节比对一致。节缩放与摘要缩放另有布局测试，覆盖 960 像素预览下的缩略图位置和大小。[浏览器保存与放映回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [缩放布局回归](../../../apps/slides/tests/insert-defaults.test.ts)
 
 PowerPoint 网页版通过“插入”添加的幻灯片编号和日期会写成 PPTX 动态字段。Chromium 插入这两个字段和白色填充、橙色轮廓的艺术字，将艺术字改为 Headline，再复制整页、保存并重开。两页 XML 均包含带标识符的 `slidenum`、`datetime1` 字段和日期缓存，重开的两张幻灯片分别显示 1 和 2。艺术字在编辑框中显示橙色轮廓，保存的文字填充为 `FFFFFF`，轮廓为 `ED7D31`、1.5 磅。工作区原修订经字节核对。[功能区插入与复制回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [原生会话校验](../../../apps/web/test/native-slides/session-host.test.mjs)

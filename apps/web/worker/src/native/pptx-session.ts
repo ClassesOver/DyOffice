@@ -12,7 +12,7 @@ import type {CustomShowInfo} from '@genoffice/pptx-engine'
 import type {AnimationItem,RunLink,SlidePresentationInfo} from './pptx-session-host'
 import {getCustomShows,getRunLinks,getSlideTransition,getSlideAdvanceTime,getSlideShapeKeys,getSections,narrationSpids,readHeaderFooter,MAX_INSERT_TABLE_DIM,NAMED_ACTIONS} from '@genoffice/pptx-engine'
 import type {LinkTarget as LinkTargetOp} from '@genoffice/pptx-engine'
-import { openPptx, savePptx, getChartElementData, getSlideLinks, getSlideAnimations, elementSpid, parseTheme, getSlideNotes, getSlideComments, materializeSlide, listSlideLayouts, builtinLayoutInfos, shouldOfferBuiltinLayouts, type OpenedPptx, type SectionInfo, type Slide, type SlideSize, type SlideComment } from '@genoffice/pptx-engine'
+import { openPptx, savePptx, getChartElementData, getSlideLinks, getSlideAnimations, elementSpid, parseTheme, getSlideNotes, getSlideComments, materializeSlide, listSlideLayouts, builtinLayoutInfos, builtinLayoutKey, shouldOfferBuiltinLayouts, type OpenedPptx, type SectionInfo, type Slide, type SlideSize, type SlideComment } from '@genoffice/pptx-engine'
 import { matchesElementRef } from '@genoffice/pptx-engine/identity'
 import { runTxn, elementDurableId, slideDurableId, type Op, type OpRecord } from '@genoffice/pptx-ops'
 import { markChartEditable } from '@genoffice/pptx-engine'
@@ -491,6 +491,7 @@ function checkTableGrid(value: Record<string,unknown>) {
   }
 }
 function checkLayoutRef(value: unknown) {
+  if (builtinLayoutKey(value)) return
   if (Number.isSafeInteger(value) && (value as number) >= 0) return
   if (typeof value === 'string' && value.length > 0 && value.length <= 512 && /^[\w./ -]+$/.test(value)) return
   throw new Error('INVALID_LAYOUT')

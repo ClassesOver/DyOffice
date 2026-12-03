@@ -436,6 +436,35 @@ test('isolated session accepts GenOffice link, timing, animation and connector o
  assert.equal(fifth.generation,5)
 })
 
+test('built-in slide layouts are installed only on a successful edit and reused by later inserts',async t=>{
+ const {createBlankPptx}=await import('@genoffice/pptx-engine')
+ const session=await openIsolatedPptxSession({fileId:'f-builtin-layout',revision:'r1',bytes:await createBlankPptx()},{timeoutMs:60000,unsafeTestOnly:true})
+ t.after(()=>session.close())
+ const target={slide:0},layout='builtin:twoContent'
+ const change={op:'setSlideLayout',target,layout},insert={op:'addSlideWithLayout',target,layoutPath:layout}
+ const layoutPaths=async generation=>(await session.layouts(generation)).layouts.filter(l=>l.name==='Two Content').map(l=>l.path)
+ const plan=await session.apply(0,[change,insert],undefined,{dryRun:true})
+ assert.equal(plan.transaction.failures?.length??0,0)
+ assert.equal(plan.transaction.plan.length,2)
+ assert.deepEqual(await layoutPaths(0),[layout])
+ await assert.rejects(session.apply(0,[{...insert,layoutPath:'builtin:unknown'}]),{message:'INVALID_LAYOUT'})
+ const failed=await session.apply(0,[change,{op:'deleteSlide',target}])
+ assert.deepEqual(failed.transaction.failures.map(f=>f.index),[1])
+ assert.equal(failed.generation,0)
+ assert.deepEqual(await layoutPaths(0),[layout])
+ const result=await session.apply(0,[change,insert])
+ assert.equal(result.transaction.applied,true)
+ const paths=await layoutPaths(1)
+ assert.deepEqual(paths,['ppt/slideLayouts/slideLayout2.xml'])
+ const zip=await JSZip.loadAsync((await session.exportBytes(1)).bytes)
+ for(const n of [1,2]){
+  assert.match(await zip.file('ppt/slides/_rels/slide'+n+'.xml.rels').async('string'),/Target="\.\.\/slideLayouts\/slideLayout2\.xml"/)
+  const xml=await zip.file('ppt/slides/slide'+n+'.xml').async('string')
+  assert.equal((xml.match(/<p:ph(?=[\s/>])/g)??[]).length,3)
+ }
+ assert.deepEqual(await layoutPaths((await session.undo(1)).generation),[layout])
+})
+
 test('isolated session accepts GenOffice page-size, arrange, equation and theme operations',async t=>{
  const session=await openIsolatedPptxSession({fileId:'f-genoffice-layout-ops',revision:'r-1',bytes:await bytes()},{timeoutMs:60000,unsafeTestOnly:true})
  t.after(()=>session.close())

@@ -774,6 +774,63 @@ async function shapeCanvas(page,slide,box){
  }
 }
 
+test('PowerPoint Summary Zoom creates a reusable Title and Content layout and links the original slides',{timeout:90_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.layout='LAYOUT_WIDE'
+ for(const color of ['FF0000','00FF00','0000FF'])deck.addSlide().background={color}
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer'}))
+ const thumbs=page.locator('.thumb'),layouts=()=>page.evaluate(async()=>(await window.slidesApi.getLayouts()).layouts.filter(l=>l.name==='Title and Content').map(l=>l.path))
+ await expect(thumbs).toHaveCount(3)
+ await expect.poll(layouts).toEqual(['builtin:titleContent'])
+ await page.getByRole('button',{name:'Insert',exact:true}).click()
+ await page.getByRole('button',{name:'Zoom',exact:true}).click()
+ await page.getByRole('button',{name:'Summary Zoom',exact:true}).click()
+ const dialog=page.getByRole('dialog',{name:'Summary Zoom'}),items=dialog.locator('.zoom-dlg-item')
+ await items.first().click()
+ await items.last().click({modifiers:['Control']})
+ const end=page.waitForResponse(r=>r.url().endsWith('/slides/history-batch-end'))
+ await dialog.getByRole('button',{name:'Insert',exact:true}).click()
+ assert.equal((await end).status(),200)
+ await expect(thumbs).toHaveCount(4)
+ await page.getByRole('button',{name:'Undo',exact:true}).click()
+ await expect(thumbs).toHaveCount(3)
+ await expect.poll(layouts).toEqual(['builtin:titleContent'])
+ await page.getByRole('button',{name:'Redo',exact:true}).click()
+ await expect(thumbs).toHaveCount(4)
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ const layoutPaths=await layouts()
+ assert.equal(layoutPaths.length,1)
+ assert.match(layoutPaths[0],/^ppt\/slideLayouts\/slideLayout\d+\.xml$/)
+ assert.match(await saved.file(layoutPaths[0]).async('string'),/name="Title and Content"/)
+ const summaryXml=await saved.file('ppt/slides/slide4.xml').async('string')
+ assert.match(summaryXml,/<p:ph[^>]+type="title"/)
+ assert.doesNotMatch(summaryXml,/<p:ph[^>]+type="body"/)
+ assert.equal((summaryXml.match(/name="Summary Zoom"/g)??[]).length,2)
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+ await page.reload()
+ await expect(thumbs).toHaveCount(4)
+ const reopened=await page.evaluate(async()=>{
+  const slides=await window.slidesApi.getRenderSlides(),first=slides[0],tiles=first.nodes.filter(n=>n.type==='picture')
+  return {order:slides.map(s=>s.partPath),sections:(await window.slidesApi.getSections()).map(({name,slideIndices})=>[name,slideIndices]),
+   targets:(await window.slidesApi.getSlideLinks(0)).map(link=>link.target.slideIndex),
+   lastTile:{x:(tiles[1].box.x+tiles[1].box.w/2)/first.widthPx,y:(tiles[1].box.y+tiles[1].box.h/2)/first.heightPx}}
+ })
+ assert.deepEqual(reopened.order,[4,1,2,3].map(n=>'ppt/slides/slide'+n+'.xml'))
+ assert.deepEqual(reopened.sections,[['Summary Section',[0]],['Section 2',[1,2]],['Section 4',[3]]])
+ assert.deepEqual(reopened.targets,[1,3])
+ await page.keyboard.press('F5')
+ const show=page.locator('.slideshow'),surface=show.locator('.ss-frame > div').first()
+ await expect(show.locator('.ss-counter')).toHaveText('1 / 4')
+ const bounds=await surface.boundingBox()
+ const position={x:bounds.width*reopened.lastTile.x,y:bounds.height*reopened.lastTile.y}
+ await expect.poll(async()=>{await surface.hover({position});return surface.evaluate(el=>el.style.cursor)}).toBe('pointer')
+ await surface.click({position})
+ await expect(show.locator('.ss-counter')).toHaveText('4 / 4')
+})
+
 test('PowerPoint Slide Zoom keeps desktop thumbnail frames, names and presentation links',{timeout:90000},async t=>{
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
  deck.layout='LAYOUT_WIDE'
