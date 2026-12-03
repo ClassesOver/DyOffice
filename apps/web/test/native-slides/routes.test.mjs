@@ -101,6 +101,27 @@ test('Web replacement renders only matching pages and retains deck order after u
 
 })
 
+test('Web applies transitions and rehearsal timings without rendering the deck',async t=>{
+ const {bridge,app}=await nativeSlidesBridge(t)
+ const reads=[]
+ app.addHook('preHandler',async req=>{
+  if(req.url.endsWith('/slides/slides'))reads.push(req.body.indexes)
+ })
+ const {api}=bridge
+ const {slides}=await api.openPptx(960)
+ const before=await Promise.all(slides.map((_,i)=>api.getTransition(i)))
+ assert.equal(await api.setTransition({slideIndex:-1,kind:'fade'}),true)
+ assert.deepEqual(await Promise.all(slides.map((_,i)=>api.getTransition(i))),slides.map(()=>'fade'))
+ assert.equal(await api.setAdvanceTimes({times:[{slideIndex:1,ms:2450},{slideIndex:slides.length,ms:400}]}),true)
+ assert.equal((await api.getShowTiming(1)).advanceMs,2450)
+ assert.deepEqual(reads,[[],[]])
+ await api.undo()
+ assert.notEqual((await api.getShowTiming(1)).advanceMs,2450)
+ assert.equal(await api.getTransition(1),'fade')
+ await api.undo()
+ assert.deepEqual(await Promise.all(slides.map((_,i)=>api.getTransition(i))),before)
+})
+
 test('Web reports rejected presentation edits and preserves the last applied settings',async t=>{
  let changes=0
  const {bridge}=await nativeSlidesBridge(t,()=>{changes++})

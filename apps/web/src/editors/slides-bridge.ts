@@ -1224,7 +1224,12 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       return result.text
     },
     async setTransition(input: SetTransitionOp) {
-      const targets=input.slideIndex===-1?(await fetchDeck()).slides.map((_,index)=>index):[input.slideIndex]
+      const current = requireSession()
+      const generation = current.generation
+      const targets = input.slideIndex === -1
+        ? (await fetchSlideUpdate([], generation)).order.map((_, index) => index)
+        : [input.slideIndex]
+      if (!targets.length || session !== current || current.generation !== generation) return false
       const raw = await applyOps(targets.map(slide=>op('setTransition',{target:{slide},kind:input.kind})))
       return raw !== null
     },
@@ -1510,7 +1515,9 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async setAnimations(input){const raw=await applyOps([op('setAnimations',{target:{slide:input.slideIndex},items:input.items})]);if(!raw)return false;onChange();return true},
     async setAdvanceTimes(input) {
       const current = requireSession()
-      const count = (await fetchDeck()).slides.length
+      const generation = current.generation
+      const count = (await fetchSlideUpdate([], generation)).order.length
+      if (session !== current || current.generation !== generation) return false
       const times = input.times.filter(time => Number.isSafeInteger(time.slideIndex) && time.slideIndex >= 0 && time.slideIndex < count)
       if (!times.length) return false
       const raw = await applyOps(times.map(time => op('setAdvanceTime', {target: {slide: time.slideIndex}, ms: time.ms})))
