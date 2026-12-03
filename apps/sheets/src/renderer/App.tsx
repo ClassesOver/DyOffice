@@ -593,6 +593,7 @@ import {
   getChartElementSelection,
   installWorkbookVisuals,
   isVisualDragActive,
+  isChartEditorOpen,
   setChartDialogListener,
   setVisualCommandListener,
   setVisualSelectionListener,
@@ -963,6 +964,9 @@ export function App({
       // AutoSave would silently flatten the user's file.
       if (
         !state ||
+        // A structural save can reinstall the grid and interrupt a chart gesture.
+        isVisualDragActive() ||
+        isChartEditorOpen() ||
         !shouldRunSaveTick({
           saveInFlight: saveGateRef.current.busy,
           hasWorkbook: true,

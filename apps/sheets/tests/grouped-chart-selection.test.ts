@@ -24,6 +24,7 @@ it('selects and edits a grouped chart while keeping its anchor with the group', 
   )
   const components = new Map<string, ComponentType>()
   const worksheet = {
+    getZoom: () => 1,
     getMaxRows: () => 100,
     getMaxColumns: () => 100,
     getColumnWidth: () => 64,
@@ -181,6 +182,13 @@ it('selects and edits a grouped chart while keeping its anchor with the group', 
     })
     expect(editChart).toHaveBeenCalledWith(grouped.chartPath, { title: 'Profit' })
     expect(editAnchor).not.toHaveBeenCalled()
+    const regularHost = regularFigure.closest<HTMLElement>('.shape-editable')!
+    regularHost.setPointerCapture = vi.fn()
+    act(() => regularFigure.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 20, clientY: 30 })))
+    act(() => regularHost.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 84, clientY: 50 })))
+    expect(editAnchor).toHaveBeenCalledWith(regular.id, {
+      anchor: { ...regular.anchor, fromColumn: 1, toColumn: 5, fromRow: 1, toRow: 5 },
+    })
   } finally {
     act(() => root.unmount())
     clearVisualSelection()
