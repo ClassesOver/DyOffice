@@ -14,7 +14,8 @@ import './ai-dock-theme.css'
 
 type Assistant=Awaited<ReturnType<typeof createEditorAssistant>>
 type DraftFile=AiAttachmentLike&{image?:AgentImage}
-type ComposerDraft={text:string;files:DraftFile[];skills:string[];version:number}
+type SelectionSnapshot={quote:AiScopeQuoteData|undefined;context:string}|null
+type ComposerDraft={selection?:SelectionSnapshot;text:string;files:DraftFile[];skills:string[];version:number}
 type AssistantPreset={text:string;nonce:number}
 type ChatItem={id:number;role:'user'|'assistant';text:string;sender?:'dsh';scope?:AiScopeQuoteData|undefined;files?:AiAttachmentLike[];previews?:Record<string,string>;skills?:string[];usage?:AgentTokenUsage;notice?:string;tools?:ToolActivity[]}
 type ImageAttachments=ReadonlyMap<string,{name:string;image:AgentImage}>
@@ -26,7 +27,7 @@ export function resolveTurnImageAttachment(reference:string,signal?:AbortSignal)
  return signal&&!signal.aborted?toolImageAttachments.get(signal)?.get(reference)?.image:undefined
 }
 
-export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActions,selectionHint,getSelectionQuote,preset,onPresetHandled,widthKey,onMovePanel,onLocalEditDone,assistantNav,imageAttachmentReferences=false}:{assistant:Assistant;lang:'zh'|'en';context?:string;emptyActions?:ReactNode;selectionHint?:ReactNode;getSelectionQuote?:()=>AiScopeQuoteData|undefined;dock?:{collapsed:boolean;setCollapsed(value:boolean):void};preset?:AssistantPreset|null;onPresetHandled?:(preset:AssistantPreset)=>void;widthKey?:string;onMovePanel?:(side:AiPanelSide)=>Promise<AiPanelPrefs>;onLocalEditDone?:()=>void;assistantNav?:MarkdownNav;imageAttachmentReferences?:boolean}){
+export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActions,selectionHint,getSelection,preset,onPresetHandled,widthKey,onMovePanel,onLocalEditDone,assistantNav,imageAttachmentReferences=false}:{assistant:Assistant;lang:'zh'|'en';context?:string;emptyActions?:ReactNode;selectionHint?:ReactNode;getSelection?:()=>SelectionSnapshot;dock?:{collapsed:boolean;setCollapsed(value:boolean):void};preset?:AssistantPreset|null;onPresetHandled?:(preset:AssistantPreset)=>void;widthKey?:string;onMovePanel?:(side:AiPanelSide)=>Promise<AiPanelPrefs>;onLocalEditDone?:()=>void;assistantNav?:MarkdownNav;imageAttachmentReferences?:boolean}){
  const [items,setItems]=useState<ChatItem[]>([]),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
  const [phase,setPhase]=useState<'aiThinking'|'aiWorking'|'aiReplying'>('aiThinking')
  const [sessionUsage,setSessionUsage]=useState<AgentTokenUsage>()
@@ -55,6 +56,11 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
  },[items,busy,error,collapsed,hasFileHistory])
  const seq=useRef(0),runToken=useRef<string|undefined>(undefined),continueRef=useRef<(instruction:string,token?:string)=>boolean>(()=>false)
  const recoverableDraft=useRef<ComposerDraft|undefined>(undefined)
+ const [restored,setRestored]=useState<ComposerDraft>()
+ const capturedSelection=useRef<SelectionSnapshot|undefined>(undefined)
+ const selectionReader=useRef(getSelection)
+ selectionReader.current=getSelection
+ const retry=restored?.version===draftVersion.current?restored:undefined
  const resuming=useRef<AbortController|undefined>(undefined)
  const checkRecovery=useRef<()=>void>(undefined)
  const editDone=useRef(onLocalEditDone),localEdit=useRef<'local'|'edited'|undefined>(undefined)
@@ -81,7 +87,8 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
     const images=activeImages.current
     const references=images?.size?'PDF image references for this message (reference | file name):\n'+
      [...images].map(([reference,{name}])=>reference+' | '+JSON.stringify(name)).join('\n'):''
-    return [attachmentSkill.buildContext?.(),references].filter(Boolean).join('\n\n')
+    const selection=capturedSelection.current===undefined?selectionReader.current?.():capturedSelection.current
+    return [selection?.context,attachmentSkill.buildContext?.(),references].filter(Boolean).join('\n\n')
    }}])
   const executeTool=skill.executeTool
   skill.executeTool=async(call,signal)=>{
@@ -161,7 +168,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
      recoverableDraft.current=undefined
      localEdit.current=undefined
      if(unsent?.version===draftVersion.current){
-      setDraft(unsent.text);setFiles(unsent.files);setSkills(unsent.skills)
+      setRestored(unsent);setDraft(unsent.text);setFiles(unsent.files);setSkills(unsent.skills)
      }
      clearActiveAttachments()
      const token=runToken.current;runToken.current=undefined
@@ -231,10 +238,12 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
   followReply.current=true
   const attachments=composerDraft?.files??[]
   activeFiles.current=attachments
-  recoverableDraft.current=composerDraft
+  setRestored(undefined)
+  const selection=composerDraft?.selection!==undefined?composerDraft.selection:getSelection?.()??null
+  recoverableDraft.current=composerDraft&&{...composerDraft,selection}
   localEdit.current=handoff?undefined:'local'
   const previews=Object.fromEntries(attachments.flatMap(file=>file.image?[[file.path,imagePreview(file.image)]]:[]))
-  const scope=handoff||continuationToken?undefined:getSelectionQuote?.()
+  const scope=handoff||continuationToken?undefined:selection?.quote
   runToken.current=token;setPhase('aiThinking');setError('');setItems(current=>[...current,{id:seq.current++,role:'user',text:instruction,scope,previews,files:attachments.map(({path,name,ext,sizeBytes})=>({path,name,ext,sizeBytes})),skills:composerDraft?.skills,...(handoff&&{sender:'dsh' as const})},{id:seq.current++,role:'assistant',text:''}]);setBusy(true)
   try{
    if(handoff)return loop.runDocumentHandoff(instruction,handoff)
@@ -244,9 +253,10 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
     activeImages.current=images
    }
    const prompt=context?`${instruction}\n\nOpen file context:\n${context}`:instruction
+   capturedSelection.current=selection
    loop.run(withAttachedSkills(prompt,skillBodies),attachments.flatMap(file=>file.image?[file.image]:[]),skillBodies.length?instruction:undefined,continuationToken?undefined:{text:instruction,attachments,...(scope?.text&&{scope:{label:scope.label,text:scope.text}})})
    return true
-  }catch(error){if(token)assistant.control?.endRun?.(token,{text:String(error),cancelled:false,failed:true});runToken.current=undefined;clearActiveAttachments();setBusy(false);return false}
+  }catch(error){if(token)assistant.control?.endRun?.(token,{text:String(error),cancelled:false,failed:true});runToken.current=undefined;clearActiveAttachments();setBusy(false);return false}finally{capturedSelection.current=undefined}
  }
  useLayoutEffect(()=>{
   continueRef.current=(instruction,token)=>runOffice(instruction,token)===true
@@ -321,7 +331,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
    }
    return
   }
-  const original={text:draft,files,skills,version:draftVersion.current}
+  const original={text:draft,files,skills,version:draftVersion.current,selection:retry?retry.selection??null:getSelection?.()??null}
   let bodies:AttachedSkill[]=[]
   if(skills.length){
    const preparation=new AbortController()
@@ -373,7 +383,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
   assistant.workspace.fileHistory?.reset();loop.reset();assistant.control?.resetConversation?.()
   runToken.current=undefined;recoverableDraft.current=undefined;localEdit.current=undefined
   clearActiveAttachments();addingFiles.current=false;setAttaching(false);setFiles([]);setSkills([])
-  setItems([]);setBusy(false);setError('')
+  setRestored(undefined);setItems([]);setBusy(false);setError('')
   inputRef.current?.focus()
  }
  const newChatLabel=lang==='zh'?'新对话':'New chat'
@@ -388,6 +398,9 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
     {item.role==='user'?<span dir="auto" style={{whiteSpace:'pre-wrap'}}>{item.text}</span>:<Markdown text={item.text} nav={assistantNav}/>}
     <AiSkillChips lang={lang} names={item.skills??[]}/>
    </>}
+   {retry&&item.role==='user'&&index===items.length-2&&assistant.workspace.isOffice()&&!busy&&<div className="ai-msg-undelivered">
+    {pdfStrings[lang].aiUndelivered} <button type="button" className="ai-retry-btn" disabled={readingSkills||attaching} onClick={()=>void send()}>{pdfStrings[lang].aiRetry}</button>
+   </div>}
    {item.notice&&<p role="alert">{item.notice}</p>}
   </div>)}
   {busy&&<AiTypingIndicator label={pdfStrings[lang][phase]}/>}
@@ -428,7 +441,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
     onQueue={busy&&!readingSkills&&!resuming.current&&assistant.workspace.isOffice()?()=>void send(true):undefined}
     queuePlaceholder={AI_QUEUE_LABELS[lang].queuePlaceholder} value={draft} busy={busy||readingSkills} sendDisabled={attaching} textareaRef={inputRef} ariaLabel={lang==='zh'?'消息':'Message'} placeholder={lang==='zh'?'描述你想完成的事…':'Describe what you want done…'} hintIdle="" hintBusy="" sendLabel={lang==='zh'?'发送':'Send'} stopLabel={lang==='zh'?'停止':'Stop'} iconOnly header={<>
    <AiSkillChips lang={lang} names={skills} onRemove={toggleSkill}/>
-   {selectionHint}
+   {retry?(retry.selection?.quote&&<AiScopeQuote scope={retry.selection.quote}/>):selectionHint}
    {readingSkills&&<span role="status">{lang==='zh'?'正在读取技能…':'Reading skills…'}</span>}
    {(files.length>0||attaching)&&<div className="shared-assistant-file-list">
     {files.map(file=><span key={file.path}>{file.image&&<img src={imagePreview(file.image)} alt=""/>}<span>{file.name}</span><button type="button" disabled={attaching} aria-label={(lang==='zh'?'移除附件 ':'Remove attachment ')+file.name} onClick={()=>{draftVersion.current++;setFiles(current=>current.filter(item=>item.path!==file.path))}}>×</button></span>)}

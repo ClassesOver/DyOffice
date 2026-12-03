@@ -807,13 +807,7 @@ async function mount(){
    if(!current?.doc||current.pages[current.currentPage-1]===undefined)return ''
    const context=`The user is viewing visible page ${current.currentPage} of ${current.pages.length}.`+
     (current.editRestriction?` The current PDF is read only: ${current.editRestriction}. Explain the restriction if asked to edit it.`:'')
-   const selection=current.selection
-   if(!selection?.text.trim())return context
-   const pages=selectedVisiblePages(current)
-   if(!pages.length||pages[0]===0)return context
-   const where=pages.length===1?`visible page ${pages[0]}`:`visible pages ${pages.join(', ')}`
-   const text=selection.text.length>12_000?`${selection.text.slice(0,12_000)}…`:selection.text
-   return `${context}\nThe user has selected the following text on ${where}:\n"""\n${text}\n"""`
+   return context
   },
   async executeTool(call,signal){
    const current=view,doc=current?.doc
@@ -1161,6 +1155,14 @@ async function mount(){
   const page=pages[0]??0
   return current.selection&&page>0?{page,lastPage:pages.at(-1)??page,text:current.selection.text}:null
  }
+ function captureSelection(t:Parameters<typeof pdfSelectionQuote>[1]){
+  const selection=view&&visibleSelection(view)
+  if(!selection?.text.trim()||!view)return null
+  const pages=selectedVisiblePages(view)
+  const where=pages.length===1?`visible page ${pages[0]}`:`visible pages ${pages.join(', ')}`
+  const text=selection.text.length>12_000?`${selection.text.slice(0,12_000)}…`:selection.text
+  return {quote:pdfSelectionQuote(selection,t),context:`The user has selected the following text on ${where}:\n"""\n${text}\n"""`}
+ }
  function Dock({value}:{value:PdfAssistantView}){
   const {t}=useI18n()
   const selection=visibleSelection(value)
@@ -1169,7 +1171,7 @@ async function mount(){
    const page=parsePdfNavHref(href)
    return page!==null&&Number.isSafeInteger(page)&&page>=1&&page<=value.pages.length?page:null
   }
-  return assistant?.available?<SharedEditorAssistant assistant={assistant} lang={prefs?.language??'zh'} dock={value} getSelectionQuote={()=>pdfSelectionQuote(view?visibleSelection(view):null,t)}
+  return assistant?.available?<SharedEditorAssistant assistant={assistant} lang={prefs?.language??'zh'} dock={value} getSelection={()=>captureSelection(t)}
    selectionHint={selection&&<PdfSelectionHint selection={selection} onClear={value.clearSelection}/>} emptyActions={<div className="ai-quick-actions">
    <button type="button" className="ai-quick-btn" onClick={()=>value.runPreset(t(value.selection?'aiQuickSummarySelPrompt':'aiQuickSummaryPrompt'))}>{t('aiQuickSummary')}</button>
    <button type="button" className="ai-quick-btn" onClick={()=>value.runPreset(t(value.selection?'aiQuickKeyPointsSelPrompt':'aiQuickKeyPointsPrompt'))}>{t('aiQuickKeyPoints')}</button>

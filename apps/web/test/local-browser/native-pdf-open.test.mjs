@@ -1644,6 +1644,7 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
  await page.route('**/api/v1/ai/turns',async route=>{
   const message=route.request().postDataJSON().request.messages.findLast(item=>item.role==='user').text
   const n=requests.push(message)
+  if(n===9)return route.fulfill({contentType:'text/event-stream',body:'event: error\ndata: {"message":"Temporary failure"}\n\nevent: done\ndata: {}\n\n'})
   if(n===1)await hold
   await route.fulfill({contentType:'text/event-stream',body:`event: delta\ndata: {"text":"Quick action reply ${n}"}\n\nevent: done\ndata: {}\n\n`})
  })
@@ -1740,6 +1741,23 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
  await expect(sent.locator('.ai-msg-scope-label')).toHaveText('Selected on page 1: 5 words')
  await expect(assistant.locator('.ai-msg-user').filter({hasText:'Please summarize the main content of this document.'}).locator('.ai-msg-scope')).toHaveCount(0)
  assert.equal(requests.length,8)
+ const selectText=async length=>text.evaluate((element,length)=>{
+  const range=document.createRange(),selection=window.getSelection()
+  range.setStart(element.firstChild,0);range.setEnd(element.firstChild,length)
+  selection.removeAllRanges();selection.addRange(range)
+  element.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))
+ },length)
+ await selectText(13)
+ await composer.fill('Explain this passage again.')
+ await assistant.getByRole('button',{name:'Send',exact:true}).click()
+ const retry=assistant.getByRole('button',{name:'Retry',exact:true})
+ await expect(retry).toBeVisible()
+ await selectText(8)
+ await retry.click()
+ await reply(10)
+ assert.match(requests[9],/selected the following text on visible page 1:\n"""\nSelected text\n"""/)
+ await expect(assistant.locator('.ai-msg-user').last().locator('.ai-msg-scope-text')).toHaveText('Selected text')
+
  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })

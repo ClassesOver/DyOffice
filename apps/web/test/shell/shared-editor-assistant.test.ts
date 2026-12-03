@@ -148,12 +148,13 @@ test.each([true,false])('PDF composer waits for the attachment result before sen
 
 test.each(['finish','stop','reset'])('PDF handles a queued follow-up when the current run ends with %s',async action=>{
  const f=fixture()
+ let selected='Selected at send'
  let finish!:()=>void
  f.stream.mockImplementation((_input,callbacks)=>{
   finish=()=>{callbacks.onDelta('Done');callbacks.onDone()}
   return {cancel(){callbacks.onDone()}}
  })
- await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant:f.assistant,lang:'en'})))
+ await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant:f.assistant,lang:'en',getSelection:()=>({quote:{label:'Page 1',text:selected},context:selected})})))
  const input=f.host.querySelector('textarea')!
  const type=(text:string)=>act(async()=>{
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,text)
@@ -165,6 +166,7 @@ test.each(['finish','stop','reset'])('PDF handles a queued follow-up when the cu
  expect(f.stream).toHaveBeenCalledTimes(1)
  expect(input.value).toBe('')
  expect(f.host.querySelector('.ai-queue-toggle')?.textContent).toContain('1')
+ selected='Selected later'
  await type('Unsent draft')
  if(action==='reset')await act(async()=>f.host.querySelector<HTMLButtonElement>('[aria-label="New chat"]')!.click())
  else if(action==='stop'){
@@ -176,6 +178,8 @@ test.each(['finish','stop','reset'])('PDF handles a queued follow-up when the cu
  expect(f.stream).toHaveBeenCalledTimes(action==='reset'?1:2)
  if(action!=='reset'){
   expect(f.stream.mock.calls[1]![0].messages.at(-1).text).toContain('Follow up')
+  expect(f.stream.mock.calls[1]![0].messages.at(-1).text).toContain('Selected at send')
+  expect(f.stream.mock.calls[1]![0].messages.at(-1).text).not.toContain('Selected later')
   await act(async()=>finish())
  }
  expect(input.value).toBe('Unsent draft')
@@ -311,6 +315,25 @@ test.each([false,true])('an interrupted Office turn restores the draft only befo
   const messages=f.stream.mock.calls.at(-1)![0].messages
   expect(messages.filter((message:{role:string;text:string})=>message.role==='user'&&message.text==='更新 PDF')).toHaveLength(1)
  }
+})
+
+test.each([true,false])('retry uses the failed message selection snapshot (originally selected: %s)',async selected=>{
+ const f=fixture()
+ let selection=selected?{quote:{label:'Page 1',text:'original'},context:'Originally selected text'}:null
+ f.stream.mockImplementation((_input,callbacks)=>{
+  if(f.stream.mock.calls.length===1)callbacks.onError('Unavailable')
+  else callbacks.onDelta('Done')
+  callbacks.onDone();return {cancel(){}}
+ })
+ await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant:f.assistant,lang:'en',getSelection:()=>selection,preset:{text:'Review',nonce:1}})))
+ selection={quote:{label:'Page 2',text:'replacement'},context:'Replacement selection'}
+ const retry=f.host.querySelector<HTMLButtonElement>('.ai-retry-btn')!
+ expect(retry.textContent).toBe('Retry')
+ await act(async()=>retry.click())
+ const request=f.stream.mock.calls[1]![0].messages.at(-1).text
+ expect(request.includes('Originally selected text')).toBe(selected)
+ expect(request).not.toContain('Replacement selection')
+ expect(f.host.querySelectorAll('.ai-msg-user')[1]?.querySelector('.ai-msg-scope-text')?.textContent).toBe(selected?'original':undefined)
 })
 
 test('closing the shared assistant cancels an in-flight tool before its result can continue the conversation',async()=>{
