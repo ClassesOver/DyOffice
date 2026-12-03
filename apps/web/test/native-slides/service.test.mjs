@@ -76,6 +76,33 @@ test('a refresh during native startup reopens the pinned session without startin
  await assert.rejects(()=>f.service.open(f.alice.token,id,{...input,generation:1}),{statusCode:409})
 })
 
+test('cancelling a notes read preserves the current editor’s unsaved slide text',async t=>{
+ const controller=new AbortController()
+ const f=await fixture(t,{host:{async openSession(input,signal){
+   const handle=await host.openSession(input,signal)
+   return {...handle,async notes(...args){
+     const notes=await handle.notes(...args)
+     controller.abort()
+     return notes
+   }}
+ }}})
+ const {fileId,revision}=f.file.file,token=f.alice.token
+ const initial={...f.authority,revision,generation:0}
+ await f.service.open(token,fileId,initial)
+ const {generation}=await f.service.apply(token,fileId,{...initial,ops:ops('e_904989a1','Keep this edit')})
+ const draft={...initial,generation}
+ await assert.rejects(()=>f.service.notes(token,fileId,{...draft,index:0},controller.signal),{name:'AbortError'})
+ const exported=await f.service.exportForSave(token,fileId,draft)
+ const upload=await f.revisions.stageUpload(token,fileId,{...f.authority,baseRevision:revision,size:exported.bytes.length})
+ await f.files.receiveUpload(token,upload.uploadId,exported.bytes)
+ await f.service.bindPreparedUpload(token,fileId,{...draft,uploadId:upload.uploadId})
+ const saved=await f.revisions.commitRevision(token,{fileId,uploadId:upload.uploadId,baseRevision:revision,leaseEpoch:initial.leaseEpoch,idempotencyKey:randomUUID()})
+ f.service.closeAll()
+ const reopened=await f.service.open(token,fileId,{...initial,revision:saved.revision})
+ const title=reopened.slides[0].nodes.find(node=>node.durableId==='e_904989a1')
+ assert.equal(title.text.lines.flatMap(line=>line.runs.map(run=>run.text)).join(''),'Keep this edit')
+})
+
 test('a copy removed in the same transaction does not identify a surviving original as newly created',async t=>{
  const f=await fixture(t),id=f.file.file.fileId,auth={...f.authority,revision:f.file.file.revision,generation:0}
  await f.service.open(f.alice.token,id,auth)

@@ -782,7 +782,11 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
         return value
       }catch(error){
         if(entered){
-          if(completed)discard()
+          if(signal?.aborted && signedReads.has(method)){
+            // A disconnected reader cannot publish a result. The shared draft
+            // can still serve its editor if both the lease and revision match.
+            try{await authorize();await pinned(token,fileId,input.revision)}catch{discard()}
+          }else if(completed)discard()
           else try{signal?.throwIfAborted();await authorize()}catch{discard()}
         }
         throw error
