@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url'
 import {join} from 'node:path'
 import {expect} from '@playwright/test'
 import {PDFDocument} from 'pdf-lib'
+import {buildTablePdf} from '../../../../packages/pdf2docx/tests/helpers/fixtures.ts'
 import * as CFB from 'cfb'
 import JSZip from 'jszip'
 import {launchTestBrowser} from '../helpers/browser.mjs'
@@ -1031,6 +1032,8 @@ test('workspace converts a PDF into named editable Office copies in the selected
  await app.listen({port,host:'127.0.0.1'})
  const pdf=await PDFDocument.create()
  pdf.addPage([600,800]).drawText('Quarterly revenue example',{x:65,y:710,size:18})
+ const [tablePage]=await pdf.copyPages(await PDFDocument.load(await buildTablePdf()),[0])
+ pdf.addPage(tablePage)
  const original=Buffer.from(await pdf.save()),{file}=await importFile(f,token,original,'Quarterly report.pdf')
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const context=await browser.newContext({viewport:{width:1440,height:1000}})
@@ -1112,13 +1115,39 @@ test('workspace converts a PDF into named editable Office copies in the selected
   const editor=frame(entry.id),html=editor.locator('html')
   await page.getByRole('tab',{name:tabName,exact:true}).click()
   if(format==='docx'){
-   await editor.locator(body).first().press('ControlOrMeta+End')
+   const merged=editor.locator('td[colspan="2"]').filter({hasText:'wide merged cell'})
+   await merged.click()
+   await page.keyboard.press('End')
+   await page.keyboard.insertText(' verified')
+   await editor.locator(body).first().press('ControlOrMeta+Home')
    await page.keyboard.press('Enter')
    await page.keyboard.insertText(marker)
    await expect(editor.locator('.dyoffice-docs-persistence-state')).toHaveAttribute('data-dirty','true')
   }else if(format==='xlsx'){
-   await html.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('D4').setValue(517))
+   await html.evaluate(()=>{
+    const workbook=window.__genofficeDebug.univerAPI.getActiveWorkbook()
+    workbook.getActiveSheet().getRange('D4').setValue(517)
+    workbook.getSheetByName('Page 2').getRange('B3').setValue('Verified total')
+   })
   }else{
+   const thumbs=editor.locator('.thumb')
+   await thumbs.nth(1).click()
+   const target=await html.evaluate(async()=>{
+    const [,slide]=await window.slidesApi.getRenderSlides()
+    const table=slide.nodes.find(node=>node.type==='table')
+    const cell=table.cells.find(cell=>cell.row===1&&cell.col===1&&cell.gridSpan===2)
+    return {x:(table.box.x+cell.x+cell.w/2)/slide.widthPx,y:(table.box.y+cell.y+cell.h/2)/slide.heightPx}
+   })
+   const stage=await editor.locator('.stage-rel').boundingBox()
+   await page.mouse.dblclick(stage.x+target.x*stage.width,stage.y+target.y*stage.height)
+   const cellEditor=editor.locator('.slide-text-editor')
+   await expect(cellEditor).toBeFocused()
+   await expect(cellEditor).toContainText(/wide\s*merged\s*cell/)
+   await cellEditor.press('ControlOrMeta+a')
+   await page.keyboard.insertText('Verified total')
+   await cellEditor.press('Escape')
+   await expect(cellEditor).toHaveCount(0)
+   await thumbs.first().click()
    await editor.locator(notes).fill(marker)
    await editor.locator(notes).press('Tab')
   }
@@ -1131,10 +1160,16 @@ test('workspace converts a PDF into named editable Office copies in the selected
   if(format==='docx'){
    assert.match(xml,/Quarterly revenue example/)
    assert.ok(xml.includes(marker))
+   assert.match(xml,/<w:gridSpan w:val="2"\s*\/>/)
+   assert.ok(xml.includes('wide merged cell verified'))
   }else if(format==='xlsx'){
+   const tableSheet=await edited.file('xl/worksheets/sheet2.xml').async('string')
+   assert.match(tableSheet,/<mergeCell ref="B3:C3"\s*\/>/)
    assert.match(xml,/<c\b[^>]*\br="D4"[^>]*>\s*<v>517<\/v>/)
   }else{
    assert.match(xml,/<p:pic>/)
+   const tableSlide=await edited.file('ppt/slides/slide2.xml').async('string')
+   assert.match(tableSlide,/<a:tc\b[^>]*gridSpan="2"[^>]*>(?:(?!<\/a:tc>)[\s\S])*Verified total/)
    assert.ok((await edited.file('ppt/notesSlides/notesSlide1.xml').async('string')).includes(marker))
   }
   assert.deepEqual(await f.files.readFile(token,entry.id,saved.revision),converted)
@@ -1151,10 +1186,20 @@ test('workspace converts a PDF into named editable Office copies in the selected
   await reopened.goto(origin+'/#/file/'+entry.id)
   const copy=reopened.frameLocator(`iframe[data-document-id="${entry.id}"]`)
   await expect(copy.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
-  if(format==='docx')await expect(copy.locator('.tiptap.doc-page').first()).toContainText(marker)
-  else if(format==='xlsx'){
+  if(format==='docx'){
+   await expect(copy.locator('.tiptap.doc-page').first()).toContainText(marker)
+   await expect(copy.locator('td[colspan="2"]').filter({hasText:'wide merged cell verified'})).toHaveCount(1)
+  }else if(format==='xlsx'){
    await expect.poll(()=>copy.locator('html').evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('D4').getValue())).toBe(517)
-  }else await expect(copy.locator(notes)).toHaveValue(marker)
+   await expect.poll(()=>copy.locator('html').evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getSheetByName('Page 2').getRange('B3').getValue())).toBe('Verified total')
+  }else{
+   await expect(copy.locator(notes)).toHaveValue(marker)
+   const cells=await copy.locator('html').evaluate(async()=>{
+    const slides=await window.slidesApi.getRenderSlides()
+    return slides[1].nodes.find(node=>node.type==='table').cells.map(cell=>cell.text?.lines.flatMap(line=>line.runs.map(run=>run.text)).join(''))
+   })
+   assert.ok(cells.includes('Verified total'))
+  }
   await reopened.close()
  }
  assert.deepEqual(limited,[])
