@@ -821,13 +821,28 @@ test('PowerPoint Summary Zoom creates a reusable Title and Content layout and li
  assert.deepEqual(reopened.order,[4,1,2,3].map(n=>'ppt/slides/slide'+n+'.xml'))
  assert.deepEqual(reopened.sections,[['Summary Section',[0]],['Section 2',[1,2]],['Section 4',[3]]])
  assert.deepEqual(reopened.targets,[1,3])
- await page.keyboard.press('F5')
+ const first=Promise.withResolvers(),later=Promise.withResolvers()
+ const requestedFirst=page.waitForRequest(r=>r.url().endsWith('/slides/run-links')&&r.postDataJSON().index===0)
+ const requestedLater=page.waitForRequest(r=>r.url().endsWith('/slides/run-links')&&r.postDataJSON().index===1)
+ await page.route('**/slides/run-links',async route=>{
+  const {index}=route.request().postDataJSON()
+  if(index===0)await first.promise
+  if(index===1)await later.promise
+  await route.continue()
+ })
  const show=page.locator('.slideshow'),surface=show.locator('.ss-frame > div').first()
- await expect(show.locator('.ss-counter')).toHaveText('1 / 4')
- const bounds=await surface.boundingBox()
- const position={x:bounds.width*reopened.lastTile.x,y:bounds.height*reopened.lastTile.y}
- await expect.poll(async()=>{await surface.hover({position});return surface.evaluate(el=>el.style.cursor)}).toBe('pointer')
- await surface.click({position})
+ try{
+  await page.keyboard.press('F5')
+  await requestedFirst
+  await expect(show).toBeVisible()
+  await expect(show.locator('.ss-frame')).toHaveCount(0)
+  await show.click({position:{x:20,y:20}})
+  first.resolve()
+  await requestedLater
+  await expect(show.locator('.ss-counter')).toHaveText('1 / 4')
+  const bounds=await surface.boundingBox()
+  await surface.click({position:{x:bounds.width*reopened.lastTile.x,y:bounds.height*reopened.lastTile.y}})
+ }finally{first.resolve();later.resolve()}
  await expect(show.locator('.ss-counter')).toHaveText('4 / 4')
 })
 

@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+PowerPoint 放映按页读取形状链接和文字链接。Chromium 延迟摘要页的文字链接响应时，点击放映背景仍停留在第一页；放行本页响应并继续延迟第二页响应后，第一页即可展示，首次点击摘要缩略图跳到第四页。另复验了旋转形状的点击范围、入场动画前后的链接可用性和定时翻页。[摘要缩放与延迟读取](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [放映交互回归](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 PowerPoint 网页版在只有空白版式的文稿中插入摘要缩放，会把“标题和内容”版式写入 PPTX。Chromium 选择原第 1、3 页，复验一次撤销和重做后保存。重开后的摘要页位于最前，原三页顺序保留，摘要分节及两个目标分节的成员正确；两张缩略图链接到新的第 2、4 页，放映中点击第二张可到达第 4 页。工作区保留的原件按字节核对一致。独立原生会话验证了预演和失败事务均保持原版式，成功更换版式并插页时，两页共用同一个版式部件。[摘要缩放浏览器回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [版式事务回归](../../../apps/web/test/native-slides/session-host.test.mjs)
 
 在 PowerPoint 网页版插入两张幻灯片缩放缩略图后，Chromium 复验了一次撤销和重做，再保存并重开。按 1280×720 画布换算，PPTX 中两张缩略图均为 320×180，左上角分别为 (472, 262) 和 (488, 278)，与 PC 默认布局一致。缩略图图像、对象名和链接与各自目标页匹配。在放映模式点击重叠处，跳到上层缩略图指向的第三页。历史原件经字节比对一致。节缩放与摘要缩放另有布局测试，覆盖 960 像素预览下的缩略图位置和大小。[浏览器保存与放映回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [缩放布局回归](../../../apps/slides/tests/insert-defaults.test.ts)
