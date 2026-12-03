@@ -390,6 +390,50 @@ test('actual Ribbon size plus mounted link, run link, animation and chart APIs s
  assert.deepEqual(errors,[],JSON.stringify(responses.filter(([status])=>status>=400)))
 })
 
+test('PowerPoint queues a source save requested during a workspace copy upload',{timeout:90000},async t=>{
+ const {page,f,id,file,original}=await openPresentation(t)
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ const field=page.locator('.notes-pane textarea')
+ const snapshot='Notes when the copy was requested',later='Later notes saved to the source'
+ await field.fill(snapshot)
+ const release=Promise.withResolvers(),order=[]
+ await page.route('**/api/v1/uploads/*/content',async route=>{await release.promise;await route.continue()},{times:1})
+ page.on('request',request=>{
+  const path=new URL(request.url()).pathname
+  if(path.endsWith('/finish'))order.push('finish copy')
+  if(path==='/api/v1/files/'+id+'/commits')order.push('commit source')
+ })
+ await page.keyboard.press('ControlOrMeta+Shift+s')
+ const dialog=page.getByRole('dialog',{name:'Save a copy to your workspace'})
+ await dialog.getByRole('textbox',{name:'File name'}).fill('Copy during save')
+ try{
+  await Promise.all([
+   page.waitForRequest('**/api/v1/uploads/*/content'),
+   dialog.getByRole('button',{name:'Save copy',exact:true}).click(),
+  ])
+  await field.fill(later)
+  await field.press('ControlOrMeta+s')
+ }finally{release.resolve()}
+ await expect(page.getByText('Saved copy: Copy during save.pptx',{exact:true})).toBeVisible()
+ const head=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(head,{timeout:15000}).not.toBe(file.file.revision)
+ assert.deepEqual(order,['finish copy','commit source'])
+ const copies=(await f.files.listFiles(f.alice.token)).files.filter(item=>item.id!==id)
+ assert.deepEqual(copies.map(item=>item.name),['Copy during save.pptx'])
+ async function readNotes(fileId,revision){
+  const zip=await JSZip.loadAsync(await f.files.readFile(f.alice.token,fileId,revision))
+  return zip.file('ppt/notesSlides/notesSlide1.xml').async('string')
+ }
+ const copyNotes=await readNotes(copies[0].id,copies[0].revision),sourceNotes=await readNotes(id,await head())
+ assert.ok(copyNotes.includes(snapshot)&&!copyNotes.includes(later))
+ assert.ok(sourceNotes.includes(later)&&!sourceNotes.includes(snapshot))
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+ for(const [fileId,expected] of [[copies[0].id,snapshot],[id,later]]){
+  await page.goto(new URL('/native-pptx/?fileId='+fileId,page.url()).href)
+  await expect(field).toHaveValue(expected,{timeout:30000})
+ }
+})
+
 test('PowerPoint Save As clears a failed content upload and retries with the latest notes',{timeout:90000},async t=>{
  const {page,f,id,file,original}=await openPresentation(t)
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
