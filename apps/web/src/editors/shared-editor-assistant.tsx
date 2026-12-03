@@ -25,7 +25,7 @@ export function resolveTurnImageAttachment(reference:string,signal?:AbortSignal)
  return signal&&!signal.aborted?toolImageAttachments.get(signal)?.get(reference)?.image:undefined
 }
 
-export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onPresetHandled,widthKey,onMovePanel,onLocalEditDone,assistantNav,imageAttachmentReferences=false}:{assistant:Assistant;lang:'zh'|'en';context?:string;dock?:{collapsed:boolean;setCollapsed(value:boolean):void};preset?:AssistantPreset|null;onPresetHandled?:(preset:AssistantPreset)=>void;widthKey?:string;onMovePanel?:(side:AiPanelSide)=>Promise<AiPanelPrefs>;onLocalEditDone?:()=>void;assistantNav?:MarkdownNav;imageAttachmentReferences?:boolean}){
+export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActions,preset,onPresetHandled,widthKey,onMovePanel,onLocalEditDone,assistantNav,imageAttachmentReferences=false}:{assistant:Assistant;lang:'zh'|'en';context?:string;emptyActions?:ReactNode;dock?:{collapsed:boolean;setCollapsed(value:boolean):void};preset?:AssistantPreset|null;onPresetHandled?:(preset:AssistantPreset)=>void;widthKey?:string;onMovePanel?:(side:AiPanelSide)=>Promise<AiPanelPrefs>;onLocalEditDone?:()=>void;assistantNav?:MarkdownNav;imageAttachmentReferences?:boolean}){
  const [items,setItems]=useState<ChatItem[]>([]),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
  const [files,setFiles]=useState<DraftFile[]>([]),[attaching,setAttaching]=useState(false)
  const [dragOver,setDragOver]=useState(false)
@@ -387,7 +387,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
   <div ref={feedRef} className="shared-assistant-feed ai-chat" onScroll={event=>{
    const feed=event.currentTarget
    if(feed.clientHeight>0)followReply.current=feed.scrollHeight-feed.scrollTop-feed.clientHeight<48
-  }}>{!items.length&&!hasFileHistory&&<div className="ai-chat-empty"><div className="ai-chat-empty-title">{lang==='zh'?'可以帮你做什么？':'How can I help?'}</div><div className="ai-chat-empty-body">{lang==='zh'?'总结内容、核对信息，或描述需要完成的修改。':'Summarize content, check details, or describe a change.'}</div></div>}{conversation?conversation(messages,assistantNav?[assistantNav]:[]):messages}</div>
+  }}>{!items.length&&!hasFileHistory&&<div className="ai-chat-empty"><div className="ai-chat-empty-title">{lang==='zh'?'可以帮你做什么？':'How can I help?'}</div><div className="ai-chat-empty-body">{lang==='zh'?'总结内容、核对信息，或描述需要完成的修改。':'Summarize content, check details, or describe a change.'}</div>{assistant.workspace.isOffice()&&emptyActions}</div>}{conversation?conversation(messages,assistantNav?[assistantNav]:[]):messages}</div>
   <div className="shared-editor-assistant-composer ai-composer">
    <AiComposer queueStrip={<AiQueueStrip items={queue.queued} labels={AI_QUEUE_LABELS[lang]} paused={queue.paused}
     onTogglePause={queue.togglePaused} onUpdate={queue.update} onRemove={queue.remove} onClear={queue.clear} onMove={queue.move}/>}

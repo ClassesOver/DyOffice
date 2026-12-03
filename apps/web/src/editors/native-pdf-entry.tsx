@@ -23,7 +23,7 @@ import type {PdfHostImageBake} from '../../../pdf/src/shared/ipc'
 import {fileToCanvas} from '../../../pdf/src/renderer/SignatureDialog'
 import {inspectPdfImageDraftBytes} from './pdf-image-draft-pixels'
 import {normalizePdfGeneratedImage} from './pdf-generated-image'
-import {LocaleProvider} from '../../../pdf/src/renderer/i18n/locale'
+import {LocaleProvider,useI18n} from '../../../pdf/src/renderer/i18n/locale'
 import {type PdfApi,type PdfBrowserPrintPage,type PdfConvertFormat,type PdfPageGeometryOperation} from '../../../pdf/src/shared/ipc'
 import {openNativePdfBrowserFile,type PresentWorkspaceCopy} from './native-pdf-browser-file'
 import {MAX_PDF_DRAFT_BLANK_PAGES,MAX_PDF_EDIT_PAGES} from '../../shared/pdf-edit-structure.mjs'
@@ -1153,12 +1153,16 @@ async function mount(){
   },
  }
  function Dock({value}:{value:PdfAssistantView}){
+  const {t}=useI18n()
   useLayoutEffect(()=>{view=value;return()=>{view=undefined}},[value])
   const citationPage=(href:string)=>{
    const page=parsePdfNavHref(href)
    return page!==null&&Number.isSafeInteger(page)&&page>=1&&page<=value.pages.length?page:null
   }
-  return assistant?.available?<SharedEditorAssistant assistant={assistant} lang={prefs?.language??'zh'} dock={value} preset={value.preset} onPresetHandled={value.onPresetHandled} onMovePanel={side=>appearance.movePanel(side,assistant?.sessionProof)} widthKey="dyoffice:native-pdf:ai-panel-width" imageAttachmentReferences onLocalEditDone={()=>{void autoSaveBlank()}} assistantNav={{
+  return assistant?.available?<SharedEditorAssistant assistant={assistant} lang={prefs?.language??'zh'} dock={value} emptyActions={<div className="ai-quick-actions">
+   <button type="button" className="ai-quick-btn" onClick={()=>value.runPreset(t(value.selection?'aiQuickSummarySelPrompt':'aiQuickSummaryPrompt'))}>{t('aiQuickSummary')}</button>
+   <button type="button" className="ai-quick-btn" onClick={()=>value.runPreset(t(value.selection?'aiQuickKeyPointsSelPrompt':'aiQuickKeyPointsPrompt'))}>{t('aiQuickKeyPoints')}</button>
+  </div>} preset={value.preset} onPresetHandled={value.onPresetHandled} onMovePanel={side=>appearance.movePanel(side,assistant?.sessionProof)} widthKey="dyoffice:native-pdf:ai-panel-width" imageAttachmentReferences onLocalEditDone={()=>{void autoSaveBlank()}} assistantNav={{
    scheme:PDF_NAV_SCHEME,accepts:href=>!!value.doc&&citationPage(href)!==null,
    onNavigate:href=>{const page=citationPage(href);if(value.doc&&page!==null)value.gotoPage(page)},
   }}/>:null
