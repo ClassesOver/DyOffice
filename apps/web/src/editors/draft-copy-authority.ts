@@ -32,7 +32,17 @@ export async function createDraftCopyAuthority(active:()=>boolean,send:typeof fe
  }catch{valid=false;return {current,verify:async()=>false}}
 }
 
-export type PendingDraftCopy={upload:string;fileId:string;name:string;receipt?:RevisionRef}
+type CopyContent=Pick<RevisionRef,'size'|'sha256'>
+export type PendingDraftCopy={upload:string;fileId:string;name:string;content:CopyContent|undefined;receipt?:RevisionRef}
+
+export async function uploadDraftCopyContent(request:BoundRequest,uploadId:string,blob:Blob,signal:AbortSignal):Promise<CopyContent>{
+ const receipt=await request<CopyContent&{uploadId:string}>(`/api/v1/uploads/${encodeURIComponent(uploadId)}/content`,'PUT',blob,signal)
+ if(receipt?.uploadId!==uploadId||receipt.size!==blob.size)throw Error('Invalid copy upload receipt')
+ const digest=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())
+ const sha256=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')
+ if(receipt.sha256!==sha256)throw Error('Invalid copy upload receipt')
+ return {size:blob.size,sha256}
+}
 
 export async function confirmDraftCopy(copy:PendingDraftCopy,sourceId:string,authority:DraftCopyAuthority,signal:AbortSignal){
  const {request,proof}=authority
@@ -40,6 +50,7 @@ export async function confirmDraftCopy(copy:PendingDraftCopy,sourceId:string,aut
  if(!copy.receipt){
   const result=await request<OpenFileResult>(copy.upload+'/finish','POST',undefined,signal)
   if(!isRevisionRef(result?.file)||result.file.fileId===sourceId||result.file.fileId!==copy.fileId||result.format!==copy.name.split('.').at(-1)?.toLowerCase())throw Error('Invalid copy receipt')
+  if(copy.content&&(result.file.size!==copy.content.size||result.file.sha256!==copy.content.sha256))throw Error('Invalid copy receipt')
   copy.receipt=result.file
  }
  const receipt=copy.receipt

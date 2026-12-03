@@ -81,9 +81,9 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 ### Word 和 Excel 另存副本的确认与重开
 
-在“个人文件”打开 DOCX，编辑正文并另存。Chromium 验证了原稿标签仍被选中时，文件列表已出现副本。点开副本可以读到刚输入的文字，原稿仍指向原修订。[Word 另存与重开回归](../../../apps/web/test/native-docs/roundtrip.test.mjs)
+在“个人文件”打开 DOCX，编辑正文并另存。Chromium 验证了原稿标签仍被选中时，文件列表已出现副本。点开副本可以读到刚输入的文字，原稿仍指向原修订。另在上传 DOCX 后模拟返回错误的 SHA-256 摘要，工作区仍只有原文件。重试后，解包副本可读到编辑后的正文和原有的自定义 XML 部件。[Word 另存与重开回归](../../../apps/web/test/native-docs/roundtrip.test.mjs)
 
-在 CSV 草稿中修改单元格，另存到指定文件夹。测试在服务器完成保存后丢弃回执，又在首次确认时返回错误的修订哈希。再次确认后，目标文件夹中只有一个副本，下载字节包含修改后的单元格；两次完成请求使用同一上传地址，获知回执后仅重读修订。随后另存为 XLSX，原稿标签仍被选中时，文件列表已显示工作簿副本。[CSV 与 XLSX 工作区回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
+在 CSV 草稿中修改单元格，另存到指定文件夹。测试在服务器完成保存后丢弃回执，随后分别在完成请求和修订读取中返回错误的摘要。三次完成请求使用同一上传地址。取得与本地草稿匹配的发布回执后，最后一次确认只需重读修订。目标文件夹中只有一个副本，下载的 CSV 包含修改后的单元格。随后另存为 XLSX，原稿标签仍被选中时，文件列表已显示工作簿副本。[CSV 与 XLSX 工作区回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
 
 副本回执丢失时，关闭加密 Word 草稿或工作区中的 CSV 标签页会提示先确认副本。Chromium 验证了关闭尝试后仍可确认原上传。Word 确认完成后再次关闭，会按原稿仍有未保存编辑的状态询问是否保存；CSV 的原稿标签也保留选中。[Word 关闭与确认](../../../apps/web/test/native-docs/roundtrip.test.mjs) [CSV 工作区关闭与确认](../../../apps/web/test/local-browser/workspace-print.test.mjs)
 

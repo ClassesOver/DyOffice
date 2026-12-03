@@ -231,6 +231,11 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  let published
  await page.route('**/api/v1/uploads/*/finish',async route=>{
   finishes.push(route.request().url())
+  if(finishes.length===2){
+   const response=await route.fetch()
+   const result=await response.json()
+   return route.fulfill({response,json:{...result,file:{...result.file,sha256:'0'.repeat(64)}}})
+  }
   if(finishes.length!==1)return route.continue()
   const reply=await route.fetch()
   assert.ok(reply.ok());published=(await reply.json()).file
@@ -245,13 +250,15 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  ])
  assert.deepEqual(closePrompt,{kind:'alert',message:'An operation in “Ledger.CSV” is in progress or awaiting confirmation. Check its status before closing.'})
  await expect(tab).toHaveAttribute('aria-selected','true')
+ await confirmCopy.click()
+ await expect(frame.getByText('Could not confirm the copy. Check My files.',{exact:true})).toBeVisible()
  await page.route('**/files/'+published.fileId+'/revisions/'+published.revision,route=>route.fulfill({json:{...published,sha256:'0'.repeat(64)}}),{times:1})
  await confirmCopy.click()
  await expect(frame.getByText('Could not confirm the copy. Check My files.',{exact:true})).toBeVisible()
  await confirmCopy.click()
  await expect(frame.getByText('Saved copy: Ledger values.csv',{exact:true})).toBeVisible({timeout:30000})
- assert.equal(finishes.length,2)
- assert.equal(finishes[0],finishes[1])
+ assert.equal(finishes.length,3)
+ assert.equal(new Set(finishes).size,1)
  await page.unroute('**/api/v1/uploads/*/finish')
  assert.equal((await f.files.listFiles(token)).files.length,2)
  const csvCopy=(await f.files.listFiles(token)).files.find(item=>item.name==='Ledger values.csv')

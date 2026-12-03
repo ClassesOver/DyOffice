@@ -2,7 +2,7 @@ import {takeOfficeImportUnlock,workspaceOpenAction} from './browser-document-com
 import {applyBrowserEditorTheme} from './browser-editor-theme'
 import {installBrowserAssistantPreferences} from './browser-assistant-appearance'
 import { officeSignatureNotice } from './office-signature-notice'
-import {confirmDraftCopy,createDraftCopyAuthority,draftCopyParentActive,type PendingDraftCopy} from './draft-copy-authority'
+import {confirmDraftCopy,uploadDraftCopyContent,createDraftCopyAuthority,draftCopyParentActive,type PendingDraftCopy} from './draft-copy-authority'
 import {mountDocumentHandoff} from './document-handoff'
 import './zod-csp'
 import {reportDocumentOpenError,reportDocumentLoading,registerDisplayedRevision} from './document-loading-state'
@@ -215,18 +215,19 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
       const signal = copyLifetime.signal
       copying = true; changed()
       let upload: string | undefined, copyId:string|undefined, finishStarted = false
+      let copyContent:PendingDraftCopy['content']
       const uploadBlob = async (name:string,blob:Blob,folderId?:string) => {
         if (!copySessionActive()) throw Error('Draft session ended')
         const staged = await request<{uploadId:string;fileId:string}>('/api/v1/files/uploads','POST',{name,size:blob.size,folderId},signal)
         upload = '/api/v1/uploads/'+encodeURIComponent(staged.uploadId)
         copyId=staged.fileId
         if (!copySessionActive()) throw Error('Draft session ended')
-        await request(upload+'/content','PUT',blob,signal)
+        copyContent=await uploadDraftCopyContent(request,staged.uploadId,blob,signal)
       }
       const finishCopy = async (name:string) => {
         if (!upload || !copyId || copyId===fileId || !copySessionActive()) throw Error('Draft session ended')
         finishStarted = true
-        pendingCopy={upload,name,fileId:copyId}
+        pendingCopy={upload,name,fileId:copyId,content:copyContent}
         await completeCopy()
       }
       try {

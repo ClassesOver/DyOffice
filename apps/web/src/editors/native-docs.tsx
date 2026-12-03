@@ -9,7 +9,7 @@ import type {Editor} from '@tiptap/core'
 import {documentHandoffPeer} from './document-handoff-peer'
 import {reportDocumentLoading,registerDisplayedRevision} from './document-loading-state'
 import {LocalDraftCopy} from './local-draft-copy'
-import {confirmDraftCopy,type PendingDraftCopy,type DraftCopyAuthority} from './draft-copy-authority'
+import {confirmDraftCopy,uploadDraftCopyContent,type PendingDraftCopy,type DraftCopyAuthority} from './draft-copy-authority'
 import {DocumentNotifications} from './document-notifications'
 import {editorDocumentName,editorCloseDialogs,createEditorCloseLifecycle} from './editor-close-lifecycle'
 import {createAnalysisDocumentTarget} from '../../../../packages/browser-host/src/analysis-document-target.ts'
@@ -350,6 +350,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
     copyNotice = undefined
     changed()
     const en = locale === 'en'
+    let copyContent:PendingDraftCopy['content']
     let upload: string | undefined, name: string, copyId:string
     try {
       if (!await draftAuthority.verify()) {
@@ -378,11 +379,11 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         copyId=staged.fileId
         upload = '/api/v1/uploads/'+encodeURIComponent(staged.uploadId)
         if (!active()) throw Error('Draft session ended')
-        if(!managedCopy)await request(upload+'/content','PUT',new Blob([bytes.slice().buffer as ArrayBuffer]),signal)
+        if(!managedCopy)copyContent=await uploadDraftCopyContent(request,staged.uploadId,new Blob([bytes.slice().buffer as ArrayBuffer]),signal)
         if (!active()) throw Error('Draft session ended')
       }
       // A finish retry addresses the same upload and returns the original file.
-      pendingCopy = retry??{upload,name,fileId:copyId}
+      pendingCopy = retry??{upload,name,fileId:copyId,content:copyContent}
       await confirmDraftCopy(pendingCopy,fileId,draftAuthority,signal)
       pendingCopy=undefined
       copyNotice = {message:en?`Saved copy: ${name}`:`已保存副本：${name}`,failed:false}
