@@ -48,6 +48,64 @@ async function expectPdfMockReply(t,assistant,label,mockTurns){
   throw error
  }
 }
+test('workspace PDF replies retain their authors across a settings rename and save', {skip:!directory,timeout:90000},async t=>{
+ const port=4467,origin='http://localhost:'+port
+ const f=await fileFixture(t,{origin,buildApp:false})
+ await f.preferences.update(f.alice.token,{language:'en',authorName:'First Reviewer',autoSave:false,showAssistant:false})
+ const doc=await PDFDocument.create(),sheet=doc.addPage([400,500])
+ sheet.node.addAnnot(doc.context.register(doc.context.obj({Type:'Annot',Subtype:'Text',Rect:[80,300,100,320],P:sheet.ref,Contents:PDFString.of('Original'),T:PDFString.of('Source Author'),F:4})))
+ const {file}=await importFile(f,f.alice.token,Buffer.from(await doc.save()),'review.pdf')
+ const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory,
+  localShellDirectory:process.env.DYOFFICE_TEST_LOCAL_SHELL_DIRECTORY??fileURLToPath(new URL('../../dist-local-shell',import.meta.url))})
+ f.cleanup.unshift(()=>app.close())
+ await app.listen({port,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage({viewport:{width:1440,height:960}})
+ await stubHomeHero(page)
+ await page.goto(origin)
+ await page.getByLabel('用户名',{exact:true}).fill('alice')
+ await page.getByLabel('密码',{exact:true}).fill(password)
+ await page.getByRole('button',{name:'登录',exact:true}).click()
+ await expect(page.locator('.home')).toBeVisible()
+ await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
+ const editor=page.frameLocator('iframe[data-document-id="'+file.fileId+'"]'),html=editor.locator('html')
+ await expect(html).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ assert.equal(await html.evaluate(()=>window.pdfApi.getUsername()),'First Reviewer')
+ await editor.locator('.pdf-note-pin').click()
+ const reply=async text=>{
+  await editor.locator('.pdf-note-reply-box textarea').fill(text)
+  await editor.locator('.pdf-note-reply-send').click()
+  await expect(editor.locator('.pdf-note-comment-body').filter({hasText:text})).toBeVisible()
+ }
+ const rename=async name=>{
+  await page.getByRole('tab',{name:'首页',exact:true}).click()
+  await accountAction(page,'个人设置')
+  const settings=page.getByRole('dialog',{name:'个人设置'})
+  await settingsTab(settings,'通用偏好')
+  await settings.getByLabel('文档作者',{exact:true}).fill(name)
+  await settings.getByRole('button',{name:'保存个人偏好'}).click()
+  await expect(settings).toContainText('个人偏好已保存')
+  await settings.getByRole('button',{name:'关闭个人设置'}).click()
+  await page.getByRole('tab',{name:'review.pdf',exact:true}).click()
+ }
+ await reply('First reply')
+ await rename('Second  Reviewer')
+ await reply('Second reply')
+ await rename('')
+ const fallback=await html.evaluate(()=>window.pdfApi.getUsername())
+ assert.equal(fallback,'alice')
+ await reply('Account reply')
+ await editor.getByRole('button',{name:'Save',exact:true}).click()
+ const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await expect.poll(head,{timeout:25000}).not.toBe(file.revision)
+ const saved=await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,await head()))
+ const authors=Object.fromEntries(saved.getPage(0).node.Annots().asArray().map(ref=>{
+  const dict=saved.context.lookup(ref)
+  return [dict.lookup(PDFName.of('Contents')).decodeText(),dict.lookup(PDFName.of('T')).decodeText()]
+ }))
+ assert.deepEqual(authors,{'Original':'Source Author','First reply':'First Reviewer','Second reply':'Second Reviewer','Account reply':fallback})
+})
+
 test('workspace PDF zoom follows personal settings and keeps the last zoom within the account',{skip:!directory,timeout:90000},async t=>{
  let app
  const server=createServer((request,response)=>app.routing(request,response))

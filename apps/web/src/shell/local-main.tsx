@@ -161,7 +161,7 @@ function applyWorkspaceEditorPreferences(saved:Awaited<ReturnType<typeof prefere
   if(root){
    publishBrowserAssistantPreferences(root,saved)
    publishBrowserAutoSaveDefault(root,saved)
-   if(tab.format==='docx'||tab.format==='xlsx')publishBrowserAuthor(root,saved)
+   if(tab.format==='docx'||tab.format==='xlsx'||tab.format==='pdf')publishBrowserAuthor(root,saved)
   }
  }
 }

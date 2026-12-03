@@ -55,6 +55,7 @@ import '@genoffice/ui/screentip.css'
 import '@genoffice/ui/ribbon-collapse.css'
 import '../../../pdf/src/renderer/styles.css'
 import '@genoffice/ui/ai-panel-prefs.css'
+import {browserEditorAuthor} from './browser-editor-author'
 import {installBrowserAssistantPreferences} from './browser-assistant-appearance'
 import './native-pdf-assistant.css'
 
@@ -67,9 +68,11 @@ async function mount(){
  const canChooseWorkspaceFile=!params.has('sourceRevision')&&params.get('guest')!=='1'
  const grant=await openNativePdfBrowserFile({fileId,editorId:params.get('guest')==='1'?params.get('editorId')??undefined:undefined,expectedRevision:params.get('sourceRevision')??undefined})
  const browserActions=new AbortController()
- const [prefs,account]=await Promise.all([
+ const guest=params.get('guest')==='1'
+ const [prefs,account,accountName]=await Promise.all([
   grant.getPreferences().catch(()=>undefined),
-  params.get('guest')==='1'?undefined:grant.accountIdentity(browserActions.signal).catch(()=>undefined),
+  guest?undefined:grant.accountIdentity(browserActions.signal).catch(()=>undefined),
+  guest?'DSH':grant.username().catch(()=>'Web User'),
  ])
  const language=prefs?.language==='en'?'en':'zh'
  const copyText=pdfWorkspaceCopyStrings[language]
@@ -91,6 +94,8 @@ async function mount(){
   if(prefs.theme==='system')delete document.documentElement.dataset.theme
   else document.documentElement.dataset.theme=prefs.theme
  }
+ const author=browserEditorAuthor(prefs??{})
+ const effectiveAuthor=(name:string)=>name.trim().replace(/\s+/g,' ')||accountName
  const unsubscribe=()=>()=>{}
  const empty=async()=>[]
  let disposed=false,view:PdfAssistantView|undefined
@@ -138,9 +143,11 @@ async function mount(){
  }
  const api={
   ...grant.api,...certificate,...createBrowserPdfSavedSignatures(grant.accountIdentity,browserActions.signal),
-  getUsername:grant.username,getDefaultZoom:async()=>prefs?.pdfDefaultZoom??'width',
+  getUsername:async()=>guest?accountName:effectiveAuthor(await author.getAuthorName()),
+  onUsernameChanged:guest?unsubscribe:handler=>author.onAuthorNameChanged(name=>handler(effectiveAuthor(name))),
+  getDefaultZoom:async()=>prefs?.pdfDefaultZoom??'width',
   listEditFonts:empty,listPrinters:empty,
-  onLanguageChanged:unsubscribe,onUsernameChanged:unsubscribe,onFileRenamed:unsubscribe,onSaveAsFlow:unsubscribe,
+  onLanguageChanged:unsubscribe,onFileRenamed:unsubscribe,onSaveAsFlow:unsubscribe,
   onCloseSaveRequest:unsubscribe,onSaveAsRequest:unsubscribe,onChromePressed:unsubscribe,
   onPrintRequest:(listener:()=>void)=>subscribeBrowserDocumentCommands({print:listener},()=>!disposed),
   async printBrowserPages(pages:readonly PdfBrowserPrintPage[]){
