@@ -24,12 +24,12 @@ const bytes=()=>readFile(new URL('../fixtures/slides/acceptance.pptx',import.met
 const mockSessionHeaders={cookie:'__Host-dyoffice-session='+'s'.repeat(43)}
 const slidesHost={openSession(input,_signal){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}}
 
-async function nativeSlidesBridge(t){
+async function nativeSlidesBridge(t,onChange){
  const app=await createApiShell(),fileId=randomUUID(),revision=randomUUID(),editorId=randomUUID(),deck=await bytes()
  const slides=createSlidesService({files:{openFile:async()=>({format:'pptx',file:{revision}}),download:async()=>({format:'pptx',bytes:deck})},leases:{renewLease:async()=>{}},revisions:{},host:slidesHost})
  t.after(async()=>{slides.closeAll();await app.close()})
  registerSlidesRoutes(app,slides,{authenticate:async()=>{}},{originCheck(){},requireSession(){}})
- const bridge=createSlidesBridge({getState:()=>({revision:{revision},name:'deck.pptx',lease:{editorId,leaseEpoch:1}})},fileId,{language:'en'},{fetchImpl:async(url,init)=>{
+ const bridge=createSlidesBridge({getState:()=>({revision:{revision},name:'deck.pptx',lease:{editorId,leaseEpoch:1}})},fileId,{language:'en'},{onChange,fetchImpl:async(url,init)=>{
   if(url==='/api/v1/auth/csrf')return Response.json({csrfToken:'a'.repeat(43)})
   const res=await app.inject({method:init.method,url,headers:mockSessionHeaders,payload:JSON.parse(init.body)})
   return new Response(res.body,{status:res.statusCode,headers:{'content-type':'application/json'}})
@@ -37,6 +37,29 @@ async function nativeSlidesBridge(t){
  t.after(()=>bridge.dispose())
  return {bridge,app,fileId,revision,editorId}
 }
+
+test('Web reports rejected presentation edits and preserves the last applied settings',async t=>{
+ let changes=0
+ const {bridge}=await nativeSlidesBridge(t,()=>{changes++})
+ const {api}=bridge
+ const {slides}=await api.openPptx(960)
+ const sourceId=slides[0].nodes.find(node=>node.type==='text'&&!node.decoration).sourceId
+ const item={sourceId,effect:'appear',trigger:'onClick',durationMs:0,delayMs:0}
+ assert.equal(await api.setAnimations({slideIndex:0,items:[item]}),true)
+ const animations=await api.getAnimations(0)
+ assert.equal(animations.length,1)
+ assert.equal(await api.setAdvanceTimes({times:[{slideIndex:0,ms:1250}]}),true)
+ const previousChanges=changes
+ assert.equal(await api.setAnimations({slideIndex:0,items:[item,{...item,sourceId:'e_missing'}]}),false)
+ assert.equal(await api.setAdvanceTimes({times:[{slideIndex:0,ms:500},{slideIndex:1,ms:-1}]}),false)
+ assert.equal(await api.setSlideSize({cx:0,cy:0}),null)
+ assert.equal(changes,previousChanges)
+ assert.deepEqual(await api.getAnimations(0),animations)
+ assert.equal((await api.getShowTiming(0)).advanceMs,1250)
+ await api.undo()
+ assert.notEqual((await api.getShowTiming(0)).advanceMs,1250)
+ assert.deepEqual(await api.getAnimations(0),animations)
+})
 
 test('Web deletes surviving members of a stale selection in one undo step',async t=>{
  const {bridge}=await nativeSlidesBridge(t)

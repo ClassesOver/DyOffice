@@ -434,7 +434,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     }finally{opening--}
   }
   /** Every body carries the pinned {revision, generation}; a moved head or a stale generation conflicts. */
-  async function applyOps(ops: unknown[], options: Pick<ApplyTxnOp, 'isolation' | 'dryRun'> = {}): Promise<ApplyResponse | null> {
+  async function runTransaction(ops: unknown[], options: Pick<ApplyTxnOp, 'isolation' | 'dryRun'> = {}): Promise<ApplyResponse | null> {
     const current = requireSession()
     // No lease, no mutation: unowned edits never reach the server session.
     // An unconfirmed receipt parks mutations too: the pinned revision may be
@@ -447,6 +447,10 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     if (raw.size) current.size = raw.size
     emitHistory(raw.history)
     return raw
+  }
+  async function applyOps(ops: unknown[], options: Pick<ApplyTxnOp, 'isolation'> = {}) {
+    const result = await runTransaction(ops, options)
+    return result?.transaction?.applied === false ? null : result
   }
   async function fetchPresentationInfo(): Promise<SlideInfo[]> {
     const current = requireSession()
@@ -1052,7 +1056,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       const current = requireSession()
       const ops = mapScriptOpsForWidth(current.size.cx, input)
       if (ops.length === 0) return null
-      const applied = await applyOps(ops)
+      const applied = await runTransaction(ops)
       if (applied?.transaction?.applied === false) {
         return {error: applied.transaction.failures?.[0]?.error ?? 'the transaction could not be applied'}
       }
@@ -1063,7 +1067,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       return {slide: await fetchSlide(input.slideIndex), ...(notes.length ? {notes} : {})}
     },
     async applyTxn(input: ApplyTxnOp): Promise<ApplyTxnResult | null> {
-      const raw = await applyOps(input.ops, {isolation:input.isolation,dryRun:input.dryRun})
+      const raw = await runTransaction(input.ops, {isolation:input.isolation,dryRun:input.dryRun})
       if (!raw?.transaction) return null
       const transaction = raw.transaction
       const slides = transaction.applied && !transaction.dryRun ? (await fetchDeck()).slides : undefined
@@ -1212,7 +1216,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     async setNotes(input: SetNotesOp) {
       const raw = await applyOps([op('setNotes', {target: {slide: input.slideIndex}, text: input.text})])
-      return raw !== null && raw.transaction?.applied !== false
+      return raw !== null
     },
     async getNotes(slideIndex: number) {
       const current = session
@@ -1225,7 +1229,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async setTransition(input: SetTransitionOp) {
       const targets=input.slideIndex===-1?(await fetchDeck()).slides.map((_,index)=>index):[input.slideIndex]
       const raw = await applyOps(targets.map(slide=>op('setTransition',{target:{slide},kind:input.kind})))
-      return raw!==null&&raw.transaction?.applied!==false
+      return raw !== null
     },
     async getTransition(slideIndex: number) { return (await fetchSlideInfo(slideIndex)).transition },
     async setSlideHidden(input: SetSlideHiddenOp) {
@@ -1247,19 +1251,19 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async getSections() { return sections },
     async setSections(input: SectionInfo[]) {
       const raw = await applyOps([op('setSections', {sections: input})])
-      return raw && raw.transaction?.applied !== false ? raw.sections ?? sections : null
+      return raw ? raw.sections ?? sections : null
     },
     async addSection(input: AddSectionOp) {
       const raw = await applyOps([op('addSection', {atSlideIndex: input.atSlideIndex, name: input.name})])
-      return raw && raw.transaction?.applied !== false ? raw.sections ?? sections : null
+      return raw ? raw.sections ?? sections : null
     },
     async renameSection(input: RenameSectionOp) {
       const raw = await applyOps([op('renameSection', {id: input.id, name: input.name})])
-      return raw && raw.transaction?.applied !== false ? raw.sections ?? sections : null
+      return raw ? raw.sections ?? sections : null
     },
     async removeSection(input: RemoveSectionOp) {
       const raw = await applyOps([op('removeSection', {id: input.id})])
-      return raw && raw.transaction?.applied !== false ? raw.sections ?? sections : null
+      return raw ? raw.sections ?? sections : null
     },
     async removeSectionSlides(input: RemoveSectionSlidesOp) {
       const raw = await applyOps([op('removeSectionSlides', {id: input.id})])
