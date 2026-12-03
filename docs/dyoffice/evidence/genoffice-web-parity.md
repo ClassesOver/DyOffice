@@ -77,6 +77,8 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 ### 其他定向复验
 
+Chromium 在英文工作区打开 `pinned.pdf`，模拟编辑器入口第一次返回 503。错误提示显示文件名和英文重试按钮，点击后同一标签页成功打开 PDF。组件测试另行核对：编辑器启动前收到有效错误响应可以关闭；编辑器启动后重试需先通过其关闭检查；引用版本失效时提示重新检索。[工作区重试回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [加载状态回归](../../../apps/web/test/shell/document-loading.test.ts) [关闭检查回归](../../../apps/web/test/shell/document-frame.test.ts)
+
 在英文工作区关闭已旋转页面的 PDF，提示显示当前文件名和英文保存选项。取消关闭后继续保存，读回工作区修订可见页面已旋转。固定标签页移到独立窗口、再移回工作区时，也按对应文件确认保存。组件测试核对中英文提示，也验证标签页更名后提示会使用新名称。[PDF 保存回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) [标签页移动回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [关闭提示用例](../../../apps/web/test/shell/editor-close-lifecycle.test.ts)
 
 Word 和 PowerPoint 的“重新生成”沿用上一条问题的技能和附件。Chromium 先发送带文件和技能的问题，再为下一条草稿选择另一项技能。点击重新生成后，模拟模型收到原问题和原技能正文，消息显示原附件名称，输入框内的草稿及其技能保留，文件修订号保持一致。[Word 和 PowerPoint 重新生成回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)

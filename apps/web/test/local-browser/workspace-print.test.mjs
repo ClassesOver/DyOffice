@@ -1436,8 +1436,16 @@ test('pinned workspace tabs support copying, splitting and safe window moves',{s
  await expect(page.locator('.home')).toBeVisible()
  const tab=name=>page.getByRole('tab',{name,exact:true})
  const editor=name=>page.locator(`iframe[title="${name}"]`)
+ await page.route('**/native-pdf/?fileId='+files[0].fileId+'*',route=>route.fulfill({
+  status:503,contentType:'application/problem+json',body:JSON.stringify({type:'about:blank',title:'Service Unavailable',status:503}),
+ }),{times:1})
  for(let i=0;i<files.length;i++){
   await page.evaluate(id=>{location.hash='#/file/'+id},files[i].fileId)
+  if(i===0){
+   const failure=page.getByRole('alert').filter({hasText:'Unable to open document'})
+   await expect(failure).toContainText(names[i])
+   await failure.getByRole('button',{name:'Try again'}).click()
+  }
   await expect(editor(names[i]).contentFrame().locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  }
  async function chooseTabMenuItem(label){
