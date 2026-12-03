@@ -5,7 +5,7 @@ import { decodeXmlText } from './xlsx-escapes.ts'
 import { escapeRegExp, parseRelationships, parseSheetElements, relationshipIdsMatch } from './xlsx-sheets.ts'
 import { iterateChildElements, resolvedStyleEntries } from './xlsx-style-entries.ts'
 import { isWorkbookSheetRelationship, readWorkbookPartPath, resolveWorkbookSheetTarget } from './xlsx-workbook-parts.ts'
-import { decodeCellText, isElement, scopedChildren, sharedStringAt, withNamespaces, worksheetRoot, type ScopedElement } from './xlsx-worksheet-xml.ts'
+import { booleanCellValue, decodeCellText, isElement, scopedChildren, sharedStringAt, spreadsheetPartRoot, withNamespaces, worksheetRoot, type ScopedElement } from './xlsx-worksheet-xml.ts'
 import { createBufferEntrySource } from './xlsx-zip.ts'
 
 interface SheetRowLimits {
@@ -37,7 +37,11 @@ export async function readSheetRows(buffer: Uint8Array, sheetName?: string, limi
   const dateStyles = (await zip.has(stylesPath))
     ? dateStyleIndexes(await zip.readText(stylesPath))
     : new Set<number>()
-  const date1904 = /<workbookPr\b[^>]*\bdate1904="(?:1|true)"/.test(workbookXml)
+  const root = spreadsheetPartRoot(workbookXml)
+  const properties = root?.local === 'workbook'
+    ? scopedChildren(root).find(child => isElement(child, 'workbookPr', root.namespace))
+    : undefined
+  const date1904 = booleanCellValue(properties?.attributes.get('date1904') ?? '') === true
   return worksheetRows(worksheetXml, sharedStrings, { dateStyles, date1904 }, limits)
 }
 

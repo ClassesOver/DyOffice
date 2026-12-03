@@ -68,6 +68,19 @@ describe('readSheetRows', () => {
     expect(rows[2]).toEqual(['0x10', '', '1e999', '12:00:00'])
   })
 
+  it.each([
+    ["<s:workbookPr xmlns:s='http://schemas.openxmlformats.org/spreadsheetml/2006/main' date1904='true'/>", '2029-10-01'],
+    ['<!-- <workbookPr date1904="1"/> --><workbookPr date1904="0"/>', '2025-09-30'],
+    ['<extLst><ext><workbookPr date1904="1"/></ext></extLst>', '2025-09-30'],
+    ['<workbookPr xmlns="urn:extension" date1904="1"/>', '2025-09-30'],
+  ])('uses only the workbook date system when reading dates: %s', async (properties, day) => {
+    const zip = await JSZip.loadAsync(await datedWorkbook())
+    const path = 'xl/workbook.xml'
+    zip.file(path, (await zip.file(path)!.async('string')).replace('<sheets>', properties + '<sheets>'))
+    const rows = await readSheetRows(await zip.generateAsync({ type: 'nodebuffer' }))
+    expect(rows[1]).toEqual([day, day + ' 12:00:00', '45930', '12:00:00'])
+  })
+
   it('reads the first sheet as rows of text', async () => {
     const buffer = await csvToXlsxBuffer('Name,Age\nAda,36\nGrace,45\n')
     expect(await readSheetRows(buffer)).toEqual([
