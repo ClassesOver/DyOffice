@@ -77,6 +77,8 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 ### 其他定向复验
 
+Word 工作区标签页改名后，“另存为”建议当前名称。Chromium 将 `Revised minutes.docx` 导出为 `Revised minutes.html` 并核对未保存的正文，再以自选名称保存 DOCX。副本的 `word/document.xml` 和工作区重开后的编辑器均包含该正文，原件保持原修订。[Word 副本与重开回归](../../../apps/web/test/native-docs/roundtrip.test.mjs)
+
 PowerPoint 工作区标签页改名后，“另存为”使用新名称。Chromium 另取文件名保存带备注的副本，在工作区重开并核对备注，同时确认原件修订和字节保持一致。同一构建通过功能区尺寸、链接、动画、图表及下载重开综合用例。[副本与下载重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
 
 Chromium 比较一页原件与两页对照 PDF，第 1 页差异可跳转，第 2 页的文字差异可读。交换新旧后，第 2 页的增删方向随之更新，跳转仍禁用。[页数不同的 PDF 比较](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)

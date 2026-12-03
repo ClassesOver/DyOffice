@@ -11,7 +11,7 @@ import {reportDocumentLoading,registerDisplayedRevision} from './document-loadin
 import {LocalDraftCopy} from './local-draft-copy'
 import {confirmDraftCopy,type PendingDraftCopy,type DraftCopyAuthority} from './draft-copy-authority'
 import {DocumentNotifications} from './document-notifications'
-import {editorCloseDialogs,createEditorCloseLifecycle} from './editor-close-lifecycle'
+import {editorDocumentName,editorCloseDialogs,createEditorCloseLifecycle} from './editor-close-lifecycle'
 import {createAnalysisDocumentTarget} from '../../../../packages/browser-host/src/analysis-document-target.ts'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -99,6 +99,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
   let continuationRevision:()=>string|undefined=()=>undefined
   const embeddedDocument=guest && window.parent!==window && new URLSearchParams(location.search).get('dshEmbed')==='1'
   const opened = await host.open(fileId)
+  const getDocumentName=()=>editorDocumentName(window,()=>host.getState(fileId).name)
   if (opened.format !== 'docx') throw new Error(messages.zh.failed)
   const signed=opened.officeSignatureProtected===true,initiallyProtected=opened.documentPasswordProtected===true
   let protectedSession=initiallyProtected
@@ -401,7 +402,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
   }
   const canCopyLocalDraft=()=>!signed&&(passwordProtected()? !guest&&!citationMode : !host.hasDocxPasswordChange(fileId))
   const sealRecoveryDraft=(bytes:Uint8Array)=>host.sealDocxRecovery(fileId,bytes)
-  const saveAsCopy = () => saveCopy((request,signal) => confirmWorkspaceCopy(host.getState(fileId).name,{locale,signal,request,fileId,documentExports:!protectedView()&&!!draftEditor?.exportCopy}))
+  const saveAsCopy = () => saveCopy((request,signal) => confirmWorkspaceCopy(getDocumentName(),{locale,signal,request,fileId,documentExports:!protectedView()&&!!draftEditor?.exportCopy}))
   const nameCopy: DocsNamedCopy = async propose => {
     const modelId = assistant?.selected()
     if (!assistant?.available || !modelId || pendingCopy || protectedView()) return
@@ -460,7 +461,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
       if (editor.isDirty() || local.dirty || local.status !== 'idle' || local.nativeSaveOutcome !== 'accepted' || current.status !== 'idle' || !current.lease || current.revision.fileId !== receipt.fileId || current.revision.revision !== receipt.revision || current.revision.sha256 !== receipt.sha256 || current.revision.size !== receipt.size) throw new Error(text.saveFailed)
       const anchor = document.createElement('a')
       anchor.href = `/api/v1/files/${fileId}/content?revision=${receipt.revision}&download=1`
-      anchor.download = host.getState(fileId).name
+      anchor.download = getDocumentName()
       anchor.hidden = true; element.append(anchor); anchor.click(); anchor.remove()
     } catch { if (!disposed) actionError = text.saveFailed }
     finally { downloading = false; if (!disposed) changed() }
@@ -672,7 +673,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
       <div className="file-menu-sep" />
       <button className="dyoffice-docs-save-download" title={text.saveDownloadVersionHint} disabled={!loaded || failed || !editorHandle || !state.lease || state.status !== 'idle' || downloading} onClick={() => { void saveAndDownload() }}>{text.saveDownload}</button>
       {canCopyLocalDraft()&&<LocalDraftCopy
-        name={state.name} locale={locale} authority={draftAuthority} seal={encrypted?sealRecoveryDraft:undefined}
+        name={getDocumentName()} locale={locale} authority={draftAuthority} seal={encrypted?sealRecoveryDraft:undefined}
         getEditor={()=>!disposed&&!closing&&loaded&&!failed&&host.getState(fileId).status!=='unauthorized'&&
           canCopyLocalDraft()&&encrypted===passwordProtected()&&(!encrypted||host.canSealDocxRecovery(fileId))?draftEditor:null}
       />}
@@ -703,7 +704,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         }
       }finally{unlocking=false;if(!disposed){setPassword('');setUnlockBusy(false)}}
     }
-    const unlockDialog=passwordPrompt&&<PasswordDialog title={unlocked?(en?'Unlock editing':'解锁编辑'):(en?'Open password-protected document':'打开受密码保护的文档')} body={state.name} label={en?'Password':'密码'} value={password} error={unlockError} busy={unlockBusy} maxLength={255} submitLabel={unlocked?(en?'Unlock':'解锁'):(en?'Open':'打开')} cancelLabel={en?'Cancel':'取消'} onChange={setPassword} onSubmit={()=>void unlock()} onCancel={()=>{if(!unlocking){setPassword('');setPasswordPrompt(false)}}}/>
+    const unlockDialog=passwordPrompt&&<PasswordDialog title={unlocked?(en?'Unlock editing':'解锁编辑'):(en?'Open password-protected document':'打开受密码保护的文档')} body={getDocumentName()} label={en?'Password':'密码'} value={password} error={unlockError} busy={unlockBusy} maxLength={255} submitLabel={unlocked?(en?'Unlock':'解锁'):(en?'Open':'打开')} cancelLabel={en?'Cancel':'取消'} onChange={setPassword} onSubmit={()=>void unlock()} onCancel={()=>{if(!unlocking){setPassword('');setPasswordPrompt(false)}}}/>
     if(!unlocked){
       return <div className="dyoffice-native-docs">
         <DocumentNotifications locale={locale} items={[{id:'document-locked',level:'warning',title:en?'Password-protected document':'受密码保护的文档',message:en?'Enter the open password to read this document.':'输入打开密码后可阅读此文档。',actions:<>
