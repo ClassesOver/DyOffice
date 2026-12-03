@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {Button,Card} from 'antd'
+import {booleanCellValue,normalizeCellText,sharedStringAt} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-worksheet-xml'
 import JSZip from 'jszip'
 import {MAX_GRID_ROWS} from '../../../../packages/xlsx-gateway/src/shared/grid-bounds'
 import {columnLabel,parseAddress} from '../../../../packages/xlsx-gateway/src/domain/cell-address'
@@ -30,6 +31,37 @@ const previewNamespaces = {
 }
 function previewElements(node: Document | Element, family: keyof typeof previewNamespaces, localName: string) {
  return [...node.getElementsByTagNameNS('*', localName)].filter(element => previewNamespaces[family].includes(element.namespaceURI ?? ''))
+}
+
+function directChildren(parent:Element,name:string){
+ return Array.from(parent.children).filter(child=>child.namespaceURI===parent.namespaceURI&&child.localName===name)
+}
+
+function worksheetString(container:Element){
+ let value=''
+ for(const part of container.children){
+  if(part.namespaceURI!==container.namespaceURI)continue
+  const text=part.localName==='r'?directChildren(part,'t')[0]:part.localName==='t'?part:undefined
+  if(text)value+=normalizeCellText(text.textContent??'',text.getAttributeNS('http://www.w3.org/XML/1998/namespace','space')==='preserve')
+ }
+ return value
+}
+
+function previewCellValue(cell:Element,shared:string[]){
+ const value=directChildren(cell,'v')[0]?.textContent??''
+ switch(cell.getAttribute('t')){
+  case 's':return sharedStringAt(shared,value)??''
+  case 'inlineStr':{
+   const inline=directChildren(cell,'is')[0]
+   return inline?worksheetString(inline):''
+  }
+  case 'str':return normalizeCellText(value)
+  case 'b':{
+   const boolean=booleanCellValue(value)
+   return boolean===null?'':boolean?'TRUE':'FALSE'
+  }
+  default:return value
+ }
 }
 
 type PreviewRow={number?:number;values:string[]}
@@ -67,7 +99,8 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
  }
  if(paths.length>100)throw Error('文档页数超过预览限制。')
  const strings=format==='xlsx'?await xml('xl/sharedStrings.xml'):null
- const shared=strings?previewElements(strings,'spreadsheet','si').map(node=>node.textContent??''):[]
+ const table=strings?.documentElement
+ const shared=table?.localName==='sst'&&previewNamespaces.spreadsheet.includes(table.namespaceURI??'')?directChildren(table,'si').map(worksheetString):[]
  let cells=0
  for(const path of paths){const doc=await xml(path.path);if(!doc)continue
   const rows:PreviewRow[]=[]
@@ -87,8 +120,7 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
     nextColumn=index+1
     if(index>=200)continue
     while(values.length<index)values.push('')
-    const value=previewElements(cell,'spreadsheet','v')[0]?.textContent??''
-    values[index]=cell.getAttribute('t')==='s'?shared[Number(value)]??'':cell.getAttribute('t')==='inlineStr'?previewElements(cell,'spreadsheet','is')[0]?.textContent??'':value
+    values[index]=previewCellValue(cell,shared)
    }
    rowNumber??=(rows.at(-1)?.number??0)+1
    if(!Number.isInteger(rowNumber)||rowNumber<1||rowNumber>MAX_GRID_ROWS)throw Error('工作表行号无效。')

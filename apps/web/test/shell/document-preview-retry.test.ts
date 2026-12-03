@@ -80,3 +80,18 @@ test('slide previews retain text without adding spreadsheet headers',async()=>{
  await vi.waitFor(()=>expect(host.querySelector('td')?.textContent).toBe('Slide title'))
  expect(host.querySelector('th')).toBeNull()
 })
+
+test.each(['http://schemas.openxmlformats.org/spreadsheetml/2006/main','http://purl.oclc.org/ooxml/spreadsheetml/main'])('preview decodes displayed text in shared, inline and cached cells (%s)',async namespace=>{
+ const zip=new JSZip()
+ const rich='<s:r><s:t>  北京 </s:t></s:r><s:r><s:t xml:space="preserve"> 市 </s:t></s:r><s:rPh sb="0" eb="2"><s:t>běijīng</s:t></s:rPh><e:r><s:t>extension</s:t></e:r>'
+ zip.file('xl/sharedStrings.xml',`<s:sst xmlns:s="${namespace}" xmlns:e="urn:extension"><s:si/><e:ext><s:si><s:t>nested</s:t></s:si></e:ext><s:si>${rich}</s:si></s:sst>`)
+ zip.file('xl/worksheets/sheet1.xml',`<s:worksheet xmlns:s="${namespace}" xmlns:e="urn:extension"><s:sheetData><s:row>
+  <s:c t="s"><s:v>1</s:v></s:c><s:c t="inlineStr"><s:is>${rich}</s:is></s:c>
+  <s:c t="str"><s:f>demo()</s:f><s:v>Line_x000D_Two &amp;amp; _x005F_x0041_</s:v></s:c>
+  <s:c t="b"><s:v>1</s:v></s:c><s:c t="b"><s:v>false</s:v></s:c>
+ </s:row></s:sheetData></s:worksheet>`)
+ vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
+ await mount(async()=>metadata())
+ await vi.waitFor(()=>expect(host.querySelector('table')).not.toBeNull())
+ expect([...host.querySelectorAll('tbody td')].map(cell=>cell.textContent)).toEqual(['北京 市 ','北京 市 ','Line\nTwo &amp; _x0041_','TRUE','FALSE'])
+})

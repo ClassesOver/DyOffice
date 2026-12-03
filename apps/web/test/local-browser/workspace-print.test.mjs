@@ -387,7 +387,9 @@ test('read-only workbook preview retains sparse cell coordinates after a downloa
  const f=await fileFixture(t,{origin,localShellDirectory:officeBrowserAsset('local-shell')})
  const zip=await JSZip.loadAsync(await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url)))
  const sheet='xl/worksheets/sheet1.xml'
- zip.file(sheet,(await zip.file(sheet).async('string')).replace('</sheetData>','<row r="100"><c r="AA100"><v>27</v></c></row></sheetData>'))
+ const rich='<is><r><t>北京</t></r><r><t xml:space="preserve"> 市</t></r><rPh sb="0" eb="2"><t>běijīng</t></rPh></is>'
+ const rowXml='<row r="100"><c r="AA100"><v>27</v></c><c r="AB100" t="inlineStr">'+rich+'</c><c r="AC100" t="b"><v>1</v></c></row>'
+ zip.file(sheet,(await zip.file(sheet).async('string')).replace('</sheetData>',rowXml+'</sheetData>'))
  const bytes=await zip.generateAsync({type:'nodebuffer'})
  const {file}=await importFile(f,f.alice.token,bytes,'Sparse workbook.xlsx')
  await f.app.listen({port,host:'127.0.0.1'})
@@ -407,6 +409,8 @@ test('read-only workbook preview retains sparse cell coordinates after a downloa
  await expect(grid.getByRole('columnheader').nth(26)).toHaveText('AA')
  const row=grid.getByRole('row').filter({has:page.getByRole('rowheader',{name:'100',exact:true})})
  await expect(row.getByRole('cell').nth(26)).toHaveText('27')
+ await expect(row.getByRole('cell').nth(27)).toHaveText('北京 市')
+ await expect(row.getByRole('cell').nth(28)).toHaveText('TRUE')
  await expect(page.locator('.document-preview-main a[download]')).toHaveAttribute('href',content)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
 })
