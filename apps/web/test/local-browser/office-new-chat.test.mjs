@@ -42,7 +42,10 @@ async function verifyQueuedDraft(page,panel,composer,format){
  const simulate=async route=>{
   requests.push(route.request().postDataJSON().request.messages.findLast(m=>m.role==='user').text)
   if(requests.length===1)await hold
-  await route.fulfill({contentType:'text/event-stream',body:'event: delta\ndata: {"text":"Queue reply"}\n\nevent: done\ndata: {}\n\n'})
+  const response=format==='xlsx'&&requests.length===2
+   ?'event: error\ndata: {"message":"Temporary queue failure"}'
+   :'event: delta\ndata: {"text":"Queue reply"}'
+  await route.fulfill({contentType:'text/event-stream',body:response+'\n\nevent: done\ndata: {}\n\n'})
  }
  await page.route('**/api/v1/ai/turns',simulate)
  async function attachSkill(name){
@@ -81,16 +84,21 @@ async function verifyQueuedDraft(page,panel,composer,format){
    await expect(panel.locator('.ai-msg-user').filter({hasText:'Queued question'}).locator('.ai-msg-scope')).toContainText('A2:B3')
   }
   await expect(composer).toHaveValue('Unsent next question')
-  if(format==='docx'||format==='pptx'){
-   await panel.getByRole('button',{name:'重新生成',exact:true}).click()
-   await expect.poll(()=>requests.length).toBe(3)
-   assert.match(requests[2],/Queued question/)
-   assert.match(requests[2],/QUEUE-SKILL-INSTRUCTION/)
-   assert.doesNotMatch(requests[2],/NEXT-DRAFT-INSTRUCTION|Unsent next question/)
-   await expect(panel.locator('.ai-msg-user').last()).toContainText('queue.txt')
-   await expect(composer).toHaveValue('Unsent next question')
-   await expect(panel.locator('.ai-skill-chips:not(.ai-skill-chips-sent)')).toHaveText(nextSkill.name)
+  if(format==='xlsx')await panel.locator('.ai-retry-btn').click()
+  else await panel.getByRole('button',{name:'重新生成',exact:true}).click()
+  await expect.poll(()=>requests.length).toBe(3)
+  assert.match(requests[2],/Queued question/)
+  assert.match(requests[2],/QUEUE-SKILL-INSTRUCTION/)
+  assert.doesNotMatch(requests[2],/NEXT-DRAFT-INSTRUCTION|Unsent next question/)
+  if(format==='xlsx'){
+   assert.match(requests[2],/User selection: A2:B3/)
+   const retried=panel.locator('.ai-msg-user').filter({hasText:'Queued question'})
+   await expect(retried).toHaveCount(1)
+   await expect(retried.locator('.ai-skill-chip-name')).toHaveText(skill.name)
   }
+  await expect(panel.locator('.ai-msg-user').last()).toContainText('queue.txt')
+  await expect(composer).toHaveValue('Unsent next question')
+  await expect(panel.locator('.ai-skill-chips:not(.ai-skill-chips-sent)')).toHaveText(nextSkill.name)
  }finally{
   release()
   await page.unroute('**/api/v1/ai/turns',simulate)

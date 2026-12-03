@@ -4529,12 +4529,13 @@ export function App({
     // Retry passes the failed message's original set instead.
     const sentAtts = overrideAttachments ?? attachmentsRef.current
     // skills ride with this one message only: the chips clear like attachments do
-    const sentSkills = queued?.skills ?? (overrideInstruction ? [] : attachedSkillsRef.current)
+    const retried = retryIndex === undefined ? undefined : chat[retryIndex]
+    const sentSkills = queued?.skills ?? retried?.skills ?? (overrideInstruction ? [] : attachedSkillsRef.current)
     if (!overrideInstruction && sentSkills.length > 0) setAttachedSkills([])
     const agentConfigured = isAgentConfigured()
     // Retry re-sends in place: drop the failed bubble and its error reply instead
     // of stacking a "Not sent" duplicate above the resent copy.
-    const alreadyPersisted = retryIndex !== undefined && chat[retryIndex]?.persisted === true
+    const alreadyPersisted = retried?.persisted === true
     if (retryIndex !== undefined) {
       setChat((previous) => pruneFailedExchange(previous, retryIndex))
     }
@@ -4542,8 +4543,8 @@ export function App({
     // write is skipped while the chat refs are still resolving, so re-issue it
     // then instead of dropping the question from the stored transcript.
     // a retry quotes what the failed message quoted; a fresh send the live scope runAgent freezes for the run
-    const selection = queued ? queued.selection : retryIndex !== undefined ? chat[retryIndex]?.selection ?? null : aiScopeDismissed ? null : aiScope
-    const scope = retryIndex !== undefined ? chat[retryIndex]?.scope :
+    const selection = queued ? queued.selection : retryIndex !== undefined ? retried?.selection ?? null : aiScopeDismissed ? null : aiScope
+    const scope = retryIndex !== undefined ? retried?.scope :
       selection ? { label: scopeLabel(selection.a1, selection.columns ?? null, t) } : undefined
     const persisted =
       alreadyPersisted || persistChatMessage('user', instruction, undefined, sentAtts, scope)

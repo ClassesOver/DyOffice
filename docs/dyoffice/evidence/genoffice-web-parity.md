@@ -20,7 +20,7 @@ PDF 助手正在回复时也能为排队消息添加附件。Chromium 在第一�
 
 Word、Excel 和 PowerPoint 助手处理上一条消息时，用户可附上文件和技能，按 Enter 将问题排队，再为下一条草稿选择另一项技能。Chromium 使用模拟模型响应检查三种编辑器：排队请求只包含入队时所选的技能正文，消息显示原附件名，输入框保留下一条草稿及其技能。Excel 另用 Node 工作簿引擎验证入队后从 A2:B3 改选 A1:B2，排队请求和消息引用均保留 A2:B3。[三格式排队消息回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)
 
-Excel 助手发送失败后，点击失败消息的“重试”会沿用原消息的选区。Chromium 分别在选中 A2:B3 和无范围引用时发送消息，模拟连接失败，再改选 A1:B2 并重试。两次重试的模型请求分别保留 A2:B3 和无范围引用，文件修订号保持一致。[Excel 选区重试回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)
+Excel 助手发送失败后，点击失败消息的“重试”会沿用原消息的选区。Chromium 分别在选中 A2:B3 和无范围引用时发送消息，模拟连接失败，再改选 A1:B2 并重试。两次重试的模型请求分别保留 A2:B3 和无范围引用。另用带附件和技能的排队消息模拟失败，核对重试请求包含原问题、原选区和原技能正文，消息显示原附件和技能，下一条草稿及其所选技能保留。文件修订号保持一致。[Excel 选区重试回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)
 
 Word、Excel 和 PowerPoint 的文件聊天记录可恢复发送消息时的选区。Chromium 分别选中 Word 正文、Excel 的 A2:B3 和幻灯片上的圆角矩形，发送消息后逐项核对服务器记录，以及刷新前后用户消息上的引用。Word 保留选区标签和文字摘录，Excel 与 PowerPoint 保留范围或对象标签。三个文件的修订号均保持一致。[三格式聊天记录回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)
 
