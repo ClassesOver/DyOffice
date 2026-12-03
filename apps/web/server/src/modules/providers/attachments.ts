@@ -1,3 +1,4 @@
+import {TEXT_ATTACHMENT_EXTENSIONS} from '../../../../../../packages/file-parse/src/text-extensions.ts'
 import type {FastifyInstance} from 'fastify'
 import {parseBytesToText} from '../../../../../../packages/file-parse/src/index.ts'
 import type {SessionService} from '../auth/sessions.ts'
@@ -7,7 +8,7 @@ import {cookies,type createCsrfService} from '../auth/csrf.ts'
 const MAX_ATTACHMENT_BYTES=50*1024*1024
 const MAX_IMAGE_BYTES=5*1024*1024
 const MAX_TEXT_CHARS=1_000_000
-const allowed=new Set(['txt','md','markdown','csv','tsv','json','yaml','yml','xml','html','htm','log','js','ts','tsx','jsx','py','java','c','h','cpp','go','rs','rb','sh','sql','css','doc','docx','pdf','pptx','ppt','xlsx','xlsm','xls','png','jpg','jpeg','gif','webp'])
+const allowed=new Set([...TEXT_ATTACHMENT_EXTENSIONS,'doc','docx','pdf','pptx','ppt','xlsx','xlsm','xls','png','jpg','jpeg','gif','webp'])
 const images=new Set(['png','jpg','jpeg','gif','webp'])
 
 export function registerAssistantAttachmentRoutes(app:FastifyInstance,options:{sessions:Pick<SessionService,'authenticate'>;csrf:Pick<ReturnType<typeof createCsrfService>,'originCheck'|'requireSession'>;convertLegacyWorkbook?:(bytes:Buffer,signal:AbortSignal)=>Promise<Buffer>}) {
@@ -28,7 +29,7 @@ export function registerAssistantAttachmentRoutes(app:FastifyInstance,options:{s
    const ext=name.split('.').at(-1)?.toLowerCase()??''
    if(!allowed.has(ext))throw authError(400)
    const bytes=request.body as Buffer
-   if(!Buffer.isBuffer(bytes)||bytes.length<1||bytes.length>MAX_ATTACHMENT_BYTES)throw authError(400)
+   if(!Buffer.isBuffer(bytes)||bytes.length>MAX_ATTACHMENT_BYTES||(!bytes.length&&!TEXT_ATTACHMENT_EXTENSIONS.has(ext)))throw authError(400)
    if(images.has(ext)&&bytes.length>MAX_IMAGE_BYTES)throw authError(413)
    let workbook:Buffer|undefined
    if(ext==='xls'&&options.convertLegacyWorkbook){

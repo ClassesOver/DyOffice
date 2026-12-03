@@ -70,3 +70,19 @@ test('Excel retains original workbook when a worksheet XML prefix omits cells fr
  const original=await JSZip.loadAsync(await (await client.getFileForPath(path)).arrayBuffer())
  assert.match(await original.file(part).async('string'),/tail-marker/)
 })
+
+test('assistant attachments read empty text files and source files offered by the desktop picker',async t=>{
+ const app=Fastify();t.after(()=>app.close())
+ registerAssistantAttachmentRoutes(app,{sessions:{async authenticate(){}},csrf:{originCheck(){},requireSession(){}}})
+ const client=createWebAttachments(async(url,method,file)=>{
+  const response=await app.inject({url,method,headers:{cookie:'__Host-dyoffice-session='+'a'.repeat(43),'content-type':'application/octet-stream'},payload:Buffer.from(await file.arrayBuffer())})
+  assert.equal(response.statusCode,200)
+  return response.json()
+ })
+ t.after(()=>client.dispose())
+ for(const [name,text] of [['empty.md',''],['empty.ts',''],['settings.YAML','title: 季度报告'],['theme.css','body { color: teal; }']]){
+  const {accepted,rejected}=await client.addFiles([new File([text],name)])
+  assert.deepEqual(rejected,[])
+  assert.deepEqual(await client.readAttachment(accepted[0].path),{ok:true,name,totalChars:text.length,offset:0,text})
+ }
+})

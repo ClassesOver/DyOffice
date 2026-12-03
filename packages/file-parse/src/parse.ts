@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { TEXT_ATTACHMENT_EXTENSIONS } from './text-extensions'
 import { extname } from 'node:path'
 import { docToText } from './doc'
 import { docxToText } from './docx'
@@ -27,20 +28,6 @@ const IMAGE_MIMES: Record<string, string> = {
   gif: 'image/gif',
   webp: 'image/webp',
 }
-
-const TEXT_EXTS = new Set([
-  'txt',
-  'md',
-  'markdown',
-  'csv',
-  'tsv',
-  'json',
-  'xml',
-  'html',
-  'htm',
-  'log',
-  'py',
-])
 
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
 // windows-1252 maps every byte, so this fallback can never fail
@@ -118,7 +105,7 @@ export async function parseBytesToText(
   if (imageMime) return { ok: true, kind: 'image', mime: imageMime }
   const bytes = Buffer.from(input)
   try {
-    if (TEXT_EXTS.has(ext)) {
+    if (TEXT_ATTACHMENT_EXTENSIONS.has(ext)) {
       const text = decodeTextBytes(bytes)
       if (text === null) {
         return {

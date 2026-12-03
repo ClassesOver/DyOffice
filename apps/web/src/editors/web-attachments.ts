@@ -1,9 +1,10 @@
+import { TEXT_ATTACHMENT_EXTENSIONS } from '../../../../packages/file-parse/src/text-extensions'
 import { SPREADSHEET_ATTACHMENT_EXTS } from '../../../sheets/src/shared/attachment-formats'
 
 const MAX_BYTES=50*1024*1024
 const MAX_IMAGE_BYTES=5*1024*1024
 const IMAGE_MIME:Record<string,string>={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'}
-const SUPPORTED=new Set(['txt','md','markdown','csv','tsv','json','yaml','yml','xml','html','htm','log','js','ts','tsx','jsx','py','java','c','h','cpp','go','rs','rb','sh','sql','css','doc','docx','pdf','pptx','ppt','xlsx','xlsm','xls',...Object.keys(IMAGE_MIME)])
+const SUPPORTED=new Set([...TEXT_ATTACHMENT_EXTENSIONS,'doc','docx','pdf','pptx','ppt','xlsx','xlsm','xls',...Object.keys(IMAGE_MIME)])
 type Metadata={path:string;name:string;ext:string;sizeBytes:number}
 type Parsed={ok:boolean;kind:'text'|'image'|'unsupported';text?:string;error?:string;truncated?:boolean}
 type WebAttachment={file:File;metadata:Metadata;text?:string;truncated?:boolean}
@@ -22,7 +23,8 @@ export function createWebAttachments(request:Request,format?:string){
   const metadata={path,name:file.name,ext,sizeBytes:file.size}
   const result=(async()=>{
    if(!SUPPORTED.has(ext))throw new Error(`${file.name}: unsupported file type`)
-   if(file.size<1||file.size>MAX_BYTES)throw new Error(`${file.name}: file exceeds the 50 MiB limit`)
+   if(file.size===0&&!TEXT_ATTACHMENT_EXTENSIONS.has(ext))throw new Error(`${file.name}: empty file`)
+   if(file.size>MAX_BYTES)throw new Error(`${file.name}: file exceeds the 50 MiB limit`)
    if(IMAGE_MIME[ext]&&file.size>MAX_IMAGE_BYTES)throw new Error(`${file.name}: image exceeds the 5 MiB limit`)
    const attachment:WebAttachment={file,metadata}
    if(!IMAGE_MIME[ext]){
