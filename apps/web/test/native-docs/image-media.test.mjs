@@ -106,7 +106,7 @@ async function testLocalPictures(t,method){
   await expect(images).toHaveCount(3,{timeout:7000})
   if(mixed)await page.keyboard.insertText('Continued here. ')
   assert.deepEqual(fetched,urls)
- }else if(method==='drop'){
+ }else if(method==='drop'||method==='file-paste'){
   const unsupported={name:'masquerading.png',mimeType:'application/octet-stream',buffer:Buffer.from(webp,'base64')}
   const malformed={name:'invalid.png',mimeType:'application/octet-stream',buffer:Buffer.from('not a picture')}
   const transfer=await page.evaluateHandle(files=>{
@@ -114,13 +114,22 @@ async function testLocalPictures(t,method){
    for(const {name,mimeType,data} of files)dt.items.add(new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],name,{type:mimeType}))
    return dt
   },[unsupported,malformed,...fixtures].map(({name,mimeType,buffer})=>({name,mimeType,data:buffer.toString('base64')})))
-  const target=await editor.locator('p').first().boundingBox()
-  assert.ok(target)
-  const event={dataTransfer:transfer,clientX:target.x+4,clientY:target.y+target.height/2}
-  await editor.dispatchEvent('dragover',event)
-  await expect(page.locator('.editor-scroll')).toHaveClass(/image-drop-target/,{timeout:3000})
-  await editor.dispatchEvent('drop',event)
-  await expect(page.locator('.editor-scroll')).not.toHaveClass(/image-drop-target/)
+  if(method==='file-paste'){
+   await editor.click()
+   await page.keyboard.press('ControlOrMeta+End')
+   await page.keyboard.insertText(' ReplacePictures')
+   await page.keyboard.press('Control+Shift+ArrowLeft')
+   assert.equal(await page.evaluate(()=>getSelection().toString()),'ReplacePictures')
+   await editor.evaluate((node,data)=>node.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true})),transfer)
+  }else{
+   const target=await editor.locator('p').first().boundingBox()
+   assert.ok(target)
+   const event={dataTransfer:transfer,clientX:target.x+4,clientY:target.y+target.height/2}
+   await editor.dispatchEvent('dragover',event)
+   await expect(page.locator('.editor-scroll')).toHaveClass(/image-drop-target/,{timeout:3000})
+   await editor.dispatchEvent('drop',event)
+   await expect(page.locator('.editor-scroll')).not.toHaveClass(/image-drop-target/)
+  }
   await transfer.dispose()
  }else{
   for(const [index,file] of fixtures.entries()){
@@ -149,11 +158,17 @@ async function testLocalPictures(t,method){
  }
  await page.reload()
  await expect(images).toHaveCount(3,{timeout:18000})
+ if(method==='file-paste'){
+  assert.doesNotMatch(await doc.file('word/document.xml').async('string'),/ReplacePictures/)
+  const sources=await images.evaluateAll(nodes=>nodes.map(img=>img.getAttribute('src')))
+  assert.deepEqual(sources.map(src=>Buffer.from(src.split(',')[1],'base64')),fixtures.map(file=>file.buffer))
+ }
  assert.deepEqual(await f.files.readFile(f.alice.token,opened.fileId,opened.revision),original)
 }
 
 test('Word inserts local PNG JPEG and GIF when the browser reports an unknown MIME type',{timeout:65000},t=>testLocalPictures(t,'picker'))
 test('Word drops local PNG JPEG and GIF when the browser reports an unknown MIME type',{timeout:65000},t=>testLocalPictures(t,'drop'))
+test('Word pastes multiple local image files with unknown MIME types in clipboard order',{timeout:65000},t=>testLocalPictures(t,'file-paste'))
 test('Word pastes remote pictures with their original bytes when cross-origin access is denied',{timeout:65000},t=>testLocalPictures(t,'paste'))
 test('Word pastes webpage text and embeds remote pictures in their original order',{timeout:65000},t=>testLocalPictures(t,'mixed-paste'))
 

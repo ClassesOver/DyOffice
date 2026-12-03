@@ -49,6 +49,7 @@ import { pasteTextSlice, singleCellPasteText } from './editor/paste-text'
 import { insertBlobImage, pasteHtmlWithRemoteImages, pasteRemoteImages } from './editor/paste-actions'
 import {
   imageFilesFromDataTransfer,
+  insertImageFilesAt,
   insertImageFilesAtCoords,
   isImageFileDrag,
 } from './editor/image-drop'
@@ -1522,10 +1523,17 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
         }
         // Let the parsed Word picture retain its display layout and original encoding.
         if (copiedWordPicture) return false
+        const text = data.getData('text/plain')
+        if (ed && !html && !text.trim() && data.files?.length) {
+          const files = imageFilesFromDataTransfer(data)
+          if (files.length) {
+            void insertImageFilesAt(ed, files).catch(error => console.error('image paste failed', error))
+            return true
+          }
+        }
         const imageFile = [...data.items]
           .find((item) => item.type.startsWith('image/'))
           ?.getAsFile()
-        const text = data.getData('text/plain')
         // image-only copies keep the bitmap even when text/plain carries the
         // source URL (browser "Copy image" does that) — Word pastes the picture
         if (imageFile && (!text.trim() || imageOnlyHtml)) {

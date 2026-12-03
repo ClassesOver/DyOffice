@@ -49,15 +49,17 @@ export function nearestTextSelection(doc: PmNode, pos: number): TextSelection | 
 export async function insertImageFilesAt(
   editor: Editor,
   files: File[],
-  pos: number,
+  pos?: number,
 ): Promise<number> {
   if (editor.isDestroyed) return 0
   const { current, dispose } = pendingDocumentOperation(editor)
   let inserted = 0
   try {
-    const sel = nearestTextSelection(editor.state.doc, pos)
-    if (!sel) return 0
-    editor.view.dispatch(editor.state.tr.setSelection(sel))
+    if (pos !== undefined) {
+      const sel = nearestTextSelection(editor.state.doc, pos)
+      if (!sel) return 0
+      editor.view.dispatch(editor.state.tr.setSelection(sel))
+    }
     for (const file of files) {
       if (!current()) break
       const mime = droppedImageMime(file)
@@ -95,7 +97,7 @@ function readImageDataUrl(file: File, mime: string): Promise<string | null> {
       const payload = typeof reader.result === 'string' ? reader.result.split(',')[1] : undefined
       resolve(payload ? `data:${mime};base64,${payload}` : null)
     }
-    reader.onerror = () => resolve(null)
+    reader.onerror = reader.onabort = () => resolve(null)
     reader.readAsDataURL(file)
   })
 }
