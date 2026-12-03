@@ -242,7 +242,6 @@ import {
   ZOOM_STEPS,
   MIN_SCALE,
   MAX_SCALE,
-  MAX_PAGE_RENDER_PIXELS,
   PAGE_GAP,
   SCROLL_PAD,
   SIDEBAR_W_KEY,
@@ -256,6 +255,7 @@ import {
 } from './view-config'
 import type { PageSize, FitMode } from './view-config'
 import { useVisibleSet, PdfPage, MarkupOverlay } from './PdfPage'
+import { renderPdfPageImages, type PdfHostImageFolder, type PdfImageFormat, type PdfPageImageWriter } from './page-image-export'
 import { probePageGeometry } from './page-probe'
 import { loadPdfForView } from './open-document'
 import { PdfThumb, ThumbPendingOverlay } from './PdfThumb'
@@ -491,7 +491,7 @@ type WritePageRewrite = () => Promise<SavePdfResult>
 type PreparePageRewrite = () => WritePageRewrite | Promise<WritePageRewrite | null>
 type PageRewriteRun = { write: WritePageRewrite; afterReload?: () => void; restore?: boolean }
 
-export default function App({ hostReadOnly = false, hostInspectDocument, hostLastZoomStorage, hostSave, hostSaveCopy, hostOpenFile, hostAssistant, hostAssistantOpenState, hostLifecycle, hostDownloadUrl, hostReview, hostPageOverlay, hostFindSensitive, hostRedact, hostRedactionPending, hostImageBakePreview, hostOcr, hostMergePdf, hostProtectCopy, hostPageLimits, hostConvertOffice, hostReduceFileSize, hostCertificateWorkspaceIntro, hostSavePrintSelection }: {
+export default function App({ hostReadOnly = false, hostInspectDocument, hostLastZoomStorage, hostSave, hostSaveCopy, hostOpenFile, hostAssistant, hostAssistantOpenState, hostLifecycle, hostDownloadUrl, hostReview, hostPageOverlay, hostFindSensitive, hostRedact, hostRedactionPending, hostImageBakePreview, hostOcr, hostMergePdf, hostProtectCopy, hostPageLimits, hostConvertOffice, hostReduceFileSize, hostCertificateWorkspaceIntro, hostImageFolder, hostSavePrintSelection }: {
   hostReadOnly?: boolean
   hostInspectDocument?: (bytes: Uint8Array, encrypted: boolean) => Promise<{
     restriction: string | null
@@ -511,6 +511,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
   hostImageBakePreview?: (operations: readonly PdfHostImageBake[], signal: AbortSignal) => Promise<Uint8Array>
   hostOcr?: (png: string, signal?: AbortSignal) => Promise<PdfOcrLine[] | null>
   hostProtectCopy?: PdfHostProtectedCopy
+  hostImageFolder?: PdfHostImageFolder | undefined
   hostSavePrintSelection?: boolean
   hostCertificateWorkspaceIntro?: string
   hostMergePdf?: (request: MergePdfRequest, flushDraft: () => Promise<boolean>) => Promise<MergePdfResult>
@@ -6619,71 +6620,52 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
     }
   }, [livePreviewRects, hostImageBakes, scale, pageGeom, rotDelta, filePath])
 
-  /** Export PNG or JPG: current page or all visible pages, 150dpi equivalent */
-  const exportImages = (allPages: boolean, format: 'png' | 'jpg' = 'png') =>
-    flushThen(async () => {
-      if (!doc || exporting) return
-      setExporting(format)
-      const canvas = document.createElement('canvas')
-      try {
-        // Saving pending edits reloads the PDF.js document and bakes its page order.
-        const exportDoc = dirty ? outlineDocRef.current : doc
-        if (!exportDoc || (dirty && exportDoc === doc)) throw new Error('The saved PDF could not be reopened for export.')
-        const targets = allPages
-          ? Array.from({length:exportDoc.numPages},(_,index)=>index+1)
-          : [Math.min(currentPage,exportDoc.numPages)]
-        const images: string[] = []
-        const pageNumbers: number[] = []
-        const encodePage = (cvs: HTMLCanvasElement) =>
-          format === 'jpg'
-            ? (cvs.toDataURL('image/jpeg', 0.92).split(',')[1] ?? '')
-            : (cvs.toDataURL('image/png').split(',')[1] ?? '')
-        let outputChars = 0
-        const put = () => {
-          const image = encodePage(canvas)
-          if (hostSave && !image) throw new Error('PDF page could not be encoded for image export.')
-          outputChars += image.length
-          if (hostSave && outputChars > 64 * 1024 * 1024) throw new Error('PDF image export exceeds its size limit.')
-          images.push(image)
-        }
-        for (const number of targets) {
-          const page = await exportDoc.getPage(number)
-          const exportScale = 150 / 72
-          let viewport = page.getViewport({ scale: exportScale })
-          if (hostSave) {
-            const { width, height } = viewport
-            const area = width * height
-            if (width <= 0 || height <= 0 || !Number.isFinite(area)) {
-              throw new Error('PDF page has invalid dimensions for image export.')
-            }
-            // Keep A0 at 150 DPI. Fit larger pages to the browser's raster
-            // budget and bound the long edge for unusually narrow drawings.
-            const factor = Math.min(1, Math.sqrt(MAX_PAGE_RENDER_PIXELS / area), 16_384 / Math.max(width, height))
-            if (factor < 1) viewport = page.getViewport({ scale: exportScale * factor })
-          }
-          canvas.width = Math.max(1,Math.floor(viewport.width))
-          canvas.height = Math.max(1,Math.floor(viewport.height))
-          await page.render({canvas,viewport}).promise
-          put()
-          canvas.width = 0
-          canvas.height = 0
-          pageNumbers.push(number)
-        }
-        const result = await window.pdfApi.exportImages({
-          images,
-          pageNumbers,
-          baseName: fileName.replace(/\.pdf$/i, ''),
-          format,
-        })
-        if (!result.ok) opFailed(result.error)
-      } catch (err) {
-        opFailed(err instanceof Error ? err.message : String(err))
-      } finally {
-        canvas.width = 0
-        canvas.height = 0
-        setExporting(null)
+  const renderPageImages = async (allPages: boolean, format: PdfImageFormat, writeFolder?: PdfPageImageWriter) => {
+    await flushThen(async () => {
+      // Saving pending edits reloads the PDF and bakes the visible page order.
+      const exportDoc = dirty ? outlineDocRef.current : doc
+      if (!exportDoc || (dirty && exportDoc === doc)) throw Error('The saved PDF could not be reopened for export.')
+      const targets = allPages
+        ? Array.from({length:exportDoc.numPages}, (_, i) => i + 1)
+        : [Math.min(currentPage,exportDoc.numPages)]
+      const base = fileName.replace(/\.pdf$/i, '')
+      const mime = format === 'jpg' ? 'image/jpeg' : 'image/png'
+      if (writeFolder) {
+        const blobs = renderPdfPageImages(exportDoc, targets, true, canvas => new Promise<Blob>((resolve,reject) =>
+          canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('PDF page could not be encoded for image export.')), mime, 0.92)))
+        showNotice(await writeFolder(base, format, targets, blobs))
+        return
       }
+      const encoded = renderPdfPageImages(exportDoc, targets, !!hostSave, canvas => canvas.toDataURL(mime,0.92).split(',')[1] ?? '')
+      const images: string[] = []
+      let outputChars = 0
+      for await (const image of encoded) {
+        if (hostSave && !image) throw Error('PDF page could not be encoded for image export.')
+        outputChars += image.length
+        if (hostSave && outputChars > 64 * 1024 * 1024) throw Error('PDF image export exceeds its size limit.')
+        images.push(image)
+      }
+      const result = await window.pdfApi.exportImages({images, pageNumbers:targets, baseName:base, format})
+      if (!result.ok) opFailed(result.error)
     })
+  }
+  // A picker can outlive the render that opened it. Flush the current PDF draft after selection.
+  const renderPageImagesRef = useRef(renderPageImages)
+  renderPageImagesRef.current = renderPageImages
+  const exportImages = async (allPages: boolean, format: PdfImageFormat = 'png', toFolder = false) => {
+    if (!doc || exporting) return
+    setExporting(format)
+    try {
+      if (toFolder) await hostImageFolder?.run(write => renderPageImagesRef.current(allPages,format,write))
+      else await renderPageImages(allPages,format)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (toFolder) showNotice(message)
+      else opFailed(message)
+    } finally {
+      setExporting(null)
+    }
+  }
 
   /** Commit the margin draft card as a pending note; the new thread becomes active */
   const confirmNoteDraft = (text: string) => {
@@ -8942,6 +8924,12 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
                         >
                           {t('exportImagesJpg')}
                         </button>
+                        {hostImageFolder && (['png','jpg'] as const).map(format => (
+                          <button key={format} onClick={() => {
+                            setConvertOpen(false)
+                            void exportImages(true,format,true)
+                          }}>{hostImageFolder.labels[format]}</button>
+                        ))}
                       </div>
                     )}
                   </div>

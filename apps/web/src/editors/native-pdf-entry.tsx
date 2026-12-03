@@ -1,3 +1,6 @@
+import type { PdfHostImageFolder } from '../../../pdf/src/renderer/page-image-export'
+import { exportPdfPageImageName, pdfImageExportStem } from '../../../../packages/ui/src/export-image-names'
+import { imageDirectoryPicker, writePageImageFolder } from './page-image-folder'
 import {mountDocumentHandoff} from './document-handoff'
 import {createRoot} from 'react-dom/client'
 import {useLayoutEffect} from 'react'
@@ -92,6 +95,35 @@ async function mount(){
  const empty=async()=>[]
  let disposed=false,view:PdfAssistantView|undefined
  let choosingAttachment=false
+ const pickImageFolder=imageDirectoryPicker(window)
+ const imageFolder: PdfHostImageFolder | undefined = pickImageFolder && {
+  labels:language==='en'
+   ? {png:'Save PNG images to folder…',jpg:'Save JPEG images to folder…'}
+   : {png:'将 PNG 图片保存到文件夹…',jpg:'将 JPEG 图片保存到文件夹…'},
+  async run(render){
+   if(disposed||ribbonBusy||ribbonPending||redacting)return
+   const base=grant.current()
+   const assertCurrent=(revision:RevisionRef)=>{
+    browserActions.signal.throwIfAborted()
+    if(grant.current()!==revision)throw Error(language==='en'?'The PDF changed during export.':'导出期间 PDF 已发生变化。')
+   }
+   ribbonBusy=true
+   try{
+    let directory:FileSystemDirectoryHandle
+    try{directory=await pickImageFolder({mode:'readwrite'})}
+    catch(error){if(error instanceof DOMException&&error.name==='AbortError')return;throw error}
+    assertCurrent(base)
+    await render(async(name,format,pageNumbers,pages)=>{
+     // Saving a dirty PDF before rendering can advance the revision.
+     const revision=grant.current()
+     const stem=pdfImageExportStem(name)
+     const names=pageNumbers.map(page=>exportPdfPageImageName(stem,page,format))
+     await writePageImageFolder(directory,names,pages,()=>assertCurrent(revision),language)
+     return language==='en'?`Saved ${names.length} images to ${directory.name}`:`已保存 ${names.length} 张图片到 ${directory.name}`
+    })
+   }finally{ribbonBusy=false}
+  },
+ }
  const certificate=createBrowserPdfCertificate({
   path:grant.path,signal:browserActions.signal,current:grant.current,readPdf:grant.api.readFile,
   canSign:()=>isClean()&&!ribbonBusy&&!ribbonPending&&!redacting&&!review?.candidates.length&&!workspaceCopies?.hasPending(),
@@ -1252,6 +1284,7 @@ async function mount(){
    hostCertificateWorkspaceIntro={workspaceCopies?(prefs?.language==='en'
     ?'Sign the saved PDF and choose where to save the copy. The certificate file and password stay in this browser.'
     :'为已保存的 PDF 签名并选择副本的保存位置。证书文件和密码仅在当前浏览器中处理。'):undefined}
+   hostImageFolder={imageFolder}
    hostSavePrintSelection={!!workspaceCopies}
    hostFindSensitive={copies?findRedactionCandidates:undefined}
    hostRedact={copies?publishManualRedaction:undefined} hostRedactionPending={recoverManual?confirmSaveOutcome:undefined}

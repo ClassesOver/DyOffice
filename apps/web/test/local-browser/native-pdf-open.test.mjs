@@ -903,6 +903,111 @@ test('native Web PDF Save As creates a workspace copy of unsaved page changes',{
  await expect(persistence).toHaveAttribute('data-dirty','true')
 })
 
+test('native Web PDF saves numbered PNG and JPEG pages directly to a folder and retries partial writes',{skip:!directory,timeout:65000},async t=>{
+ let app
+ const server=createServer((req,res)=>app.routing(req,res))
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+ t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve))})
+ const origin='http://localhost:'+server.address().port
+ const f=await fileFixture(t,{origin,buildApp:false})
+ await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:false})
+ const pdf=await PDFDocument.create()
+ for(const color of [rgb(1,0,0),rgb(0,0,1)])pdf.addPage([144,72]).drawRectangle({x:0,y:0,width:144,height:72,color})
+ const original=Buffer.from(await pdf.save())
+ const {file}=await importFile(f,f.alice.token,original,'Quarterly.pdf')
+ app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
+ f.cleanup.unshift(()=>app.close())
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true})
+ const csrf=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
+ assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrf.csrfToken},data:{username:'alice',password}})).status(),200)
+ await page.addInitScript(()=>{
+  const encode=HTMLCanvasElement.prototype.toBlob
+  HTMLCanvasElement.prototype.toBlob=function(...args){
+   if(window.folderMode==='fail')window.folderEvents.push('encode '+this.width+'x'+this.height)
+   return encode.apply(this,args)
+  }
+  window.showDirectoryPicker=async options=>{
+   window.folderEvents=[]
+   window.pickDetails=[options.mode,navigator.userActivation.isActive]
+   if(window.folderMode==='cancel')throw new DOMException('Cancelled','AbortError')
+   const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures',{create:true})
+   if(window.folderMode!=='fail')return dir
+   return {name:dir.name,async getFileHandle(name,options){
+    window.folderEvents.push('write '+name)
+    const file=await dir.getFileHandle(name,options)
+    if(name!=='Quarterly-p2.png')return file
+    return {async createWritable(){
+     const stream=await file.createWritable()
+     return {async write(blob){await stream.write(blob);throw Error('Disk full')},abort:()=>stream.abort(),close:()=>stream.close()}
+    }}
+   }}
+  }
+ })
+ await page.goto(origin+'/native-pdf/?fileId='+file.fileId)
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
+ await page.getByRole('button',{name:'Pages',exact:true}).click()
+ await page.getByRole('button',{name:'Rotate right',exact:true}).click()
+ await expect(page.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty','true')
+ await page.getByRole('button',{name:'Home',exact:true}).click()
+ const downloads=[]
+ page.on('download',file=>downloads.push(file.suggestedFilename()))
+ async function saveFolder(format,mode){
+  await page.evaluate(mode=>{window.folderMode=mode},mode)
+  await page.getByRole('button',{name:'PDF Converter',exact:true}).click()
+  await page.getByRole('button',{name:`Save ${format} images to folder…`,exact:true}).click({timeout:5000})
+ }
+ const readImage=async name=>Buffer.from(await page.evaluate(async name=>{
+  const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
+  const file=await (await dir.getFileHandle(name)).getFile()
+  return Array.from(new Uint8Array(await file.arrayBuffer()))
+ },name))
+ await saveFolder('PNG','cancel')
+ assert.deepEqual(await page.evaluate(()=>window.pickDetails),['readwrite',true])
+ await expect(page.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty','true')
+ assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+ await page.evaluate(async()=>{
+  const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures',{create:true})
+  const stream=await (await dir.getFileHandle('Quarterly-p2.png',{create:true})).createWritable()
+  await stream.write('existing page')
+  await stream.close()
+ })
+ await saveFolder('PNG','fail')
+ await expect(page.locator('.pdf-toast-notice')).toContainText('Saved 1 / 2 images to Pictures. Quarterly-p2.png: Disk full',{timeout:20000})
+ assert.deepEqual(await page.evaluate(()=>window.folderEvents),['encode 150x300','write Quarterly-p1.png','encode 300x150','write Quarterly-p2.png'])
+ const portrait=PNG.sync.read(await readImage('Quarterly-p1.png'))
+ assert.deepEqual([portrait.width,portrait.height],[150,300])
+ assert.deepEqual([...portrait.data.subarray(0,4)],[255,0,0,255])
+ assert.equal((await readImage('Quarterly-p2.png')).toString(),'existing page')
+ for(const [label,ext] of [['PNG','png'],['JPEG','jpg']]){
+  await saveFolder(label,'save')
+  await expect(page.locator('.pdf-toast-notice')).toContainText('Saved 2 images to Pictures')
+  const images=await Promise.all([1,2].map(page=>readImage(`Quarterly-p${page}.${ext}`)))
+  if(ext==='png'){
+   const blue=PNG.sync.read(images[1])
+   assert.deepEqual([blue.width,blue.height],[300,150])
+   assert.deepEqual([...blue.data.subarray(0,4)],[0,0,255,255])
+  }else{
+   const samples=await page.evaluate(async encoded=>Promise.all(encoded.map(async bytes=>{
+    const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(bytes),c=>c.charCodeAt(0))]))
+    const context=document.createElement('canvas').getContext('2d')
+    context.drawImage(bitmap,0,0)
+    const sample=[bitmap.width,bitmap.height,...context.getImageData(0,0,1,1).data]
+    bitmap.close()
+    return sample
+   })),images.map(bytes=>bytes.toString('base64')))
+   assert.deepEqual(samples.map(s=>s.slice(0,2)),[[150,300],[300,150]])
+   assert.ok(samples[0][2]>250&&samples[0][4]<5&&samples[1][2]<5&&samples[1][4]>250)
+  }
+  await page.locator('.pdf-toast-notice button').click()
+ }
+ assert.deepEqual(downloads,[])
+ const {file:saved}=await f.files.openFile(f.alice.token,file.fileId)
+ assert.notEqual(saved.revision,file.revision)
+ assert.equal((await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,saved.revision))).getPage(0).getRotation().angle,90)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+})
+
 test('native Web PDF exports A0 pages as PNG and JPG after saving rotations',{skip:!directory,timeout:65000},async t=>{
  let app
  const server=createServer((req,res)=>app.routing(req,res))
@@ -926,6 +1031,7 @@ test('native Web PDF exports A0 pages as PNG and JPG after saving rotations',{sk
  const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true})
  const csrf=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
  assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrf.csrfToken},data:{username:'alice',password}})).status(),200)
+ await page.addInitScript(()=>{window.showDirectoryPicker=undefined})
  await page.goto(origin+'/native-pdf/?fileId='+file.fileId)
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
  await page.getByRole('button',{name:'Pages',exact:true}).click()
@@ -934,6 +1040,7 @@ test('native Web PDF exports A0 pages as PNG and JPG after saving rotations',{sk
  await page.getByRole('button',{name:'Home',exact:true}).click()
  for(const format of ['png','jpg']){
   await page.getByRole('button',{name:'PDF Converter',exact:true}).click()
+  await expect(page.getByRole('button',{name:'Save PNG images to folder…'})).toHaveCount(0)
   const action=page.getByRole('button',{name:`Export as ${format.toUpperCase()}`,exact:true})
   const [download]=await Promise.all([page.waitForEvent('download',{timeout:17000}),action.click()])
   assert.equal(download.suggestedFilename(),`${prefix}-${format}.zip`)
