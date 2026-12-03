@@ -494,8 +494,9 @@ type WritePageRewrite = () => Promise<SavePdfResult>
 type PreparePageRewrite = () => WritePageRewrite | Promise<WritePageRewrite | null>
 type PageRewriteRun = { write: WritePageRewrite; afterReload?: () => void; restore?: boolean }
 
-export default function App({ hostReadOnly = false, hostInspectDocument, hostReadingStorage, hostViewStateKey, hostSave, hostSaveCopy, hostOpenFile, hostAssistant, hostAssistantOpenState, hostLifecycle, hostDownloadUrl, hostReview, hostPageOverlay, hostFindSensitive, hostRedact, hostRedactionPending, hostImageBakePreview, hostOcr, hostMergePdf, hostProtectCopy, hostPageLimits, hostConvertOffice, hostReduceFileSize, hostCertificateWorkspaceIntro, hostImageFolder, hostSavePrintSelection }: {
+export default function App({ hostReadOnly = false, hostDocumentName, hostInspectDocument, hostReadingStorage, hostViewStateKey, hostSave, hostSaveCopy, hostOpenFile, hostAssistant, hostAssistantOpenState, hostLifecycle, hostDownloadUrl, hostReview, hostPageOverlay, hostFindSensitive, hostRedact, hostRedactionPending, hostImageBakePreview, hostOcr, hostMergePdf, hostProtectCopy, hostPageLimits, hostConvertOffice, hostReduceFileSize, hostCertificateWorkspaceIntro, hostImageFolder, hostSavePrintSelection }: {
   hostReadOnly?: boolean
+  hostDocumentName?: () => string
   hostInspectDocument?: (bytes: Uint8Array, encrypted: boolean) => Promise<{
     restriction: string | null
     staticFormFills: StaticFormFillRecord[]
@@ -1334,7 +1335,8 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
 
   /** Visible position → row index */
   const rowOfVis = useCallback((visIdx: number) => rowOfVisIdx(visIdx, spread), [spread])
-  const fileName = filePath.split(/[\\/]/).pop() ?? filePath
+  const documentName = () => hostDocumentName?.() ?? filePath.split(/[\\/]/).pop() ?? filePath
+  const baseName = () => documentName().replace(/\.pdf$/i, '')
 
   const rotDelta = useCallback(
     (origIdx: number) => rotationsRef.current.get(origIdx) ?? 0,
@@ -6643,7 +6645,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
       const targets = allPages
         ? Array.from({length:exportDoc.numPages}, (_, i) => i + 1)
         : [Math.min(currentPage,exportDoc.numPages)]
-      const base = fileName.replace(/\.pdf$/i, '')
+      const base = baseName()
       const mime = format === 'jpg' ? 'image/jpeg' : 'image/png'
       if (writeFolder) {
         const blobs = renderPdfPageImages(exportDoc, targets, true, canvas => new Promise<Blob>((resolve,reject) =>
@@ -6968,7 +6970,6 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
       pageCount: held.before ? await reloadWritten(held.before) : await loadDoc(filePath, doc),
     }
   }
-  const baseName = () => fileName.replace(/\.pdf$/i, '')
 
   const extractPagesToFile = (visIdxs: number[]) => {
     const first = visIdxs[0]! + 1
@@ -7152,7 +7153,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
   }
 
   const mergePdf = async () => {
-    const base = fileName.replace(/\.pdf$/i, '')
+    const base = baseName()
     const request = { path: filePath, suggestedName: `${base}-merged.pdf` }
     const result = hostMergePdf
       ? await hostMergePdf(request, async () => (await flushThen(async () => true)) === true)
@@ -7376,7 +7377,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
 
   const aiApi: PdfAppDeps & Pick<PdfAssistantView, 'moveTextBlock' | 'deleteMarkups'> = {
     doc: () => doc,
-    fileName: () => fileName,
+    fileName: documentName,
     pageCount: pageCountNow,
     currentPage: () => (visList[currentPage - 1] ?? 0) + 1,
     readOnly: () => readOnly,
@@ -8216,7 +8217,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
       <div className="app">
         <div className="pdf-placeholder" />
         <PasswordDialog
-          fileName={fileName}
+          fileName={documentName()}
           value={pwInput}
           wrong={pwWrong}
           onChange={(value) => {
@@ -12009,7 +12010,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
             {propsDlg && (
               <PropertiesDialog
                 doc={doc}
-                fileName={fileName}
+                fileName={documentName()}
                 fileSize={fileSize}
                 pageCount={pageCount}
                 pending={metadata}
@@ -12024,7 +12025,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
             )}
             {conversionPassword && (
               <PasswordDialog
-                fileName={fileName}
+                fileName={documentName()}
                 title={lang === 'zh' ? '输入 PDF 所有者密码' : 'Enter the PDF owner password'}
                 description={lang === 'zh' ? '转换此 PDF 需要所有者授权。' : 'Enter the owner password to authorize conversion of this PDF.'}
                 submitLabel={lang === 'zh' ? '转换' : 'Convert'}
