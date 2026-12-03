@@ -2315,6 +2315,7 @@ export function App({
     continuationToken?: string,
     handoff?: import('@genoffice/agent-core').DocumentHandoffOptions,
     composerDraft?: string,
+    scope?: AiScopeQuoteData,
   ) {
     const loop = agentLoopRef.current
     if (!instruction.trim() || !loop || loop.busy || runStartingRef.current || harnessResumeRef.current) return
@@ -2352,7 +2353,7 @@ export function App({
         if(handoff)return loop.runDocumentHandoff(withSkills,handoff)
         const imageContext = hostRef.current?.setImageAttachments?.(attachments)
         const modelInstruction = imageContext ? withSkills + '\n\n' + imageContext : withSkills
-        loop.run(modelInstruction, attachments.map(({image}) => image), modelInstruction !== instruction && host?.assistant ? instruction : undefined,continuationToken?undefined:{text:instruction,attachments:sentAttachments})
+        loop.run(modelInstruction, attachments.map(({image}) => image), modelInstruction !== instruction && host?.assistant ? instruction : undefined,continuationToken?undefined:{text:instruction,attachments:sentAttachments,...(scope&&{scope})})
       })
   }
 
@@ -4571,7 +4572,7 @@ export function App({
     // otherwise fall back to the local, deterministic regex planner
     // (kept for offline use and for the fixed micro-DSL it still supports).
     if (agentConfigured) {
-      runAgent(instruction, sentAtts, sentSkills, undefined, undefined, overrideInstruction === undefined ? prompt : undefined)
+      runAgent(instruction, sentAtts, sentSkills, undefined, undefined, overrideInstruction === undefined ? prompt : undefined, scope)
       return
     }
     const outcome = runDeterministicPlan(instruction)

@@ -5,7 +5,7 @@ import { uuidSchema } from './http-schema.ts'
 import { loadFile, runFileTransaction, scope, uuid } from './queries.ts'
 
 type Attachment = {name:string;ext:string;sizeBytes:number}
-type Message = {turnId:string;role:'user'|'assistant';sender?:'dsh';scope?:{label:string;text:string};text:string;state:'streaming'|'done'|'failed'|'stopped';seq:number;attachments?:Attachment[]}
+type Message = {turnId:string;role:'user'|'assistant';sender?:'dsh';scope?:{label:string;text?:string};text:string;state:'streaming'|'done'|'failed'|'stopped';seq:number;attachments?:Attachment[]}
 type Request = {after?:number;updates?:Message[]}
 const sequence={type:'integer',minimum:0,maximum:2147483647}
 const maxAttachmentBytes=50*1024*1024
@@ -14,7 +14,7 @@ export const chatBodySchema={type:'object',additionalProperties:false,properties
   updates:{type:'array',maxItems:8,items:{type:'object',additionalProperties:false,required:['turnId','role','text','state','seq'],properties:{
     turnId:uuidSchema,role:{enum:['user','assistant']},sender:{const:'dsh'},text:{type:'string',maxLength:24000},
     state:{enum:['streaming','done','failed','stopped']},seq:sequence,
-    scope:{type:'object',additionalProperties:false,required:['label','text'],properties:{
+    scope:{type:'object',additionalProperties:false,required:['label'],properties:{
       label:{type:'string',minLength:1,maxLength:255},text:{type:'string',minLength:1,maxLength:201},
     }},
     attachments:{type:'array',maxItems:20,items:{type:'object',additionalProperties:false,required:['name','ext','sizeBytes'],properties:{
@@ -41,8 +41,8 @@ export function syncFileAssistantChat(tx:PrincipalTransactions,token:string,file
       const quote=m.scope
       if(m.role!=='user'||m.state!=='done'||!quote||Object.keys(quote).some(k=>k!=='label'&&k!=='text')||
         typeof quote.label!=='string'||!quote.label.length||quote.label.length>255||
-        typeof quote.text!=='string'||!quote.text.length||quote.text.length>201||
-        /[\0\uD800-\uDFFF]/u.test(quote.label)||/[\0\uD800-\uDFFF]/u.test(quote.text))throw authError(400)
+        quote.text!==undefined&&(typeof quote.text!=='string'||!quote.text.length||quote.text.length>201)||
+        /[\0\uD800-\uDFFF]/u.test(quote.label)||/[\0\uD800-\uDFFF]/u.test(quote.text??''))throw authError(400)
     }
     if(m.attachments!==undefined&&(m.role!=='user'||m.state!=='done'||!Array.isArray(m.attachments)||m.attachments.length>20||
       m.attachments.some(a=>!a||Object.keys(a).some(key=>!['name','ext','sizeBytes'].includes(key))||

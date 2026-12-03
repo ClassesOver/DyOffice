@@ -108,8 +108,9 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     // Only the visible quote is part of the transcript; the model's selection context can be much larger.
     const quote=message.scope
     const cleanQuote=(value:string,limit:number)=>value.replace(/\0/g,'').slice(0,limit).replace(/[\uD800-\uDFFF]/gu,'�')
-    const scope=quote&&{label:cleanQuote(quote.label,255),text:cleanQuote(quote.text,201)}
-    put({turnId,role:'user',state:'done',seq:0,text:bounded(message.text),...(scope?.label&&scope.text&&{scope}),...(message.sender&&{sender:message.sender}),...(attachments?.length&&{attachments})})
+    const excerpt=quote?.text&&cleanQuote(quote.text,201)
+    const scope=quote&&{label:cleanQuote(quote.label,255),...(excerpt&&{text:excerpt})}
+    put({turnId,role:'user',state:'done',seq:0,text:bounded(message.text),...(scope?.label&&{scope}),...(message.sender&&{sender:message.sender}),...(attachments?.length&&{attachments})})
     put({turnId,role:'assistant',state:'streaming',seq:1,text:''})
     return attach(turnId,loop,1)
   }

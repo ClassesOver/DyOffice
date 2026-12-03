@@ -42,11 +42,15 @@ test('two authenticated sessions share a file conversation without replaying, re
   const delta=(await post(peer,{after:first.cursor})).json()
   assert.deepEqual(delta.messages,[{...final,order:first.messages[1].order}])
   assert.deepEqual((await post(peer,{after:delta.cursor,updates:[question,final,{...assistant,seq:8}]})).json(),{cursor:delta.cursor,hasMore:false,messages:[]})
+  const selectionLabel={label:'Slide 1 · 2 objects'}
+  const labeled=await post(peer,{updates:[{...question,scope:selectionLabel}]},another)
+  assert.equal(labeled.statusCode,200)
+  assert.deepEqual(labeled.json().messages[0].scope,selectionLabel)
   const stopped={...assistant,turnId:randomUUID(),text:'Partial',state:'stopped',seq:2}
   assert.equal((await post(peer,{updates:[{...stopped,role:'user'}]})).statusCode,400)
   assert.equal((await post(peer,{updates:[stopped]},another)).statusCode,200)
   const stoppedHistory=(await post(f.alice.token,{updates:[{...stopped,state:'done',seq:3}]},another)).json()
-  assert.equal(stoppedHistory.messages[0].state,'stopped')
+  assert.equal(stoppedHistory.messages.find(m=>m.turnId===stopped.turnId).state,'stopped')
   for(let i=0;i<4;i++)await post(f.alice.token,{updates:Array.from({length:8},()=>({...question,turnId:randomUUID()}))})
   const page1=(await post(peer,{})).json(),page2=(await post(peer,{after:page1.cursor})).json()
   assert.equal(page1.hasMore,true);assert.equal(page2.hasMore,false)

@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+Word、Excel 和 PowerPoint 的文件聊天记录可恢复发送消息时的选区。Chromium 分别选中 Word 正文、Excel 的 A2:B3 和幻灯片上的圆角矩形，发送消息后逐项核对服务器记录，以及刷新前后用户消息上的引用。Word 保留选区标签和文字摘录，Excel 与 PowerPoint 保留范围或对象标签。三个文件的修订号均保持一致。[三格式聊天记录回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)
+
 PowerPoint 演示者视图按 PPTX 保存的页面时长翻页，观众窗口同步。Chromium 用两份三页文稿核对：启用计时的文稿在第二页仍有点击动画时按时进入第三页，并在末页计时结束后显示放映结束；手动返回第一页后保持停留。关闭计时的文稿在普通放映和演示者视图中均等待手动操作，原有页面时长和文件修订均保留。[定时放映与观众窗口回归](../../../apps/web/test/native-slides/image-export.test.mjs)
 
 PowerPoint 演示者视图和观众窗口按 PPTX 的旁白标记隐藏录音图标。Chromium 将录制旁白和名为 Narration 的普通音频保存到同一页，重开后从观众窗口翻到该页。两边均只显示普通音频的按钮；演示者预览静音，观众窗口的旁白播放时间实际递增。回到上一页后，音频元素移除。共享渲染测试还检查了平滑切换的起始页与目标页。[双窗口播放回归](../../../apps/web/test/native-slides/image-export.test.mjs) [平滑切换回归](../../../apps/slides/tests/audience-view.test.ts)

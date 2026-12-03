@@ -10,6 +10,7 @@ import {syncFileAssistantChat} from '../../server/src/modules/files/assistant-ch
 import {createXlsxNativeWorker} from '../../worker/src/native/xlsx.ts'
 import {openIsolatedPptxSession} from '../../worker/src/native/pptx-session-host.ts'
 import {createCrossPlatformProcess} from '../../worker/src/sandbox/cross-platform-process.ts'
+import {configuredSheetsRuntime} from '../../server/src/modules/sheets/runtime.ts'
 import {password} from '../helpers/identity.mjs'
 import {stubHomeHero} from '../helpers/home-hero.mjs'
 import {launchTestBrowser} from '../helpers/browser.mjs'
@@ -25,15 +26,25 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
   {id:'fixture',kind:'chat',providerId:'openai',label:'Test model',model:'synthetic',baseUrl:'https://provider.example/v1/chat/completions',enabled:true,apiKey:'fixture-key'},
  ],defaults:{chat:'fixture'}})
  await f.preferences.update(f.alice.token,{language:'zh',showAssistant:true,autoSave:false})
- const gateway=await sheetsGateway(t)
- const manifest=JSON.parse(await readFile(process.env.DYOFFICE_TEST_HOST_MANIFEST??new URL('../../../../.dyoffice-native-build/host-manifest.json',import.meta.url),'utf8'))
- const sheetsNative=createXlsxNativeWorker(createCrossPlatformProcess({deploymentId:f.deploymentId,binary:manifest.nativeBinary,sha256:manifest.nativeSha256,
-  allowedCommands:['open','read_range','read_formula_cells','read_row_outline','read_media','recalc_cells','save_archive','close']}))
+ let sheetsRuntime
+ if(process.env.DYOFFICE_XLSX_NODE_ENGINE){
+  sheetsRuntime=await configuredSheetsRuntime({
+   DYOFFICE_AUTH_MODE:'local',DYOFFICE_DEPLOYMENT_ID:f.deploymentId,DYOFFICE_NATIVE_XLSX_DIRECTORY:dist('sheets'),
+   DYOFFICE_XLSX_NODE_ENGINE:process.env.DYOFFICE_XLSX_NODE_ENGINE,DYOFFICE_XLSX_GATEWAY_RUNNER:process.env.DYOFFICE_XLSX_GATEWAY_RUNNER,
+  },{enabled:true})
+  f.cleanup.unshift(()=>sheetsRuntime.close())
+ }else{
+  const gateway=await sheetsGateway(t)
+  const manifest=JSON.parse(await readFile(process.env.DYOFFICE_TEST_HOST_MANIFEST??new URL('../../../../.dyoffice-native-build/host-manifest.json',import.meta.url),'utf8'))
+  const sheetsNative=createXlsxNativeWorker(createCrossPlatformProcess({deploymentId:f.deploymentId,binary:manifest.nativeBinary,sha256:manifest.nativeSha256,
+   allowedCommands:['open','read_range','read_formula_cells','read_row_outline','read_media','recalc_cells','save_archive','close']}))
+  sheetsRuntime={sheetsNative,sheetsPlanner:gateway.planWorkbookSave,sheetsPackageReader:gateway.readWorkbookPackage}
+ }
  const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,
   globalConfigKeyring:keyring,providerGateway:{mode:'shared'},codingHarnesses:false,rateLimit:{max:5000,windowMs:60000},
   nativeDocsDirectory:dist('docs'),nativeSheetsDirectory:dist('sheets'),nativeSlidesDirectory:dist('slides'),localShellDirectory:dist('local-shell'),
   slidesHost:{openSession(input){return openIsolatedPptxSession(input,{timeoutMs:60000,unsafeTestOnly:true})}},
-  sheetsNative,sheetsPlanner:gateway.planWorkbookSave,sheetsPackageReader:gateway.readWorkbookPackage})
+  ...sheetsRuntime})
  f.cleanup.unshift(()=>app.close())
  await app.listen({host:'127.0.0.1',port:43691})
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
@@ -70,6 +81,21 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
    await expect(reset).toHaveCount(0)
    await expect(panel.getByText('OLD-REPLY',{exact:true})).toHaveCount(0)
    await expect(composer).toHaveValue('FRESH-QUESTION-'+format)
+   if(format==='docx'){
+    await page.locator('.tiptap.doc-page').first().evaluate(node=>node.editor.commands.setTextSelection({from:1,to:5}))
+   }else if(format==='xlsx'){
+    await page.evaluate(()=>{
+     const book=window.__genofficeDebug.univerAPI.getActiveWorkbook()
+     book.setActiveRange(book.getActiveSheet().getRange('A2:B3'))
+    })
+   }else{
+    const {box,width}=await page.evaluate(async()=>{
+     const slide=(await window.slidesApi.getRenderSlides())[0]
+     return {box:slide.nodes.find(n=>n.presetGeometry==='roundRect').box,width:slide.widthPx}
+    })
+    const surface=page.locator('.stage-rel'),stage=await surface.boundingBox(),scale=stage.width/width
+    await surface.click({position:{x:(box.x+box.w/2)*scale,y:(box.y+box.h/2)*scale}})
+   }
    const count=observed.length
    await panel.getByRole('button',{name:'发送',exact:true}).click()
    await expect(panel.getByText('FRESH-REPLY',{exact:true})).toBeVisible({timeout:15000})
@@ -78,9 +104,17 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
    assert.doesNotMatch(JSON.stringify(observed.at(-1)),/OLD-QUESTION|OLD-REPLY/)
    await expect(reset).toBeVisible()
    await expect.poll(async()=>(await history([])).messages.map(m=>m.text)).toEqual(['OLD-QUESTION','OLD-REPLY','FRESH-QUESTION-'+format,report])
+   const sent=panel.locator('.ai-msg-user').filter({hasText:'FRESH-QUESTION-'+format}).locator('.ai-msg-scope')
+   await expect(sent).toBeVisible()
+   const quoted=await sent.innerText()
+   const stored=(await history([])).messages.find(m=>m.text==='FRESH-QUESTION-'+format).scope
+   assert.ok(stored?.label)
+   if(format==='docx')assert.ok(stored.text)
+   else assert.equal(stored.text,undefined)
    await page.reload()
    await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
    if(await rail.isVisible())await rail.click()
+   await expect.poll(()=>sent.innerText()).toBe(quoted)
    const restored=panel.locator('.ai-msg-assistant').filter({hasText:'FRESH-REPLY'})
    await expect(restored.locator('.ai-md-h2')).toHaveText('FRESH-REPLY')
    await expect(restored.locator('table td strong')).toHaveText('+13.5%')
