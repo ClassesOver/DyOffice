@@ -415,6 +415,7 @@ export interface SlidesAppHost {
   readBrowserPaste?: (transfer: DataTransfer) => ReturnType<Window['slidesApi']['clipboardExternal']>
   /** Saves commit in place without dialogs (the Web workspace). */
   inPlaceSave?: boolean
+  pickVideoSaveFile?: fileActions.PickVideoSaveFile
   /** Preview preset adjustments and freeform paths on the canvas until release. */
   localAdjustPreview?: boolean
   /** Maximum speaker notes length accepted by this host. */
@@ -5225,8 +5226,9 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       {videoDlgOpen && (
         <ExportVideoDialog
           slides={slides}
-          run={(opts, onProgress, signal) =>
-            fileActions.exportVideoFile(ctxRef.current, opts, onProgress, signal, host?.inPlaceSave === true)
+          canSaveToFile={!!host?.pickVideoSaveFile}
+          run={(opts, onProgress, signal, saveToFile) =>
+            fileActions.exportVideoFile(ctxRef.current, opts, onProgress, signal, host?.inPlaceSave === true, saveToFile ? host?.pickVideoSaveFile : undefined)
           }
           onClose={() => setVideoDlgOpen(false)}
         />

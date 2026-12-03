@@ -1870,6 +1870,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     isDirty: () => session?.dirty ?? false,
     isWriteProtected: () => session?.writeProtected ?? false,
     videoExportActive: videoFiles.active,
+    pickVideoSaveFile: videoFiles.pickVideoSaveFile,
     cleanRevision: () => !disposed&&!opening&&!changing&&!saveFence&&!applyFence&&!recovery&&!session?.dirty ? session?.revision : undefined,
     dispose() {
       disposed = true

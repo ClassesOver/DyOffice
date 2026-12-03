@@ -13,15 +13,18 @@ const DEFAULT_SECONDS = 5
 
 export function ExportVideoDialog({
   slides,
+  canSaveToFile,
   run,
   onClose,
 }: {
+  canSaveToFile: boolean
   slides: readonly RenderSlide[]
   /** Starts the export once the user confirms; resolves when it ends however it ends */
   run: (
     opts: VideoExportOptions,
     onProgress: (fraction: number) => void,
     signal: AbortSignal,
+    saveToFile: boolean,
   ) => Promise<VideoExportResult>
   onClose: () => void
 }) {
@@ -54,7 +57,7 @@ export function ExportVideoDialog({
 
   const secs = Math.min(600, Math.max(1, Number(seconds) || DEFAULT_SECONDS))
 
-  const start = async () => {
+  const start = async (saveToFile = false) => {
     const ac = new AbortController()
     abortRef.current = ac
     setProgress(0)
@@ -63,6 +66,7 @@ export function ExportVideoDialog({
         { height, defaultSlideMs: secs * 1000, useTimings: allowTimings === true && useTimings },
         setProgress,
         ac.signal,
+        saveToFile,
       )
     } finally {
       onClose()
@@ -119,6 +123,11 @@ export function ExportVideoDialog({
         )}
         <div className="modal-actions">
           <button onClick={cancel}>{t('appExportVideoCancel')}</button>
+          {progress == null && canSaveToFile && (
+            <button disabled={allowTimings === null} onClick={() => void start(true)}>
+              {t('ribbonFileSaveAs')}
+            </button>
+          )}
           {progress == null && (
             <button className="primary" disabled={allowTimings === null} onClick={() => void start()}>
               {t('appExportVideoCreate')}

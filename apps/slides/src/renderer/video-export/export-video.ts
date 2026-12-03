@@ -91,6 +91,7 @@ export async function exportVideo(
     slides: RenderSlide[]
     images: Map<string, HTMLImageElement>
     path: string
+    openedFileId?: number
     requireNarration?: boolean
   },
   opts: VideoExportOptions,
@@ -145,6 +146,7 @@ export async function exportVideo(
     const size = outputSize(first, opts.height)
     const mp4 = await Mp4Writer.create({
       path: input.path,
+      ...(input.openedFileId !== undefined ? {openedFileId: input.openedFileId} : {}),
       ...size,
       fps: VIDEO_FPS,
       audio: hasAudio,

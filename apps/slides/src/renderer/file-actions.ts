@@ -267,6 +267,8 @@ export async function exportImages(ctx: ActionCtx, format: 'png' | 'jpg' = 'png'
   }
 }
 
+export type PickVideoSaveFile = (name: string) => Promise<{id: number; name: string} | null>
+
 /** Export as video: save dialog, then the offline show encoded to MP4; the dialog shows progress and cancels */
 export async function exportVideoFile(
   ctx: ActionCtx,
@@ -274,25 +276,32 @@ export async function exportVideoFile(
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
   browserDownload = false,
+  pickVideoSaveFile?: PickVideoSaveFile,
 ): Promise<VideoExportResult> {
   const visible = ctx.slides.filter((s) => !s.hidden)
   if (!visible.length) {
     ctx.setStatus(t('appExportNoSlides'))
     return { ok: false, cancelled: true }
   }
-  const path = await window.slidesApi.pickExportVideoPath(`${exportBaseName(ctx)}.mp4`)
-  if (!path) return { ok: false, cancelled: true }
+  let target: {id: number; name: string} | null = null
   let r: VideoExportResult
   try {
+    const name = `${exportBaseName(ctx)}.mp4`
+    if (pickVideoSaveFile) target = await pickVideoSaveFile(name)
+    const path = pickVideoSaveFile ? target?.name : await window.slidesApi.pickExportVideoPath(name)
+    if (!path || signal.aborted) return { ok: false, cancelled: true }
     const images = browserDownload ? await ctx.loadExportImages(visible, signal) : ctx.images
     r = await exportVideo(
-      { slides: ctx.slides, images, path, requireNarration: browserDownload },
+      { slides: ctx.slides, images, path, requireNarration: browserDownload, ...(target ? {openedFileId: target.id} : {}) },
       opts,
       onProgress,
       signal,
     )
   } catch (error) {
     r = signal.aborted ? { ok: false, cancelled: true } : { ok: false, error: String(error) }
+  } finally {
+    // Image loading or codec setup may fail before the encoder takes ownership.
+    if (target) await window.slidesApi.videoFileClose(target.id, true).catch(() => {})
   }
   if (r.ok) {
     ctx.setStatus(t('appExportVideoDone', { path: r.path }))

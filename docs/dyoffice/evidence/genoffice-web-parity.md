@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+PowerPoint 的 MP4 导出对话框可在支持文件选择器的浏览器中“另存为”，编码时分块写入用户选定的文件。Chromium 自动化用真实浏览器文件句柄替代系统选择窗口，导出并播放 720p 视频。取消覆盖后，已有 MP4 的 SHA-256 一致。另一次导出追加 MP4 空闲空间块，持续写到 129 MiB 后回写块头，文件大小、块长度和播放时长均已核对。普通浏览器下载仍有 128 MiB 内存上限。[浏览器视频保存与播放回归](../../../apps/web/test/native-slides/image-export.test.mjs) [分块写入与取消回归](../../../apps/web/test/shell/slides-browser-video.test.ts)
+
 Excel 网页版通过“页面布局 → 打印区域 → 设置打印区域”保存整行和整列。Chromium 在同一工作簿中先选 B 列、再选第 1 行，分别验证了“打印选定区域”、保存后的工作簿定义名称（`$B:$B` 和 `$1:$1`），以及重新打开后的活动工作表预览。两次预览均排除了位于 A8 的区域外标记，初始修订的字节与导入时一致。[浏览器保存与重开回归](../../../apps/web/test/native-sheets/entry.test.mjs) [混合选区回归](../../../apps/sheets/tests/print-workbook-readiness.test.ts)
 
 Excel 网页版按 XLSX 保存的顺序打印整列、整行和单元格区域。Chromium 导入一份指定 `B:B`、第 4 行和 `E6` 的工作簿，打印预览和生成的三页 PDF 均按页核对了文本。交叉单元格 `B4` 出现在前两页，区域外的 `A1` 在三页中都没有出现。打印后复核了源 XLSX 的修订和字节。[浏览器打印与 PDF 回归](../../../apps/web/test/native-sheets/entry.test.mjs) [打印范围与分页回归](../../../apps/sheets/tests/print-settings.test.ts)

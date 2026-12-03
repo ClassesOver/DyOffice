@@ -2620,6 +2620,120 @@ test('Web screen recording embeds the chosen capture and handles a cancelled pic
   await page.keyboard.press('Escape')
 })
 
+test('PPTX Save As streams a playable MP4 to a chosen file and discards cancelled replacements',{timeout:120000},async t=>{
+  const f=await fixture(t),{page}=f
+  const source=await readFile(deckFixture)
+  const {file}=await importFile(f,f.alice.token,source,'Disk export.pptx')
+  // Headless Chromium cannot operate the OS picker. Return a real browser file handle.
+  await page.addInitScript(()=>{
+    window.showSaveFilePicker=async options=>{
+      window.pickerOptions=options
+      window.pickerActivated=navigator.userActivation.isActive
+      const root=await navigator.storage.getDirectory()
+      const handle=await root.getFileHandle('My presentation.mp4',{create:true})
+      if(!window.holdWritable)return handle
+      return {name:handle.name,async createWritable(){
+        const stream=await handle.createWritable()
+        await new Promise(resolve=>{window.continueOpen=resolve})
+        return stream
+      }}
+    }
+  })
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  await openDeck(f,file.fileId,'light')
+  const dialog=page.locator('.export-video-dialog')
+  const saveAs=async()=>{
+    await page.locator('.ribbon-tab-file').click()
+    await page.getByRole('button',{name:'Export as Video (MP4)…',exact:true}).click()
+    await dialog.getByLabel('Resolution').selectOption('720')
+    await dialog.getByLabel('Seconds spent on each slide').fill('1')
+    await dialog.getByRole('button',{name:'Save As…',exact:true}).click()
+  }
+  const downloads=[]
+  page.on('download',value=>downloads.push(value.suggestedFilename()))
+  await saveAs()
+  await expect(dialog).toHaveCount(0,{timeout:45000})
+  await expect(page.locator('.status-msg')).toContainText('My presentation.mp4')
+  const result=await page.evaluate(async()=>{
+    const root=await navigator.storage.getDirectory()
+    const handle=await root.getFileHandle('My presentation.mp4')
+    const file=await handle.getFile()
+    const video=document.createElement('video')
+    const url=URL.createObjectURL(file)
+    try{
+      const loaded=new Promise((resolve,reject)=>{video.onloadeddata=resolve;video.onerror=()=>reject(Error('MP4 playback failed'))})
+      video.src=url
+      await loaded
+      return {width:video.videoWidth,height:video.videoHeight,duration:video.duration,
+        signature:await file.slice(4,8).text(),digest:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))),
+        suggested:window.pickerOptions.suggestedName,activated:window.pickerActivated}
+    }finally{URL.revokeObjectURL(url)}
+  })
+  assert.equal(result.suggested,'Disk export.mp4')
+  assert.equal(result.activated,true)
+  assert.equal(result.signature,'ftyp')
+  assert.equal(result.height,720)
+  assert.ok(result.width>0 && result.duration>0)
+  await page.evaluate(()=>{window.holdWritable=true})
+  await saveAs()
+  await expect.poll(()=>page.evaluate(()=>typeof window.continueOpen)).toBe('function')
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
+  await page.evaluate(()=>window.continueOpen())
+  await expect(dialog).toHaveCount(0)
+  const digest=await page.evaluate(async()=>{
+    const root=await navigator.storage.getDirectory()
+    const file=await (await root.getFileHandle('My presentation.mp4')).getFile()
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())))
+  })
+  assert.deepEqual(digest,result.digest)
+
+  // Append an MP4 free-space box before the encoder commits, then patch its size.
+  await page.evaluate(()=>{
+    window.holdWritable=false
+    const api=window.slidesApi,write=api.videoFileWrite,close=api.videoFileClose
+    let size=0
+    api.videoFileWrite=async op=>{
+      await write(op)
+      size=Math.max(size,op.position+op.data.length)
+    }
+    api.videoFileClose=async(id,discard)=>{
+      if(!discard){
+        const box=Uint8Array.of(0,0,0,0,102,114,101,101) // free
+        await write({id,position:size,data:box})
+        const end=129*1024*1024,block=new Uint8Array(1024*1024)
+        for(let position=size+box.length;position<end;position+=block.length){
+          await write({id,position,data:block.subarray(0,Math.min(block.length,end-position))})
+        }
+        new DataView(box.buffer).setUint32(0,end-size)
+        await write({id,position:size,data:box})
+        window.freeBoxOffset=size
+      }
+      return close(id,discard)
+    }
+  })
+  await saveAs()
+  await expect(dialog).toHaveCount(0,{timeout:45000})
+  const large=await page.evaluate(async()=>{
+    const root=await navigator.storage.getDirectory()
+    const file=await (await root.getFileHandle('My presentation.mp4')).getFile()
+    const offset=window.freeBoxOffset
+    const header=new DataView(await file.slice(offset,offset+4).arrayBuffer())
+    const url=URL.createObjectURL(file),video=document.createElement('video')
+    try{
+      const loaded=new Promise((resolve,reject)=>{video.onloadeddata=resolve;video.onerror=()=>reject(Error('Large MP4 playback failed'))})
+      video.src=url
+      await loaded
+      return {size:file.size,paddedEnd:offset+header.getUint32(0),duration:video.duration}
+    }finally{URL.revokeObjectURL(url)}
+  })
+  assert.equal(large.size,129*1024*1024)
+  assert.equal(large.paddedEnd,large.size)
+  assert.equal(large.duration,result.duration)
+  assert.deepEqual(downloads,[])
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
 test('PPTX exports a playable MP4 from the visible slides of the current Web draft',{timeout:120000},async t=>{
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light',autoSave:false})
