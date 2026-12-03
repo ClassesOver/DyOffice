@@ -1,3 +1,4 @@
+import type {CreatedDocumentReceipt} from '../shell/pdf-create-document-skill'
 import {createWebKnowledge} from './web-knowledge'
 import {browserEditorTheme} from './browser-editor-theme'
 import {browserEditorAuthor} from './browser-editor-author'
@@ -60,7 +61,7 @@ type ParentTabsWindow = Window & {
   dyofficeOpenEditorSettings?: (target: 'models' | 'skills', caller: Window) => void
   dyofficeCompleteAiDocContent?: (fileId:string,result:AiDocCreationResult) => void
   dyofficeConsumeAiDocContent?: (fileId: string) => Promise<{title:string;html:string}|null>
-  dyofficeCreateAiDoc?: (request:{type:'docx'|'pdf';title:string;content:string;file?:Blob}) => Promise<{name?:string}|void>
+  dyofficeCreateAiDoc?: (request:{type:'docx'|'pdf';title:string;content:string;file?:Blob}) => Promise<CreatedDocumentReceipt|void>
 }
 
 /** A narrow compatibility bridge for the existing renderer. Opaque paths are

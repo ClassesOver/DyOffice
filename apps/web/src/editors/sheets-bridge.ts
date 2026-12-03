@@ -1,3 +1,4 @@
+import type {CreatedDocumentReceipt} from '../shell/pdf-create-document-skill'
 import type {SessionFileHost} from '../../../../packages/browser-host/src/files.ts'
 import {isSpreadsheetArchive} from '../../../../packages/web-contracts/src/api.ts'
 import {hostError} from '../../../../packages/web-contracts/src/errors.ts'
@@ -35,7 +36,7 @@ type ParentAiWindow = Window & {
   dyofficeRegisterWorkbookPicker?:RegisterWorkbookPicker
   dyofficeCreateAiCsv?: (request:{title:string;content:string}) => Promise<string>
   dyofficeCreateAiXlsx?: (request:{title:string;sheetName?:string;content:string;layout?:import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout})=>Promise<string|void>
-  dyofficeCreateAiDoc?: (request:{type?:'docx'|'pdf';title:string;content:string;file?:Blob})=>Promise<{name?:string}|void>
+  dyofficeCreateAiDoc?: (request:{type?:'docx'|'pdf';title:string;content:string;file?:Blob})=>Promise<CreatedDocumentReceipt|void>
 }
 type SaveResult = {canceled: false; file: WorkbookFile; touchedEntries: string[]}
 type SavedWorkbook = Awaited<ReturnType<SessionFileHost['saveSheets']>>

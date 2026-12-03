@@ -2,7 +2,7 @@ import type {AgentSkill} from '@genoffice/agent-core'
 import {isRevisionRef,type RevisionRef} from '../../../../packages/web-contracts/src/api'
 
 export type PdfCreatedDocumentInput={type:'pdf'|'docx';title:string;content:string}
-type CreatedDocumentReceipt=RevisionRef&{name?:string}
+export type CreatedDocumentReceipt=RevisionRef&{name?:string}
 export type PreparedAiDocumentCreator={docxEditable:boolean;save:(input:PdfCreatedDocumentInput&{file?:Blob},signal?:AbortSignal)=>Promise<CreatedDocumentReceipt>}
 export type PdfDocumentCreator=(input:PdfCreatedDocumentInput,signal?:AbortSignal)=>Promise<CreatedDocumentReceipt>
 

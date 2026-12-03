@@ -10,7 +10,7 @@ import {ASSISTANT_PREFERENCES_FIELDS} from '../../../../packages/web-contracts/s
 import type {ConvertedCopyDestination,ImportPromptPreferences} from '../../../../packages/web-contracts/src/file-imports'
 import type {WorkspaceFolderList} from '../../../../packages/web-contracts/src/workspace'
 import {HomeHero} from './HomeHero'
-import type {PreparedAiDocumentCreator} from './pdf-create-document-skill'
+import type {CreatedDocumentReceipt,PreparedAiDocumentCreator} from './pdf-create-document-skill'
 import {createAiDocCreationQueue,type AiDocCreationResult} from './ai-doc-creation'
 import {isRevisionRef,type OpenFileResult,type RevisionRef} from '../../../../packages/web-contracts/src/api'
 import {AssistantChannelsPage} from './AssistantChannelsPage'
@@ -132,7 +132,7 @@ declare global {
   dyofficeRevealPdfCopy?:(receipt:RevisionRef,proof:string,signal?:AbortSignal)=>Promise<void>
   dyofficePdfCopySaved?:(receipt:RevisionRef,proof:string,signal?:AbortSignal)=>Promise<void>
   dyofficeOpenKnowledgeSource?:(id:string,revision:string)=>Promise<void>
-  dyofficeCreateAiDoc?:(request:{type?:'docx'|'pdf';title:string;content:string;file?:Blob})=>Promise<RevisionRef>
+  dyofficeCreateAiDoc?:(request:{type?:'docx'|'pdf';title:string;content:string;file?:Blob})=>Promise<CreatedDocumentReceipt>
   dyofficeCreateAiCsv?:(request:{title:string;content:string})=>Promise<string>
   dyofficeCreateAiXlsx?:(request:{title:string;sheetName?:string;content:string;layout?:import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout})=>Promise<string>
  }
