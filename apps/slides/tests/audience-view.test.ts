@@ -134,3 +134,16 @@ it('preserves media commands when the deck suppresses visual animation steps', a
   expect(playback.animations.map(item => item.effect)).toEqual(['mediaPlay', 'mediaPause', 'mediaStop'])
   expect(playback.advanceMs).toBe(500)
 })
+
+it('omits disabled narration from playback while keeping ordinary audio and its click step', async () => {
+  const slide = { nodes: [{ sourceId: 'voice' }, { sourceId: 'sound' }] } as unknown as RenderSlide
+  vi.stubGlobal('slidesApi', {
+    getAnimations: async () => ['voice', 'sound'].map(sourceId => ({ sourceId, effect: 'mediaPlay' })),
+    getShowTiming: async () => ({ narrationIds: ['voice'], advanceMs: 500 }),
+  })
+  const playback = await readShowPlayback(0, slide)
+  expect(playback.mediaSlide.nodes.map(node => node.sourceId)).toEqual(['sound'])
+  expect(playback.animations.map(item => item.sourceId)).toEqual(['sound'])
+  expect(playback.advanceMs).toBe(500)
+  expect(slide.nodes).toHaveLength(2)
+})

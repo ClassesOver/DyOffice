@@ -570,7 +570,7 @@ export function SlideShowView({
                 />
                 <ShowMediaLayer
                   key={order[pos]!}
-                  slide={recordMode ? shownSlide! : slide}
+                  slide={recordMode ? shownSlide! : pageData!.mediaSlide}
                   hiddenIds={pageData!.narrationIds}
                   slideIndex={order[pos]!}
                   width={fitW}

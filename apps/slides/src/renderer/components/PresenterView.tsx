@@ -528,7 +528,7 @@ export function PresenterView({
                 />
                 <ShowMediaLayer
                   key={order[pos]!}
-                  slide={slide}
+                  slide={pageData.playback.mediaSlide}
                   slideIndex={order[pos]!}
                   width={fitW}
                   commands={player.mediaCmds}

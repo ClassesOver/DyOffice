@@ -653,6 +653,7 @@ export interface ShowTiming {
   /** The presentation explicitly requests manual slide advances. */
   useTimings?: false
   showAnimation?: false
+  showNarration?: true
   advanceMs: number | null
   /** Element ids of the slide's recorded narration pictures, hidden during the show */
   narrationIds: string[]

@@ -81,9 +81,9 @@ describe('recorded narration', () => {
     const original = opened.archive.readText(path)!
     const withWebSettings = original.replace('<p:showPr ', '<p:webPr showAnimation="0"/><p:showPr ')
     opened.archive.entries.set(path, Buffer.from(withWebSettings))
-    expect(getSlideShowSettings(opened)).toEqual({})
+    expect(getSlideShowSettings(opened)).toEqual({ showNarration: true })
     opened.archive.entries.set(path, Buffer.from(withWebSettings.replace('<p:showPr ', '<p:showPr showAnimation="false" ')))
-    expect(getSlideShowSettings(opened)).toEqual({ showAnimation: false })
+    expect(getSlideShowSettings(opened)).toEqual({ showAnimation: false, showNarration: true })
   })
 
   it('stores a hidden audio picture that plays from the slide start, as PowerPoint does', async () => {

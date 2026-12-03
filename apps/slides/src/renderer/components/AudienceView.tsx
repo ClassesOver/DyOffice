@@ -329,7 +329,7 @@ function AudienceScreen({ target, slides, images, sync, playbackForSlide, ink }:
                 />
                 <ShowMediaLayer
                   key={sync.idx}
-                  slide={slide}
+                  slide={playback.mediaSlide}
                   slideIndex={sync.idx}
                   width={fitW}
                   commands={player.mediaCmds}

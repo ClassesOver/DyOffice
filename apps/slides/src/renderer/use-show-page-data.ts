@@ -13,10 +13,13 @@ export async function readShowPlayback(index: number, slide: RenderSlide) {
   const shownSlide = narrationIds.size
     ? { ...slide, nodes: slide.nodes.filter(node => !narrationIds.has(node.sourceId)) }
     : slide
-  const steps = timing?.showAnimation === false
-    ? animations.filter(item => animClassOf(item.effect) === 'media')
-    : animations
-  return { animations: steps, narrationIds, shownSlide, advanceMs: timing?.useTimings === false ? null : timing?.advanceMs ?? null }
+  const playNarration = timing?.showNarration === true
+  const steps = animations.filter(item =>
+    (playNarration || !narrationIds.has(item.sourceId)) &&
+    (timing?.showAnimation !== false || animClassOf(item.effect) === 'media'),
+  )
+  const mediaSlide = playNarration ? slide : shownSlide
+  return { animations: steps, narrationIds, shownSlide, mediaSlide, advanceMs: timing?.useTimings === false ? null : timing?.advanceMs ?? null }
 }
 
 export type ShowPlayback = Awaited<ReturnType<typeof readShowPlayback>>
