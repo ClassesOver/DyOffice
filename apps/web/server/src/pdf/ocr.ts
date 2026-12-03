@@ -17,7 +17,13 @@ export function tesseractEnvironment() {
 }
 
 export function parseOcrLines(tsv: string, width: number, height: number): PdfOcrLine[] {
-  const lines = new Map<string, PdfOcrLine & {chars: NonNullable<PdfOcrLine['chars']>}>()
+  const lines = new Map<string, {
+    text: string
+    box: Box
+    chars: NonNullable<PdfOcrLine['chars']>
+    scoreSum: number
+    wordCount: number
+  }>()
   for (const row of tsv.split('\n')) {
     const data = row.split('\t')
     if (data.length < 12 || data[0] !== '5') continue
@@ -30,7 +36,7 @@ export function parseOcrLines(tsv: string, width: number, height: number): PdfOc
     const line = lines.get(key)
     if (!line) {
       if (lines.size >= 500) break
-      lines.set(key,{text, box:[...box], confidence:conf/100, chars:[{text, box}]})
+      lines.set(key,{text, box:[...box], scoreSum:conf, wordCount:1, chars:[{text, box}]})
       continue
     }
     const gap = spaceBetweenOcrWords(line.chars[line.chars.length-1]!.text, text)
@@ -39,11 +45,15 @@ export function parseOcrLines(tsv: string, width: number, height: number): PdfOc
       line.text += ' '
       line.chars.push({text:' ',box:[0,0,0,0]})
     }
+    line.scoreSum += conf
+    line.wordCount++
     line.text += text
     line.box = [Math.min(line.box[0],box[0]),Math.min(line.box[1],box[1]),Math.max(line.box[2],box[2]),Math.max(line.box[3],box[3])]
     line.chars.push({text,box})
   }
-  return [...lines.values()]
+  return Array.from(lines.values(), ({text, box, chars, scoreSum, wordCount}) => ({
+    text, box, chars, confidence: scoreSum / (100 * wordCount),
+  }))
 }
 
 /** Local OCR for the existing viewer overlay; no external model or file writes. */

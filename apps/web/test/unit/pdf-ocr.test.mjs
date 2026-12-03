@@ -30,6 +30,15 @@ test('joins Chinese OCR tokens while keeping Latin and Korean word spaces', () =
   assert.equal(line.chars.filter(word=>word.text!==' ').length,words.length)
 })
 
+test('line confidence averages retained word scores independently of word order', () => {
+  for (const scores of [[96,30,30],[30,30,96]]) {
+    const rows = [...scores,12].map((score,i) => [5,1,1,1,1,i+1,i*20,0,18,10,score,'word'].join('\t'))
+    const [line] = parseOcrLines(rows.join('\n'),80,10)
+    assert.equal(line.text,'word word word')
+    assert.equal(line.confidence,0.52)
+  }
+})
+
 test('rejects non-PNG data and images exceeding the OCR pixel budget', async () => {
   const recognize = createPdfOcr()
   await assert.rejects(recognize(Buffer.from('%PDF-1.7').toString('base64')), {message: 'INVALID_IMAGE'})
