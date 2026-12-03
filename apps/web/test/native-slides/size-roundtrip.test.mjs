@@ -23,9 +23,10 @@ import {openIsolatedPptxSession} from '../../worker/src/native/pptx-session-host
 async function openPresentation(t,original,{workspace=false,sourceName='size-roundtrip.pptx',assistantCatalog={entries:[]},beforeNativeOpen,wrapNativeSession}={}){
  const directory=await mkdtemp(join(tmpdir(),'dyoffice-slides-size-'))
  let app,server,browser
- t.after(async()=>{await browser?.close();if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}await app?.close();await rm(directory,{recursive:true,force:true})})
+ t.after(async()=>{await browser?.close();await app?.close();if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}await rm(directory,{recursive:true,force:true})})
  execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(directory,'key.pem'),'-out',join(directory,'cert.pem'),'-days','1','-subj','/CN=localhost'],{stdio:'pipe'})
  server=createServer({key:await readFile(join(directory,'key.pem')),cert:await readFile(join(directory,'cert.pem'))},(req,res)=>app.routing(req,res))
+ server.on('upgrade',(req,socket,head)=>app.server.emit('upgrade',req,socket,head))
  await new Promise(resolve=>server.listen(Number(process.env.DYOFFICE_TEST_SLIDES_PORT??4252),'127.0.0.1',resolve))
  const origin=`https://127.0.0.1:${server.address().port}`
  const f=await fileFixture(t,{origin,buildApp:false})
@@ -466,6 +467,14 @@ test('PowerPoint downloads a displaced draft with its full notes under a portabl
  const note='These notes belong to the displaced editor'
  assert.equal(await page.evaluate(note=>window.slidesApi.setNotes({slideIndex:0,text:note}),note),true)
  const successor=await page.context().newPage()
+ const notifiedHeads=[]
+ successor.on('websocket',socket=>{
+  if(new URL(socket.url()).pathname!=='/realtime')return
+  socket.on('framereceived',({payload})=>{
+   const message=JSON.parse(payload.toString())
+   if(message.type==='file-event')notifiedHeads.push(message.fileEvent.headRevision)
+  })
+ })
  await successor.goto(page.url())
  const takeover=successor.locator('.dyoffice-slides-takeover')
  await expect(takeover).toBeEnabled()
@@ -478,6 +487,18 @@ test('PowerPoint downloads a displaced draft with its full notes under a portabl
  }finally{release.resolve()}
  assert.equal(await oldRead,false)
  await expect(successor.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ assert.equal(await successor.evaluate(()=>window.slidesApi.getNotes(0)),savedNotes)
+ const successorNote='Notes saved by the new editor'
+ const field=successor.locator('.notes-pane textarea')
+ await field.fill(successorNote)
+ await field.press('Control+s')
+ const head=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(head,{timeout:20000}).not.toBe(file.file.revision)
+ const savedRevision=await head()
+ await Promise.all([
+  expect.poll(()=>notifiedHeads,{timeout:15000}).toContain(savedRevision),
+  expect(page.getByText('A different saved version is available. Your draft is preserved.',{exact:true})).toBeVisible({timeout:15000}),
+ ])
  const recover=page.getByRole('button',{name:'Download PPTX draft',exact:true})
  await expect(recover).toBeEnabled({timeout:30000})
  const [draft]=await Promise.all([
@@ -496,8 +517,9 @@ test('PowerPoint downloads a displaced draft with its full notes under a portabl
  await reopened.goto(new URL('/native-pptx/?fileId='+copy.file.fileId,page.url()).href)
  await expect(reopened.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  assert.equal(await reopened.evaluate(()=>window.slidesApi.getNotes(0)),note)
- assert.equal(await successor.evaluate(()=>window.slidesApi.getNotes(0)),savedNotes)
- assert.equal((await f.files.openFile(f.alice.token,id)).file.revision,file.file.revision)
+ await successor.reload()
+ await expect(field).toHaveValue(successorNote,{timeout:30000})
+ assert.equal(await head(),savedRevision)
  assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
 })
 
