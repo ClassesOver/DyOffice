@@ -20,7 +20,7 @@ import {password} from '../helpers/identity.mjs'
 import {buildLocalApp} from '../../server/src/app.ts'
 import {openIsolatedPptxSession} from '../../worker/src/native/pptx-session-host.ts'
 
-async function openPresentation(t,original,{workspace=false,sourceName='size-roundtrip.pptx'}={}){
+async function openPresentation(t,original,{workspace=false,sourceName='size-roundtrip.pptx',assistantCatalog={entries:[]}}={}){
  const directory=await mkdtemp(join(tmpdir(),'dyoffice-slides-size-'))
  let app,server,browser
  t.after(async()=>{await browser?.close();if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}await app?.close();await rm(directory,{recursive:true,force:true})})
@@ -42,7 +42,7 @@ async function openPresentation(t,original,{workspace=false,sourceName='size-rou
  page.on('pageerror',error=>errors.push(error.message))
  const challenge=await(await context.request.get(origin+'/api/v1/auth/csrf')).json()
  assert.equal((await context.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':challenge.csrfToken},data:{username:'alice',password}})).status(),200)
- await page.route('**/api/v1/ai/catalog',route=>route.fulfill({json:{entries:[]}}))
+ await page.route('**/api/v1/ai/catalog',route=>route.fulfill({json:assistantCatalog}))
  if(workspace){
   await page.goto(origin)
   return {page,f,id,file,original}
@@ -595,24 +595,29 @@ test('PowerPoint Save As confirms the original upload and keeps later notes in t
  assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
 })
 
+const assistantCatalog={entries:[{id:'fixture',label:'Editor fixture'}],defaultId:'fixture'}
+
 test('PowerPoint assistant remembers resized widths separately for accounts in the same browser',{timeout:120_000},async t=>{
- const {page,f,id,original}=await openPresentation(t)
+ const {page,f,id,original}=await openPresentation(t,undefined,{assistantCatalog})
  const bobFile=await importFile(f,f.bob.token,original,'bob.pptx')
  await f.preferences.update(f.bob.token,{language:'en',showAssistant:true})
- await page.route('**/api/v1/ai/catalog',route=>route.fulfill({json:{entries:[{id:'fixture',label:'Editor fixture'}],defaultId:'fixture'}}))
  const context=page.context(),origin=new URL(page.url()).origin
  const aliceCookie=(await context.cookies(origin)).find(cookie=>cookie.name==='__Host-dyoffice-session')
  assert.ok(aliceCookie)
  const handle=page.getByRole('separator',{name:'Resize AI assistant'})
- async function openAs(token,fileId){
-  await page.goto('about:blank')
-  await context.addCookies([{...aliceCookie,value:token}])
-  await page.goto(origin+'/native-pptx/?fileId='+fileId)
+ async function showAssistant(){
+  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30_000})
   const rail=page.getByRole('button',{name:'Expand AI assistant',exact:true})
   await expect(handle.or(rail)).toBeVisible({timeout:30_000})
   if(await rail.isVisible())await rail.click()
  }
- await openAs(aliceCookie.value,id)
+ async function openAs(token,fileId){
+  await page.goto('about:blank')
+  await context.addCookies([{...aliceCookie,value:token}])
+  await page.goto(origin+'/native-pptx/?fileId='+fileId)
+  await showAssistant()
+ }
+ await showAssistant()
  await expect(handle).toHaveAttribute('aria-valuenow','360')
  await handle.press('ArrowRight')
  await expect(handle).toHaveAttribute('aria-valuenow','376')
@@ -627,7 +632,6 @@ test('PowerPoint assistant remembers resized widths separately for accounts in t
 })
 
 async function runAssistantEdits(page,prompt,nextTool){
- await page.route('**/api/v1/ai/catalog',route=>route.fulfill({json:{entries:[{id:'fixture',label:'Editor fixture'}],defaultId:'fixture'}}))
  const replies=[]
  await page.route('**/api/v1/ai/turns',async route=>{
   const {messages}=route.request().postDataJSON().request
@@ -638,7 +642,6 @@ async function runAssistantEdits(page,prompt,nextTool){
   const data=tool?{id:'edit-'+results.length,...tool}:{text:'Edit sequence finished.'}
   return route.fulfill({contentType:'text/event-stream',body:'event: '+event+'\ndata: '+JSON.stringify(data)+'\n\nevent: done\ndata: {}\n\n'})
  })
- await page.reload()
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30_000})
  const panel=page.locator('.ai-panel'),composer=panel.locator('textarea'),rail=page.getByRole('button',{name:'Expand AI assistant',exact:true})
  await expect(composer.or(rail)).toBeVisible()
@@ -655,7 +658,7 @@ test('PowerPoint assistant receives the edited shape and font-size change after 
  const title='<a:rPr/><a:t>Acceptance title</a:t>'
  assert.ok(xml.includes(title))
  source.file(part,xml.replace(title,'<a:rPr sz="1800"/><a:t>Acceptance title</a:t>'))
- const {page,f,id,file,original}=await openPresentation(t,await source.generateAsync({type:'nodebuffer'}))
+ const {page,f,id,file,original}=await openPresentation(t,await source.generateAsync({type:'nodebuffer'}),{assistantCatalog})
  const text='Quarterly update'
  const edit=(target,fontSize)=>({op:'setText',target,paragraphs:[{runs:[{text,fontSize}]}]})
  const target={slide:0,el:'e_904989a1'}
@@ -686,7 +689,7 @@ test('PowerPoint assistant can correct a rejected atomic edit script using the n
  const {addElement,openPptx,savePptx}=await import('@genoffice/pptx-engine')
  const deck=await openPptx(await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)))
  addElement(deck.deck.slides[0],{kind:'line',offset:{x:3500000,y:3500000,cx:500000,cy:150000}})
- const {page,f,id,file,original}=await openPresentation(t,Buffer.from(await savePptx(deck)))
+ const {page,f,id,file,original}=await openPresentation(t,Buffer.from(await savePptx(deck)),{assistantCatalog})
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30_000})
  const stale=await page.evaluate(()=>window.slidesApi.applyEditScript({
   slideIndex:0,fitWidthPx:960,boxes:[],edits:[{kind:'text',id:'removed-title',paragraphs:[{runs:[{text:'Unused'}]}]}],
