@@ -90,3 +90,16 @@ test('CSV file export discards a staged overwrite if document access changes dur
  assert.deepEqual(await api.exportCsv({fileName:'Report.csv',content:'42',hasFormulas:false}),{canceled:true})
  assert.deepEqual(calls,['\uFEFF42','abort'])
 })
+
+test('a workbook copy that becomes unavailable while the CSV dialog is open reports why the export stopped',async()=>{
+ let extension='.xlsm'
+ const api=createWebWorkbookDocumentApi({},async()=>assert.fail('Unexpected CSV download'),{
+  language:'en',workbookCopyExtension:()=>extension,
+  chooseCsvExport:async(_warning,{copyExtension})=>{
+   assert.equal(copyExtension,'.xlsm')
+   extension=undefined
+   return {choice:'xlsx'}
+  },
+ })
+ await assert.rejects(api.exportCsv({fileName:'Budget.csv',content:'42',hasFormulas:true}),/workbook copy is no longer available/i)
+})

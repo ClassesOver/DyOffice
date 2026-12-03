@@ -157,7 +157,12 @@ export function createWebWorkbookDocumentApi<T extends CreateApi>(base:T,downloa
    const copyExtension=workbookCopyExtension?.()
    const {choice,name,saveToFile}=await choose(warning,{language,offerFile:typeof picker==='function',copyExtension,offerXlsx:!!copyExtension&&request.hasFormulas,proposedName:suggested,signal})
    if(!active()||choice==='cancel')return {canceled:true}
-   if(choice==='xlsx')return {canceled:true,saveAsXlsxInstead:true}
+   if(choice==='xlsx'){
+    if(!copyExtension||workbookCopyExtension?.()!==copyExtension){
+     throw new Error(language==='en'?'Saving a workbook copy is no longer available.':'当前已无法另存工作簿副本。')
+    }
+    return {canceled:true,saveAsXlsxInstead:true}
+   }
    const title=csvTitle((name??suggested).replace(/\.csv$/i,''))
    const content='\uFEFF'+request.content
    if(saveToFile && picker)return saveCsvFile(picker,title+'.csv',content,active)
