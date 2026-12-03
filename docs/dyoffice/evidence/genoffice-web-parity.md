@@ -61,6 +61,10 @@ Chromium 中在空白 Word 文档首段输入含文字方向控制符 U+2066 和
 
 Chromium 通过已登录的工作区生成 XLSX，在服务端写入完成后丢弃响应。“个人文件”自动出现新文件，用户点击即可打开，表格编辑器读到 B2 为 42，全程只发出一次创建请求。再次主动生成同名工作簿后，助手接口返回带 `-2.xlsx` 的实际名称，新标签页 B2 为 75。同一场景验证了 CSV 创建响应丢失后的文件列表刷新、文件数量和 UTF-8 BOM 字节。[生成文件的工作区恢复回归](../../../apps/web/test/local-browser/sheets-generated-workbook.test.mjs)
 
+### PDF 转 Office 时保留阿拉伯语句内数字
+
+在 Linux 上，PDFium 读出的阿拉伯语原句为 `رقم 25 هنا`，旧转换器将它拆成两个段落，先输出 `25 هنا`。修复后，Web 转换 worker 写出的 Word 段落、Excel 单元格和 PowerPoint 段落都保留完整原句和数字顺序。原先按系统字体路径跳过的七项用例也已实际运行，覆盖中文续行、中英混排、日文、韩文词间空格、阿拉伯语和希伯来语。夹具按字符覆盖范围选择字体并嵌入子集，以区分源 PDF 的字符映射与转换结果。[三格式导出](../../../apps/web/test/pdf-office-convert.test.mjs) [多语种转换](../../../packages/pdf2docx/tests/integration.test.ts)
+
 ### PDF 转为 Office 副本后的编辑与重开
 
 Chromium 在指定文件夹中生成 DOCX、XLSX 和 PPTX 副本，分别在 Word 追加正文、在 Excel 的 D4 写入 517、在 PowerPoint 添加演讲者备注。逐份按 Ctrl+S 后，测试从新修订的 OOXML 中核对编辑内容，再关闭工作区并在新页面打开三份文件，读回相同结果。PPTX 的原 PDF 页面以图片保留，三份副本的初始修订和源 PDF 的历史字节均通过比对。此定向用例使用 PostgreSQL 和服务端默认限额。[工作区转换回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)

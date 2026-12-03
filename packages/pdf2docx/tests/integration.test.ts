@@ -3,11 +3,12 @@
  * on the fly) → convertPdfToDocx → docx-engine parseDocx assertions.
  */
 import { parseDocx } from '@genoffice/docx-engine'
+import { findFontCovering } from '@genoffice/font-metrics'
 import { describe, expect, it } from 'vitest'
 import { convertPdfToDocx } from '../src'
 import { extractPage, withPdfDocument } from '../src/extract'
 import {
-  buildCjkPdf,
+  buildMultilingualPdf,
   buildImagePdf,
   buildLatinPdf,
   buildScannedPdf,
@@ -15,7 +16,6 @@ import {
   buildStreamTablePdf,
   buildTablePdf,
   buildTwoColumnPdf,
-  cjkFontBytes,
   buildCheckboxFormPdf,
   buildTextFormPdf,
   buildTextFormVariantsPdf,
@@ -297,12 +297,12 @@ describe('integration: before_space chain (P3, pdf-lib fixture)', () => {
 })
 
 // CJK fixtures need a system font with CJK coverage (pdf-lib's standard 14 have none)
-const hasCjkFont = cjkFontBytes() !== null
+const cjkFont = findFontCovering('中文English日本語こんにちは한글')
 
-describe.skipIf(!hasCjkFont)('integration: zh/ja/ko (PDFium-generated fixtures)', () => {
+describe.skipIf(!cjkFont)('integration: zh/ja/ko (PDFium-generated fixtures)', () => {
   it('zh: lines of one paragraph join WITHOUT inserted spaces', async () => {
     const pdfium = await loadPdfium()
-    const pdf = buildCjkPdf(pdfium, cjkFontBytes()!, [
+    const pdf = await buildMultilingualPdf(pdfium, cjkFont!, [
       { text: '这是第一行的中文内容测试', x: 72, y: 700 },
       { text: '第二行继续说明相关文字。', x: 72, y: 685 },
     ])
@@ -314,7 +314,7 @@ describe.skipIf(!hasCjkFont)('integration: zh/ja/ko (PDFium-generated fixtures)'
 
   it('zh/en mixed: scripts split into separate runs, no spaces invented', async () => {
     const pdfium = await loadPdfium()
-    const pdf = buildCjkPdf(pdfium, cjkFontBytes()!, [
+    const pdf = await buildMultilingualPdf(pdfium, cjkFont!, [
       { text: '中文English混排测试', x: 72, y: 700 },
     ])
     const result = await convertPdfToDocx(pdf, { pdfium })
@@ -327,7 +327,7 @@ describe.skipIf(!hasCjkFont)('integration: zh/ja/ko (PDFium-generated fixtures)'
 
   it('ja: kana + kanji text survives intact', async () => {
     const pdfium = await loadPdfium()
-    const pdf = buildCjkPdf(pdfium, cjkFontBytes()!, [
+    const pdf = await buildMultilingualPdf(pdfium, cjkFont!, [
       { text: 'こんにちは世界。日本語のテストです。', x: 72, y: 700 },
     ])
     const result = await convertPdfToDocx(pdf, { pdfium })
@@ -337,7 +337,7 @@ describe.skipIf(!hasCjkFont)('integration: zh/ja/ko (PDFium-generated fixtures)'
 
   it('ko: hangul keeps its real inter-word spaces', async () => {
     const pdfium = await loadPdfium()
-    const pdf = buildCjkPdf(pdfium, cjkFontBytes()!, [
+    const pdf = await buildMultilingualPdf(pdfium, cjkFont!, [
       { text: '안녕하세요 세계 여러분', x: 72, y: 700 },
     ])
     const result = await convertPdfToDocx(pdf, { pdfium })
@@ -346,16 +346,16 @@ describe.skipIf(!hasCjkFont)('integration: zh/ja/ko (PDFium-generated fixtures)'
   })
 })
 
-// Arabic/Hebrew integration reuses the same wide-coverage system font.
+const rtlFont = findFontCovering('مرحباשלום25')
 // PDFium's simple text objects place chars LTR in string order without shaping,
 // so writing the REVERSED logical string yields a visual-order page — exactly
 // what real PDF writers produce for RTL text.
-describe.skipIf(!hasCjkFont)('integration: ar/he RTL (P2 — no more bitmap fallback)', () => {
+describe.skipIf(!rtlFont)('integration: ar/he RTL (P2 — no more bitmap fallback)', () => {
   const visual = (logical: string): string => [...logical].reverse().join('')
 
   it('ar: converts to logical-order text with bidi paragraph and rtl runs', async () => {
     const pdfium = await loadPdfium()
-    const pdf = buildCjkPdf(pdfium, cjkFontBytes()!, [
+    const pdf = await buildMultilingualPdf(pdfium, rtlFont!, [
       { text: visual('مرحبا بالعالم'), x: 350, y: 700 },
     ])
     const result = await convertPdfToDocx(pdf, { pdfium })
@@ -375,7 +375,7 @@ describe.skipIf(!hasCjkFont)('integration: ar/he RTL (P2 — no more bitmap fall
     // logical "رقم 25 هنا" — visual layout reverses the Arabic but keeps "25"
     const logical = 'رقم 25 هنا'
     const visualText = [...logical].reverse().join('').replace('52', '25')
-    const pdf = buildCjkPdf(pdfium, cjkFontBytes()!, [{ text: visualText, x: 300, y: 700 }])
+    const pdf = await buildMultilingualPdf(pdfium, rtlFont!, [{ text: visualText, x: 300, y: 700 }])
     const result = await convertPdfToDocx(pdf, { pdfium })
     const parsed = await parseDocx(result.docx)
     const para = parsed.blocks.find((b) => (b.runs ?? []).length > 0)!
@@ -384,7 +384,7 @@ describe.skipIf(!hasCjkFont)('integration: ar/he RTL (P2 — no more bitmap fall
 
   it('he: hebrew line comes out in logical order', async () => {
     const pdfium = await loadPdfium()
-    const pdf = buildCjkPdf(pdfium, cjkFontBytes()!, [
+    const pdf = await buildMultilingualPdf(pdfium, rtlFont!, [
       { text: visual('שלום עולם'), x: 400, y: 700 },
     ])
     const result = await convertPdfToDocx(pdf, { pdfium })

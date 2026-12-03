@@ -6,7 +6,9 @@ import JSZip from 'jszip'
 import {PNG} from 'pngjs'
 import {encryptDocument} from '../../pdf/src/main/pdf-crypt.ts'
 import {createIsolatedPdfOfficeConversionJob,createPdfOfficeConversionJob} from '../server/src/pdf/convert-office-job.mjs'
-import {buildImagePdf,buildListPdf,buildTablePdf} from '../../../packages/pdf2docx/tests/helpers/fixtures.ts'
+import {findFontCovering} from '@genoffice/font-metrics'
+import {loadPdfium} from '../../../packages/pdf2docx/tests/helpers/wasm.ts'
+import {buildImagePdf,buildListPdf,buildMultilingualPdf,buildTablePdf} from '../../../packages/pdf2docx/tests/helpers/fixtures.ts'
 
 test('PDF to Markdown reconstructs the source table',async()=>{
  const job=createIsolatedPdfOfficeConversionJob()
@@ -114,4 +116,21 @@ test('Excel conversion recovers only explicitly marked short OCR layers on scans
  assert.match(await sheet(1),/Title/)
  assert.doesNotMatch(await sheet(2),/Title/)
  assert.doesNotMatch(await sheet(3),/Title|Hidden/)
+})
+
+const rtlFont=findFontCovering('رقم 25 هنا')
+test('PDF Office copies keep an Arabic sentence and its left-to-right number together',{skip:!rtlFont},async()=>{
+ const text='رقم 25 هنا'
+ // The PDF writer places glyphs from left to right. The digit run retains its visual order.
+ const input=Buffer.from(await buildMultilingualPdf(await loadPdfium(),rtlFont,[{text:'انه 25 مقر',x:300,y:700}]))
+ const job=createIsolatedPdfOfficeConversionJob()
+ for(const [format,part,tag] of [
+  ['docx','word/document.xml','w:p'],['xlsx','xl/worksheets/sheet1.xml','c'],['pptx','ppt/slides/slide1.xml','a:p'],
+ ]){
+  const {bytes}=await job.execute(input,JSON.stringify({version:1,action:'convertOffice',operation:{format}}))
+  const zip=await JSZip.loadAsync(bytes)
+  const xml=await zip.file(part).async('string')
+  const blocks=xml.match(new RegExp('<'+tag+'(?=[ >])[^>]*>[\\s\\S]*?</'+tag+'>','g'))??[]
+  assert.ok(blocks.some(block=>block.replace(/<[^>]+>/g,'')===text),format)
+ }
 })
