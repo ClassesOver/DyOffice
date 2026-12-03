@@ -20,7 +20,7 @@ import {password} from '../helpers/identity.mjs'
 import {buildLocalApp} from '../../server/src/app.ts'
 import {openIsolatedPptxSession} from '../../worker/src/native/pptx-session-host.ts'
 
-async function openPresentation(t,original,{workspace=false,sourceName='size-roundtrip.pptx',assistantCatalog={entries:[]}}={}){
+async function openPresentation(t,original,{workspace=false,sourceName='size-roundtrip.pptx',assistantCatalog={entries:[]},beforeNativeOpen}={}){
  const directory=await mkdtemp(join(tmpdir(),'dyoffice-slides-size-'))
  let app,server,browser
  t.after(async()=>{await browser?.close();if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}await app?.close();await rm(directory,{recursive:true,force:true})})
@@ -33,7 +33,7 @@ async function openPresentation(t,original,{workspace=false,sourceName='size-rou
  original??=await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url))
  const file=await importFile(f,f.alice.token,original,sourceName),id=file.file.fileId
  // Real native parser in a child process; unsafeTestOnly does not certify OS sandboxing.
- const slidesHost={openSession(input){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}}
+ const slidesHost={async openSession(input){await beforeNativeOpen?.();return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}}
  app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,slidesHost,...(workspace?{localShellDirectory:officeBrowserAsset('local-shell')}:{}),nativeSlidesDirectory:process.env.DYOFFICE_TEST_SLIDES_DIST??fileURLToPath(new URL('../../dist-slides/',import.meta.url))})
  browser=await launchTestBrowser()
  const context=await browser.newContext({ignoreHTTPSErrors:true,acceptDownloads:true,viewport:{width:1440,height:1100}}),page=await context.newPage(),errors=[]
@@ -51,6 +51,19 @@ async function openPresentation(t,original,{workspace=false,sourceName='size-rou
  await expect(page.locator('.app-main')).toBeVisible({timeout:45_000})
  return {page,f,id,file,original,errors,responses}
 }
+
+test('reloading PowerPoint while its native worker starts still opens the deck',{timeout:90_000},async t=>{
+ const entered=Promise.withResolvers(),gate=Promise.withResolvers()
+ try{
+  const {page}=await openPresentation(t,undefined,{beforeNativeOpen(){entered.resolve();return gate.promise}})
+  await entered.promise
+  const requested=page.waitForRequest(request=>request.url().endsWith('/slides/open'))
+  await Promise.all([requested,page.reload({waitUntil:'domcontentloaded'})])
+  gate.resolve()
+  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+  await expect(page.getByRole('button',{name:'File',exact:true})).toBeEnabled()
+ }finally{gate.resolve()}
+})
 
 test('actual Ribbon size plus mounted link, run link, animation and chart APIs survive download and reopen',{timeout:120_000},async t=>{
  const {page,f,id,file,original,errors,responses}=await openPresentation(t)

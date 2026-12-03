@@ -703,7 +703,28 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
   // No browser-local check can grant mutation authority. Bind every live draft to
   // the authenticated token digest + exact editor/lease epoch. A new lease opens
   // a fresh persisted document, never inherits another editor's dirty child.
-  const bindings=new Map<string,string>(),busy=new Map<string,{method:Method;count:number}>()
+  type BusyOperation = {method:Method; count:number; wakeOpen?:()=>void}
+  const bindings=new Map<string,string>(),busy=new Map<string,BusyOperation>()
+  function releaseOperation(fileId:string){
+    const current=busy.get(fileId)
+    if(current && --current.count===0){
+      busy.delete(fileId)
+      current.wakeOpen?.()
+    }
+  }
+  function waitForOpenSlot(active:BusyOperation,signal?:AbortSignal){
+    signal?.throwIfAborted()
+    if(active.wakeOpen)throw authError(409)
+    return new Promise<void>((resolve,reject)=>{
+      function cleanup(){
+        signal?.removeEventListener('abort',abort)
+        delete active.wakeOpen
+      }
+      function abort(){cleanup();reject(signal?.reason)}
+      active.wakeOpen=()=>{cleanup();resolve()}
+      signal?.addEventListener('abort',abort,{once:true})
+    })
+  }
   type Method='open'|'unlockEditing'|'openOutline'|'slideInfo'|'mediaData'|'fontFaces'|'fontData'|'model3dData'|'editModel3d'|'applyRecording'|'insertMedia'|'slide'|'notes'|'comments'|'animations'|'links'|'runLinks'|'chartData'|'chartColorSchemes'|'layouts'|'masterParts'|'applyMaster'|'customShows'|'slides'|'apply'|'editChart'|'generatePage'|'landGeneratedPages'|'applyImage'|'copyClipboard'|'pasteClipboard'|'duplicateClipboard'|'undo'|'redo'|'beginHistoryBatch'|'endHistoryBatch'|'restoreSnapshot'|'exportDraft'|'exportForSave'|'bindPreparedUpload'
   const signedReads=new Set<Method>(['open','slide','slideInfo','mediaData','fontFaces','fontData','model3dData','slides','notes','comments','animations','links','runLinks','chartData','chartColorSchemes','layouts','masterParts','customShows','copyClipboard'])
   function guarded<K extends Method>(method:K):typeof service[K]{
@@ -718,6 +739,13 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
         if(head.format!=='pptx')throw authError(415)
         if(head.file.revision!==input.revision)throw authError(409)
         if(!head.officeSignatureProtected)throw authError(400)
+      }
+      // A reload can arrive while the previous renderer is finishing native work.
+      // Admit one authorized opener, then repeat the lease and head checks below.
+      if(opensSession&&busy.has(fileId)){
+        await authorize()
+        const previous=busy.get(fileId)
+        if(previous)await waitForOpenSlot(previous,signal)
       }
       const active=busy.get(fileId)
       if(active&&!(method==='generatePage'&&active.method==='generatePage'))throw authError(409)
@@ -759,7 +787,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
         }
         throw error
       }
-      finally{const current=busy.get(fileId);if(current&&--current.count===0)busy.delete(fileId)}
+      finally{releaseOperation(fileId)}
     }) as typeof service[K]
   }
   async function recoverDraft(token:string,fileId:string,input:SlidesReadInput,signal?:AbortSignal){
@@ -775,7 +803,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
       await files.openFile(token,fileId)
       if(result.generation!==input.generation||registry.get(fileId)!==entry||!result.bytes.length||result.bytes.length>MAX_DOWNLOAD)throw authError(409)
       return {generation:result.generation,bytes:Buffer.from(result.bytes)}
-    }finally{busy.delete(fileId)}
+    }finally{releaseOperation(fileId)}
   }
   const authorizedCopy=guarded('copyClipboard')
   const authorizedPaste=guarded('pasteClipboard')

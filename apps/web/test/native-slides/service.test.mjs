@@ -44,6 +44,38 @@ test('slides open is revision-pinned, ownership-checked and returns the full ren
  await assert.rejects(()=>f.service.open(f.alice.token,doc.file.fileId,{...f.authority,revision:doc.file.revision,generation:0}),{statusCode:415})
 })
 
+test('a refresh during native startup reopens the pinned session without starting another worker',{timeout:60_000},async t=>{
+ const entered=Promise.withResolvers(),gate=Promise.withResolvers()
+ let starts=0
+ const f=await fixture(t,{host:{async openSession(input,signal){
+   starts++;entered.resolve();await gate.promise
+   return host.openSession(input,signal)
+ }}})
+ const id=f.file.file.fileId,input={...f.authority,revision:f.file.file.revision,generation:0}
+ const first=f.service.open(f.alice.token,id,input)
+ await entered.promise
+ const controller=new AbortController(),waiting=Promise.withResolvers()
+ const listen=controller.signal.addEventListener.bind(controller.signal)
+ t.mock.method(controller.signal,'addEventListener',(...args)=>{
+   listen(...args)
+   if(args[0]==='abort')waiting.resolve()
+ })
+ try{
+   const cancelled=f.service.open(f.alice.token,id,input,controller.signal)
+   await waiting.promise
+   await assert.rejects(()=>f.service.open(f.alice.token,id,input),{statusCode:409})
+   await assert.rejects(()=>f.service.undo(f.alice.token,id,input),{statusCode:409})
+   controller.abort()
+   await assert.rejects(cancelled,{name:'AbortError'})
+ }catch(error){gate.resolve();await first;throw error}
+ const refreshed=f.service.open(f.alice.token,id,input)
+ gate.resolve()
+ const [original,reopened]=await Promise.all([first,refreshed])
+ assert.deepEqual(reopened,original)
+ assert.equal(starts,1)
+ await assert.rejects(()=>f.service.open(f.alice.token,id,{...input,generation:1}),{statusCode:409})
+})
+
 test('a copy removed in the same transaction does not identify a surviving original as newly created',async t=>{
  const f=await fixture(t),id=f.file.file.fileId,auth={...f.authority,revision:f.file.file.revision,generation:0}
  await f.service.open(f.alice.token,id,auth)
