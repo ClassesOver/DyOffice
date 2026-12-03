@@ -8,3 +8,8 @@ export type BrowserImageExport = (
   active: () => boolean,
 ) => Promise<string>
 export type BrowserPageExport = { active: () => boolean; images?: BrowserImageExport }
+
+export type BrowserImageFolderExport = {
+  label: string
+  run: (render: (images: BrowserImageExport) => Promise<boolean>) => Promise<boolean>
+}

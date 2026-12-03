@@ -15,7 +15,8 @@ import {createEditorCloseLifecycle} from './editor-close-lifecycle'
 import {createAnalysisDocumentTarget} from '../../../../packages/browser-host/src/analysis-document-target.ts'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { BrowserImageExport } from '../../../docs/src/renderer/browser-page-export'
+import { imageDirectoryPicker } from './page-image-folder'
+import type { BrowserImageFolderExport, BrowserImageExport } from '../../../docs/src/renderer/browser-page-export'
 import { App, type DocsNamedCopy } from '../../../docs/src/renderer/App'
 import { PasswordDialog } from '../../../docs/src/renderer/components/PasswordDialog'
 import { LocaleProvider, setModuleLang } from '../../../docs/src/renderer/i18n/locale'
@@ -153,10 +154,33 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         peerSaveTimer=setTimeout(()=>{if(!disposed&&!closing&&host.getState(fileId).lease&&editorHandle?.isDirty())void editorHandle.save()},1200)
       },checkWriter)
   }
-  const exportPageImages: BrowserImageExport = async (pages, name, fonts, strutFaces, currentDocument) => {
-    const { downloadDocsPageImages } = await import('./docs-page-images')
-    return downloadDocsPageImages(pages, name, fonts, strutFaces, () =>
-      currentDocument() && documentLoaded && !disposed && !closing && host.getState(fileId).status !== 'unauthorized')
+  const canExportImages = () => documentLoaded && !disposed && !closing && host.getState(fileId).status !== 'unauthorized'
+  const pageImageExporter = (directory?: FileSystemDirectoryHandle): BrowserImageExport =>
+    async (pages, name, fonts, strutFaces, currentDocument) => {
+      const { exportDocsPageImages } = await import('./docs-page-images')
+      return exportDocsPageImages(directory && {directory, language:locale}, pages, name, fonts, strutFaces,
+        () => currentDocument() && canExportImages())
+    }
+  const exportPageImages = pageImageExporter()
+  const pickFolder = imageDirectoryPicker(window)
+  let exportingImageFolder = false
+  const pageImageFolder: BrowserImageFolderExport | undefined = pickFolder && {
+    label: locale === 'zh' ? '将页面图片保存到文件夹…' : 'Save page images to folder…',
+    async run(render) {
+      if (exportingImageFolder || !canExportImages()) return false
+      exportingImageFolder = true
+      try {
+        let directory: FileSystemDirectoryHandle
+        try { directory = await pickFolder({mode:'readwrite'}) }
+        catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') return false
+          throw error
+        }
+        return canExportImages() && await render(pageImageExporter(directory))
+      } finally {
+        exportingImageFolder = false
+      }
+    },
   }
   const bridge = createDocsBridge(host,fileId,prefs,() => changed(),guest ? async () => null : undefined,{
     ...(initiallyProtected?{takeUnlockedBytes:()=>{const bytes=unlockedBytes;unlockedBytes=undefined;return bytes}}:{}),
@@ -710,13 +734,13 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         </>}] : []),
       ]} />
       {unlockDialog}
-      <App host={{ embeddedDocument,fileActions,saveStatus,setImageAttachments,exportPageImages:loaded&&!failed&&state.status!=='unauthorized'?exportPageImages:undefined,desktopActionsAvailable:false,openPasswordAvailable:!guest&&canEdit()&&!!draftAuthority.proof&&!!state.lease,mailMergeMaxBytes:BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES,openWorkspaceFile,getSupportedCreateDocumentTypes:()=>bridge.supportedCreateDocumentTypes,resolveKnowledgeCitation:bridge.resolveKnowledgeCitation,saveAsCopy,canSaveAsCopy:loaded&&!failed&&!copying&&!pendingCopy&&canSaveCopy(),namedCopy:!privateView&&loaded&&!failed&&!copying&&!pendingCopy&&assistant?.available&&canSaveCopy()?nameCopy:undefined,onCollabEditor,syncBody,bodyCollaboration:bodyFollower,readOnly: !loaded || failed || !state.lease || !canEdit() || local.takingOver || !['active','unavailable'].includes(syncState),assistantAvailable:!citationMode&&!noAssistant&&(assistantAvailable||!!(job&&assistant?.available)),assistant:noAssistant?undefined:assistant,recoveryRevision:continuationRevision(),externalAssistant:noAssistant?undefined:externalAssistant,preferenceScope: fileId,onEditorReady: registerDraftEditor,onHandoffReady:registerOfficeHandoff,lifecycle: { ...bridge.lifecycle,canStartSave:()=>!copying||!host.hasDocxPasswordChange(fileId),afterSave(ok,reasons){bridge.lifecycle.afterSave(ok,reasons);if(resumeCollab)queueMicrotask(resumeWordAfterPasswordRemoval)},wordSyncActive:()=>syncState==='active',documentOpened() { bridge.lifecycle.documentOpened(); documentLoaded=true; setLoaded(true) } },onDocumentEdited: bridge.lifecycle.edited,onOpenFailed: () => {documentLoaded=false; setFailed(true); reportDocumentLoading('error')} }} />
+      <App host={{ embeddedDocument,fileActions,saveStatus,setImageAttachments,pageImageFolder:loaded&&!failed&&state.status!=='unauthorized'?pageImageFolder:undefined,exportPageImages:loaded&&!failed&&state.status!=='unauthorized'?exportPageImages:undefined,desktopActionsAvailable:false,openPasswordAvailable:!guest&&canEdit()&&!!draftAuthority.proof&&!!state.lease,mailMergeMaxBytes:BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES,openWorkspaceFile,getSupportedCreateDocumentTypes:()=>bridge.supportedCreateDocumentTypes,resolveKnowledgeCitation:bridge.resolveKnowledgeCitation,saveAsCopy,canSaveAsCopy:loaded&&!failed&&!copying&&!pendingCopy&&canSaveCopy(),namedCopy:!privateView&&loaded&&!failed&&!copying&&!pendingCopy&&assistant?.available&&canSaveCopy()?nameCopy:undefined,onCollabEditor,syncBody,bodyCollaboration:bodyFollower,readOnly: !loaded || failed || !state.lease || !canEdit() || local.takingOver || !['active','unavailable'].includes(syncState),assistantAvailable:!citationMode&&!noAssistant&&(assistantAvailable||!!(job&&assistant?.available)),assistant:noAssistant?undefined:assistant,recoveryRevision:continuationRevision(),externalAssistant:noAssistant?undefined:externalAssistant,preferenceScope: fileId,onEditorReady: registerDraftEditor,onHandoffReady:registerOfficeHandoff,lifecycle: { ...bridge.lifecycle,canStartSave:()=>!copying||!host.hasDocxPasswordChange(fileId),afterSave(ok,reasons){bridge.lifecycle.afterSave(ok,reasons);if(resumeCollab)queueMicrotask(resumeWordAfterPasswordRemoval)},wordSyncActive:()=>syncState==='active',documentOpened() { bridge.lifecycle.documentOpened(); documentLoaded=true; setLoaded(true) } },onDocumentEdited: bridge.lifecycle.edited,onOpenFailed: () => {documentLoaded=false; setFailed(true); reportDocumentLoading('error')} }} />
     </div>
   }
   reportDocumentLoading(initiallyUnlocked?'rendering':'ready')
   const root = createRoot(element)
   root.render(<LocaleProvider initial={locale}><NativeDocument /></LocaleProvider>)
-  const closeState=()=>({dirty:!host.getState(fileId).lease&&syncState==='active'&&wordSync ? wordSync.pending() : !!editorHandle?.isDirty()||bridge.getState().dirty,blocked:unlocking||downloading||copying||mailMergeOutput?.recovery()?.kind==='confirm'||bridge.getState().takingOver||['unknown','saving'].includes(host.getState(fileId).status)||!!bridge.waitForSave()})
+  const closeState=()=>({dirty:!host.getState(fileId).lease&&syncState==='active'&&wordSync ? wordSync.pending() : !!editorHandle?.isDirty()||bridge.getState().dirty,blocked:exportingImageFolder||unlocking||downloading||copying||mailMergeOutput?.recovery()?.kind==='confirm'||bridge.getState().takingOver||['unknown','saving'].includes(host.getState(fileId).status)||!!bridge.waitForSave()})
   registerDisplayedRevision(()=>{
     const state=closeState(),current=host.getState(fileId)
     const revision=current.revision.revision

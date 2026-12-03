@@ -1,4 +1,4 @@
-import type { BrowserImageExport, BrowserPageExport } from './browser-page-export'
+import type { BrowserImageFolderExport, BrowserImageExport, BrowserPageExport } from './browser-page-export'
 import { assistantHoldsKeyboard } from '@genoffice/ui'
 import {completeCreatedDocumentBoot} from './ai/created-document-boot'
 import { PHASED_APPEND } from './editor/streaming-tail-guard'
@@ -818,7 +818,7 @@ function shadowPlanDiff(
 
 export type DocsNamedCopy = (propose: (suggest: NonNullable<Parameters<typeof suggestedSaveAsName>[1]>) => Promise<string>) => Promise<void>
 
-export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions?: React.ReactNode; saveStatus?: React.ReactNode; setImageAttachments?: SetDocsImageAttachments; desktopActionsAvailable?: boolean; exportPageImages?: BrowserImageExport; openPasswordAvailable?: boolean; mailMergeMaxBytes?: number; openWorkspaceFile?: () => boolean; saveAsCopy?:()=>Promise<boolean>; canSaveAsCopy?:boolean; namedCopy?: DocsNamedCopy; bodyCollaboration?: boolean; syncBody?:()=>Promise<boolean>; onCollabEditor?: (editor: import('@tiptap/core').Editor | null) => void; readOnly: boolean; assistantAvailable: boolean; getSupportedCreateDocumentTypes?: () => readonly import('../shared/ipc').CreateDocumentType[]; resolveKnowledgeCitation?: (path: string) => string | undefined; externalAssistant?: {id:string;activity:React.ReactNode}; onHandoffReady?: (runner: import('./file-actions').OfficeHandoffRunner | null) => void; assistant?: {sourceSkill?: import('@genoffice/agent-core').AgentSkill; transport: import('@genoffice/agent-core').AgentTransport; modelPicker: React.ReactNode; mediaCapabilities?: {imageGeneration: boolean; mediaAnalysis: boolean; imageAnalysis?: boolean}; workspace?: import('@genoffice/ui').AssistantWorkspace; extraSkills?: readonly import('@genoffice/agent-core').AgentSkill[]; agents?: readonly import('@genoffice/ui').AssistantParticipant[]; onManageAgents?: () => void; control?: import('@genoffice/ui').AssistantControl | undefined} & DocsAssistantRecovery; recoveryRevision?: string | undefined; preferenceScope: string; onEditorReady?(handle: import('./file-actions').DocsEditorHandle | null): void; lifecycle: import('./file-actions').DocsHostLifecycle; onDocumentEdited(): void; onOpenFailed(): void } } = {}) {
+export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions?: React.ReactNode; saveStatus?: React.ReactNode; setImageAttachments?: SetDocsImageAttachments; desktopActionsAvailable?: boolean; exportPageImages?: BrowserImageExport; pageImageFolder?: BrowserImageFolderExport; openPasswordAvailable?: boolean; mailMergeMaxBytes?: number; openWorkspaceFile?: () => boolean; saveAsCopy?:()=>Promise<boolean>; canSaveAsCopy?:boolean; namedCopy?: DocsNamedCopy; bodyCollaboration?: boolean; syncBody?:()=>Promise<boolean>; onCollabEditor?: (editor: import('@tiptap/core').Editor | null) => void; readOnly: boolean; assistantAvailable: boolean; getSupportedCreateDocumentTypes?: () => readonly import('../shared/ipc').CreateDocumentType[]; resolveKnowledgeCitation?: (path: string) => string | undefined; externalAssistant?: {id:string;activity:React.ReactNode}; onHandoffReady?: (runner: import('./file-actions').OfficeHandoffRunner | null) => void; assistant?: {sourceSkill?: import('@genoffice/agent-core').AgentSkill; transport: import('@genoffice/agent-core').AgentTransport; modelPicker: React.ReactNode; mediaCapabilities?: {imageGeneration: boolean; mediaAnalysis: boolean; imageAnalysis?: boolean}; workspace?: import('@genoffice/ui').AssistantWorkspace; extraSkills?: readonly import('@genoffice/agent-core').AgentSkill[]; agents?: readonly import('@genoffice/ui').AssistantParticipant[]; onManageAgents?: () => void; control?: import('@genoffice/ui').AssistantControl | undefined} & DocsAssistantRecovery; recoveryRevision?: string | undefined; preferenceScope: string; onEditorReady?(handle: import('./file-actions').DocsEditorHandle | null): void; lifecycle: import('./file-actions').DocsHostLifecycle; onDocumentEdited(): void; onOpenFailed(): void } } = {}) {
   // subscribe to language switches for re-render; strings all go through module-level t, so memoized callbacks never capture stale closures
   const { lang } = useI18n()
   const [doc, setDoc] = useState<DocState | null>(null)
@@ -3260,14 +3260,22 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
     [],
   )
   const exportPageImages = host?.exportPageImages
-  const exportImages = useCallback(() => {
-    if (!exportPageImages) return desktopActionsAvailable === false ? Promise.resolve(false) : exportImagesImpl(fileCtxRef.current)
+  const pageImageFolder = host?.pageImageFolder
+  const exportImages = useCallback(async (toFolder = false) => {
+    if (!exportPageImages) return desktopActionsAvailable === false ? false : exportImagesImpl(fileCtxRef.current)
     const generation = currentDocGeneration()
-    return exportPaginated(fileCtxRef.current, undefined, {
-      active: () => currentDocGeneration() === generation,
-      images: exportPageImages,
-    })
-  }, [desktopActionsAvailable, exportPageImages])
+    const active = () => currentDocGeneration() === generation
+    const render = (images: BrowserImageExport) => active()
+      ? exportPaginated(fileCtxRef.current, undefined, {active, images})
+      : Promise.resolve(false)
+    if (!toFolder) return render(exportPageImages)
+    try {
+      return await pageImageFolder?.run(render) ?? false
+    } catch (error) {
+      setStatus(t('appExportImagesFailed', { error: error instanceof Error ? error.message : String(error) }))
+      return false
+    }
+  }, [desktopActionsAvailable, exportPageImages, pageImageFolder])
   const printDoc = useCallback(() => printDocImpl(fileCtxRef.current), [])
 
   // for real-device verification: trigger export directly via CDP (same as __pageDebug)
@@ -8497,6 +8505,7 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
       <Ribbon
         embeddedDocument={host?.embeddedDocument === true}
         desktopActionsAvailable={desktopActionsAvailable}
+        pageImageFolder={pageImageFolder && {label:pageImageFolder.label, run:() => { void exportImages(true) }}}
         imageExportAvailable={desktopActionsAvailable !== false || !!exportPageImages}
         mailMergeAvailable={desktopActionsAvailable !== false || !!mailMergeMaxBytes}
         compareAvailable={desktopActionsAvailable !== false || !!window.desktop.pickComparisonDocx}

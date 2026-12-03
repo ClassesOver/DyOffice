@@ -1,3 +1,4 @@
+import { imageDirectoryPicker } from './page-image-folder'
 import {subscribeBrowserDocumentCommands,workspaceOpenAction} from './browser-document-command'
 import {createDraftCopyAuthority,draftCopyParentActive} from './draft-copy-authority'
 import { officeSignatureNotice } from './office-signature-notice'
@@ -90,10 +91,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
   let downloading = false, takingOver = false, confirming = false, actionError = ''
   const copyLifetime=new AbortController()
   let exportingImageFolder=false
-  const folderWindow=stage as Window & {
-    showDirectoryPicker?: (options:{mode:'readwrite'})=>Promise<FileSystemDirectoryHandle>
-  }
-  const pickImageFolder=folderWindow.showDirectoryPicker?.bind(folderWindow)
+  const pickImageFolder=imageDirectoryPicker(stage)
   const checkImageExport=()=>{
     copyLifetime.signal.throwIfAborted()
     if(closing || host.getState(fileId).status==='unauthorized') throw Error(text.unavailable)

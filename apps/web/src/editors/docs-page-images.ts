@@ -1,3 +1,4 @@
+import { writePageImageFolder } from './page-image-folder'
 import JSZip from 'jszip'
 import { createContext, destroyContext, domToBlob } from 'modern-screenshot'
 import { exportImageArchiveName, exportImageNames } from '../../../../packages/ui/src/export-image-names'
@@ -22,16 +23,22 @@ function previewPrintStyle(doc: Document): HTMLStyleElement {
   return style
 }
 
-export const downloadDocsPageImages: BrowserImageExport = async (pages, name, fonts, strutFaces, active) => {
+export async function exportDocsPageImages(
+  folder: {directory: FileSystemDirectoryHandle; language: 'en' | 'zh'} | undefined,
+  ...[pages, name, fonts, strutFaces, active]: Parameters<BrowserImageExport>
+): Promise<string> {
   const base = browserFileNameStem(name.replace(/\.docx$/i, ''), 'Document')
-  const filename = exportImageArchiveName(base, 'png')
   const names = exportImageNames(base, pages.length, 'png')
-  const archive = new JSZip()
   const preview = pages[0]?.closest('.pagination-preview')
   if (!preview) throw new Error('No pages available to export.')
   const doc = preview.ownerDocument
+  const current = preview.getElementsByClassName('pv-page')
+  let pageIndex = 0
   const check = () => {
     if (!active() || !preview.isConnected) throw new Error('Document closed during export.')
+    if (current.length !== pages.length || current[pageIndex] !== pages[pageIndex]) {
+      throw new Error('Pagination changed during export.')
+    }
   }
   check()
   const printStyle = previewPrintStyle(doc)
@@ -46,12 +53,10 @@ export const downloadDocsPageImages: BrowserImageExport = async (pages, name, fo
     .map(face => `@font-face {font-family:${CSS.escape(face.family)};src:url("${blankFont}");ascent-override:${face.ascentOverride};descent-override:${face.descentOverride};line-gap-override:${face.lineGapOverride}}`)
     .join('\n')
   const privateFonts = embedded + struts
-  doc.head.append(printStyle)
-  try {
-    await doc.fonts.ready
+  async function* rasterize() {
     for (const [index, page] of pages.entries()) {
+      pageIndex = index
       check()
-      if (!page.isConnected) throw new Error('Pagination changed during export.')
       const width = Math.round(parseFloat(page.style.width) * 2) / 2
       const height = Math.round(parseFloat(page.style.height) * 2) / 2
       const context = await createContext(page, {
@@ -66,23 +71,30 @@ export const downloadDocsPageImages: BrowserImageExport = async (pages, name, fo
         },
       })
       // The rasterizer can substitute a blank image on a resource error.
-      // Surface the failed page before publishing a partial archive.
+      // Reject the page before it reaches either export destination.
       let failed = false
       context.log.warn = () => { failed = true }
+      let png: Blob
       try {
-        const png = await domToBlob(context)
+        png = await domToBlob(context)
         if (failed) throw new Error(`Could not render page ${index + 1}.`)
-        archive.file(names[index]!, await png.arrayBuffer())
       } finally {
         destroyContext(context)
       }
+      yield png
     }
+  }
+  doc.head.append(printStyle)
+  try {
+    await doc.fonts.ready
+    if (folder) return await writePageImageFolder(folder.directory, names, rasterize(), check, folder.language)
+    const archive = new JSZip()
+    let index = 0
+    for await (const png of rasterize()) archive.file(names[index++]!, await png.arrayBuffer())
+    const filename = exportImageArchiveName(base, 'png')
     const blob = await archive.generateAsync({type: 'blob', compression: 'STORE'})
     check()
-    const current = preview.querySelectorAll('.pv-page')
-    if (current.length !== pages.length || pages.some((page, i) => page !== current[i])) {
-      throw new Error('Pagination changed during export.')
-    }
+    if (pages.some((page, i) => page !== current[i])) throw new Error('Pagination changed during export.')
     downloadBrowserFile(blob, filename)
     return filename
   } finally {

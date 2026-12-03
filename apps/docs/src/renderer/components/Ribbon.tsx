@@ -261,6 +261,7 @@ import {
 interface RibbonProps {
   embeddedDocument?: boolean
   fileActions?: React.ReactNode
+  pageImageFolder?: {label:string; run:()=>void} | undefined
   imageExportAvailable?: boolean
   desktopActionsAvailable?: boolean
   mailMergeAvailable?: boolean
@@ -731,6 +732,7 @@ function RibbonInner({
   quickActions,
   desktopActionsAvailable = true,
   imageExportAvailable = desktopActionsAvailable,
+  pageImageFolder,
   mailMergeAvailable = desktopActionsAvailable,
   compareAvailable = desktopActionsAvailable,
   openAvailable = desktopActionsAvailable,
@@ -2219,6 +2221,13 @@ function RibbonInner({
       </button>
     )
   })
+
+  if (pageImageFolder) convertItems.push(
+    <button key="image-folder" disabled={!hasDoc} onClick={() => {
+      setDropdown(null)
+      pageImageFolder.run()
+    }}>{pageImageFolder.label}</button>,
+  )
 
   return (
     <div

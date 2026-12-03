@@ -1,3 +1,4 @@
+import { writePageImageFolder } from './page-image-folder'
 import JSZip from 'jszip'
 import {browserFileNameStem, decodeBrowserBase64, downloadBrowserFile} from './browser-download'
 import {exportImageArchiveName, exportImageNames} from '../../../../packages/ui/src/export-image-names'
@@ -32,30 +33,11 @@ export async function writeSlideImageFolder(
   pages:AsyncIterable<string>,checkAccess:()=>void,language:'en'|'zh',
 ):Promise<string> {
   const names=exportImageNames(browserFileNameStem(baseName,'slides'),count,format)
-  let saved=0
-  try{
-    for await(const image of pages){
-      checkAccess()
+  async function* imageBytes() {
+    for await (const image of pages) {
       checkImage(image,format)
-      const bytes=decodeBrowserBase64(image)
-      const file=await directory.getFileHandle(names[saved]!,{create:true})
-      const stream=await file.createWritable()
-      try{
-        checkAccess()
-        await stream.write(bytes)
-        checkAccess()
-        await stream.close()
-      }catch(error){
-        await stream.abort().catch(()=>{})
-        throw error
-      }
-      saved++
+      yield decodeBrowserBase64(image)
     }
-  }catch(error){
-    const reason=error instanceof Error?error.message:String(error)
-    throw new Error(language==='zh'
-      ? `已保存 ${saved} / ${count} 张图片到 ${directory.name}。${names[saved]}：${reason}`
-      : `Saved ${saved} / ${count} images to ${directory.name}. ${names[saved]}: ${reason}`)
   }
-  return directory.name
+  return writePageImageFolder(directory,names,imageBytes(),checkAccess,language)
 }

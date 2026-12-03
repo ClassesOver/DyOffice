@@ -1077,7 +1077,7 @@ test('native Word exports a 255-byte document name to an extractable PNG archive
   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
 })
 
-test('native Word exports unsaved mixed-paper pages as numbered PNGs', {timeout:90000}, async t => {
+test('native Word exports unsaved mixed-paper pages as numbered PNGs', {timeout:150000}, async t => {
   const f = await fixture(t), {page} = f
   const zip = await JSZip.loadAsync(f.original)
   zip.file('word/document.xml', `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
@@ -1102,6 +1102,25 @@ test('native Word exports unsaved mixed-paper pages as numbered PNGs', {timeout:
     .map(b => ({kind:'original',docxIndex:b.docxIndex}))
   const original = Buffer.from(await saveDocx(mixed,[...retained,{kind:'image',image}]))
   const {file} = await importFile(f,f.alice.token,original,'Mixed sheets.docx')
+  await page.addInitScript(() => {
+    window.showDirectoryPicker = async options => {
+      window.folderPick = [options.mode, navigator.userActivation.isActive]
+      if (window.folderMode === 'cancel') throw new DOMException('Cancelled', 'AbortError')
+      const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures', {create:true})
+      if (window.folderMode !== 'fail') return directory
+      return {name:directory.name, async getFileHandle(name, options) {
+        const file = await directory.getFileHandle(name, options)
+        if (name !== 'Mixed sheets-02.png') return file
+        return {async createWritable() {
+          const stream = await file.createWritable()
+          return {
+            async write(data) { await stream.write(data); throw Error('Disk full') },
+            abort: () => stream.abort(), close: () => stream.close(),
+          }
+        }}
+      }}
+    }
+  })
   await page.goto(f.origin+'/native-docx/?fileId='+file.fileId)
   const editor = page.locator('.tiptap.doc-page[contenteditable="true"]').first()
   await expect(editor).toContainText('Landscape second sheet')
@@ -1153,8 +1172,42 @@ test('native Word exports unsaved mixed-paper pages as numbered PNGs', {timeout:
   }
   await expect(page.locator('.pagination-preview')).toHaveCount(0)
   await expect(editor).toContainText('Only in the unsaved portrait draft')
+  async function saveFolder(menu, mode) {
+    await page.evaluate(mode => { window.folderMode = mode }, mode)
+    await page.getByRole('button',{name:menu,exact:true}).click()
+    await page.getByRole('button',{name:'Save page images to folder…',exact:true}).click({timeout:5000})
+  }
+  const folderDownloads = []
+  page.on('download', download => folderDownloads.push(download.suggestedFilename()))
+  await saveFolder('File','cancel')
+  assert.deepEqual(await page.evaluate(() => window.folderPick), ['readwrite',true])
+  await expect(page.locator('.pagination-preview')).toHaveCount(0)
+  await page.evaluate(async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures',{create:true})
+    for (const name of ['Mixed sheets-02.png','Keep.txt']) {
+      const stream = await (await dir.getFileHandle(name,{create:true})).createWritable()
+      await stream.write('original')
+      await stream.close()
+    }
+  })
+  const folderBytes = async name => Buffer.from(await page.evaluate(async name => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
+    const file = await (await dir.getFileHandle(name)).getFile()
+    return Array.from(new Uint8Array(await file.arrayBuffer()))
+  }, name))
+  await saveFolder('Convert','fail')
+  await expect(page.locator('.status-msg')).toContainText('1 / 2 images to Pictures. Mixed sheets-02.png: Disk full',{timeout:45000})
+  assert.deepEqual(await folderBytes('Mixed sheets-01.png'),await archive.file('Mixed sheets-01.png').async('nodebuffer'))
+  assert.equal((await folderBytes('Mixed sheets-02.png')).toString(),'original')
+  await saveFolder('File','save')
+  await expect(page.locator('.status-msg')).toContainText('Exported 2 images to Pictures',{timeout:45000})
+  await expect(page.locator('.pagination-preview')).toHaveCount(0)
+  for (const name of Object.keys(archive.files)) assert.deepEqual(await folderBytes(name),await archive.file(name).async('nodebuffer'))
+  assert.equal((await folderBytes('Keep.txt')).toString(),'original')
+  assert.deepEqual(folderDownloads,[])
   await f.preferences.update(f.alice.token,{theme:'dark',documentTheme:'dark'})
   const reader = await f.context.newPage()
+  await reader.addInitScript(() => { window.showDirectoryPicker = undefined })
   await reader.goto(f.origin+'/native-docx/?fileId='+file.fileId+'&sourceRevision='+file.revision)
   await expect(reader.locator('.tiptap.doc-page').first()).toHaveAttribute('contenteditable','false')
   await expect(reader.locator('html')).toHaveAttribute('data-theme','dark')
@@ -1179,6 +1232,7 @@ test('native Word exports unsaved mixed-paper pages as numbered PNGs', {timeout:
   const downloads = []
   reader.on('download',file => downloads.push(file.suggestedFilename()))
   await reader.getByRole('button',{name:'File',exact:true}).click()
+  await expect(reader.getByRole('button',{name:'Save page images to folder…'})).toHaveCount(0)
   await reader.getByRole('button',{name:'Export as Images…',exact:true}).click()
   await expect(reader.locator('.status-msg')).toContainText('Image export failed',{timeout:30000})
   await expect(reader.locator('.pagination-preview')).toHaveCount(0)
