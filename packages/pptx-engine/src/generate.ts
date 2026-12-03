@@ -1651,22 +1651,7 @@ export function readSlideAdvanceTimeXml(bodySuffix: string): number | null {
 
 // ── Hidden slide patch (<p:sld show="0">, skipped during slideshow) ─────
 
-const SLD_OPEN_RE = /<p:sld\b[^>]*>/
-
-/** In-place patch of the show attribute on the bodyPrefix root element; hidden=false removes it. Returns the new bodyPrefix. */
-export function patchSlideHiddenXml(bodyPrefix: string, hidden: boolean): string {
-  const m = SLD_OPEN_RE.exec(bodyPrefix)
-  if (!m) return bodyPrefix
-  let tag = m[0].replace(/\s+show="[^"]*"/, '')
-  if (hidden) tag = `${tag.slice(0, -1)} show="0">`
-  return bodyPrefix.slice(0, m.index) + tag + bodyPrefix.slice(m.index + m[0].length)
-}
-
-/** Read whether the bodyPrefix marks the slide as hidden. */
-export function readSlideHiddenXml(bodyPrefix: string): boolean {
-  const m = SLD_OPEN_RE.exec(bodyPrefix)
-  return !!m && /\sshow="0"/.test(m[0])
-}
+export { patchSlideHiddenXml, readSlideHiddenXml } from './slide-visibility'
 
 // ── Geometry patch (dirtyTransform) ─────────────────────────────────────
 

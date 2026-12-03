@@ -622,7 +622,7 @@ test('PPTX exports the same visible-slide PNG and JPEG images in both UI themes 
   const f = await fixture(t), {page} = f
   const zip = await JSZip.loadAsync(await readFile(deckFixture))
   const second = 'ppt/slides/slide2.xml'
-  zip.file(second,(await zip.file(second).async('string')).replace(/<p:sld(?=\s)/,'<p:sld show="0"'))
+  zip.file(second,(await zip.file(second).async('string')).replace(/<p:sld(?=\s)/,"<p:sld show = 'false'"))
   const original = await zip.generateAsync({type:'nodebuffer'})
   const initial = (await importFile(f,f.alice.token,original,'Quarterly deck.pptx')).file
   const lightImages = new Map()
@@ -634,6 +634,11 @@ test('PPTX exports the same visible-slide PNG and JPEG images in both UI themes 
       return slides.filter(slide=>!slide.hidden).map(({widthPx,heightPx})=>({widthPx,heightPx}))
     })
     assert.equal(visible.length,1,'fixture must have one visible and one hidden slide')
+
+    await page.getByText('Slide Show',{exact:true}).first().click()
+    await page.getByRole('button',{name:'From Beginning',exact:true}).click()
+    await expect(page.locator('.ss-counter')).toHaveText('1 / 1')
+    await page.keyboard.press('Escape')
 
     for (const format of ['png','jpg']) {
       await page.locator('.ribbon-tab-file').click()

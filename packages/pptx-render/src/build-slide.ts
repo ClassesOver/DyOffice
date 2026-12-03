@@ -16,6 +16,7 @@ import type {
 } from '@genoffice/pptx-engine'
 // Subpath import: the renderer bundles this package, so pulling the engine's index
 // (Node-only imports like node:crypto) would break the browser build
+import { readSlideHiddenXml } from '@genoffice/pptx-engine/slide-visibility'
 import { tableRowGridCols } from '@genoffice/pptx-engine/table-grid'
 import { elementDurableId, groupChildDurableId } from '@genoffice/pptx-engine/identity'
 import { isBackgroundLikeElement } from '@genoffice/pptx-engine/background-promote'
@@ -194,10 +195,7 @@ export function buildRenderSlide(
       }
     }
   }
-  // Hidden-slide flag (<p:sld show="0">). Same logic as the engine's readSlideHiddenXml,
-  // inlined here as a small regex so we only depend on pptx-engine types (safe to bundle in the renderer).
-  const sldOpen = /<p:sld\b[^>]*>/.exec(slide.bodyPrefix)?.[0]
-  const hidden = !!sldOpen && /\sshow="0"/.test(sldOpen)
+  const hidden = readSlideHiddenXml(slide.bodyPrefix)
   return {
     widthPx: vp.widthPx,
     heightPx: vp.heightPx,

@@ -9,6 +9,7 @@
     ".": "./src/index.ts",
     "./font-family": "./src/font-family.ts",
     "./custgeom": "./src/custgeom.ts",
+    "./slide-visibility": "./src/slide-visibility.ts",
     "./table-grid": "./src/table-grid.ts",
     "./identity": "./src/identity.ts",
     "./chart-workbook": "./src/chart-workbook.ts",

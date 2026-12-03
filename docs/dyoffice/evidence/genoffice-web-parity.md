@@ -77,6 +77,8 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 ### 其他定向复验
 
+Chromium 在浅色和深色主题下打开两页 PPTX，其中第二页使用单引号和布尔值 `show = 'false'` 标记隐藏。放映计数均为 `1 / 1`，下载的 PNG 和 JPEG 压缩包均只含第一页。引擎回归同时核对取消隐藏和重复设置时的 XML 属性。[浏览器放映与图片导出](../../../apps/web/test/native-slides/image-export.test.mjs) [引擎可见性测试](../../../packages/pptx-engine/tests/hidden-slide.test.ts)
+
 Chromium 打开含粗体文字和手动换行的 PPTX，确认标题仍在同一段内换行，下载链接与原件字节对应同一修订。组件回归覆盖 Transitional 和 Strict 两种格式中的文字字段、空段落和表格单元格文字。[工作区只读预览回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [段落回归](../../../apps/web/test/shell/document-preview-retry.test.ts)
 
 在未启用原生 Excel 编辑器的工作区中，打开第 3 行之后直接跳到第 100 行的工作簿。Chromium 模拟首次下载返回 503，重试后在第 100 行、AA 列读到 27，下载链接指向打开的修订，原件字节核对一致。另测知识库引用在重试前过期的情形：界面提示重新检索，未请求新修订内容，也未提供新修订的下载链接。[工作区只读预览回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [单元格坐标和引用回归](../../../apps/web/test/shell/document-preview-retry.test.ts)

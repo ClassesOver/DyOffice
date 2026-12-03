@@ -9,6 +9,10 @@ export default defineConfig({
   resolve: {
     alias: {
       // Subpath before the bare name: string aliases are prefix replacements
+      '@genoffice/pptx-engine/slide-visibility': resolve(
+        here,
+        '../../packages/pptx-engine/src/slide-visibility.ts',
+      ),
       '@genoffice/pptx-engine/table-grid': resolve(
         here,
         '../../packages/pptx-engine/src/table-grid.ts',
