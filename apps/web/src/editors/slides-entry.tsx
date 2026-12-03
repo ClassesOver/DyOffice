@@ -98,6 +98,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     if(closing || host.getState(fileId).status==='unauthorized') throw Error(text.unavailable)
   }
   const clipboardMedia=copyAuthority?.request?createWebAiMediaApi(copyAuthority.request):undefined
+  let confirmedRecoveryReload=false
   let naming=false,copying=false,copyNotice='',recoveryDownload:'idle'|'sent'|'failed'='idle'
   const searchApi = {
     webSearch: (query: string, maxResults?: number) => sharedAssistant?.searchApi.webSearch(query, maxResults) ?? Promise.reject(new Error(text.unavailable)),
@@ -477,7 +478,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
           </form>:<button type="button" onClick={()=>setUnlockOpen(true)}>{chinese?'输入修改密码':'Enter modification password'}</button>)}] : []),
         ...(warning ? [{id:'document-state',level:'error' as const,title:locale === 'zh' ? '文档需要处理' : 'Document needs attention',message:lostDraft?recoveryHint:warning,actions:<>{lostDraft&&<>
           <button type="button" className="dyoffice-slides-recover" disabled={downloading} onClick={()=>{void downloadLostDraft()}}>{locale==='zh'?'下载 PPTX 草稿':'Download PPTX draft'}</button>
-          {recoveryDownload==='sent'&&<button type="button" onClick={()=>{if(stage.confirm(locale==='zh'?'已核对下载的草稿并保留未提交的输入？重新打开会替换当前页面。':'Have you checked the downloaded draft and preserved unsubmitted input? Reopening will replace this view.'))stage.location.reload()}}>{locale==='zh'?'重新打开最新版本':'Reopen latest version'}</button>}
+          {recoveryDownload==='sent'&&<button type="button" disabled={closeState().blocked} onClick={reopenRecoveredDraft}>{locale==='zh'?'重新打开最新版本':'Reopen latest version'}</button>}
         </>}{!lostDraft&&!signed && !state.lease && (!editorMounted || !failed) && state.status !== 'unauthorized' && <button className="dyoffice-slides-takeover" disabled={(editorMounted && (!loaded || !editor)) || downloading || takingOver || dirty() || state.status === 'unknown' || bridge.needsConfirmation()} onClick={() => { void takeOver() }}>{text.takeover}</button>}{historical && <a href={`/api/v1/files/${fileId}/content?revision=${state.revision.revision}&download=1`} download={getDocumentName()}>{text.downloadReadOnly}</a>}{bridge.needsConfirmation() && <button data-save-fence-allow="confirm" disabled={confirming} onClick={() => { void confirmSave() }}>{text.retry}</button>}</>}] : []),
         ...(notice ? [{id:'version',level:'info' as const,title:locale === 'zh' ? '版本同步' : 'Version updates',message:notice}] : []),
         ...(assistantNotice ? [{id:'assistant',level:'warning' as const,title:locale==='zh'?'AI 助手':'AI Assistant',message:assistantNotice}] : []),
@@ -518,12 +519,22 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     installedDesktop=desktop
   }).catch(()=>{}).finally(()=>{assistantLoadFinished=true;if(!disposed){appearance.updatePanelPrefs({showAiSidebar:sharedAssistant?.available===true});changed()}})
   const closeState=()=>({dirty:dirty()||bridge.isDirty(),blocked:copying||exportingPdf||exportingImageFolder||!!copies?.hasPending()||downloading||takingOver||confirming||bridge.needsConfirmation()||['unknown','saving'].includes(host.getState(fileId).status)})
+  function reopenRecoveredDraft(){
+    if(closeState().blocked || !stage.confirm(locale==='zh'?'已核对下载的草稿并保留未提交的输入？重新打开会替换当前页面。':'Have you checked the downloaded draft and preserved unsubmitted input? Reopening will replace this view.'))return
+    confirmedRecoveryReload=true
+    try{stage.location.reload()}catch(error){confirmedRecoveryReload=false;throw error}
+  }
   registerDisplayedRevision(()=>{
     const state=closeState(),current=host.getState(fileId)
     const revision=current.revision.revision
     return documentLoaded&&editor?.canContinueAssistant()&&!state.dirty&&!state.blocked&&current.status!=='unauthorized'&&bridge.cleanRevision()===revision?revision:undefined
   })
-  const beforeUnload = (event: BeforeUnloadEvent) => { if (closeState().dirty||closeState().blocked) { event.preventDefault(); event.returnValue = '' } }
+  const beforeUnload = (event: BeforeUnloadEvent) => {
+    const {dirty,blocked}=closeState()
+    const confirmed=confirmedRecoveryReload
+    confirmedRecoveryReload=false
+    if(blocked || (dirty && !confirmed)){event.preventDefault();event.returnValue=''}
+  }
   stage.addEventListener('beforeunload', beforeUnload)
   // Save shortcuts use the renderer's serialized save and copy flows.
   // Flush pending text edits before the bridge decides whether a revision is needed.

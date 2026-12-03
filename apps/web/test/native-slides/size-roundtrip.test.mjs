@@ -519,6 +519,24 @@ test('PowerPoint downloads a displaced draft with its full notes under a portabl
  assert.equal(await reopened.evaluate(()=>window.slidesApi.getNotes(0)),note)
  await successor.reload()
  await expect(field).toHaveValue(successorNote,{timeout:30000})
+ const latest=page.getByRole('button',{name:'Reopen latest version'})
+ const prompts=[]
+ const dismiss=async dialog=>{prompts.push(dialog.type());await dialog.dismiss()}
+ page.once('dialog',dismiss)
+ await latest.click()
+ await expect(latest).toBeVisible()
+ assert.deepEqual(prompts,['confirm'])
+ const ordinaryReload=page.waitForEvent('dialog').then(dismiss)
+ await page.evaluate(()=>{setTimeout(()=>location.reload(),0)})
+ await ordinaryReload
+ await expect(latest).toBeVisible()
+ const accept=async dialog=>{prompts.push(dialog.type());await dialog.accept()}
+ page.on('dialog',accept)
+ try{
+  await latest.click()
+  await expect(page.locator('a[href*="revision='+savedRevision+'"][download]').first()).toBeVisible({timeout:30000})
+ }finally{page.off('dialog',accept)}
+ assert.deepEqual(prompts,['confirm','beforeunload','confirm'])
  assert.equal(await head(),savedRevision)
  assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
 })
