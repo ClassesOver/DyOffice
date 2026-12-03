@@ -16,8 +16,9 @@ type Assistant=Awaited<ReturnType<typeof createEditorAssistant>>
 type DraftFile=AiAttachmentLike&{image?:AgentImage}
 type SelectionSnapshot={quote:AiScopeQuoteData|undefined;context:string}|null
 type ComposerDraft={selection?:SelectionSnapshot;text:string;files:DraftFile[];skills:string[];version:number}
+type RetryMessage={userId:number;draft:ComposerDraft;skillBodies:readonly AttachedSkill[]}
 type AssistantPreset={text:string;nonce:number}
-type ChatItem={id:number;role:'user'|'assistant';text:string;sender?:'dsh';scope?:AiScopeQuoteData|undefined;files?:AiAttachmentLike[];previews?:Record<string,string>;skills?:string[];usage?:AgentTokenUsage;notice?:string;stopped?:boolean;tools?:ToolActivity[]}
+type ChatItem={id:number;failure?:RetryMessage|undefined;role:'user'|'assistant';text:string;sender?:'dsh';scope?:AiScopeQuoteData|undefined;files?:AiAttachmentLike[];previews?:Record<string,string>;skills?:string[];usage?:AgentTokenUsage;notice?:string;stopped?:boolean;tools?:ToolActivity[]}
 type ImageAttachments=ReadonlyMap<string,{name:string;image:AgentImage}>
 const toolImageAttachments=new WeakMap<AbortSignal,ImageAttachments>()
 function imagePreview(image:AgentImage){
@@ -55,7 +56,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
   if(feed&&!collapsed&&followReply.current)feed.scrollTop=feed.scrollHeight
  },[items,busy,error,collapsed,hasFileHistory])
  const seq=useRef(0),runToken=useRef<string|undefined>(undefined),continueRef=useRef<(instruction:string,token?:string)=>boolean>(()=>false)
- const recoverableDraft=useRef<ComposerDraft|undefined>(undefined)
+ const recoverableDraft=useRef<(RetryMessage&{restoreComposer:boolean})|undefined>(undefined)
  const [restored,setRestored]=useState<ComposerDraft>()
  const capturedSelection=useRef<SelectionSnapshot|undefined>(undefined)
  const selectionReader=useRef(getSelection)
@@ -169,8 +170,12 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
      const unsent=recoverableDraft.current
      recoverableDraft.current=undefined
      localEdit.current=undefined
-     if(unsent?.version===draftVersion.current){
-      setRestored(unsent);setDraft(unsent.text);setFiles(unsent.files);setSkills(unsent.skills)
+     if(unsent){
+      setItems(current=>current.map(item=>item.id===unsent.userId?{...item,failure:unsent}:item))
+      const original=unsent.draft
+      if(unsent.restoreComposer&&original.version===draftVersion.current){
+       setRestored(original);setDraft(original.text);setFiles(original.files);setSkills(original.skills)
+      }
      }
      clearActiveAttachments()
      const token=runToken.current;runToken.current=undefined
@@ -233,20 +238,21 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
  },[assistant,loop,lang])
  // The host can become ready after the final task event. Recheck after its layout effects update the lifecycle.
  useEffect(()=>{checkRecovery.current?.()})
- function runOffice(instruction:string,continuationToken?:string,handoff?:import('@genoffice/agent-core').DocumentHandoffOptions,composerDraft?:ComposerDraft,skillBodies:readonly AttachedSkill[]=[]){
+ function runOffice(instruction:string,continuationToken?:string,handoff?:import('@genoffice/agent-core').DocumentHandoffOptions,composerDraft?:ComposerDraft,skillBodies:readonly AttachedSkill[]=[],restoreComposer=true){
   if(busy||loop.busy||resuming.current||pendingSkills.current)return false
   const token=assistant.control?.beginRun?.(instruction,continuationToken)
   if(assistant.control?.beginRun&&!token)return false
   followReply.current=true
   const attachments=composerDraft?.files??[]
   activeFiles.current=attachments
-  setRestored(undefined)
+  if(restoreComposer)setRestored(undefined)
   const selection=composerDraft?.selection!==undefined?composerDraft.selection:getSelection?.()??null
-  recoverableDraft.current=composerDraft&&{...composerDraft,selection}
+  const userId=seq.current++,replyId=seq.current++
+  recoverableDraft.current=composerDraft&&{userId,draft:{...composerDraft,selection},skillBodies,restoreComposer}
   localEdit.current=handoff?undefined:'local'
   const previews=Object.fromEntries(attachments.flatMap(file=>file.image?[[file.path,imagePreview(file.image)]]:[]))
   const scope=handoff||continuationToken?undefined:selection?.quote
-  runToken.current=token;setPhase('aiThinking');setError('');setItems(current=>[...current,{id:seq.current++,role:'user',text:instruction,scope,previews,files:attachments.map(({path,name,ext,sizeBytes})=>({path,name,ext,sizeBytes})),skills:composerDraft?.skills,...(handoff&&{sender:'dsh' as const})},{id:seq.current++,role:'assistant',text:''}]);setBusy(true)
+  runToken.current=token;setPhase('aiThinking');setError('');setItems(current=>[...current,{id:userId,role:'user',text:instruction,scope,previews,files:attachments.map(({path,name,ext,sizeBytes})=>({path,name,ext,sizeBytes})),skills:composerDraft?.skills,...(handoff&&{sender:'dsh' as const})},{id:replyId,role:'assistant',text:''}]);setBusy(true)
   try{
    if(handoff)return loop.runDocumentHandoff(instruction,handoff)
    if(imageAttachmentReferences){
@@ -318,6 +324,12 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
   busy:busy||readingSkills||attaching,
   submit:(text,entry)=>assistant.workspace.isOffice()&&runOffice(text,undefined,undefined,{...entry.draft,text},entry.bodies)===true,
  })
+ function retryMessage(failure:RetryMessage){
+  const original=failure.draft
+  if(runOffice(original.text.trim(),undefined,undefined,original,failure.skillBodies,retry===original)!==true)return
+  if(retry===original){setDraft('');setFiles([]);setSkills([])}
+  setItems(current=>current.map(item=>item.id===failure.userId?{...item,failure:undefined}:item))
+ }
  async function send(enqueue=false){
   const text=draft.trim()
   if(!text||(!enqueue&&(busy||loop.busy))||resuming.current||addingFiles.current||pendingSkills.current)return
@@ -336,6 +348,8 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
    }
    return
   }
+  const failed=retry&&items.find(item=>item.failure?.draft===retry)?.failure
+  if(!enqueue&&failed){retryMessage(failed);return}
   const original={text:draft,files,skills,version:draftVersion.current,selection:retry?retry.selection??null:getSelection?.()??null}
   let bodies:AttachedSkill[]=[]
   if(skills.length){
@@ -403,8 +417,8 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
     {item.role==='user'?<span dir="auto" style={{whiteSpace:'pre-wrap'}}>{item.text}</span>:<Markdown text={item.text} nav={assistantNav}/>}
     <AiSkillChips lang={lang} names={item.skills??[]}/>
    </>}
-   {retry&&item.role==='user'&&index===items.length-2&&assistant.workspace.isOffice()&&!busy&&<div className="ai-msg-undelivered">
-    {pdfStrings[lang].aiUndelivered} <button type="button" className="ai-retry-btn" disabled={readingSkills||attaching} onClick={()=>void send()}>{pdfStrings[lang].aiRetry}</button>
+   {item.failure&&assistant.workspace.isOffice()&&!busy&&<div className="ai-msg-undelivered">
+    {pdfStrings[lang].aiUndelivered} <button type="button" className="ai-retry-btn" disabled={readingSkills||attaching} onClick={()=>item.failure&&retryMessage(item.failure)}>{pdfStrings[lang].aiRetry}</button>
    </div>}
    {item.stopped&&<small className="assistant-reply-status">{pdfStrings[lang].aiStopped}</small>}
    {item.notice&&<p role="alert">{item.notice}</p>}

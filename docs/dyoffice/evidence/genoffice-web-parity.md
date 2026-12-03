@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+PDF 助手的失败消息可在用户另写草稿时重试。Chromium 中选中 “Selected text” 并提问，模拟连接失败后改选其他文字，再输入另一条问题。点击原消息的 Retry 后，模型请求和消息引用仍使用原选区，另一条问题留在输入框，PDF 修订号和原件字节保持一致。组件测试另覆盖首次失败前已开始编辑、连续两次失败和原消息没有选区的情况。[PDF 浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) [助手组件回归](../../../apps/web/test/shell/shared-editor-assistant.test.ts)
+
 PDF 助手正在回复时也能为排队消息添加附件。Chromium 在第一条请求等待期间粘贴两个文本文件，按 Enter 排队，再输入下一条草稿。模拟模型调用网页实际提供的 `read_attachment`，按索引读到第二个文件的正文；下一条草稿保留，刷新后仍能查看排队消息所附空文件的名称和大小。[PDF 浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
 
 Word、Excel 和 PowerPoint 助手处理上一条消息时，用户可附上文件和技能，按 Enter 将问题排队，再为下一条草稿选择另一项技能。Chromium 使用模拟模型响应检查三种编辑器：排队请求只包含入队时所选的技能正文，消息显示原附件名，输入框保留下一条草稿及其技能。Excel 另用 Node 工作簿引擎验证入队后从 A2:B3 改选 A1:B2，排队请求和消息引用均保留 A2:B3。[三格式排队消息回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)

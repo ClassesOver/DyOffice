@@ -1767,8 +1767,12 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
  const retry=assistant.getByRole('button',{name:'Retry',exact:true})
  await expect(retry).toBeVisible()
  await selectText(8)
- await retry.click()
+ await composer.fill('Separate pending question')
+ await retry.click({timeout:5000})
  await reply(10)
+ await expect(composer).toHaveValue('Separate pending question')
+ assert.match(requests[9],/Explain this passage again/)
+ assert.doesNotMatch(requests[9],/Separate pending question/)
  assert.match(requests[9],/selected the following text on visible page 1:\n"""\nSelected text\n"""/)
  await expect(assistant.locator('.ai-msg-user').last().locator('.ai-msg-scope-text')).toHaveText('Selected text')
 

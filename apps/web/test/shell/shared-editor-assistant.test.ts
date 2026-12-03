@@ -352,6 +352,8 @@ test.each([true,false])('retry uses the failed message selection snapshot (origi
   callbacks.onDone();return {cancel(){}}
  })
  await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant:f.assistant,lang:'en',getSelection:()=>selection,preset:{text:'Review',nonce:1}})))
+ const input=f.host.querySelector('textarea')!
+ await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'Later draft');input.dispatchEvent(new Event('input',{bubbles:true}))})
  selection={quote:{label:'Page 2',text:'replacement'},context:'Replacement selection'}
  const retry=f.host.querySelector<HTMLButtonElement>('.ai-retry-btn')!
  expect(retry.textContent).toBe('Retry')
@@ -359,7 +361,31 @@ test.each([true,false])('retry uses the failed message selection snapshot (origi
  const request=f.stream.mock.calls[1]![0].messages.at(-1).text
  expect(request.includes('Originally selected text')).toBe(selected)
  expect(request).not.toContain('Replacement selection')
+ expect(request).not.toContain('Later draft')
+ expect(input.value).toBe('Later draft')
  expect(f.host.querySelectorAll('.ai-msg-user')[1]?.querySelector('.ai-msg-scope-text')?.textContent).toBe(selected?'original':undefined)
+})
+
+test('an interrupted PDF request stays retryable while the user edits another draft',async()=>{
+ const f=fixture()
+ f.stream.mockImplementation(()=>({cancel(){}}))
+ await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant:f.assistant,lang:'en',preset:{text:'First request',nonce:1}})))
+ const input=f.host.querySelector('textarea')!
+ await act(async()=>{
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'Keep writing')
+  input.dispatchEvent(new Event('input',{bubbles:true}))
+ })
+ for(let attempt=0;attempt<2;attempt++){
+  await act(async()=>f.stream.mock.calls[attempt]![1].onError('Temporary failure'))
+  expect(input.value).toBe('Keep writing')
+  const buttons=f.host.querySelectorAll<HTMLButtonElement>('.ai-retry-btn')
+  expect(buttons).toHaveLength(1)
+  await act(async()=>buttons[0]!.click())
+  expect(f.stream.mock.calls[attempt+1]![0].messages.at(-1).text).toContain('First request')
+  expect(input.value).toBe('Keep writing')
+ }
+ await act(async()=>{const cb=f.stream.mock.calls[2]![1];cb.onDelta('Recovered');cb.onDone()})
+ expect(f.host.querySelector('.ai-retry-btn')).toBeNull()
 })
 
 test('closing the shared assistant cancels an in-flight tool before its result can continue the conversation',async()=>{
