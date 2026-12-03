@@ -691,7 +691,14 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   assert.doesNotMatch(all,/MERGEFIELD/)
 
   const {csvToXlsxBuffer}=await import('@genoffice/xlsx-gateway/gateway/csv-import-xlsx')
-  const xlsx=await csvToXlsxBuffer('Name,Code\nLee,West-007\nLee,East-100','Recipients')
+  const recipients=await JSZip.loadAsync(await csvToXlsxBuffer('Name,Code\nLee,West-007\nLee,East-100','Recipients'))
+  const sheetPath='xl/worksheets/sheet1.xml'
+  const sheet=await recipients.file(sheetPath).async('string')
+  const richName='<is><r><t>L</t></r><r><t>ee</t></r><rPh sb="0" eb="3"><t>リー</t></rPh></is>'
+  const recipientXml=sheet.replaceAll('<is><t xml:space="preserve">Lee</t></is>',richName)
+  assert.equal(recipientXml.split(richName).length-1,2)
+  recipients.file(sheetPath,recipientXml)
+  const xlsx=await recipients.generateAsync({type:'nodebuffer'})
   const workspace=createWorkspaceService(f.transactions)
   const folder=await workspace.createFolder(f.alice.token,{name:'Campaigns',parentId:null})
   const savedCsv=Buffer.from('Name,Code\nRiley,0007')
@@ -730,6 +737,7 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
     const xml=await documentXml(await zip.file(name).async('nodebuffer'))
     assert.match(xml,/<w:t[^>]*>[^<]*Lee/)
     assert.ok(xml.includes(code))
+    assert.doesNotMatch(xml,/リー/)
     assert.doesNotMatch(xml,/MERGEFIELD/)
   }
 

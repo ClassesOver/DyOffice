@@ -1,11 +1,11 @@
 import type { ZipLimits } from '@genoffice/zip-gate'
 import { finiteDecimalCellValue } from '../shared/decimal-cell-value.ts'
-import { booleanCellText, decodeCellMarkup, readSharedStrings } from './xlsx-cell-text.ts'
+import { booleanCellText, decodeCellMarkup, parseCellText, readSharedStrings } from './xlsx-cell-text.ts'
 import { decodeXmlText } from './xlsx-escapes.ts'
 import { escapeRegExp, parseRelationships, parseSheetElements, relationshipIdsMatch } from './xlsx-sheets.ts'
-import { resolvedStyleEntries } from './xlsx-style-entries.ts'
+import { iterateChildElements, resolvedStyleEntries } from './xlsx-style-entries.ts'
 import { isWorkbookSheetRelationship, readWorkbookPartPath, resolveWorkbookSheetTarget } from './xlsx-workbook-parts.ts'
-import { decodeCellText, sharedStringAt } from './xlsx-worksheet-xml.ts'
+import { decodeCellText, isElement, scopedChildren, sharedStringAt, withNamespaces, worksheetRoot, type ScopedElement } from './xlsx-worksheet-xml.ts'
 import { createBufferEntrySource } from './xlsx-zip.ts'
 
 interface SheetRowLimits {
@@ -101,11 +101,9 @@ export function serialDateText(serial: number, date1904: boolean): string {
 
 /** the name of the first sheet in workbook.xml */
 function firstSheetName(workbookXml: string): string {
-  const sheetPattern = /<sheet\b((?:"[^"]*"|'[^']*'|[^>"'])*?)\/?>/g
-  const match = sheetPattern.exec(workbookXml)
-  const name = match ? readXmlAttribute(match[1] ?? '', 'name') : undefined
+  const name = parseSheetElements(workbookXml)[0]?.name
   if (!name) throw new Error('Workbook contains no readable worksheets.')
-  return decodeXmlText(name)
+  return name
 }
 
 /** the zero-based column an A1 address names */
@@ -119,18 +117,18 @@ function columnIndexOf(address: string): number {
 
 /** the text of one cell, whatever the file stored it as */
 function cellText(
-  body: string,
-  type: string | undefined,
+  cell: ScopedElement,
   sharedStrings: readonly string[],
   asDate = false,
   date1904 = false,
 ): string {
+  const type = cell.attributes.get('t')
+  const children = scopedChildren(cell)
   if (type === 'inlineStr') {
-    return [...body.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)]
-      .map((textMatch) => decodeCellText(textMatch[1] ?? ''))
-      .join('')
+    const inline = children.find(child => isElement(child, 'is', cell.namespace))
+    return inline ? parseCellText(inline.inner, undefined, inline).value : ''
   }
-  const rawValue = /<v(?:\s[^>]*)?>([\s\S]*?)<\/v>/.exec(body)?.[1]
+  const rawValue = children.find(child => isElement(child, 'v', cell.namespace))?.inner
   if (rawValue === undefined) return ''
   if (type === 's') return sharedStringAt(sharedStrings, decodeCellMarkup(rawValue)) ?? ''
   if (type === 'str') return decodeCellText(rawValue)
@@ -154,25 +152,26 @@ function worksheetRows(
 ): string[][] {
   const rows: string[][] = []
   let characters = 0
-  const rowPattern = /<row\b([^>]*)>([\s\S]*?)<\/row>/g
-  let rowMatch: RegExpExecArray | null
-  while ((rowMatch = rowPattern.exec(worksheetXml)) !== null) {
-    const rowNumber = Number(readXmlAttribute(rowMatch[1] ?? '', 'r'))
+  const root = worksheetRoot(worksheetXml)
+  const data = root && scopedChildren(root).find(child => isElement(child, 'sheetData', root.namespace))
+  if (!data) return rows
+  for (const rowElement of iterateChildElements(data.inner)) {
+    const row = withNamespaces(rowElement, data.namespaces)
+    if (!isElement(row, 'row', data.namespace)) continue
+    const rowNumber = Number(row.attributes.get('r'))
     const rowIndex = Number.isFinite(rowNumber) && rowNumber > 0 ? rowNumber - 1 : rows.length
     if (limits && rowIndex >= limits.rows) throw new RangeError('Recipient list exceeds its row limit.')
     const cells: string[] = []
-    const cellPattern = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g
-    let cellMatch: RegExpExecArray | null
-    while ((cellMatch = cellPattern.exec(rowMatch[2] ?? '')) !== null) {
-      const attributes = cellMatch[1] ?? ''
-      const address = readXmlAttribute(attributes, 'r')
+    for (const cellElement of iterateChildElements(row.inner)) {
+      const cell = withNamespaces(cellElement, row.namespaces)
+      if (!isElement(cell, 'c', row.namespace)) continue
+      const address = cell.attributes.get('r')
       const column = address ? columnIndexOf(address) : cells.length
       if (column < 0) continue
       if (limits && column >= limits.columns) throw new RangeError('Recipient list exceeds its column limit.')
-      const style = Number(readXmlAttribute(attributes, 's'))
+      const style = Number(cell.attributes.get('s'))
       const value = cellText(
-        cellMatch[2] ?? '',
-        readXmlAttribute(attributes, 't'),
+        cell,
         sharedStrings,
         options.dateStyles.has(style),
         options.date1904,

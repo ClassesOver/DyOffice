@@ -84,6 +84,18 @@ describe('readSheetRows', () => {
     ])
   })
 
+  it.each(['', 's:'])('reads inline recipient names without phonetics or extension text (prefix %j)', async prefix => {
+    const zip = await JSZip.loadAsync(await sharedStringWorkbook())
+    const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    const xml = `<worksheet xmlns="${ns}" xmlns:s="${ns}" xmlns:e="urn:extension"><sheetData>
+      <row r="1"><c t="s"><v>0</v></c></row><row r="2"/>
+      <row r="3"><c t="inlineStr"><is><r><t> 李 </t></r><r><t xml:space="preserve"> 明</t></r>
+        <rPh sb="0" eb="1"><t>lǐ</t></rPh><e:extra><t>ignored</t></e:extra></is></c></row>
+    </sheetData></worksheet>`
+    zip.file('xl/worksheets/sheet1.xml', xml.replace(/<(\/?)(worksheet|sheetData|row|c|is|r|rPh|t|v)(?=[\s/>])/g, `<$1${prefix}$2`))
+    expect(await readSheetRows(await zip.generateAsync({type:'nodebuffer'}))).toEqual([['Name'], [], ['李 明']])
+  })
+
   it('charges each occurrence of a shared string toward the worksheet text limit', async () => {
     const buffer = await sharedStringWorkbook()
     const limits = {

@@ -31,7 +31,10 @@ const MARKUP =
 /// Top-level child elements of an element's inner markup, matched by depth so
 /// nested blocks (an AlternateContent inside a Choice) stay whole.
 export function childElements(inner: string): ChildElement[] {
-  const children: ChildElement[] = []
+  return Array.from(iterateChildElements(inner))
+}
+
+export function* iterateChildElements(inner: string): Generator<ChildElement> {
   let depth = 0
   let open: { name: string; start: number; innerStart: number } | null = null
   for (const match of inner.matchAll(MARKUP)) {
@@ -41,26 +44,25 @@ export function childElements(inner: string): ChildElement[] {
     if (closing) {
       depth -= 1
       if (depth === 0 && open !== null) {
-        children.push({
+        yield {
           name: open.name,
           xml: inner.slice(open.start, at + markup.length),
           start: open.start,
           opening: inner.slice(open.start, open.innerStart),
           inner: inner.slice(open.innerStart, at),
-        })
+        }
         open = null
       }
-      if (depth < 0) return children
+      if (depth < 0) return
       continue
     }
     if (selfClosing) {
-      if (depth === 0) children.push({ name, xml: markup, start: at, opening: markup, inner: '' })
+      if (depth === 0) yield { name, xml: markup, start: at, opening: markup, inner: '' }
       continue
     }
     if (depth === 0) open = { name, start: at, innerStart: at + markup.length }
     depth += 1
   }
-  return children
 }
 
 function localName(name: string): string {

@@ -145,6 +145,8 @@ PowerPoint 从名称超过 180 个字符、末尾为 `.pdf.pptx` 的文稿直接
 
 PDF 页图沿用桌面端的原页码，例如第 12 页为 `报告-p12.jpg`。桌面回归按第 12、7 页的顺序写入并读回了各自的文件。Chromium 将一份文件名长 255 个 UTF-8 字节的三页 PDF 旋转后分别导出 PNG 和 JPG，两个 ZIP 及包内六张图片均按实际文件名写入磁盘。核对了旋转后的 A0 页尺寸、第二页颜色和超大页输出尺寸，并逐字节检查了历史 PDF。`comparison.v2..pdf` 导出的第一页保留了原名末尾的点，文件名为 `comparison.v2.-p1.png`。[桌面导出回归](../../../apps/pdf/tests/export-images.test.ts) [浏览器下载与重开回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
 
+Word 从工作区 XLSX 合并两条同名收件人记录。姓名由富文本片段 `L` 和 `ee` 组成，另带日文注音 `リー`。Chromium 下载的 ZIP 中有 `Lee.docx` 和 `Lee-2.docx`，两份正文均含姓名和各自的收件人代码，未混入注音。组件用带前缀和默认命名空间的工作表另行核对了中文姓名、空白行、保留的空格及扩展节点。[Word 邮件合并成品](../../../apps/web/test/native-docs/roundtrip.test.mjs) [收件人名单读取](../../../packages/xlsx-gateway/tests/read-sheet-rows.test.ts)
+
 Word 邮件合并中，第一封信封已保存但回执丢失，确认原上传后第二封的内容上传又返回 503。Chromium 显示两份文档中已保存一份。此时修改模板并继续，目标文件夹只新增第二封，两封的收件人代码和正文均来自原批次。另一次按收件人分别保存时，在相同的中断位置停止，已完成的第一份保留，随后可用修改后的模板生成标签。[浏览器邮件合并回归](../../../apps/web/test/native-docs/roundtrip.test.mjs)
 
 Word 邮件合并将两条同名收件人记录保存到已有 `lEe.docx` 的工作区文件夹时，Chromium 生成了 `Lee-2.docx` 和 `Lee-3.docx`。根目录已有的 `Lee-3.docx` 不占用目标文件夹的编号。首次保存回执丢失后，重试确认了原上传，已有文档的修订和字节均保留。逐份读取 DOCX 核对了两条收件人代码。下载 ZIP 使用包内编号，两条记录分别保存在 `Lee.docx` 和 `Lee-2.docx`。[浏览器邮件合并回归](../../../apps/web/test/native-docs/roundtrip.test.mjs) [桌面端文件命名回归](../../../apps/docs/tests/merge-output.test.ts)
