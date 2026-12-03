@@ -26,7 +26,7 @@ test('native PDF assistant confines wide content and follows streamed replies un
  t.after(()=>{middle.resolve();last.resolve()})
  let turns=0
  const delta=text=>Buffer.from('data: '+JSON.stringify({choices:[{delta:{content:text}}]})+'\n\n')
- const done=Buffer.from('data: '+JSON.stringify({choices:[{delta:{},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n')
+ const done=Buffer.from('data: '+JSON.stringify({choices:[{delta:{},finish_reason:'stop'}],usage:{prompt_tokens:20,completion_tokens:10}})+'\n\ndata: [DONE]\n\n')
  mockProviderNetwork(t,()=>++turns===1?Readable.from([delta(content),done]):Readable.from((async function*(){
   yield delta(Array.from({length:55},(_,i)=>'Paragraph '+i).join('\n\n'))
   await middle.promise;yield delta('\n\nReading position marker')
@@ -52,6 +52,8 @@ test('native PDF assistant confines wide content and follows streamed replies un
  await assistant.getByRole('textbox',{name:'消息',exact:true}).fill(prompt)
  await assistant.getByRole('button',{name:'发送',exact:true}).click()
  await expect(assistant.getByText('Review complete',{exact:true})).toBeVisible({timeout:30000})
+ await expect(assistant.locator('.ai-message-usage')).toHaveText('↑20 ↓10')
+ await expect(assistant.locator('.ai-composer .ai-usage-chip')).toHaveText('Σ ↑20 ↓10')
  const userMessage=assistant.locator('.ai-msg-user').filter({hasText:'展示核对结果'}).last()
  await expect.poll(()=>userMessage.innerText()).toBe(prompt)
  await expect(userMessage.locator('h1,strong,a,code')).toHaveCount(0)
@@ -93,6 +95,7 @@ test('native PDF assistant confines wide content and follows streamed replies un
   last.resolve()
   await expect(assistant.getByText('Final paragraph',{exact:true})).toBeAttached()
   await expect(replying).toHaveCount(0)
+  await expect(assistant.locator('.ai-composer .ai-usage-chip')).toHaveText('Σ ↑40 ↓20')
   await expect.poll(bottomGap).toBeLessThan(2)
  }finally{middle.resolve();last.resolve()}
  assert.equal((await f.files.openFile(f.alice.token,source.fileId)).file.revision,source.revision)

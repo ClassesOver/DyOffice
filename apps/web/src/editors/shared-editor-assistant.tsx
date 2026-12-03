@@ -1,8 +1,8 @@
-import {bindDocumentHandoff,createAttachmentsSkill,withAttachedSkills,ATTACHMENT_IMAGE_EXTS,type AgentImage,type AttachedSkill} from '@genoffice/agent-core'
+import {addTokenUsage,type AgentTokenUsage,bindDocumentHandoff,createAttachmentsSkill,withAttachedSkills,ATTACHMENT_IMAGE_EXTS,type AgentImage,type AttachedSkill} from '@genoffice/agent-core'
 import {useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
 import {AgentLoop,composeSkills} from '../../../../packages/agent-core/src/index'
 import type {AiPanelPrefs,AiPanelSide} from '@genoffice/ui/ai-panel-prefs'
-import {AI_QUEUE_LABELS,AiQueueStrip,AiTypingIndicator,useChatRunQueue,AiComposer,AiScopeQuote,type AiScopeQuoteData,AiPanelSideButton,AiSkillChips,AiSkillsMenu,Markdown,SentAttachments,useAiPanelResize,useAiPanelPrefs,useAssistantFileHistory,useAssistantFocusRoot,type MarkdownNav,type AiAttachmentLike} from '@genoffice/ui'
+import {AI_QUEUE_LABELS,AiQueueStrip,AiUsageChip,AiTypingIndicator,useChatRunQueue,AiComposer,AiScopeQuote,type AiScopeQuoteData,AiPanelSideButton,AiSkillChips,AiSkillsMenu,Markdown,SentAttachments,useAiPanelResize,useAiPanelPrefs,useAssistantFileHistory,useAssistantFocusRoot,type MarkdownNav,type AiAttachmentLike} from '@genoffice/ui'
 import {GensparkMark,IconNewChat} from '../../../docs/src/renderer/components/icons'
 import {strings as pdfStrings} from '../../../pdf/src/renderer/i18n/strings'
 import {ToolChipList,type ToolActivity} from '../../../pdf/src/renderer/ai/AiPanel'
@@ -16,7 +16,7 @@ type Assistant=Awaited<ReturnType<typeof createEditorAssistant>>
 type DraftFile=AiAttachmentLike&{image?:AgentImage}
 type ComposerDraft={text:string;files:DraftFile[];skills:string[];version:number}
 type AssistantPreset={text:string;nonce:number}
-type ChatItem={id:number;role:'user'|'assistant';text:string;sender?:'dsh';scope?:AiScopeQuoteData|undefined;files?:AiAttachmentLike[];previews?:Record<string,string>;skills?:string[];tools?:ToolActivity[]}
+type ChatItem={id:number;role:'user'|'assistant';text:string;sender?:'dsh';scope?:AiScopeQuoteData|undefined;files?:AiAttachmentLike[];previews?:Record<string,string>;skills?:string[];usage?:AgentTokenUsage;tools?:ToolActivity[]}
 type ImageAttachments=ReadonlyMap<string,{name:string;image:AgentImage}>
 const toolImageAttachments=new WeakMap<AbortSignal,ImageAttachments>()
 function imagePreview(image:AgentImage){
@@ -29,6 +29,7 @@ export function resolveTurnImageAttachment(reference:string,signal?:AbortSignal)
 export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActions,selectionHint,getSelectionQuote,preset,onPresetHandled,widthKey,onMovePanel,onLocalEditDone,assistantNav,imageAttachmentReferences=false}:{assistant:Assistant;lang:'zh'|'en';context?:string;emptyActions?:ReactNode;selectionHint?:ReactNode;getSelectionQuote?:()=>AiScopeQuoteData|undefined;dock?:{collapsed:boolean;setCollapsed(value:boolean):void};preset?:AssistantPreset|null;onPresetHandled?:(preset:AssistantPreset)=>void;widthKey?:string;onMovePanel?:(side:AiPanelSide)=>Promise<AiPanelPrefs>;onLocalEditDone?:()=>void;assistantNav?:MarkdownNav;imageAttachmentReferences?:boolean}){
  const [items,setItems]=useState<ChatItem[]>([]),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
  const [phase,setPhase]=useState<'aiThinking'|'aiWorking'|'aiReplying'>('aiThinking')
+ const [sessionUsage,setSessionUsage]=useState<AgentTokenUsage>()
  const [files,setFiles]=useState<DraftFile[]>([]),[attaching,setAttaching]=useState(false)
  const [dragOver,setDragOver]=useState(false)
  const [skills,setSkills]=useState<string[]>([]),[readingSkills,setReadingSkills]=useState(false)
@@ -97,6 +98,10 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
    // Browser-local attachment handles cannot be recovered after a refresh.
    canCheckpointHarness:()=>!activeFiles.current.length,
    events:{
+    onUsage:usage=>{
+     setSessionUsage(previous=>addTokenUsage(previous,usage))
+     patchReply(last=>({usage:addTokenUsage(last.usage,usage)}))
+    },
     onTurnEnd:()=>setPhase('aiThinking'),
     onText:text=>{if(text){setPhase('aiReplying');recoverableDraft.current=undefined;patchReply(()=>({text}))}},
     onToolStart:call=>{
@@ -356,6 +361,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
  const messages:ReactNode=<>
   {items.map((item,index)=><div data-sender={item.sender} className={`ai-msg ai-msg-${item.role}`} key={item.id}>
    {!!item.tools?.length&&<ToolChipList tools={item.tools} requestRunning={busy&&index===items.length-1}/>}
+   {item.usage&&<div className="ai-message-usage"><AiUsageChip usage={item.usage} lang={lang}/></div>}
    {item.text&&<>
     {item.scope&&<AiScopeQuote scope={item.scope}/>}
     {!!item.files?.length&&<SentAttachments atts={item.files} previews={item.previews??{}}/>}
@@ -408,7 +414,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
     {attaching&&<span role="status">{lang==='zh'?'正在读取附件…':'Reading attachments…'}</span>}
    </div>}
    </>}
-   footerStart={<>{assistant.modelPicker}<AiSkillsMenu lang={lang} listSkills={assistant.api.skillsList} selected={skills} onToggle={toggleSkill} onAddFile={()=>void attach(assistant.api.pickAttachments)} onManage={()=>void assistant.api.openSkillsSettings()}/></>}
+   footerStart={<>{assistant.modelPicker}{sessionUsage&&<AiUsageChip usage={sessionUsage} session lang={lang}/>}<AiSkillsMenu lang={lang} listSkills={assistant.api.skillsList} selected={skills} onToggle={toggleSkill} onAddFile={()=>void attach(assistant.api.pickAttachments)} onManage={()=>void assistant.api.openSkillsSettings()}/></>}
    onPasteFiles={incoming=>void attach(()=>assistant.api.addAttachmentFiles(incoming))} onChange={value=>{draftVersion.current++;setDraft(value)}} onSend={()=>void send()} onStop={stop}/>
   </div>
   {widthKey&&!collapsed&&<div {...handle}/>}

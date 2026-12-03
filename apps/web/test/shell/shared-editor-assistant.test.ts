@@ -27,6 +27,7 @@ test('Office messages stream through the shared assistant transport',async()=>{
  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'总结文档');input.dispatchEvent(new Event('input',{bubbles:true}))})
  await act(async()=>f.host.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.click())
  expect(f.stream).toHaveBeenCalledOnce();expect(f.host.textContent).toContain('流式回答')
+ expect(f.host.querySelector('.ai-usage-chip')).toBeNull()
 })
 
 test('PDF assistant announces model and tool phases throughout the turn',async()=>{
@@ -49,6 +50,29 @@ test('PDF assistant announces model and tool phases throughout the turn',async()
  expect(status()).toBe('Replying')
  await act(async()=>second.onDone())
  expect(status()).toBeUndefined()
+})
+
+test('PDF assistant totals reported usage per reply and across new chats',async()=>{
+ const f=fixture(true)
+ f.stream.mockImplementation((_input,callbacks)=>{
+  const turn=f.stream.mock.calls.length
+  if(turn===1)callbacks.onToolCall({id:'call',name:'delegate_agent_task',input:{instruction:'Read'}})
+  else callbacks.onDelta('Finished')
+  callbacks.onUsage({inputTokens:turn*10,outputTokens:turn})
+  callbacks.onDone()
+  return {cancel(){}}
+ })
+ const render=(nonce:number)=>act(async()=>f.root.render(h(SharedEditorAssistant,{assistant:f.assistant,lang:'en',preset:{text:'Read',nonce}})))
+ await render(1)
+ const reply=()=>f.host.querySelector('.ai-message-usage')?.textContent
+ const total=()=>f.host.querySelector('.ai-composer .ai-usage-chip')?.textContent
+ expect(reply()).toBe('↑30 ↓3')
+ expect(total()).toBe('Σ ↑30 ↓3')
+ await act(async()=>f.host.querySelector<HTMLButtonElement>('[aria-label="New chat"]')!.click())
+ expect(reply()).toBeUndefined()
+ await render(2)
+ expect(reply()).toBe('↑30 ↓3')
+ expect(total()).toBe('Σ ↑60 ↓6')
 })
 
 test('PDF assistant shows the attached picture before and after sending the message',async()=>{
