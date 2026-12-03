@@ -40,7 +40,7 @@ export interface SlidesApplyOptions {
 export interface SlidesApplyView {
   generation: number; stateGeneration: number; canUndo: boolean; canRedo: boolean
   records: Array<{ op: { op: string }; slideId?: string; created?: string[]; after?: unknown }>
-  transaction: { applied: boolean; dryRun?: boolean; plan?: string[]; failures?: Array<{ index: number; error: string }>; records?: Array<{ op: { op: string }; slideId?: string; created?: string[]; after?: unknown }> }
+  transaction: { applied: boolean; dryRun?: boolean; plan?: string[]; failures?: Array<{ index: number; error: string }>; records?: Array<{ op: { op: string }; slideId?: string; elementId?: string; note?: string; created?: string[]; after?: unknown }> }
   count: number; size: { cx: number; cy: number }; slideIds: string[]; paths: string[]; sections: SectionInfo[]
   created: SlidesCreatedEntryView[]
 }

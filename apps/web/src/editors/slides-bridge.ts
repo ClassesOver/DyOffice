@@ -45,7 +45,7 @@ type Recovery = {candidate?:string|undefined;saved?: SaveReceipt; resolve(value:
 /** The server pptx session: pinned to the file revision, fenced by generation. */
 type Session = {fontIds?:string;nameCandidate?:string;authority?:{editorId:string;leaseEpoch:number};revision: string; generation: number; dirty: boolean; size: {cx: number; cy: number}; defaultFont: string; writeProtected: boolean}
 type EditAuthority = NonNullable<Session['authority']>
-type ApplyResponse = {generation: number; dirty: boolean; changed?: number[]; replacementCount?: number; created?: Array<{id:string;slide:number;index:number}>; size?: {cx:number;cy:number}; order?: string[]; index?: number; sections?: SectionInfo[] | null; history?: {canUndo: boolean; canRedo: boolean}; slide?: OpenResult['slides'][number]; transaction?: {applied:boolean;dryRun?:boolean;plan?:string[];failures?:Array<{index:number;error:string}>;records?:Array<{op:{op:string};slidePath?:string;created?:string[];after?:unknown}>}}
+type ApplyResponse = {generation: number; dirty: boolean; changed?: number[]; replacementCount?: number; created?: Array<{id:string;slide:number;index:number}>; size?: {cx:number;cy:number}; order?: string[]; index?: number; sections?: SectionInfo[] | null; history?: {canUndo: boolean; canRedo: boolean}; slide?: OpenResult['slides'][number]; transaction?: {applied:boolean;dryRun?:boolean;plan?:string[];failures?:Array<{index:number;error:string}>;records?:Array<{op:{op:string};slidePath?:string;elementId?:string;note?:string;created?:string[];after?:unknown}>}}
 type HistoryState = {canUndo: boolean; canRedo: boolean}
 const SLIDE_IMAGE_LIMIT = 6990508
 const CLIPBOARD_KEY = 'dyoffice.pptx.clipboard'
@@ -1026,7 +1026,10 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       if (ops.length === 0) return null
       const applied = await applyOps(ops)
       if (!applied?.changed?.includes(input.slideIndex)) return null
-      return {slide: await fetchSlide(input.slideIndex)}
+      const notes = (applied.transaction?.records ?? []).flatMap(record =>
+        record.note ? [`${record.elementId ?? record.op.op}: ${record.note}`] : [],
+      )
+      return {slide: await fetchSlide(input.slideIndex), ...(notes.length ? {notes} : {})}
     },
     async applyTxn(input: ApplyTxnOp): Promise<ApplyTxnResult | null> {
       const raw = await applyOps(input.ops, {isolation:input.isolation,dryRun:input.dryRun})
@@ -1035,7 +1038,13 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       const slides = transaction.applied && !transaction.dryRun ? (await fetchDeck()).slides : undefined
       const records = (transaction.records ?? []).map(record => {
         const page = record.slidePath ? slides?.findIndex(slide => slide.partPath === record.slidePath) ?? -1 : -1
-        return {op:record.op.op,...(page >= 0 ? {target:String(page)} : {}),...(record.created ? {created:record.created} : {})}
+        const target = record.elementId ? `${page}/${record.elementId}` : String(page)
+        return {
+          op: record.op.op,
+          ...(page >= 0 ? {target} : {}),
+          ...(record.note ? {note: record.note} : {}),
+          ...(record.created ? {created: record.created} : {}),
+        }
       })
       return {applied:transaction.applied,...(transaction.dryRun ? {dryRun:true} : {}),...(transaction.plan ? {plan:transaction.plan} : {}),...(transaction.failures ? {failures:transaction.failures} : {}),...(records.length ? {records} : {}),...(slides ? {slides} : {})}
     },

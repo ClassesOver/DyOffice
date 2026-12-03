@@ -38,18 +38,34 @@ test('AI layout audit gets the edited page number after a same-batch slide move'
  const initial=await bridge.api.openPptx(960)
  const result=await bridge.api.applyTxn({ops:[
   {op:'duplicateSlide',target:{slide:0}},
+  {op:'setText',target:{slide:0,el:'e_904989a1'},paragraphs:[{runs:[{text:'First size',fontSize:18}]}]},
+  {op:'setText',target:{slide:0,el:'e_904989a1'},paragraphs:[{runs:[{text:'Changed size',fontSize:12}]}]},
   {op:'setTransform',target:{slide:0,el:'e_904989a1'},box:{x:14000000,y:500000,cx:4000000,cy:1000000}},
   {op:'moveSlide',target:{slide:0},to:1},
  ]})
  assert.equal(result.applied,true,JSON.stringify(result.failures))
  assert.equal(result.slides[1].partPath,initial.slides[0].partPath)
- const editedPage=Number(result.records.find(record=>record.op==='setTransform').target)
+ const [firstText,resized]=result.records.filter(record=>record.op==='setText')
+ assert.equal(firstText.note,undefined)
+ assert.match(resized.note,/font size changed 18pt → 12pt/)
+ assert.equal(resized.target,'1/e_904989a1')
+ assert.equal(result.records.find(record=>record.op==='moveSlide').target,'1')
+ const editedTarget=result.records.find(record=>record.op==='setTransform').target
+ assert.equal(editedTarget,'1/e_904989a1')
+ const editedPage=Number(editedTarget.split('/')[0])
  assert.equal(editedPage,1)
  assert.match(auditSlideLayout(result.slides[editedPage]).join('\n'),/Off slide:/)
  const invalid=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/apply`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:1,ops:[
   {op:'addTable',target:{slide:1},offset:{x:0,y:0,cx:1000000,cy:1000000},rows:1,cols:1,colWidthsEmu:[0]},
  ]}})
  assert.equal(invalid.statusCode,400)
+ const editTitle=runs=>bridge.api.applyEditScript({slideIndex:1,fitWidthPx:960,boxes:[],edits:[
+  {kind:'text',id:'e_904989a1',paragraphs:[{runs}]},
+ ]})
+ const restored=await editTitle([{text:'Restored size',fontSize:18}])
+ assert.equal(restored.notes.length,1)
+ assert.match(restored.notes[0],/^e_904989a1: font size changed 12pt → 18pt/)
+ assert.equal((await editTitle([{text:'Keep this size'}])).notes,undefined)
 })
 
 test('AI rollback routes restore multiple native edits and fence lease, revision and generation',async t=>{

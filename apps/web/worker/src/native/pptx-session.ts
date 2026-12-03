@@ -46,7 +46,7 @@ export interface SlidesCreatedEntry { slide: number; index: number; id: string }
 export interface SlidesApplyResult {
   generation: number; stateGeneration: number; canUndo: boolean; canRedo: boolean
   records: OpRecord[]; slideIds: string[]; paths: string[]; sections: SectionInfo[]; created: SlidesCreatedEntry[]
-  transaction: { applied: boolean; dryRun?: boolean; plan?: string[]; failures?: Array<{ index: number; error: string }>; records?: Array<{op:{op:string};slideId?:string;created?:string[]}> }
+  transaction: SlidesApplyView['transaction']
 }
 export interface SlidesStepResult { generation: number; stateGeneration: number; canUndo: boolean; canRedo: boolean; slides: RenderSlide[]; sections: SectionInfo[] }
 export interface SlidesOutline { count: number; size: SlideSize; slideIds: string[]; paths: string[]; sections: SectionInfo[]; defaultFont?: string; writeProtected?: true }
@@ -1082,11 +1082,13 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
           generation++
           stateGeneration=generation
         }
-        const journal=(result.records ?? []).map(record=>({
-          op:{op:record.op.op},
-          ...(record.slideId ? {slideId:record.slideId} : {}),
-          ...(record.created ? {created:record.created} : {}),
-          ...(record.op.op==='setCustomShows' ? {after:record.after} : {}),
+        const journal=(result.records ?? []).map(entry=>({
+          op:{op:entry.op.op},
+          ...(entry.slideId ? {slideId:entry.slideId} : {}),
+          ...(entry.op.target?.el ? {elementId:entry.op.target.el} : {}),
+          ...(record(entry.after) && typeof entry.after.note==='string' ? {note:entry.after.note} : {}),
+          ...(entry.created ? {created:entry.created} : {}),
+          ...(entry.op.op==='setCustomShows' ? {after:entry.after} : {}),
         }))
         const records=(result.records??[]).map((record,index)=>{
           if(record.op.op==='addPicture'||pictureBulletBase64Length(record.op)>0)return journal[index]!
