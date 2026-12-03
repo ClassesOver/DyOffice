@@ -7,7 +7,7 @@ import {browserAutoSaveDefault} from './browser-autosave-default'
 import {hostError} from '../../../../packages/web-contracts/src/errors.ts'
 import {mapScriptOpsForWidth} from '../../../../packages/pptx-ops/src/ops/script-map.ts'
 import {parsePageSpec} from '../../../../packages/pipelines/src/slides/page-spec-parser.ts'
-import {deleteSlideOps, duplicateSlideOps, planSlideMoves} from '../../../slides/src/shared/slide-selection.ts'
+import {blankSlideOps, deleteSlideOps, duplicateSlideOps, planSlideMoves} from '../../../slides/src/shared/slide-selection.ts'
 import {AUDIO_EXTS,VIDEO_EXTS,WEB_SLIDE_MEDIA_MAX_BYTES,fileExt} from '../../../slides/src/shared/media-kinds.ts'
 import {unplayableAudioCodec} from '../../../slides/src/main/mp4-audio-sniff.ts'
 import {buildPrintDocumentHtml} from '../../../slides/src/shared/print-html.ts'
@@ -1112,7 +1112,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       return {...slideUpdateFrom(raw.order, deck), index: raw.index ?? -1, sections: raw.sections ?? []} as SlideUpdate & {index: number}
     },
     async addBlankSlide(input: AddBlankSlideOp) {
-      const raw = await applyOps([op('addBlankSlide', {target: {slide: input.sourceIndex}})])
+      const raw = await applyOps(blankSlideOps(input.sourceIndex, input.before))
       if (!raw?.order) return null
       const deck = await fetchDeck()
       return {...slideUpdateFrom(raw.order, deck), index: raw.index ?? -1, sections: raw.sections ?? []} as SlideUpdate & {index: number}

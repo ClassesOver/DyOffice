@@ -114,12 +114,13 @@ register({
   },
   apply(op, ctx): OpRecord {
     const { index } = resolveSlide(ctx, op)
-    if (!insertBlankSlide(ctx.opened, index)) {
+    const slide = insertBlankSlide(ctx.opened, index)
+    if (!slide) {
       throw new GuidedError(
         `op "addBlankSlide": a blank slide could not be inserted after ${index}.`,
       )
     }
-    return { op, after: { index: index + 1 } }
+    return { op, created: [slideDurableId(slide)], after: { index: index + 1 } }
   },
 })
 

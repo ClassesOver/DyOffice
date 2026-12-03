@@ -774,6 +774,103 @@ async function shapeCanvas(page,slide,box){
  }
 }
 
+test('PowerPoint inserts a blank slide at the thumbnail gap and selects the new page',{timeout:90_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.addSlide().addText('Original page',{x:1,y:1,w:3,h:1})
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer'}))
+ const thumbs=page.locator('.thumb'),rail=page.locator('.slide-list')
+ const order=()=>page.evaluate(async()=>(await window.slidesApi.getRenderSlides()).map(slide=>slide.partPath))
+ const paths=(...numbers)=>numbers.map(n=>'ppt/slides/slide'+n+'.xml')
+ async function insertAt(x,y){
+  await rail.click({button:'right',position:{x,y}})
+  const reply=page.waitForResponse(r=>r.url().endsWith('/slides/apply'))
+  await page.locator('.ctx-menu').getByRole('button',{name:'New Slide',exact:true}).click()
+  const response=await reply
+  assert.equal(response.status(),200)
+  return response.json()
+ }
+ await expect(thumbs).toHaveCount(1)
+ const first=await insertAt(3,3)
+ await expect.poll(order).toEqual(paths(2,1))
+ await expect(page.locator('.thumb.active[aria-selected="true"] .thumb-num')).toHaveText('1')
+ assert.equal(first.index,0)
+ assert.deepEqual(first.changed,[0])
+ assert.deepEqual(first.created,[{slide:0,index:0,id:'s_2'}])
+ await page.getByRole('button',{name:'Undo',exact:true}).click()
+ await expect.poll(order).toEqual(paths(1))
+ await page.getByRole('button',{name:'Redo',exact:true}).click()
+ await expect.poll(order).toEqual(paths(2,1))
+ const railBox=await rail.boundingBox(),secondBox=await thumbs.nth(1).boundingBox()
+ const middle=await insertAt(3,secondBox.y-railBox.y+2)
+ await expect.poll(order).toEqual(paths(2,3,1))
+ assert.equal(middle.index,1)
+ await expect(page.locator('.thumb.active .thumb-num')).toHaveText('2')
+ const last=await insertAt(3,railBox.height-5)
+ await expect.poll(order).toEqual(paths(2,3,1,4))
+ assert.equal(last.index,3)
+ await expect(page.locator('.thumb.active .thumb-num')).toHaveText('4')
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const head=await revision()
+ const saved=await openIsolatedPptxSession({fileId:id,revision:head,bytes:await f.files.readFile(f.alice.token,id,head)},{unsafeTestOnly:true})
+ try{
+  assert.deepEqual((await saved.outline(0)).paths,paths(2,3,1,4))
+  const slides=await saved.renderAll(0)
+  const text=slides.map(s=>s.nodes.flatMap(n=>n.text?.lines.flatMap(l=>l.runs.map(r=>r.text))??[]).join(''))
+  assert.deepEqual(text,['','','Original page',''])
+ }finally{saved.close()}
+ await page.reload()
+ await expect(page.locator('.app-main')).toBeVisible({timeout:45_000})
+ await expect(thumbs).toHaveCount(4)
+ await expect.poll(order).toEqual(paths(2,3,1,4))
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+})
+
+test('Summary Zoom precedes the first section in a deck with only a custom title layout',{timeout:90_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.defineSlideMaster({title:'Company chapter',objects:[{placeholder:{options:{name:'Chapter heading',type:'title',x:1,y:1,w:7,h:1},text:''}}]})
+ for(const section of ['Opening topics','Appendix'])deck.addSection({title:section})
+ for(const [i,title] of ['Intro','Details','Backup'].entries()){
+  deck.addSlide({masterName:'Company chapter',sectionTitle:i<2?'Opening topics':'Appendix'}).addText(title,{placeholder:'Chapter heading'})
+ }
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer'}))
+ const thumbs=page.locator('.thumb')
+ await expect(thumbs).toHaveCount(3)
+ const sections=()=>page.evaluate(()=>window.slidesApi.getSections())
+ const initial=await sections()
+ assert.deepEqual(initial.map(s=>s.name),['Opening topics','Appendix'])
+ await page.getByRole('button',{name:'Insert',exact:true}).click()
+ await page.getByRole('button',{name:'Zoom',exact:true}).click()
+ await page.getByRole('button',{name:'Summary Zoom',exact:true}).click()
+ const dialog=page.getByRole('dialog',{name:'Summary Zoom'})
+ await expect(dialog.locator('.zoom-dlg-item[aria-pressed="true"]')).toHaveCount(2)
+ await dialog.getByRole('button',{name:'Insert',exact:true}).click()
+ await expect(thumbs).toHaveCount(4)
+ await expect(page.locator('.thumb.active .thumb-num')).toHaveText('1')
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ await page.reload()
+ await expect(page.locator('.app-main')).toBeVisible({timeout:45_000})
+ await expect(thumbs).toHaveCount(4)
+ const saved=await page.evaluate(async()=>{
+  const slides=await window.slidesApi.getRenderSlides()
+  return {order:slides.map(s=>s.partPath),pictures:slides.map(s=>s.nodes.filter(n=>n.type==='picture').length),
+   targets:(await window.slidesApi.getSlideLinks(0)).map(l=>l.target.slideIndex),
+   layouts:(await window.slidesApi.getLayouts()).layouts.map(l=>l.name)}
+ })
+ assert.deepEqual(saved.order,[4,1,2,3].map(n=>'ppt/slides/slide'+n+'.xml'))
+ assert.deepEqual(saved.pictures,[2,0,0,0])
+ assert.deepEqual(saved.targets,[1,3])
+ assert.deepEqual(saved.layouts,['DEFAULT','Company chapter'])
+ const [summary,...originalSections]=await sections()
+ assert.equal(summary.name,'Summary Section')
+ assert.deepEqual(summary.slideIndices,[0])
+ assert.deepEqual(originalSections,initial.map(s=>({...s,slideIndices:s.slideIndices.map(i=>i+1)})))
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+})
+
 test('PowerPoint Summary Zoom creates a reusable Title and Content layout and links the original slides',{timeout:90_000},async t=>{
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
  deck.layout='LAYOUT_WIDE'

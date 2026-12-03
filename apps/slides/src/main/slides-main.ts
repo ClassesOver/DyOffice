@@ -267,7 +267,7 @@ import type {
   SetEffectsPatch,
 } from '../shared/ipc'
 import { DECK_LINK_PROTOCOLS } from '../shared/run-link'
-import { deleteSlideOps, duplicateSlideOps, planSlideMoves } from '../shared/slide-selection'
+import { blankSlideOps, deleteSlideOps, duplicateSlideOps, planSlideMoves } from '../shared/slide-selection'
 import { buildPrintDocumentHtml, printPageSizeIn } from '../shared/print-html'
 
 import { tm } from './i18n-main'
@@ -2803,14 +2803,7 @@ export function registerSlidesIpc(): void {
     if (!session) return null
     const before = session.opened.deck.slides.map((s) => s.path)
     const r = sessionTxn(session, {
-      ops: [
-        { op: 'addBlankSlide', target: { slide: op.sourceIndex } },
-        // ops are validated against the pre-transaction deck, so move the existing
-        // source slide down past the new one rather than targeting the new index
-        ...(op.before
-          ? [{ op: 'moveSlide', target: { slide: op.sourceIndex }, to: op.sourceIndex + 1 }]
-          : []),
-      ],
+      ops: blankSlideOps(op.sourceIndex, op.before),
     })
     if (!r) return null
     session.fitWidthPx = op.fitWidthPx
