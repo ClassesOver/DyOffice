@@ -40,9 +40,10 @@ export function registerAssistantAttachmentRoutes(app:FastifyInstance,options:{s
      throw error
     }finally{reply.raw.removeListener('close',onClose)}
    }
-   const parsed=await parseBytesToText(workbook?'converted.xlsx':name,workbook??bytes,{maxChars:MAX_TEXT_CHARS})
+   // Read one overflow character plus the final line separator counted by the Office extractors.
+   const parsed=await parseBytesToText(workbook?'converted.xlsx':name,workbook??bytes,{maxChars:MAX_TEXT_CHARS+2})
    const text=parsed.text??''
-   return {ok:parsed.ok,kind:parsed.kind,...(parsed.mime?{mime:parsed.mime}:{}),...(parsed.error?{error:parsed.error}:{}),...(parsed.ok&&parsed.kind==='text'?{text:text.slice(0,MAX_TEXT_CHARS),totalChars:text.length,truncated:text.length>=MAX_TEXT_CHARS}:{})}
+   return {ok:parsed.ok,kind:parsed.kind,...(parsed.mime?{mime:parsed.mime}:{}),...(parsed.error?{error:parsed.error}:{}),...(parsed.ok&&parsed.kind==='text'?{text:text.slice(0,MAX_TEXT_CHARS),totalChars:text.length,truncated:text.length>MAX_TEXT_CHARS}:{})}
   })
  })
 }
