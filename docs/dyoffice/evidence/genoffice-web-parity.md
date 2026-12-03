@@ -12,6 +12,19 @@
 
 ## 四格式核心保存与重开复验
 
+### 同一候选的编辑、下载与界面主题复验
+
+四个编辑器均由产品提交 `fe0eb2889` 重新构建。环境为 Node.js 26.14.0、Chromium 151.0.7922.34 和 PostgreSQL 16.16，依赖锁文件 SHA-256 为 `2469b420f23d06a8b37f2948bb93426f5d0349b006a9470a531e038cfaa67361`。共核对 22 个定向场景，按实际执行的子场景计数，同一场景复跑只计一次。PDF 助手使用模拟模型。
+
+| 格式 | 已核对的成品及操作 |
+| --- | --- |
+| Word | 段落、表格、样式和批注保存重开，保留无关部件。浅色、深色界面导出的 DOCX 均保存红色页面背景 `FF0000`。另验证保存期间继续输入、标签页接管、回执丢失、离线重连和取消下载后重试。[Word 回归](../../../apps/web/test/native-docs/roundtrip.test.mjs) |
+| Excel | Node 引擎和由同一源码构建的 Rust 1.93.1 引擎分别在浅色、深色界面下通过，Rust 可执行文件 SHA-256 为 `7700ae9e3551e671c28984ae8aa3f65ac3386362a6d03a64c0087108fc0d6416`。两种主题的下载文件与服务器修订字节相同，重开后 `A2=21.25`、`B2=A2*2` 且结果为 `42.5`，图表数据和颜色 `4472C4`、绘图部件及历史原件均经过核对。[Excel 回归](../../../apps/web/test/native-sheets/entry.test.mjs) |
+| PowerPoint | 核对可编辑形状、链接、动画、图表、另存副本及回执确认。两种主题下检查形状填充色、重新编辑和 PNG/JPEG 导出。综合用例首次在另存副本时显示失败，同一构建的两次独立复跑均通过，首次失败原因尚未定位。[保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [主题与导出](../../../apps/web/test/native-slides/image-export.test.mjs) |
+| PDF | 普通页面和旋转裁切页面各用同一份原始字节在两种主题下添加表单勾选。保存下载并重开后，两种主题的逐页 PDFium 像素哈希一致，未编辑页与原件一致。另验证页序调整后的表单、文字与图片编辑、保存回执恢复。[PDF 回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) |
+
+### 其他定向复验
+
 Word 和 PowerPoint 的“重新生成”沿用上一条问题的技能和附件。Chromium 先发送带文件和技能的问题，再为下一条草稿选择另一项技能。点击重新生成后，模拟模型收到原问题和原技能正文，消息显示原附件名称，输入框内的草稿及其技能保留，文件修订号保持一致。[Word 和 PowerPoint 重新生成回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)
 
 PDF 助手的失败消息可在用户另写草稿时重试。Chromium 中选中 “Selected text” 并提问，模拟连接失败后改选其他文字，再输入另一条问题。点击原消息的 Retry 后，模型请求和消息引用仍使用原选区，另一条问题留在输入框，PDF 修订号和原件字节保持一致。失败原因显示在对应问题旁。组件测试让两个不同问题先后失败，再重试第一条，第二条的问题、失败原因和草稿仍保留。另覆盖首次失败前已开始编辑、连续两次失败和原消息没有选区的情况。[PDF 浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) [助手组件回归](../../../apps/web/test/shell/shared-editor-assistant.test.ts)
