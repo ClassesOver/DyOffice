@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+Word 和 PowerPoint 的“重新生成”沿用上一条问题的技能和附件。Chromium 先发送带文件和技能的问题，再为下一条草稿选择另一项技能。点击重新生成后，模拟模型收到原问题和原技能正文，消息显示原附件名称，输入框内的草稿及其技能保留，文件修订号保持一致。[Word 和 PowerPoint 重新生成回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)
+
 PDF 助手的失败消息可在用户另写草稿时重试。Chromium 中选中 “Selected text” 并提问，模拟连接失败后改选其他文字，再输入另一条问题。点击原消息的 Retry 后，模型请求和消息引用仍使用原选区，另一条问题留在输入框，PDF 修订号和原件字节保持一致。组件测试另覆盖首次失败前已开始编辑、连续两次失败和原消息没有选区的情况。[PDF 浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) [助手组件回归](../../../apps/web/test/shell/shared-editor-assistant.test.ts)
 
 PDF 助手正在回复时也能为排队消息添加附件。Chromium 在第一条请求等待期间粘贴两个文本文件，按 Enter 排队，再输入下一条草稿。模拟模型调用网页实际提供的 `read_attachment`，按索引读到第二个文件的正文；下一条草稿保留，刷新后仍能查看排队消息所附空文件的名称和大小。[PDF 浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)

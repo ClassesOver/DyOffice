@@ -81,6 +81,16 @@ async function verifyQueuedDraft(page,panel,composer,format){
    await expect(panel.locator('.ai-msg-user').filter({hasText:'Queued question'}).locator('.ai-msg-scope')).toContainText('A2:B3')
   }
   await expect(composer).toHaveValue('Unsent next question')
+  if(format==='docx'||format==='pptx'){
+   await panel.getByRole('button',{name:'重新生成',exact:true}).click()
+   await expect.poll(()=>requests.length).toBe(3)
+   assert.match(requests[2],/Queued question/)
+   assert.match(requests[2],/QUEUE-SKILL-INSTRUCTION/)
+   assert.doesNotMatch(requests[2],/NEXT-DRAFT-INSTRUCTION|Unsent next question/)
+   await expect(panel.locator('.ai-msg-user').last()).toContainText('queue.txt')
+   await expect(composer).toHaveValue('Unsent next question')
+   await expect(panel.locator('.ai-skill-chips:not(.ai-skill-chips-sent)')).toHaveText(nextSkill.name)
+  }
  }finally{
   release()
   await page.unroute('**/api/v1/ai/turns',simulate)

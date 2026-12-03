@@ -603,11 +603,7 @@ export function AiPanel({
   attachmentsRef.current = attachments
   const attachedSkillsRef = useRef(attachedSkills)
   attachedSkillsRef.current = attachedSkills
-  /** attachments consumed by the most recent send — retry resends the same set */
-  const lastAttachmentsRef = useRef<AttachmentMeta[]>([])
   const runImagesRef = useRef<RunAttachmentImages>(new Map())
-  /** the scope quote of the last send, so a retry reuses it instead of re-reading the live selection */
-  const lastScopeRef = useRef<AiScopeQuoteData | undefined>(undefined)
   /** composer attachments plus everything already sent this session (deduped by path) */
   const availableAttachments = (): AttachmentMeta[] => {
     const seen = new Set<string>()
@@ -633,8 +629,13 @@ export function AiPanel({
   /** document state before the run's first edit — attached to the turn's final
       segment at run end (mid-turn segments never show the action toolbar) */
   const runSnapshotRef = useRef<PmNode | null>(null)
-  /** last sent instruction, for one-click retry */
-  const lastInstructionRef = useRef('')
+  const lastMessageRef = useRef<{
+    instruction: string
+    displayInstruction: string
+    attachments: AttachmentMeta[]
+    skills: string[]
+    scope: AiScopeQuoteData | undefined
+  } | undefined>(undefined)
   /** Tool activity of the whole run (with args/output, accumulated across turns) — for full
       transcript persistence, and so persisting needn't do side effects inside a setState updater */
   const runToolsRef = useRef<
@@ -1320,7 +1321,6 @@ export function AiPanel({
       ]
       setAttachments([])
     }
-    lastAttachmentsRef.current = sentAtts
     // skills ride with this one message only: the chips clear like attachments do
     if (!preserveComposer && sentSkills.length > 0) setAttachedSkills([])
     // the queue batch and the continue action carry their own display text: no selection quote
@@ -1330,11 +1330,10 @@ export function AiPanel({
         : displayInstruction === instruction
           ? selectionScopeQuote()
           : undefined
-    lastScopeRef.current = scope
+    lastMessageRef.current = {instruction, displayInstruction, attachments: sentAtts, skills: sentSkills, scope}
     // the popover input / composer own the DOM selection now: keep the targeted range visible until the run ends
     if (scope) setInactiveSelectionShown(editor, true)
     instructionRef.current = instruction
-    lastInstructionRef.current = instruction
     runToolsRef.current = []
     runSnapshotRef.current = null
     runUsageRef.current = undefined
@@ -1488,13 +1487,10 @@ export function AiPanel({
     runWith(instruction, display)
   }
 
-  const retry = () =>
-    runWith(
-      lastInstructionRef.current,
-      lastInstructionRef.current,
-      lastAttachmentsRef.current,
-      lastScopeRef.current ?? null,
-    )
+  const retry = () => {
+    const message = lastMessageRef.current
+    if (message) runWith(message.instruction, message.displayInstruction, message.attachments, message.scope ?? null, message.skills, true)
+  }
 
   const continueRun = () => runWith(DOCS_CONTINUE_INSTRUCTION, t('aiContinue'))
 
@@ -1538,6 +1534,7 @@ export function AiPanel({
     abandonWriter()
     loopRef.current?.reset()
     setBusy(false)
+    lastMessageRef.current = undefined
     setChat([])
     // Restored history is painted above the live turn: without this the
     // previous conversation survives "New chat" on screen (#195).
@@ -1863,7 +1860,7 @@ export function AiPanel({
                       )}
                     </button>
                   )}
-                  {isLast && !busy && lastInstructionRef.current && (
+                  {isLast && !busy && lastMessageRef.current && (
                     <button
                       className="ai-msg-tool-btn"
                       onClick={retry}

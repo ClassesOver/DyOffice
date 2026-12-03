@@ -508,6 +508,7 @@ export function AiPanel({
 
   const instructionRef = useRef('')
   const lastInstructionRef = useRef('')
+  const lastSkillsRef = useRef<string[]>([])
   /** Paired with lastInstructionRef: keeps the bubble showing only the user's request on retries */
   const lastDisplayTextRef = useRef<string | undefined>(undefined)
   /** Mirror of the last turn's (the final reply's turn) tool activity — used when persisting the assistant message,
@@ -1781,7 +1782,8 @@ export function AiPanel({
     assistantRunTokenRef.current = runToken
     runStartingRef.current = true
     setRecoveryError('')
-    if (!opts?.handoff && !opts?.queuedSkills) setInput('')
+    const preserveComposer = opts?.handoff || opts?.queuedSkills || opts?.retry
+    if (!preserveComposer) setInput('')
     // The message consumes the composer attachments: they ride along (echoed on the
     // bubble, images multimodal, files via the files skill) and the composer clears.
     const sentAtts = opts?.attachments ?? attachmentsRef.current
@@ -1792,9 +1794,10 @@ export function AiPanel({
     }
     lastAttachmentsRef.current = sentAtts
     // skills ride with this one message only: the chips clear like attachments do
-    const sentSkills = opts?.queuedSkills ?? (opts?.attachSkills ? attachedSkillsRef.current : [])
+    const sentSkills = opts?.retry ? lastSkillsRef.current : opts?.queuedSkills ?? (opts?.attachSkills ? attachedSkillsRef.current : [])
+    lastSkillsRef.current = sentSkills
     if (opts?.attachSkills && sentSkills.length > 0) setAttachedSkills([])
-    if (!opts?.queuedSkills) inputEditedSinceRunRef.current = false
+    if (!preserveComposer) inputEditedSinceRunRef.current = false
     instructionRef.current = instruction
     lastInstructionRef.current = instruction
     lastDisplayTextRef.current = displayText
@@ -1930,6 +1933,7 @@ export function AiPanel({
       runStartingRef.current = true
       instructionRef.current = instruction
       lastInstructionRef.current = instruction
+      lastSkillsRef.current = []
       lastDisplayTextRef.current = undefined
       lastTurnToolsRef.current = []
       runToolsRef.current = []
@@ -2215,6 +2219,8 @@ export function AiPanel({
     qcAbortRef.current?.abort()
     loopRef.current?.reset()
     setBusy(false)
+    lastInstructionRef.current = ''
+    lastSkillsRef.current = []
     setChat([])
     // Same as docs (#195): the restored transcript is painted above the live
     // turn, so it must clear too — otherwise the old conversation survives.
