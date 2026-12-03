@@ -121,12 +121,13 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
   async function connectChannel(){
     try{await channel!.start();return channel!.connected()&&!channel!.error()}catch{return false}
   }
-  const initialConnection=channel?connectChannel():undefined
+  let latestConnection=channel?connectChannel():undefined
   function ChannelConnection(){
     const [state,setState]=useState<'connecting'|'connected'|'failed'>('connecting')
     const connect=useCallback(async()=>{
       setState('connecting')
-      setState(await connectChannel()?'connected':'failed')
+      latestConnection=connectChannel()
+      setState(await latestConnection?'connected':'failed')
     },[])
     useEffect(()=>{
       const unsubscribe=channel!.subscribe(()=>{
@@ -135,7 +136,7 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
         else if(!channel!.snapshot())setState('failed')
       })
       let active=true
-      void initialConnection!.then(ok=>{if(active)setState(ok&&channel!.connected()&&!channel!.error()?'connected':'failed')})
+      void latestConnection!.then(ok=>{if(active)setState(ok&&channel!.connected()&&!channel!.error()?'connected':'failed')})
       return()=>{active=false;unsubscribe()}
     },[])
     if(state==='connected')return null
