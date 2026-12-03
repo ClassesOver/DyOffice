@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {Button,Card} from 'antd'
 import {booleanCellValue,normalizeCellText,sharedStringAt} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-worksheet-xml'
 import JSZip from 'jszip'
+import {wordPreview} from './word-preview'
 import {readCellNumberFormatCodes} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-style-read'
 import {relsPathFor,resolveRelTarget} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-drawing-add'
 import {resolveWorkbookSheetTarget,workbookPartPath} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-workbook-parts'
@@ -97,7 +98,7 @@ function previewCellValue(cell:Element,shared:string[],formats:(string|undefined
 }
 
 type PreviewRow={number?:number;values:string[]}
-type PreviewPage={name:string;rows:PreviewRow[];columns?:number[];headers?:string[];caption?:string;notice?:string}
+type PreviewPage={name:string;rows:PreviewRow[];word?:ReturnType<typeof wordPreview>;columns?:number[];headers?:string[];caption?:string;notice?:string}
 function cachedPoints(container:Element|undefined){
  const points=new Map<number,string>()
  if(!container)return points
@@ -146,7 +147,7 @@ export function resolvePreviewContentUrl(fileId:string,metadata:Metadata){
  if(metadata?.file?.fileId!==fileId||typeof revision!=='string'||!revision||metadata.downloadEndpoint!==expected)throw Error('文件版本地址无效。')
  return expected
 }
-export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):Promise<PreviewPage[]>{
+export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'pptx'):Promise<PreviewPage[]>{
  if(bytes.byteLength>16*1024*1024)throw Error('预览文件超过限制，请下载原件。')
  const zip=await JSZip.loadAsync(bytes),entries=Object.values(zip.files)
  if(entries.length>512)throw Error('文档条目过多，请下载原件。')
@@ -168,6 +169,17 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
   return document
  }
  async function xml(path:string){return parseXml(await xmlText(path))}
+ if(format==='docx'){
+  const rels=await xml('_rels/.rels')
+  let path='word/document.xml'
+  if(rels){
+   const main=previewElements(rels,'relationships','Relationship').find(item=>previewNamespaces.relationshipIds.some(ns=>item.getAttribute('Type')===ns+'/officeDocument'))
+   const target=main?.getAttribute('Target')
+   if(!target||main?.getAttribute('TargetMode')==='External')throw Error('Word 正文索引无效。')
+   path=resolveRelTarget('',target)
+  }
+  return [{name:'正文',rows:[],word:wordPreview(await xml(path))}]
+ }
  async function relatedPart(source:string,node:Element|undefined,kind:'drawing'|'chart'){
   if(!node)return null
   const id=previewNamespaces.relationshipIds.map(ns=>node.getAttributeNS(ns,'id')).find(Boolean)
@@ -300,7 +312,6 @@ export function DocumentPreview({fileId,name,format,request,sourceRevision}:{fil
     if(sourceRevision!==undefined&&metadata.file.revision!==sourceRevision)throw new CitedRevisionChanged()
     if(signal.aborted)return
     setUrl(endpoint)
-    if(format==='docx')throw Error('当前 Word 编辑器未启用，请下载原件。')
     const bytes=await previewBytes(endpoint,16*1024*1024,signal)
     if(signal.aborted)return
     setPhase('rendering')
@@ -333,18 +344,18 @@ export function DocumentPreview({fileId,name,format,request,sourceRevision}:{fil
    <section className="document-preview-main" style={{height:'100%',overflow:'auto',padding:24}}>
     <Card title={name} extra={url&&<Button href={url} download={name}>下载原件</Button>}>
      <DocumentNotifications key={fileId} items={[
-      {id:'preview-mode',level:'info',title:'只读预览',message:'仅提取文本与缓存数值，不执行公式或外部连接，不保证原始排版。每张工作表最多显示 200 行、200 列。'},
+      {id:'preview-mode',level:'info',title:'只读预览',message:format==='docx'?'显示正文段落和表格中的文字。': '仅提取文本与缓存数值，不执行公式或外部连接，不保证原始排版。每张工作表最多显示 200 行、200 列。'},
       ...(error?[{id:'preview-error',level:'error' as const,title:'预览未完成',message:error,actions:!citationExpired&&<Button disabled={busy} onClick={retry}>重新加载预览</Button>}]:[]),
      ]}/>
      {pages.map((page,index)=><Card key={index} title={page.name} style={{marginTop:16}}>
-      <div style={{overflow:'auto'}}>{page.notice?<p>{page.notice}</p>:<table>
+      <div style={{overflow:'auto'}}>{page.word??(page.notice?<p>{page.notice}</p>:<table>
        {page.caption&&<caption>{page.caption}</caption>}
        {page.headers?<thead><tr>{page.headers.map(header=><th key={header} scope="col">{header}</th>)}</tr></thead>:format==='xlsx'&&<thead><tr><th aria-hidden="true"/>{Array.from({length:Math.max(0,...page.rows.map(row=>row.values.length))},(_,column)=><th key={column} scope="col">{columnLabel(page.columns?.[column]??column)}</th>)}</tr></thead>}
        <tbody>{page.rows.map((row,rowIndex)=><tr key={rowIndex}>
         {row.number!==undefined&&<th scope="row">{row.number}</th>}
         {row.values.map((value,column)=><td key={column} style={{border:'1px solid var(--border)',padding:'6px 10px',whiteSpace:'pre-wrap'}}>{value}</td>)}
        </tr>)}</tbody>
-      </table>}</div>
+      </table>)}</div>
      </Card>)}
     </Card>
    </section>

@@ -469,6 +469,37 @@ test('read-only presentation preview keeps formatted runs and line breaks in the
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
 })
 
+test('read-only Word preview shows the current revision text and table without the native editor',{skip:!built,timeout:45000},async t=>{
+ const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+36
+ const origin='http://localhost:'+port
+ const f=await fileFixture(t,{origin,localShellDirectory:officeBrowserAsset('local-shell')})
+ const zip=await JSZip.loadAsync(await docxBytes())
+ const part='word/document.xml'
+ const doc=await zip.file(part).async('string')
+ assert.ok(doc.includes('<w:body>'))
+ zip.file(part,doc.replace('<w:body>',`<w:body><w:p><w:del w:id="0" w:author="Editor"><w:r><w:delText>Previous estimate</w:delText></w:r></w:del>
+  <w:ins w:id="1" w:author="Editor"><w:r><w:t>Current forecast</w:t></w:r></w:ins></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Q4 total</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`))
+ const bytes=await zip.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,bytes,'Forecast.docx')
+ await f.app.listen({port,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage()
+ await stubHomeHero(page)
+ await page.goto(origin)
+ await page.getByLabel('用户名',{exact:true}).fill('alice')
+ await page.getByLabel('密码',{exact:true}).fill(password)
+ await page.getByRole('button',{name:'登录',exact:true}).click()
+ await expect(page.locator('.home')).toBeVisible()
+ const content='/api/v1/files/'+file.fileId+'/content?revision='+file.revision
+ await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
+ const article=page.getByRole('article',{name:'Word 正文'})
+ await expect(article.getByText('Current forecast',{exact:true})).toBeVisible()
+ await expect(article.getByRole('cell',{name:'Q4 total'})).toBeVisible()
+ await expect(article).not.toContainText('Previous estimate')
+ await expect(page.locator('.document-preview-main a[download]')).toHaveAttribute('href',content)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
+})
+
 test('workspace accepts Ctrl+O as soon as Home mounts after sign-in',{skip:!built,timeout:30000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+14
  const origin='http://localhost:'+port

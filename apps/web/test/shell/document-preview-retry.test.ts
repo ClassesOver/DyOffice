@@ -6,7 +6,7 @@ import {DocumentPreview} from '../../src/shell/DocumentPreview'
 let root:Root,host:HTMLDivElement
 const metadata=(revision='r1')=>({file:{fileId:'a',revision},downloadEndpoint:`/api/v1/files/a/content?revision=${revision}`})
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.restoreAllMocks()})
-async function mount(request:()=>Promise<ReturnType<typeof metadata>>,sourceRevision?:string,format:'xlsx'|'pptx'='xlsx'){Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});host=document.createElement('div');document.body.append(host);root=createRoot(host);await act(async()=>root.render(h(DocumentPreview,{fileId:'a',name:'a.'+format,format,request,sourceRevision})))}
+async function mount(request:()=>Promise<ReturnType<typeof metadata>>,sourceRevision?:string,format:'docx'|'xlsx'|'pptx'='xlsx'){Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});host=document.createElement('div');document.body.append(host);root=createRoot(host);await act(async()=>root.render(h(DocumentPreview,{fileId:'a',name:'a.'+format,format,request,sourceRevision})))}
 const retry=()=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='重新加载预览')!
 async function bytes(){const zip=new JSZip();zip.file('xl/worksheets/sheet1.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c r="A1"><v>42</v></c></row></sheetData></worksheet>');return zip.generateAsync({type:'uint8array'})}
 test.each(['metadata','content'])('a failed %s request can retry the latest revision without closing the tab',async stage=>{
@@ -55,6 +55,23 @@ test('retrying a citation after the source changes never offers the newer bytes'
  expect(host.querySelector('a')).toBeNull()
  expect(retry()).toBeUndefined()
  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+test.each(['http://schemas.openxmlformats.org/wordprocessingml/2006/main','http://purl.oclc.org/ooxml/wordprocessingml/main'])('Word preview displays current paragraphs and table cells (%s)',async ns=>{
+ const zip=new JSZip()
+ zip.file('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="main" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/report.xml"/></Relationships>')
+ zip.file('word/report.xml',`<x:document xmlns:x="${ns}"><x:body>
+ <x:p><x:r><x:t>原文</x:t><x:tab/></x:r><x:del><x:r><x:delText>删除</x:delText></x:r></x:del><x:ins><x:r><x:t>新增</x:t></x:r></x:ins><x:moveFrom><x:r><x:t>移出</x:t></x:r></x:moveFrom>
+ <x:hyperlink><x:r><x:br/><x:t>链接</x:t></x:r></x:hyperlink><x:r><x:rPr><x:vanish/></x:rPr><x:t>隐藏</x:t></x:r></x:p>
+ <x:tbl><x:tr><x:trPr><x:del/></x:trPr><x:tc><x:p><x:r><x:t>删除行</x:t></x:r></x:p></x:tc></x:tr><x:tr><x:tc><x:p><x:r><x:instrText>指令</x:instrText><x:t>项目</x:t></x:r></x:p></x:tc><x:tc><x:p><x:r><x:t>金额</x:t></x:r></x:p></x:tc></x:tr></x:tbl>
+ <x:p><x:moveTo><x:r><x:t>结尾</x:t></x:r></x:moveTo></x:p></x:body></x:document>`)
+ vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
+ await mount(async()=>metadata(),undefined,'docx')
+ await vi.waitFor(()=>expect(host.querySelector('article')).not.toBeNull())
+ expect([...host.querySelectorAll('article > p')].map(p=>p.textContent)).toEqual(['原文\t新增\n链接','结尾'])
+ expect([...host.querySelectorAll('article td')].map(c=>c.textContent)).toEqual(['项目','金额'])
+ expect(host.querySelector('article a')).toBeNull()
+ expect(host.textContent).not.toMatch(/删除|移出|隐藏|指令/)
 })
 
 test('a sparse sheet displays the original row numbers and column letters',async()=>{
