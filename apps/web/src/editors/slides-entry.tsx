@@ -1,3 +1,4 @@
+import {applyBrowserEditorTheme} from './browser-editor-theme'
 import { imageDirectoryPicker } from './page-image-folder'
 import {subscribeBrowserDocumentCommands,workspaceOpenAction} from './browser-document-command'
 import {createDraftCopyAuthority,draftCopyParentActive} from './draft-copy-authority'
@@ -68,8 +69,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
   if (opened.format !== 'pptx') throw new Error(messages.zh.failed)
   const prefs = await host.getPreferences(), locale = prefs.language === 'en' ? 'en' : 'zh', text = messages[locale]
   setModuleLang(locale); document.documentElement.lang = locale
-  if (prefs.theme === 'system') delete document.documentElement.dataset.theme
-  else document.documentElement.dataset.theme = prefs.theme
+  applyBrowserEditorTheme(document.documentElement,prefs)
   let screenRecordingActive=false
   let changed = () => {}, editor: SlidesEditorHandle | null = null, disposed = false, closing=false
   const chinese=locale==='zh'

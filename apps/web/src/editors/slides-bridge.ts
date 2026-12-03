@@ -1,3 +1,4 @@
+import {browserEditorTheme} from './browser-editor-theme'
 import {shapeFillPatch, shapeStrokePatch} from '../../../slides/src/shared/shape-format'
 import {WEB_EMBEDDED_FONT_LIMITS} from '../../../slides/src/shared/embedded-font-limits'
 import {isSelfContainedGlb,WEB_MODEL3D_MAX_BYTES} from '../../../slides/src/shared/model3d-glb'
@@ -27,7 +28,7 @@ import {subscribeBrowserDocumentCommands} from './browser-document-command'
 import {createDocumentImageApi} from './web-ai-media-api.ts'
 import type {AiPanelPrefs} from '@genoffice/ui'
 import type {
-  SlidesApi, OpenResult, SlideUpdate, SectionInfo, CustomShowInfo, UiTheme, ApplyTxnOp, ApplyTxnResult,
+  SlidesApi, OpenResult, SlideUpdate, SectionInfo, CustomShowInfo, ApplyTxnOp, ApplyTxnResult,
   AiSettings, TransitionKind, ShowTiming, GetLayoutsResult, SlideComment, AnimationItem, ShapeKey,
   ApplyEditScriptOp,
   EditTextOp, AddImageBytesOp, AddSlideOp, AddBlankSlideOp, MoveSlideOp, AddElementOp, DeleteElementOp,
@@ -820,15 +821,16 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     }catch{/* the next renderer refresh can retry font synchronization */}
   }
 
+  const {getTheme,onThemeChanged} = browserEditorTheme(prefs)
   const api = {
     getLanguage: async () => prefs.language === 'en' ? 'en' as const : 'zh' as const,
-    getTheme: async (): Promise<UiTheme> => prefs.theme,
+    getTheme, onThemeChanged,
     ...browserAutoSaveDefault(prefs),
     getAiPanelPrefs: async (): Promise<AiPanelPrefs> => ({side: 'left', fontSize: 'default', customFontSize: 14, spellcheck: true, showAiSidebar: false, showAiAskTrigger: true} as AiPanelPrefs),
     setAiPanelPrefs: async (patch: Partial<AiPanelPrefs>) => ({side: 'left', fontSize: 'default', customFontSize: 14, spellcheck: true, showAiSidebar: false, showAiAskTrigger: true, ...patch} as AiPanelPrefs),
     getAiSettings: async () => ({provider: 'genspark', providers: {}}) as unknown as AiSettings,
     setAiSettings: async () => {},
-    onLanguageChanged: noEvent, onThemeChanged: noEvent,
+    onLanguageChanged: noEvent,
     onAiPanelPrefsChanged: noEvent, onAiSettingsChanged: noEvent,
     onChromePressed: noEvent, onFontsChanged: noEvent, onRenamed: noEvent,
     onMenuCommand(listener:Parameters<SlidesApi['onMenuCommand']>[0]){

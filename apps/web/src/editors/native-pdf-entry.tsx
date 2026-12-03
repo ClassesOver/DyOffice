@@ -55,6 +55,7 @@ import '@genoffice/ui/screentip.css'
 import '@genoffice/ui/ribbon-collapse.css'
 import '../../../pdf/src/renderer/styles.css'
 import '@genoffice/ui/ai-panel-prefs.css'
+import {applyBrowserEditorTheme,browserEditorTheme} from './browser-editor-theme'
 import {browserEditorAuthor} from './browser-editor-author'
 import {installBrowserAssistantPreferences} from './browser-assistant-appearance'
 import './native-pdf-assistant.css'
@@ -77,6 +78,11 @@ async function mount(){
  const language=prefs?.language==='en'?'en':'zh'
  const copyText=pdfWorkspaceCopyStrings[language]
  const confirmSaveOutcome=messages[language].retry
+ if(prefs){
+  document.documentElement.lang=prefs.language
+  applyBrowserEditorTheme(document.documentElement,prefs)
+ }
+ const {getTheme,onThemeChanged}=browserEditorTheme(prefs??{theme:'system'})
  const appearance=await installBrowserAssistantPreferences(prefs)
  const lastZoomStorage={
   getItem:(key:string)=>account?localStorage.getItem(`${key}:${account.join(':')}`):null,
@@ -88,11 +94,6 @@ async function mount(){
   grant.inspectSignatureMarker(bytes,encrypted)
   const {inspectNativePdf}=await import('./native-pdf-edit-restriction')
   return inspectNativePdf(bytes,encrypted,prefs?.language??'zh')
- }
- if(prefs){
-  document.documentElement.lang=prefs.language
-  if(prefs.theme==='system')delete document.documentElement.dataset.theme
-  else document.documentElement.dataset.theme=prefs.theme
  }
  const author=browserEditorAuthor(prefs??{})
  const effectiveAuthor=(name:string)=>name.trim().replace(/\s+/g,' ')||accountName
@@ -145,6 +146,7 @@ async function mount(){
   ...grant.api,...certificate,...createBrowserPdfSavedSignatures(grant.accountIdentity,browserActions.signal),
   getUsername:async()=>guest?accountName:effectiveAuthor(await author.getAuthorName()),
   onUsernameChanged:guest?unsubscribe:handler=>author.onAuthorNameChanged(name=>handler(effectiveAuthor(name))),
+  getTheme,onThemeChanged,
   getDefaultZoom:async()=>prefs?.pdfDefaultZoom??'width',
   listEditFonts:empty,listPrinters:empty,
   onLanguageChanged:unsubscribe,onFileRenamed:unsubscribe,onSaveAsFlow:unsubscribe,

@@ -159,6 +159,7 @@ function applyWorkspaceEditorPreferences(saved:Awaited<ReturnType<typeof prefere
  for(const tab of documentTabs.renderedDocuments()){
   const root=nativeFrame(surface(tab.id))?.contentDocument?.documentElement
   if(root){
+   applyBrowserEditorTheme(root,saved)
    publishBrowserAssistantPreferences(root,saved)
    publishBrowserAutoSaveDefault(root,saved)
    if(tab.format==='docx'||tab.format==='xlsx'||tab.format==='pdf')publishBrowserAuthor(root,saved)
@@ -175,14 +176,7 @@ async function saveWorkspacePreferences(patch:Parameters<typeof preferences.upda
  const saved=await preferences.updatePreferences(patch)
  const updateTheme=patch.documentTheme!==undefined||patch.theme!==undefined
  const updateAssistantPreferences=patch.showAssistant!==undefined||ASSISTANT_PREFERENCES_FIELDS.some(field=>patch[field]!==undefined)
- if(updateTheme){
-  for(const tab of documentTabs.renderedDocuments()){
-   const root=nativeFrame(surface(tab.id))?.contentDocument?.documentElement
-   if(!root)continue
-   if(tab.format==='docx'||tab.format==='xlsx')applyBrowserEditorTheme(root,saved)
-  }
- }
- if(updateAssistantPreferences||patch.autoSave!==undefined||patch.authorName!==undefined){
+ if(updateTheme||updateAssistantPreferences||patch.autoSave!==undefined||patch.authorName!==undefined){
   assistantPreferenceSync?.saved()
   applyWorkspaceEditorPreferences(saved)
  }

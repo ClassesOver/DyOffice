@@ -673,7 +673,7 @@ for(const family of ['OpenDocument','legacy Office','Hancom'])test(`workspace co
  }
 })
 
-test('workspace document theme updates the open Word and Excel canvases without saving either file',{skip:!built,timeout:120000},async t=>{
+test('workspace interface theme updates four open editors and document theme updates the Word and Excel canvases',{skip:!built,timeout:120000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+6
  const origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
  await f.preferences.update(f.alice.token,{language:'en',theme:'dark',documentTheme:'light',showAssistant:false})
@@ -684,15 +684,18 @@ test('workspace document theme updates the open Word and Excel canvases without 
  f.cleanup.unshift(()=>sheets.close())
  const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,
   origin,csrfKey:f.csrfKey,objectStore:f.objects,localShellDirectory:officeBrowserAsset('local-shell'),nativeDocsDirectory:officeBrowserAsset('docs'),
-  nativeSheetsDirectory:officeBrowserAsset('sheets'),...sheets,
+  nativeSheetsDirectory:officeBrowserAsset('sheets'),...sheets,nativePdfDirectory:officeBrowserAsset('pdf'),nativeSlidesDirectory:officeBrowserAsset('slides'),
+  slidesHost:{openSession(input){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}},
  })
  f.cleanup.unshift(()=>app.close())
  await app.listen({port,host:'127.0.0.1'})
- const originals=[await docxBytes(),await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url))]
+ const pdf=await PDFDocument.create();pdf.addPage([320,240]).drawText('Theme check')
+ const originals=[await docxBytes(),await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url)),await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)),Buffer.from(await pdf.save())]
  const files=[]
- for(const [index,name] of ['theme.docx','theme.xlsx'].entries())files.push((await importFile(f,f.alice.token,originals[index],name)).file)
+ for(const [index,name] of ['theme.docx','theme.xlsx','theme.pptx','theme.pdf'].entries())files.push((await importFile(f,f.alice.token,originals[index],name)).file)
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
- const page=await browser.newPage()
+ const context=await browser.newContext({colorScheme:'light'})
+ const page=await context.newPage()
  await stubHomeHero(page)
  await page.goto(origin)
  await page.getByLabel('用户名',{exact:true}).fill('alice')
@@ -700,10 +703,10 @@ test('workspace document theme updates the open Word and Excel canvases without 
  await page.getByRole('button',{name:'登录',exact:true}).click()
  await expect(page.locator('.home')).toBeVisible()
  const frame=id=>page.frameLocator(`iframe[data-document-id="${id}"]`)
- for(const file of files){
+ for(const [index,file] of files.entries()){
   await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
   await expect(frame(file.fileId).locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
-  await expect(frame(file.fileId).locator('html')).toHaveAttribute('data-doc-theme','light')
+  if(index<2)await expect(frame(file.fileId).locator('html')).toHaveAttribute('data-doc-theme','light')
   await expect(frame(file.fileId).locator('html')).toHaveAttribute('data-theme','dark')
  }
  const word=frame(files[0].fileId).locator('.workspace').first(),excel=frame(files[1].fileId).locator('html')
@@ -724,8 +727,19 @@ test('workspace document theme updates the open Word and Excel canvases without 
   await expect(settings).toContainText('个人偏好已保存')
   await settings.getByRole('button',{name:'关闭个人设置',exact:true}).click()
  }
+ const standaloneFile=(await importFile(f,f.alice.token,originals[3],'standalone-theme.pdf')).file
+ const standalone=await context.newPage()
+ await standalone.goto(origin+'/native-pdf/?fileId='+standaloneFile.fileId)
+ const standaloneRoot=standalone.locator('html')
+ await expect(standaloneRoot).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ await expect(standaloneRoot).toHaveAttribute('data-theme','dark')
+ await standalone.evaluate(()=>window.pdfApi.onThemeChanged(theme=>{document.documentElement.dataset.observedTheme=theme}))
  await setTheme('dark',true)
+ await expect(standaloneRoot).toHaveAttribute('data-observed-theme','light')
  await expect(page.locator('html')).toHaveAttribute('data-theme','light')
+ for(const file of files)await expect(frame(file.fileId).locator('html')).toHaveAttribute('data-theme','light')
+ assert.equal(await frame(files[2].fileId).locator('html').evaluate(()=>window.slidesApi.getTheme()),'light')
+ assert.equal(await frame(files[3].fileId).locator('html').evaluate(()=>window.pdfApi.getTheme()),'light')
  await expect(word).toHaveClass(/page-dark/)
  await expect(excel).toHaveClass(/univer-dark/)
  await setTheme('follow')
