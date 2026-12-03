@@ -72,7 +72,7 @@ test('XLSX exports only the current sheet as a UTF-8 CSV without saving the work
  const filename=warning.getByRole('textbox',{name:'文件名',exact:true})
  await expect(filename).toHaveValue('销售.csv',{timeout:5000})
  await filename.fill('本月收入 🧾.CSV')
- const [saved]=await Promise.all([page.waitForEvent('download',{timeout:20000}),warning.getByRole('button',{name:'继续保存为 CSV',exact:true}).click()])
+ const [saved]=await Promise.all([page.waitForEvent('download',{timeout:20000}),warning.getByRole('button',{name:'下载 CSV',exact:true}).click()])
  assert.equal(saved.suggestedFilename(),'本月收入 🧾.csv')
  const bytes=await readFile(await saved.path())
  const expected='\uFEFF"项目,名称",数量\r\n"收入""甲""",42\r\n加粗项目,"第一行\n第二行\n"\r\n"上行\n""下行""","金额\n总计"\r\n'

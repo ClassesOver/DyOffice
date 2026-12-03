@@ -4,8 +4,14 @@ type CreateApi={createDocument:(input:WorkbookCreateDocumentRequest)=>Promise<Wo
 type CsvRequest={type:'csv';title:string;content:string}
 type CsvChoice='csv'|'xlsx'|'cancel'
 type DownloadPlatform={document:Pick<Document,'createElement'|'body'>;url:Pick<typeof URL,'createObjectURL'|'revokeObjectURL'>;schedule?:(callback:()=>void)=>unknown}
-type CsvDecision = { choice: CsvChoice; name?: string }
-interface CsvDialogOptions { language: string; offerXlsx: boolean; proposedName?: string; signal: AbortSignal | undefined }
+type CsvAction = CsvChoice | 'file'
+type CsvDecision = { choice: CsvChoice; name?: string; saveToFile?: boolean }
+type CsvFilePicker = (options: {
+ suggestedName: string
+ types: {description: string; accept: Record<string,string[]>}[]
+ excludeAcceptAllOption: boolean
+}) => Promise<FileSystemFileHandle>
+interface CsvDialogOptions { language: string; offerXlsx: boolean; offerFile?: boolean; proposedName?: string; signal: AbortSignal | undefined }
 
 function csvTitle(title: string): string {
  const cleaned = title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\p{Cs}]/gu, '_').trim()
@@ -14,7 +20,7 @@ function csvTitle(title: string): string {
  return cleaned.slice(0, read).replace(/^[.\s]+|[.\s]+$/g, '') || 'Untitled'
 }
 
-function chooseCsvExport(message: string, {language, offerXlsx, proposedName, signal}: CsvDialogOptions): Promise<CsvDecision> {
+function chooseCsvExport(message: string, {language, offerXlsx, offerFile, proposedName, signal}: CsvDialogOptions): Promise<CsvDecision> {
  if (signal?.aborted) return Promise.resolve({choice:'cancel'})
  const en = language === 'en'
  const dialog = document.createElement('dialog')
@@ -39,22 +45,30 @@ function chooseCsvExport(message: string, {language, offerXlsx, proposedName, si
  }
  const actions = document.createElement('div')
  actions.className = 'web-csv-export-actions web-ai-naming-actions'
- const choices: CsvChoice[] = offerXlsx ? ['xlsx','csv','cancel'] : ['csv','cancel']
- const labels = en ? {xlsx:'Save as .xlsx',csv:'Continue as CSV',cancel:'Cancel'} : {xlsx:'另存为 .xlsx',csv:'继续保存为 CSV',cancel:'取消'}
+ const choices: CsvAction[] = []
+ if (offerXlsx) choices.push('xlsx')
+ choices.push('csv')
+ if (offerFile) choices.push('file')
+ choices.push('cancel')
+ const labels = en
+  ? {file:'Save CSV as…',xlsx:'Save as .xlsx',csv:filename ? 'Download CSV' : 'Continue as CSV',cancel:'Cancel'}
+  : {file:'另存为 CSV…',xlsx:'另存为 .xlsx',csv:filename ? '下载 CSV' : '继续保存为 CSV',cancel:'取消'}
  return new Promise((resolve, reject) => {
-  const finish = (choice: CsvChoice) => {
+  const finish = (choice: CsvChoice, saveToFile = false) => {
    signal?.removeEventListener('abort', cancel)
    dialog.removeEventListener('close', cancel)
    dialog.close()
    dialog.remove()
-   resolve({choice, ...(choice === 'csv' && filename ? {name:filename.value.trim()} : {})})
+   resolve({choice, ...(saveToFile ? {saveToFile} : {}), ...(choice === 'csv' && filename ? {name:filename.value.trim()} : {})})
   }
   const cancel = () => finish('cancel')
   for (const choice of choices) {
    const button = document.createElement('button')
-   button.type = choice === 'csv' ? 'submit' : 'button'
+   const submit = choice === 'csv' || choice === 'file'
+   button.type = submit ? 'submit' : 'button'
+   button.value = choice
    button.textContent = labels[choice]
-   if (choice !== 'csv') button.onclick = () => finish(choice)
+   if (!submit) button.onclick = () => finish(choice)
    actions.append(button)
   }
   form.onsubmit = event => {
@@ -64,7 +78,7 @@ function chooseCsvExport(message: string, {language, offerXlsx, proposedName, si
     filename.reportValidity()
     return
    }
-   finish('csv')
+   finish('csv', event.submitter instanceof HTMLButtonElement && event.submitter.value === 'file')
   }
   if (filename) filename.oninput = () => filename.setCustomValidity('')
   form.append(actions)
@@ -101,21 +115,53 @@ export function downloadWebCsv(input:CsvRequest,platform:DownloadPlatform={docum
  }
 }
 
-export function createWebWorkbookDocumentApi<T extends CreateApi>(base:T,downloadCsv:(input:CsvRequest)=>Promise<void>,{language='zh',signal,chooseCsvExport:choose=chooseCsvExport}:{language?:string;signal?:AbortSignal;chooseCsvExport?:typeof chooseCsvExport}={}){
+async function saveCsvFile(
+ picker: CsvFilePicker, suggestedName: string, content: string, canExport: () => boolean,
+): Promise<WorkbookExportCsvResult> {
+ let file: FileSystemFileHandle
+ try {
+  file = await picker.call(globalThis, {
+   suggestedName, types:[{description:'CSV', accept:{'text/csv':['.csv']}}], excludeAcceptAllOption:true,
+  })
+ } catch (error) {
+  if (error instanceof DOMException && error.name === 'AbortError') return {canceled:true}
+  throw error
+ }
+ if (!canExport()) return {canceled:true}
+ const stream = await file.createWritable()
+ let committed = false
+ try {
+  if (!canExport()) return {canceled:true}
+  await stream.write(content)
+  if (!canExport()) return {canceled:true}
+  await stream.close()
+  committed = true
+  return {canceled:false,path:file.name}
+ } finally {
+  if (!committed) await stream.abort().catch(() => {})
+ }
+}
+
+export function createWebWorkbookDocumentApi<T extends CreateApi>(base:T,downloadCsv:(input:CsvRequest)=>Promise<void>,{language='zh',signal,canExport=()=>true,chooseCsvExport:choose=chooseCsvExport}:{language?:string;signal?:AbortSignal;canExport?:()=>boolean;chooseCsvExport?:typeof chooseCsvExport}={}){
  return {
   ...base,
   async exportCsv(input:WorkbookExportCsvRequest):Promise<WorkbookExportCsvResult>{
    const request=workbookExportCsvRequestSchema.parse(input)
    if(request.targetPath!==undefined)throw new Error('Desktop paths are unavailable in the Web editor.')
+   const active=()=>!signal?.aborted && canExport()
+   if(!active())return {canceled:true}
+   const picker=(globalThis as typeof globalThis & {showSaveFilePicker?:CsvFilePicker}).showSaveFilePicker
    const warning=language==='en'
-    ? `CSV loses formatting.${request.hasFormulas?' Formulas will be exported as values.':''}${request.activeSheetName?` Only the active sheet (${request.activeSheetName}) will be exported.`:''} Continue downloading CSV?`
-    : `CSV 不保留格式。${request.hasFormulas?'公式将导出为计算后的数值。':''}${request.activeSheetName?`仅导出当前工作表（${request.activeSheetName}）。`:''}是否继续下载 CSV？`
+    ? `CSV loses formatting.${request.hasFormulas?' Formulas will be exported as values.':''}${request.activeSheetName?` Only the active sheet (${request.activeSheetName}) will be exported.`:''} Continue exporting CSV?`
+    : `CSV 不保留格式。${request.hasFormulas?'公式将导出为计算后的数值。':''}${request.activeSheetName?`仅导出当前工作表（${request.activeSheetName}）。`:''}是否继续导出 CSV？`
    const suggested=csvTitle(request.fileName.replace(/\.csv$/i,''))+'.csv'
-   const {choice,name}=await choose(warning,{language,offerXlsx:request.hasFormulas,proposedName:suggested,signal})
-   if(signal?.aborted||choice==='cancel')return {canceled:true}
+   const {choice,name,saveToFile}=await choose(warning,{language,offerFile:typeof picker==='function',offerXlsx:request.hasFormulas,proposedName:suggested,signal})
+   if(!active()||choice==='cancel')return {canceled:true}
    if(choice==='xlsx')return {canceled:true,saveAsXlsxInstead:true}
    const title=csvTitle((name??suggested).replace(/\.csv$/i,''))
-   await downloadCsv({type:'csv',title,content:'\uFEFF'+request.content})
+   const content='\uFEFF'+request.content
+   if(saveToFile && picker)return saveCsvFile(picker,title+'.csv',content,active)
+   await downloadCsv({type:'csv',title,content})
    return {canceled:false,path:`${title}.csv`}
   },
  }

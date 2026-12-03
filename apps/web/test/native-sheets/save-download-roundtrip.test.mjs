@@ -239,11 +239,71 @@ test('XLSX CSV export includes the active cell edit and its dependent formula wi
  await expect(dialog).toContainText('Formulas will be exported as values')
  const [download]=await Promise.all([
   page.waitForEvent('download'),
-  dialog.getByRole('button',{name:'Continue as CSV',exact:true}).click(),
+  dialog.getByRole('button',{name:'Download CSV',exact:true}).click(),
  ])
  const csv=await readFile(await download.path(),'utf8')
  assert.deepEqual(csv.split('\r\n')[1].split(',').slice(0,2),['21.25','42.5'])
  assert.deepEqual(await cellValues(),[21.25,42.5])
+ const {file}=f.opened
+ assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),f.original)
+})
+
+test('XLSX saves the active sheet to a selected CSV file and retries a failed overwrite', {timeout:120000}, async t=>{
+ const f=await fixture(t,false,false,await readReplay()),{page}=f
+ const destination='实际导出.csv'
+ await page.evaluate(async name=>{
+  const directory=await navigator.storage.getDirectory()
+  const file=await directory.getFileHandle(name,{create:true})
+  const stream=await file.createWritable()
+  await stream.write('existing CSV')
+  await stream.close()
+  window.showSaveFilePicker=async options=>{
+   window.csvPick={options,activated:navigator.userActivation.isActive,canSleep:window.dyofficeEditorCanSleep()}
+   if(window.csvMode==='cancel')throw new DOMException('Cancelled','AbortError')
+   if(window.csvMode!=='fail')return file
+   return {name:file.name,async createWritable(){
+    const writer=await file.createWritable()
+    return {async write(bytes){await writer.write(bytes);throw Error('Disk full')},abort:()=>writer.abort(),close:()=>writer.close()}
+   }}
+  }
+  window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A2').setValue(21.25)
+ },destination)
+ const fileBytes=async()=>Buffer.from(await page.evaluate(async name=>{
+  const file=await (await navigator.storage.getDirectory()).getFileHandle(name)
+  return Array.from(new Uint8Array(await (await file.getFile()).arrayBuffer()))
+ },destination))
+ const dialog=page.getByRole('dialog',{name:'Export current sheet as CSV'})
+ const ask=async()=>{
+  await page.getByRole('button',{name:'Export active sheet as CSV',exact:true}).click()
+  await expect(dialog).toContainText('Formulas will be exported as values')
+ }
+ async function save(mode){
+  await page.evaluate(mode=>{window.csvMode=mode},mode)
+  await ask()
+  await dialog.getByLabel('File name',{exact:true}).fill('销售/汇总')
+  await dialog.getByRole('button',{name:'Save CSV as…',exact:true}).click({timeout:5000})
+ }
+ const downloads=[]
+ page.on('download',file=>downloads.push(file.suggestedFilename()))
+ await save('cancel')
+ await expect(page.locator('.status-msg')).toContainText(/cancel/i)
+ assert.equal((await fileBytes()).toString(),'existing CSV')
+ assert.deepEqual(await page.evaluate(()=>[window.csvPick.activated,window.csvPick.canSleep,window.csvPick.options.suggestedName,window.csvPick.options.types[0].accept]),[true,false,'销售_汇总.csv',{'text/csv':['.csv']}])
+ await save('fail')
+ await expect(page.locator('.status-msg')).toHaveText('Disk full')
+ assert.equal((await fileBytes()).toString(),'existing CSV')
+ await save('success')
+ await expect(page.locator('.status-msg')).toContainText(destination)
+ const bytes=await fileBytes()
+ assert.deepEqual([...bytes.subarray(0,3)],[239,187,191])
+ assert.deepEqual(bytes.toString('utf8').split('\r\n')[1].split(',').slice(0,2),['21.25','42.5'])
+ assert.deepEqual(downloads,[])
+ await page.evaluate(()=>{window.showSaveFilePicker=undefined})
+ await ask()
+ await expect(dialog.getByRole('button',{name:'Save CSV as…'})).toHaveCount(0)
+ const [download]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Download CSV'}).click()])
+ assert.deepEqual(await readFile(await download.path()),bytes)
  const {file}=f.opened
  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),f.original)
@@ -267,7 +327,7 @@ test('XLSX browser CSV bridge confirms loss and downloads current values without
  const [download,result]=await Promise.all([
   f.page.waitForEvent('download',{timeout:30_000}),
   exportCsv(),
-  dialog.getByRole('button',{name:'Continue as CSV',exact:true}).click(),
+  dialog.getByRole('button',{name:'Download CSV',exact:true}).click(),
  ])
  assert.deepEqual(result,{canceled:false,path:'工作表.csv'})
  assert.equal(download.suggestedFilename(),'工作表.csv')

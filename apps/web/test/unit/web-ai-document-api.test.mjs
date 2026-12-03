@@ -60,3 +60,24 @@ test('CSV names fit the download name byte limit and preserve complete character
  assert.deepEqual(await api.exportCsv({fileName:'Report.csv',content:'',hasFormulas:false}),{canceled:false,path:expected})
  assert.equal(downloaded+'.csv',expected)
 })
+
+test('CSV file export discards a staged overwrite if document access changes during the write',async t=>{
+ const picker=Object.getOwnPropertyDescriptor(globalThis,'showSaveFilePicker')
+ t.after(()=>{
+  if(picker)Object.defineProperty(globalThis,'showSaveFilePicker',picker)
+  else delete globalThis.showSaveFilePicker
+ })
+ const calls=[]
+ let readable=true
+ Object.defineProperty(globalThis,'showSaveFilePicker',{configurable:true,value:async()=>({
+  name:'Report.csv',async createWritable(){return {
+   async write(value){calls.push(value);readable=false},
+   async close(){calls.push('close')},async abort(){calls.push('abort')},
+  }},
+ })})
+ const api=createWebWorkbookDocumentApi({},async()=>assert.fail('Unexpected download'),{
+  canExport:()=>readable,chooseCsvExport:async()=>({choice:'csv',saveToFile:true}),
+ })
+ assert.deepEqual(await api.exportCsv({fileName:'Report.csv',content:'42',hasFormulas:false}),{canceled:true})
+ assert.deepEqual(calls,['\uFEFF42','abort'])
+})
