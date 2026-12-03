@@ -77,8 +77,9 @@ export function createLocalShellClient(send:typeof fetch=fetch) {
     postOnClose(path:string,body:unknown){
      if(stamp!==generation||authTransition||!isLocalApiPath(path))return
      // Start synchronously on pagehide. The editor disposes its ordinary requests immediately afterward.
+     const binary=body instanceof Blob
      void send(path,{method:'POST',credentials:'same-origin',redirect:'error',keepalive:true,
-       headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify(body)})
+       headers:{'Content-Type':binary?'application/octet-stream':'application/json','X-CSRF-Token':csrfToken},body:binary?body:JSON.stringify(body)})
        .then(response=>response.body?.cancel()).catch(()=>{})
     },
     async request<T=unknown>(path:string,method='GET',body?:unknown,requestSignal?:AbortSignal,encryptedFormat?:EncryptedOfficeFormat){

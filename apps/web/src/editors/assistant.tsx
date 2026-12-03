@@ -39,15 +39,15 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
     const visible=(nodes:ReactNode):ReactNode[]=>Children.toArray(nodes).flatMap(node=>
       isValidElement<{children?:ReactNode;className?:string}>(node)&&node.type===Fragment?visible(node.props.children):
       (messages.length>0||hasHandoff)&&isValidElement<{className?:string}>(node)&&node.props.className?.includes('ai-chat-empty')?[]:[node])
-    // Native rows reuse their indices after a switch. Reset the feed's ordering with the thread.
-    return <AssistantTeamConversation key={fileChat?.viewKey()} client={workspace} lang={lang()} accountName={name}>
-      {messages.map(m=><div key={m.turnId+':'+m.role} data-sender={m.sender} className={'ai-msg ai-msg-'+m.role} dir="auto">
+    const fileMessages=messages.map(m=><div key={m.turnId+':'+m.role} data-sender={m.sender} className={'ai-msg ai-msg-'+m.role} dir="auto">
         {!!m.attachments?.length&&<SentAttachments atts={m.attachments.map((attachment,index)=>({...attachment,path:m.turnId+':'+index}))} previews={{}}/>}
         {m.text
           ? m.role==='assistant'?<Markdown text={m.text} navs={navs}/>:<span style={{whiteSpace:'pre-wrap'}}>{m.text}</span>
           : m.state==='streaming'?(lang()==='zh'?'正在思考…':'Thinking…'):null}
         {m.state==='failed'&&<small className="assistant-reply-status">{lang()==='zh'?'未完成':'Not completed'}</small>}
-      </div>)}
+      </div>)
+    // Native rows reuse their indices after a switch. Reset the feed's ordering with the thread.
+    return <AssistantTeamConversation key={fileChat?.viewKey()} client={workspace} lang={lang()} accountName={name} fileMessages={fileMessages}>
       {format!=='docx'&&channelOptions&&<DocumentHandoffMessages fileId={channelOptions.fileId}/>}{visible(children)}
     </AssistantTeamConversation>
   }

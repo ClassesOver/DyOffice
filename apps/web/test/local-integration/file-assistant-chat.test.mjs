@@ -230,3 +230,36 @@ test('an unload interruption preserves the last shared text and leaves a concurr
     assert.throws(()=>sync(phone,[invalid]),error=>error.statusCode===400)
   }
 })
+
+test('a closing editor commits a completed reply once to its original thread',async t=>{
+  const f=await fileFixture(t)
+  const {file:{fileId}}=await importFile(f,f.alice.token,await docxBytes())
+  const token=f.alice.token,turnId=randomUUID()
+  const csrf=createCsrfService({db:f.db,deploymentId:f.deploymentId,origin,key:f.csrfKey})
+  const finish=(id,bytes,seq=4,proof=csrf.sessionToken(token))=>f.app.inject({method:'POST',
+    url:'/api/v1/files/'+fileId+'/assistant-chat/'+id+'/complete?thread=0&seq='+seq,
+    headers:{origin,cookie:SESSION_COOKIE+'='+token,'x-csrf-token':proof,'content-type':'application/octet-stream'},payload:bytes})
+  const sync=body=>f.files.syncAssistantChat(token,fileId,body)
+  await sync({thread:0,updates:[{turnId,role:'user',state:'done',seq:0,text:'Question'},
+    {turnId,role:'assistant',state:'streaming',seq:3,text:'Partial'}]})
+  await sync({thread:0,newThread:true})
+  const answer='文'.repeat(23998)+'🌐',bytes=Buffer.from(answer,'utf16le')
+  assert.equal((await finish(turnId,bytes,4,'invalid')).statusCode,403)
+  assert.equal((await finish(turnId,Buffer.alloc(1))).statusCode,400)
+  assert.equal((await finish(turnId,Buffer.alloc(48002))).statusCode,413)
+  assert.equal((await finish(randomUUID(),bytes)).statusCode,204)
+  assert.equal((await finish(turnId,bytes)).statusCode,204)
+  assert.equal((await finish(turnId,Buffer.from('late retry','utf16le'),5)).statusCode,204)
+  const archived=(await sync({})).messages
+  assert.equal(archived.length,2)
+  assert.equal(archived[1].state,'done')
+  assert.ok(archived[1].text===answer)
+  assert.deepEqual((await sync({thread:null})).messages,[])
+
+  const empty=randomUUID()
+  await sync({thread:0,updates:[{turnId:empty,role:'user',state:'done',seq:0,text:'Another question'},
+    {turnId:empty,role:'assistant',state:'streaming',seq:1,text:''}]})
+  assert.equal((await finish(empty,Buffer.alloc(0))).statusCode,204)
+  const last=(await sync({})).messages.at(-1)
+  assert.deepEqual([last.turnId,last.state,last.text],[empty,'done',''])
+})

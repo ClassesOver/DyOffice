@@ -345,11 +345,13 @@ export function AssistantTeamConversation({
   client,
   lang,
   accountName,
+  fileMessages = [],
   children,
 }: {
   client: AssistantWorkspaceClient
   lang: 'zh' | 'en'
   accountName?: string
+  fileMessages?: readonly ReactElement[]
   children: ReactNode
 }) {
   const snapshot = useWorkspace(client),
@@ -371,10 +373,11 @@ export function AssistantTeamConversation({
         node.props.className?.includes('ai-chat-empty')
       ),
   )
-  const items: { id: string; node: ReactNode }[] = native.map((node, index) => ({
+  const fileRows = fileMessages.map(node => ({ id: 'file:' + node.key, node, fromFile: true }))
+  const items: { id: string; node: ReactNode; fromFile?: boolean }[] = [...fileRows, ...native.map((node, index) => ({
     id: 'office:' + (isValidElement(node) ? (node.key ?? index) : index),
     node,
-  }))
+  }))]
   for (const task of [...snapshot.conversationTasks].reverse())
     items.push({
       id: task.id,
@@ -383,6 +386,12 @@ export function AssistantTeamConversation({
   for (const item of items)
     if (!order.current.has(item.id)) order.current.set(item.id, next.current++)
   items.sort((a, b) => order.current.get(a.id)! - order.current.get(b.id)!)
+  // A later page can restore an earlier reply. Fill file-message slots in server order
+  // while keeping the native editor rows and team tasks at their existing positions.
+  let fileIndex = 0
+  for (let i = 0; i < items.length; i++) {
+    if (items[i]!.fromFile) items[i] = fileRows[fileIndex++]!
+  }
   // Reveal a task once per "view in conversation" request; returning to the
   // chat tab later must not pull focus off the tab or composer.
   const handledRequest = useRef(0)

@@ -169,10 +169,19 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     if(!closed&&!verifyBeforeWrite&&postOnClose){
       for(const view of pending){
         if(view.id===null)continue
-        // Send only explicit interruptions. A resumable turn can outlive the editor.
-        const updates=[...view.outbox.values()]
-          .filter(m=>m.role==='assistant'&&m.state==='failed')
-          .map(({turnId,role,state,seq})=>({turnId,role,state,seq}))
+        const updates=[]
+        for(const message of view.outbox.values()){
+          if(message.role!=='assistant')continue
+          const {turnId,state,seq}=message
+          if(state==='failed')updates.push({turnId,role:message.role,state,seq})
+          if(state==='done'){
+            // UTF-16LE fits even a 24,000-code-unit reply within the browser's 64 KiB keepalive budget.
+            const bytes=new DataView(new ArrayBuffer(2*message.text.length))
+            for(let i=0;i<message.text.length;i++)bytes.setUint16(2*i,message.text.charCodeAt(i),true)
+            postOnClose(path+'/'+turnId+'/complete?thread='+view.id+'&seq='+seq,new Blob([bytes.buffer]))
+          }
+        }
+        // A resumable turn may still be running on another device.
         for(let index=0;index<updates.length;index+=8){
           postOnClose(path,{thread:view.id,after:cursor,updates:updates.slice(index,index+8)})
         }

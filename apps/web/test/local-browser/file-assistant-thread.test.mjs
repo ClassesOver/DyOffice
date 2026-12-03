@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
 import {PDFDocument} from 'pdf-lib'
 import {expect} from '@playwright/test'
 import {buildLocalApp} from '../../server/src/app.ts'
@@ -21,7 +22,9 @@ test('desktop and mobile continue the same Office thread, including after New ch
  await app.listen({port:43563,host:'127.0.0.1'})
  const browser=await launchTestBrowser()
  f.cleanup.unshift(()=>browser.close())
- const prompts=['First desk question','Phone follow up','Fresh desk question','Fresh phone follow up']
+ const prompts=['First desk question','Phone follow up','Fresh desk question','Fresh phone follow up','Continue with the saved answer','Continue with the restored history']
+ const closePrompt='Finish just before reload'
+ const finalText='完整回复'.repeat(5998)+'🌐END'
  const calls=[]
  async function device(viewport){
   const page=await browser.newPage({viewport})
@@ -30,9 +33,9 @@ test('desktop and mobile continue the same Office thread, including after New ch
   await page.route('**/api/v1/ai/turns',r=>{
    const {format,messages}=r.request().postDataJSON().request
    if(format!=='pdf')return r.fallback()
-   const prompt=prompts.find(p=>messages.at(-1).text.includes(p))
+   const prompt=[...prompts,closePrompt].find(p=>messages.at(-1).text.includes(p))
    calls.push(messages.map(m=>m.text))
-   return r.fulfill({contentType:'text/event-stream',body:'event: delta\ndata: '+JSON.stringify({text:'Answer for '+prompt})+'\n\nevent: done\ndata: {}\n\n'})
+   return r.fulfill({contentType:'text/event-stream',body:'event: delta\ndata: '+JSON.stringify({text:prompt===closePrompt?finalText:'Answer for '+prompt})+'\n\nevent: done\ndata: {}\n\n'})
   })
   await page.goto(origin)
   await page.getByLabel('用户名',{exact:true}).fill('alice')
@@ -69,7 +72,58 @@ test('desktop and mobile continue the same Office thread, including after New ch
  await expect(pc.panel.getByText('Answer for '+prompts[3],{exact:true})).toBeVisible()
  await phone.page.reload()
  await phone.open()
- const expected=prompts.slice(2).flatMap(p=>[p,'Answer for '+p])
+ const expected=prompts.slice(2,4).flatMap(p=>[p,'Answer for '+p])
  for(const {panel} of [pc,phone])await expect(panel.locator('.ai-msg')).toHaveText(expected)
  assert.equal(calls.length,4)
+
+ // Block the last ordinary write after the local editor has received the full reply.
+ const held=Promise.withResolvers(),chatUrl='**/assistant-chat'
+ const holdFinal=route=>{
+  const {updates}=route.request().postDataJSON()
+  if(updates?.some(m=>m.role==='assistant'&&m.state==='done'&&m.text===finalText))held.resolve(route)
+  else return route.continue()
+ }
+ await phone.page.route(chatUrl,holdFinal)
+ await phone.panel.getByRole('textbox',{name:'消息'}).fill(closePrompt)
+ await phone.panel.getByRole('button',{name:'发送',exact:true}).click()
+ const write=await held.promise
+ await expect(phone.panel.locator('.ai-msg-assistant').last()).toContainText('🌐END')
+ await phone.page.unroute(chatUrl,holdFinal)
+ try{await phone.page.reload()}finally{await write.abort().catch(()=>{})}
+ await phone.open()
+ const persisted=async()=>(await f.files.syncAssistantChat(f.alice.token,fileId,{thread:null})).messages.at(-1)
+ await expect.poll(async()=>{const row=await persisted();return [row.state,row.text.length]}).toEqual(['done',finalText.length])
+ assert.ok((await persisted()).text===finalText)
+ for(const {panel} of [pc,phone])await expect(panel.locator('.ai-msg-assistant').last()).toContainText('🌐END')
+ assert.equal(calls.length,5)
+ await pc.ask(prompts[4])
+ assert.equal(calls.at(-1).filter(text=>text===finalText).length,1)
+
+ await t.test('a late first reply returns beside its question after a paged restore reconnects',async()=>{
+  const url=phone.page.url()
+  await phone.page.goto('about:blank')
+  const sync=body=>f.files.syncAssistantChat(f.alice.token,fileId,body)
+  const active=await sync({thread:null})
+  const {thread}=await sync({thread:active.thread,newThread:true})
+  const pairs=Array.from({length:18},(_,i)=>{
+   const turnId=randomUUID()
+   return [{turnId,role:'user',text:'Question '+i,seq:0,state:'done'},
+     {turnId,role:'assistant',text:'Reply '+i,seq:1,state:i?'done':'streaming'}]
+  })
+  const rows=pairs.flat()
+  for(let i=0;i<rows.length;i+=8)await sync({thread,updates:rows.slice(i,i+8)})
+  await sync({thread,updates:[{...pairs[0][1],state:'done',seq:2}]})
+  const dropNextPage=route=>route.request().postDataJSON().after>0?route.abort():route.continue()
+  await phone.page.route(chatUrl,dropNextPage)
+  await phone.page.goto(url)
+  await phone.open()
+  await expect(phone.panel.getByText('Reply 1',{exact:true})).toBeVisible()
+  await expect(phone.panel.getByText('Reply 0',{exact:true})).toHaveCount(0)
+  await phone.page.unroute(chatUrl,dropNextPage)
+  const expected=rows.map(row=>row.text)
+  await expect(phone.panel.locator('.ai-msg')).toHaveText(expected)
+  assert.equal(calls.length,6)
+  await phone.ask(prompts[5])
+  assert.deepEqual(calls.at(-1).slice(0,-1),expected)
+ })
 })

@@ -24,7 +24,7 @@ const own='deployment_id=$1 AND owner_id=$2 AND file_id=$3'
 
 // Keep one row per visible message rather than retaining every streaming token.
 // The file-row lock orders acknowledgements, and also fences trash and permanent purge.
-export function syncFileAssistantChat(tx:PrincipalTransactions,token:string,fileId:string,{after=0,updates=[],thread,newThread=false}:Request){
+export function syncFileAssistantChat(tx:PrincipalTransactions,token:string,fileId:string,{after=0,updates=[],thread,newThread=false}:Request,mode?:'complete-existing'){
   const id=uuid(fileId)
   if(!Number.isSafeInteger(after)||after<0||!Array.isArray(updates)||updates.length>8)throw authError(400)
   if(thread!=null && (!Number.isSafeInteger(thread)||thread<0||thread>2147483647))throw authError(400)
@@ -67,12 +67,13 @@ export function syncFileAssistantChat(tx:PrincipalTransactions,token:string,file
         if(previous && (previous.seq>=m.seq||previous.state!=='streaming'))continue
         if(previous){
           await c.query('UPDATE file_assistant_messages SET body=COALESCE($6,body),state=$7,seq=$8,changed=$9 WHERE '+own+' AND turn_id=$4 AND role=$5',[...args,m.text??null,m.state,m.seq,++high])
-        }else if(m.text!==undefined){
+        }else if(m.text!==undefined&&mode!=='complete-existing'){
           if(++count>2048)throw authError(413)
           await c.query('INSERT INTO file_assistant_messages(deployment_id,owner_id,file_id,turn_id,role,body,state,seq,position,changed,sender,attachments,thread) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12)',[...args,m.text,m.state,m.seq,++high,m.sender??null,JSON.stringify(m.attachments??[]),writeThread])
         }
       }
     }
+    if(mode==='complete-existing')return {thread:activeThread,cursor:after,hasMore:false,messages:[]}
     // Untagged clients stay on the original transcript. A cooperating client
     // always reads the active thread, from its first page when the binding changes.
     const readThread=thread===undefined?0:activeThread
