@@ -69,14 +69,25 @@ export async function pasteSlideText(stillCurrent: () => boolean): Promise<void>
   let value = '', command = 'insertText'
   if (target.isContentEditable && clipboard?.read) {
     const items = await clipboard.read()
+    let failed = false
     for (const item of items) {
-      if (item.types.includes('text/html')) {
-        value = clipboardRuns(await (await item.getType('text/html')).text())
-        if (value) { command = 'insertHTML'; break }
+      for (const type of ['text/html', 'text/plain']) {
+        if (!item.types.includes(type)) continue
+        try {
+          const text = await (await item.getType(type)).text()
+          value = type === 'text/html' ? clipboardRuns(text) : text
+        } catch {
+          failed = true
+          continue
+        }
+        if (value) {
+          command = type === 'text/html' ? 'insertHTML' : 'insertText'
+          break
+        }
       }
-      if (item.types.includes('text/plain')) value = await (await item.getType('text/plain')).text()
       if (value) break
     }
+    if (!value && failed) value = await clipboard.readText()
   } else {
     value = await clipboard.readText()
   }

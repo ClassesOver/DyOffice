@@ -1633,17 +1633,52 @@ test('PowerPoint edits selected rich text through the browser context clipboard 
   delete navigator.clipboard.read
  })
  await expect(editor).toHaveText('Budget approved')
- await page.evaluate(()=>navigator.clipboard.writeText('!'))
+ await page.evaluate(()=>{
+  Object.defineProperty(navigator.clipboard,'read',{configurable:true,value:async()=>[{
+   types:['text/html','text/plain'],
+   async getType(type){
+    if(type==='text/html')throw new DOMException('HTML unavailable','NotFoundError')
+    return new Blob([' <approved>'],{type:'text/plain'})
+   },
+  }]})
+ })
  await menu('Paste')
- await expect(editor).toHaveText('Budget approved!')
+ await expect(editor).toHaveText('Budget approved <approved>')
+ await page.keyboard.press('Control+End')
+ await page.evaluate(async()=>{
+  await navigator.clipboard.writeText('!')
+  Object.defineProperty(navigator.clipboard,'read',{configurable:true,value:async()=>[{
+   types:['text/plain'],getType:async()=>{throw new DOMException('Format unavailable','NotFoundError')},
+  }]})
+ })
+ await menu('Paste')
+ await expect(editor).toHaveText('Budget approved <approved>!')
  await page.keyboard.press('Control+z')
- await expect(editor).toHaveText('Budget approved')
+ await expect(editor).toHaveText('Budget approved <approved>')
  await page.evaluate(()=>Object.defineProperty(navigator.clipboard,'read',{
   configurable:true,value:async()=>{throw new DOMException('Permission denied','NotAllowedError')},
  }))
  await menu('Paste')
  await expect(page.getByText('Browser clipboard unavailable. Press Ctrl+V.',{exact:true}).first()).toBeVisible()
- await expect(editor).toHaveText('Budget approved')
+ await expect(editor).toHaveText('Budget approved <approved>')
+ await page.keyboard.press('Escape')
+ await expect(editor).toHaveCount(0)
+ const previous=await revision()
+ await page.keyboard.press('Control+s')
+ await expect.poll(revision).not.toBe(previous)
+ const recovered=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ const savedText=await page.evaluate(xml=>{
+  const slide=new DOMParser().parseFromString(xml,'application/xml')
+  return Array.from(slide.getElementsByTagNameNS('*','t'),node=>node.textContent).join('')
+ },await recovered.file('ppt/slides/slide1.xml').async('string'))
+ assert.equal(savedText,'Budget approved <approved>')
+ await page.reload()
+ await expect(page.locator('.stage-rel')).toBeVisible()
+ const reopened=await page.evaluate(async()=>{
+  const [slide]=await window.slidesApi.getRenderSlides()
+  return slide.nodes.flatMap(node=>node.text?.lines.map(line=>line.runs.map(run=>run.text).join(''))??[])
+ })
+ assert.equal(reopened.join(' ').replace(/\s+/g,' ').trim(),'Budget approved <approved>')
 })
 
 test('PowerPoint pastes HTML lists as editable numbered and bulleted paragraphs',{timeout:120_000},async t=>{
