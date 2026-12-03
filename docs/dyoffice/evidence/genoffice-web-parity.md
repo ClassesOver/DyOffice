@@ -14,6 +14,8 @@
 
 ### PDF 预编译 worker 的保存与重开
 
+Chromium 打开一份带彩色背景和英文正文的 2048 × 2048 扫描页时，原实现提交的 PNG 超过 OCR 请求上限，服务器返回 HTTP 413。Web 现在按实际编码长度判断是否要缩小识别位图。使用真实 Tesseract 复验，OCR 返回 200，保存的 PDF 可提取 “quick brown fox”，PDFium 渲染的整页像素与原件一致。[彩色扫描页浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
+
 从 `1c9cfed8d` 重建 PDF 前端及编辑 worker，确认启动器选择 `dist-pdf-worker/pdf-edit-worker.mjs`。Chromium 和 PostgreSQL 下的四项复验通过：逐页保存 PNG/JPEG 并重试写入失败的页；同时保存旋转、墨迹、书签和表单控件删除；修改文字字体后重开并检查字体；对中英文扫描页运行 Tesseract，保存后验证文字可提取、四页渲染像素逐页一致。OCR 场景的助手使用模拟模型。[浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
 
 首次运行时，中文表单字段因缺少覆盖“张三”的字体返回 `PDF_TEXT_FONT_UNAVAILABLE`。安装 Web CI 所用的 `fonts-noto-cjk` 后，原用例在预编译 worker 中保存成功，重开读回字段值。表单、图片、文字、旋转及混合编辑等服务端定向用例共 42 项通过。[子进程表单回归](../../../apps/web/test/pdf-form-fields-isolated.test.mjs) [混合编辑回归](../../../apps/web/test/pdf-apply-ops-isolated.test.mjs)

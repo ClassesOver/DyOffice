@@ -1532,6 +1532,48 @@ test('native PDF OCR reads a real scan and saves a searchable layer without chan
  assert.equal(await head(),savedRevision)
 })
 
+test('native PDF recognizes a colorful scan within the OCR upload limit',{skip:!directory||process.env.DYOFFICE_TEST_PDF_OCR!=='1',timeout:90000},async t=>{
+ const origin='http://localhost:4269',f=await fileFixture(t,{origin,buildApp:false})
+ await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:false})
+ const seed=await PDFDocument.create(),sheet=seed.addPage([2048,2048])
+ // A photographic background is much less compressible than a typical text-only scan.
+ const photo=new PNG({width:2048,height:1800})
+ let state=1
+ for(let i=0;i<photo.data.length;i+=4){
+  state=(Math.imul(1664525,state)+1013904223)>>>0
+  photo.data[i]=state>>>24;photo.data[i+1]=state>>>16;photo.data[i+2]=state>>>8;photo.data[i+3]=255
+ }
+ const background=await seed.embedPng(PNG.sync.write(photo))
+ sheet.drawImage(background,{x:0,y:0,width:2048,height:1800})
+ const title=await seed.embedPng(await readFile(new URL('../../../../packages/pdf2docx/ocr-helper/fixtures/smoke-en.png',import.meta.url)))
+ sheet.drawImage(title,{x:0,y:2048-title.height,width:title.width,height:title.height})
+ const original=Buffer.from(await seed.save())
+ const {file}=await importFile(f,f.alice.token,original,'color-scan.pdf')
+ const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,
+  origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
+ f.cleanup.unshift(()=>app.close())
+ await app.listen({port:4269,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage()
+ const csrf=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
+ assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrf.csrfToken},data:{username:'alice',password}})).status(),200)
+ const recognized=page.waitForResponse(r=>r.url().endsWith('/pdf/ocr'),{timeout:30000})
+ await page.goto(origin+'/native-pdf/?fileId='+file.fileId)
+ const response=await recognized
+ assert.equal(response.status(),200)
+ const {lines}=await response.json()
+ assert.match(lines.map(line=>line.text).join(' '),/quick brown fox/i)
+ const save=page.getByRole('button',{name:'Save',exact:true})
+ await expect(save).toBeEnabled()
+ await save.click()
+ const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await expect.poll(head,{timeout:20000}).not.toBe(file.revision)
+ const saved=await f.files.readFile(f.alice.token,file.fileId,await head())
+ const before=await renderPdfPages(original),after=await renderPdfPages(saved)
+ assert.match(after.pages[0].text,/quick\s+brown\s+fox/i)
+ assert.equal(after.pages[0].pixels,before.pages[0].pixels)
+})
+
 test('native PDF form marks and editable static fills follow an unsaved reorder',{skip:!directory,timeout:90000},async t=>{
  const origin='http://localhost:4251',f=await fileFixture(t,{origin,buildApp:false})
  const seed=await PDFDocument.create(),form=seed.getForm()

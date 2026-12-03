@@ -10,7 +10,7 @@
  */
 import type { ReactElement } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import type { PdfOcrLine } from '../shared/ipc'
+import { MAX_OCR_BASE64, type PdfOcrLine } from '../shared/ipc'
 import { geomDispSize, pdfRectToCss, viewToPdf } from './annotations'
 import type { PageGeom } from './annotations'
 import type { PageEntry } from './search'
@@ -199,6 +199,15 @@ export async function recognizeWebOcrPage(
   ocrPage: (png: string, signal?: AbortSignal) => Promise<PdfOcrLine[] | null>,
   signal?: AbortSignal,
 ): Promise<PdfOcrLine[] | null> {
+  signal?.throwIfAborted()
+  if (png.length > MAX_OCR_BASE64) {
+    // Budget four RGBA bytes per pixel, base64 expansion, and PNG overhead.
+    const edge = Math.floor(Math.sqrt(MAX_OCR_BASE64 * 0.75 * 0.95 / 4))
+    const reduced = await renderPageForOcr(doc, origIdx, geom, edge)
+    signal?.throwIfAborted()
+    if (!reduced || reduced.length > MAX_OCR_BASE64) throw new Error('Could not fit the OCR image in the upload limit.')
+    png = reduced
+  }
   const first = await ocrPage(png, signal)
   if (!first || signal?.aborted) return first
   const confidence = (lines: PdfOcrLine[]) =>

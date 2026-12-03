@@ -1,7 +1,7 @@
 import {execFile} from 'node:child_process'
-import type {PdfOcrLine} from '../../../../pdf/src/shared/ipc.ts'
+import {MAX_OCR_BASE64, type PdfOcrLine} from '../../../../pdf/src/shared/ipc.ts'
 
-export const MAX_OCR_BASE64 = 12 * 1024 * 1024
+export {MAX_OCR_BASE64}
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
 const MAX_OCR_PIXELS = 4096 ** 2
 type Box = PdfOcrLine['box']
