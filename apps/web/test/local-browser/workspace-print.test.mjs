@@ -1023,6 +1023,7 @@ test('workspace converts a PDF into named editable Office copies in the selected
  },{enabled:true})
  f.cleanup.unshift(()=>sheets.close())
  const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,
+  rateLimit:{max:5000,windowMs:60000},
   origin,csrfKey:f.csrfKey,objectStore:f.objects,localShellDirectory:officeBrowserAsset('local-shell'),
   nativeDocsDirectory:officeBrowserAsset('docs'),nativeSlidesDirectory:officeBrowserAsset('slides'),nativePdfDirectory:officeBrowserAsset('pdf'),
   slidesHost:{openSession:input=>openIsolatedPptxSession(input,{timeoutMs:60000,unsafeTestOnly:true})},...sheets,
@@ -1033,7 +1034,9 @@ test('workspace converts a PDF into named editable Office copies in the selected
  pdf.addPage([600,800]).drawText('Quarterly revenue example',{x:65,y:710,size:18})
  const original=Buffer.from(await pdf.save()),{file}=await importFile(f,token,original,'Quarterly report.pdf')
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
- const page=await browser.newPage({viewport:{width:1440,height:1000}})
+ const context=await browser.newContext({viewport:{width:1440,height:1000}})
+ const page=await context.newPage()
+ await context.addInitScript(()=>{window.__genofficeDebugHooks=true})
  await stubHomeHero(page)
  const csrf=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
  assert.equal((await page.request.post(origin+'/api/v1/auth/login',{
@@ -1053,6 +1056,7 @@ test('workspace converts a PDF into named editable Office copies in the selected
  await destination.getByRole('button',{name:'Cancel',exact:true}).click()
  assert.equal((await f.files.listFiles(token)).files.length,1)
 
+ const copies=[]
  let committed
  const finishes=[]
  await page.route('**/api/v1/uploads/*/finish',async route=>{
@@ -1089,20 +1093,69 @@ test('workspace converts a PDF into named editable Office copies in the selected
   const entry=(await workspace.listFiles(token,{folderId:folder.id})).files.find(item=>item.name===tabName)
   assert.ok(entry)
   const {file:saved}=await f.files.openFile(token,entry.id)
-  const archive=await JSZip.loadAsync(await f.files.readFile(token,entry.id,saved.revision))
+  const converted=await f.files.readFile(token,entry.id,saved.revision)
+  const archive=await JSZip.loadAsync(converted)
   const document=await archive.file(part).async('string')
   if(format==='pptx'){
    assert.match(await archive.file('ppt/presentation.xml').async('string'),/<p:sldSz\b[^>]*cx="10160000"[^>]*cy="7620000"/)
    assert.match(document,/<p:pic>/)
    assert.ok(archive.file(/^ppt\/media\/[^/]+\.png$/).length)
   }else assert.match(document,/Quarterly revenue example/)
-  await expect(frame(entry.id).locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+  const editor=frame(entry.id),html=editor.locator('html')
+  await expect(html,tabName).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+  copies.push({format,part,tabName,entry,saved,converted})
+ }
+ const marker='Reviewed converted report'
+ const body='.tiptap.doc-page[contenteditable="true"]',notes='.notes-pane textarea'
+ for(const {format,part,tabName,entry,saved,converted} of copies){
+  const editor=frame(entry.id),html=editor.locator('html')
+  await page.getByRole('tab',{name:tabName,exact:true}).click()
+  if(format==='docx'){
+   await editor.locator(body).first().press('ControlOrMeta+End')
+   await page.keyboard.press('Enter')
+   await page.keyboard.insertText(marker)
+   await expect(editor.locator('.dyoffice-docs-persistence-state')).toHaveAttribute('data-dirty','true')
+  }else if(format==='xlsx'){
+   await html.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('D4').setValue(517))
+  }else{
+   await editor.locator(notes).fill(marker)
+   await editor.locator(notes).press('Tab')
+  }
+  await page.getByRole('tab',{name:tabName,exact:true}).focus()
+  await page.keyboard.press('ControlOrMeta+s')
+  const head=async()=>(await f.files.openFile(token,entry.id)).file.revision
+  await expect.poll(head,{timeout:30000}).not.toBe(saved.revision)
+  const edited=await JSZip.loadAsync(await f.files.readFile(token,entry.id,await head()))
+  const xml=await edited.file(part).async('string')
+  if(format==='docx'){
+   assert.match(xml,/Quarterly revenue example/)
+   assert.ok(xml.includes(marker))
+  }else if(format==='xlsx'){
+   assert.match(xml,/<c\b[^>]*\br="D4"[^>]*>\s*<v>517<\/v>/)
+  }else{
+   assert.match(xml,/<p:pic>/)
+   assert.ok((await edited.file('ppt/notesSlides/notesSlide1.xml').async('string')).includes(marker))
+  }
+  assert.deepEqual(await f.files.readFile(token,entry.id,saved.revision),converted)
  }
  assert.equal((await f.files.listFiles(token)).files.length,4)
  await page.getByRole('tab',{name:'Quarterly report.pdf',exact:true}).click()
  await expect(source.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty','true')
  assert.equal((await f.files.openFile(token,file.fileId)).file.revision,file.revision)
  assert.deepEqual(await f.files.readFile(token,file.fileId,file.revision),original)
+ await page.close()
+ for(const {format,entry} of copies){
+  const reopened=await context.newPage()
+  await stubHomeHero(reopened)
+  await reopened.goto(origin+'/#/file/'+entry.id)
+  const copy=reopened.frameLocator(`iframe[data-document-id="${entry.id}"]`)
+  await expect(copy.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+  if(format==='docx')await expect(copy.locator('.tiptap.doc-page').first()).toContainText(marker)
+  else if(format==='xlsx'){
+   await expect.poll(()=>copy.locator('html').evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('D4').getValue())).toBe(517)
+  }else await expect(copy.locator(notes)).toHaveValue(marker)
+  await reopened.close()
+ }
 })
 
 test('workspace PowerPoint exports a named PDF to a folder and confirms a separate PPTX copy',{skip:!built,timeout:120000},async t=>{
