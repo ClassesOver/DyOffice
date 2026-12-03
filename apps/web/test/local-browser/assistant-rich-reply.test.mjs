@@ -48,9 +48,13 @@ test('native PDF assistant confines wide content and follows streamed replies un
  await expect(editor.locator('html')).toHaveAttribute('data-document-loading','ready')
  await editor.getByRole('button',{name:'AI 助手',exact:true}).click()
  const assistant=editor.locator('.shared-editor-assistant')
- await assistant.getByRole('textbox',{name:'消息',exact:true}).fill('展示核对结果')
+ const prompt='# 展示核对结果\n\n  保留 **原文** 和 [引用](https://example.org/review)\n  `reviewer_id`'
+ await assistant.getByRole('textbox',{name:'消息',exact:true}).fill(prompt)
  await assistant.getByRole('button',{name:'发送',exact:true}).click()
  await expect(assistant.getByText('Review complete',{exact:true})).toBeVisible({timeout:30000})
+ const userMessage=assistant.locator('.ai-msg-user').filter({hasText:'展示核对结果'}).last()
+ await expect.poll(()=>userMessage.innerText()).toBe(prompt)
+ await expect(userMessage.locator('h1,strong,a,code')).toHaveCount(0)
  await mkdir('test-results/office-dock-unified',{recursive:true})
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:1000})
