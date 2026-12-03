@@ -1579,6 +1579,7 @@ export interface HomeProps {
   supportedFormats?: readonly string[]
   supportedNewFormats?: readonly string[]
   accountEntry?: ReactNode
+  downloadWorkspaceFile?: (id: string) => Promise<void>
   copyWorkspaceFileLink?: (id: string) => Promise<void>
   /** Omitted flags preserve desktop actions; Web hosts disable unavailable capabilities. */
   capabilities?: {localFolders?: boolean; copyPath?: boolean; duplicateFile?: boolean; starredGroups?: boolean; cloudProjects?: boolean; semanticRanking?: boolean; serverFileSort?: boolean}
@@ -1586,7 +1587,7 @@ export interface HomeProps {
   folderDeleteDescription?: (name: string) => string
 }
 
-export function Home({active = true, supportedFormats, supportedNewFormats, accountEntry, folderDeleteDescription, capabilities, renderHero, copyWorkspaceFileLink}:HomeProps = {}) {
+export function Home({active = true, supportedFormats, supportedNewFormats, accountEntry, folderDeleteDescription, capabilities, renderHero, copyWorkspaceFileLink, downloadWorkspaceFile}:HomeProps = {}) {
   const i18n = useI18n()
   const { t, lang } = i18n
   const [actionError, setActionError] = useState('')
@@ -3185,6 +3186,15 @@ export function Home({active = true, supportedFormats, supportedNewFormats, acco
                   }}
                 >
                   {t('copyPath')}
+                </button>}
+                {downloadWorkspaceFile && !entry.missing && <button
+                  role="menuitem"
+                  onClick={() => {
+                    setRowMenu(null)
+                    void downloadWorkspaceFile(entry.path).catch(reportError)
+                  }}
+                >
+                  {lang === 'zh' ? '下载原件' : 'Download original'}
                 </button>}
                 {copyWorkspaceFileLink && !entry.missing && <button
                   role="menuitem"

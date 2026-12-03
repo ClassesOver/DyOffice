@@ -507,6 +507,42 @@ test('read-only Word preview shows the current revision text and table without t
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
 })
 
+test('Home downloads the original PDF when its native editor is unavailable',{skip:!built,timeout:45000},async t=>{
+ const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+37
+ const origin='http://localhost:'+port
+ const f=await fileFixture(t,{origin,localShellDirectory:officeBrowserAsset('local-shell')})
+ const pdf=await PDFDocument.create()
+ pdf.addPage().drawText('Archived report')
+ const bytes=Buffer.from(await pdf.save())
+ const {file}=await importFile(f,f.alice.token,bytes,'Archived report.pdf')
+ await f.app.listen({port,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage()
+ await stubHomeHero(page)
+ await page.goto(origin)
+ await page.getByLabel('用户名',{exact:true}).fill('alice')
+ await page.getByLabel('密码',{exact:true}).fill(password)
+ await page.getByRole('button',{name:'登录',exact:true}).click()
+ await expect(page.locator('.home')).toBeVisible()
+ const content='/api/v1/files/'+file.fileId+'/content?revision='+file.revision
+ await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
+ await expect(page.getByRole('alert')).toContainText('文件菜单中选择“下载原件”')
+ await page.getByRole('alert').getByRole('button',{name:'关闭'}).click()
+ await page.getByRole('treeitem',{name:/My files|个人文件/i}).first().click()
+ const row=page.locator('.recent-row').filter({has:page.getByText('Archived report.pdf',{exact:true})})
+ await row.locator('.more-btn').click()
+ const [download,response]=await Promise.all([
+  page.waitForEvent('download'),
+  page.waitForResponse(r=>r.url()===origin+content+'&download=1'),
+  page.getByRole('menuitem',{name:/下载原件|Download original/}).click(),
+ ])
+ assert.ok(response.ok())
+ assert.equal(download.suggestedFilename(),'Archived report.pdf')
+ assert.deepEqual(await readFile(await download.path()),bytes)
+ await expect(page.getByRole('tab',{name:'Archived report.pdf'})).toHaveCount(0)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
+})
+
 test('workspace accepts Ctrl+O as soon as Home mounts after sign-in',{skip:!built,timeout:30000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+14
  const origin='http://localhost:'+port

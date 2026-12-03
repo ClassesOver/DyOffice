@@ -740,16 +740,19 @@ function Shell({recovery=false}:{recovery?:boolean}){
   notice('已复制文件名。')
  }
  async function downloadSavedTab(id:string){
-  const workspace=sourceWorkspace
   const file=documentTabs.documents().find(document=>document.id===id)
-  if(recoveryBlocked.current||!workspace||!file)return
+  if(file)await downloadWorkspaceFile(id,file)
+ }
+ async function downloadWorkspaceFile(id:string,file?:{format:DocumentFormat;sourceRevision?:string}){
+  const workspace=sourceWorkspace
+  if(recoveryBlocked.current||!workspace)return
   const path=`/api/v1/files/${encodeURIComponent(id)}`
   const metadata=await workspace.bound.request<OpenFileResult>(path)
   if(recoveryBlocked.current||workspace!==sourceWorkspace)return
-  if(!isRevisionRef(metadata?.file)||metadata.file.fileId!==id||metadata.format!==file.format||typeof metadata.name!=='string'||!metadata.name){
+  if(!isRevisionRef(metadata?.file)||metadata.file.fileId!==id||(file&&metadata.format!==file.format)||typeof metadata.name!=='string'||!metadata.name){
    throw new Error('无法核对下载文件的信息。')
   }
-  if(file.sourceRevision&&file.sourceRevision!==metadata.file.revision){
+  if(file?.sourceRevision&&file.sourceRevision!==metadata.file.revision){
    throw new Error('引用的版本已失效，请重新检索知识库。')
   }
   const content=`${path}/content?revision=${encodeURIComponent(metadata.file.revision)}`
@@ -869,7 +872,7 @@ function Shell({recovery=false}:{recovery?:boolean}){
  }
  notice=setMessage;showTrash=()=>setPage('trash')
  return <>
-  <AppFrame hideAppMenu hideSingleTabList allowHomeTabMenu renameTabFile={renameTabFile} closeTabWithKeyboard={closeTabWithKeyboard} detachTabOnDrop={moveTabToWindow} homeBeside={split?.left==='home'?'left':split?.right==='home'?'right':undefined} initialOnboardingSeen={true} homeProps={{copyWorkspaceFileLink,renderHero:({language,...fallback})=><HomeHero key={sourceWorkspace?.bound.proof} fallback={fallback} language={language} request={sourceWorkspace?.bound.request??client.request} csrfToken={sourceWorkspace?.bound.proof??''} enabled={!recovery}/>,capabilities:{localFolders:false,copyPath:false,cloudProjects:false,semanticRanking:false,serverFileSort:true},supportedFormats:['docx','xlsx','pptx','pdf',...fileImports],supportedNewFormats:localNewFormats(capabilities),accountEntry:<Account onOpen={setPage}/>,folderDeleteDescription:name=>`仅可删除空文件夹「${name}」。请先移出文件和子文件夹；回收站中仍属于此目录的文件需先恢复并移出。`}} editorContent={<>{documentTabs.renderedDocuments().map(file=>{
+  <AppFrame hideAppMenu hideSingleTabList allowHomeTabMenu renameTabFile={renameTabFile} closeTabWithKeyboard={closeTabWithKeyboard} detachTabOnDrop={moveTabToWindow} homeBeside={split?.left==='home'?'left':split?.right==='home'?'right':undefined} initialOnboardingSeen={true} homeProps={{copyWorkspaceFileLink,downloadWorkspaceFile,renderHero:({language,...fallback})=><HomeHero key={sourceWorkspace?.bound.proof} fallback={fallback} language={language} request={sourceWorkspace?.bound.request??client.request} csrfToken={sourceWorkspace?.bound.proof??''} enabled={!recovery}/>,capabilities:{localFolders:false,copyPath:false,cloudProjects:false,semanticRanking:false,serverFileSort:true},supportedFormats:['docx','xlsx','pptx','pdf',...fileImports],supportedNewFormats:localNewFormats(capabilities),accountEntry:<Account onOpen={setPage}/>,folderDeleteDescription:name=>`仅可删除空文件夹「${name}」。请先移出文件和子文件夹；回收站中仍属于此目录的文件需先恢复并移出。`}} editorContent={<>{documentTabs.renderedDocuments().map(file=>{
    const active=tabs.some(tab=>tab.id===file.id&&tab.active)
    const pane=split?.left===file.id?'left':split?.right===file.id?'right':undefined
    const selectPane=pane&&!active&&workspaceShortcutsActive?()=>{
