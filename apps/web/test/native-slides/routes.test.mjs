@@ -25,12 +25,12 @@ const bytes=()=>readFile(new URL('../fixtures/slides/acceptance.pptx',import.met
 const mockSessionHeaders={cookie:'__Host-dyoffice-session='+'s'.repeat(43)}
 const slidesHost={openSession(input,_signal){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}}
 
-async function nativeSlidesBridge(t,onChange,loadDeck=bytes){
+async function nativeSlidesBridge(t,onChange,loadDeck=bytes,getPreferences=async()=>({language:'en'})){
  const app=await createApiShell(),fileId=randomUUID(),revision=randomUUID(),editorId=randomUUID(),deck=await loadDeck()
  const slides=createSlidesService({files:{openFile:async()=>({format:'pptx',file:{revision}}),download:async()=>({format:'pptx',bytes:deck})},leases:{renewLease:async()=>{}},revisions:{},host:slidesHost})
  t.after(async()=>{slides.closeAll();await app.close()})
  registerSlidesRoutes(app,slides,{authenticate:async()=>{}},{originCheck(){},requireSession(){}})
- const bridge=createSlidesBridge({getState:()=>({revision:{revision},name:'deck.pptx',lease:{editorId,leaseEpoch:1}})},fileId,{language:'en'},{onChange,fetchImpl:async(url,init)=>{
+ const bridge=createSlidesBridge({getPreferences,getState:()=>({revision:{revision},name:'deck.pptx',lease:{editorId,leaseEpoch:1}})},fileId,{language:'en'},{onChange,fetchImpl:async(url,init)=>{
   if(url==='/api/v1/auth/csrf')return Response.json({csrfToken:'a'.repeat(43)})
   const res=await app.inject({method:init.method,url,headers:mockSessionHeaders,payload:JSON.parse(init.body)})
   return new Response(res.body,{status:res.statusCode,headers:{'content-type':'application/json'}})
@@ -99,6 +99,34 @@ test('Web replacement renders only matching pages and retains deck order after u
  assert.deepEqual(hidden.order,order)
  assert.deepEqual(hidden.slides.map(slide=>[slide.partPath,slide.hidden]),[[order[0],true]])
 
+})
+
+test('Web comments use the current workspace author without reopening the presentation',async t=>{
+ let authorName='Alice',pendingRead
+ const {bridge}=await nativeSlidesBridge(t,undefined,bytes,async()=>{
+  if(pendingRead)await pendingRead.promise
+  return {authorName}
+ })
+ const {api}=bridge
+ await api.openPptx(960)
+ const first=(await api.addComment({slideIndex:0,text:'Initial review'})).at(-1)
+ assert.equal(first.author,'Alice')
+ authorName='  张三  '
+ const second=(await api.addComment({slideIndex:0,text:'第二次审阅'})).at(-1)
+ assert.equal(second.author,'张三')
+ assert.notEqual(second.authorId,first.authorId)
+ const remaining=await api.deleteComment({slideIndex:0,authorId:first.authorId,idx:first.idx})
+ assert.deepEqual(remaining.at(-1),second)
+ await api.undo()
+ assert.deepEqual((await api.getComments(0)).slice(-2),[first,second])
+ authorName=' '
+ assert.equal((await api.addComment({slideIndex:0,text:'Review'})).at(-1).author,'Web User')
+ pendingRead=Promise.withResolvers()
+ const stale=api.addComment({slideIndex:0,text:'Delayed review'})
+ await api.moveSlide({fromIndex:0,toIndex:1})
+ pendingRead.resolve()
+ assert.equal(await stale,null)
+ assert.ok(!(await api.getComments(0)).some(comment=>comment.text==='Delayed review'))
 })
 
 test('Web preserves literal XML references in imported speaker notes across edit, export and undo',async t=>{

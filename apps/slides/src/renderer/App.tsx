@@ -2580,11 +2580,17 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
   const addComment = useCallback(
     async (text: string) => {
-      const r = await window.slidesApi.addComment({ slideIndex: current, text })
-      if (r) {
-        setComments(r)
+      const target = ctxRef.current
+      try {
+        const r = await window.slidesApi.addComment({ slideIndex: current, text })
+        if (!r) return false
+        if (ctxRef.current.path === target.path && ctxRef.current.slide?.partPath === target.slide?.partPath && ctxRef.current.current === current) setComments(r)
         setDirty(true)
         setStatus(t('appStatusCommentAdded'))
+        return true
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : String(error))
+        return false
       }
     },
     [current],
@@ -5047,7 +5053,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
                     slideIndex={current}
                     comments={comments}
                     focusNonce={commentsFocusNonce}
-                    onAdd={(text) => void addComment(text)}
+                    onAdd={addComment}
                     onDelete={(c) => void deleteComment(c)}
                     onCollapse={() => setShowComments(false)}
                   />

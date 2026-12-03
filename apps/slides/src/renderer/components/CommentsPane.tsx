@@ -14,7 +14,7 @@ interface Props {
   comments: SlideComment[]
   /** Focus the input when it changes (the "new comment" entry increments it per click) */
   focusNonce?: number
-  onAdd: (text: string) => void
+  onAdd: (text: string) => Promise<boolean>
   onDelete: (c: SlideComment) => void
   onCollapse: () => void
 }
@@ -41,17 +41,22 @@ export function CommentsPane({
 }: Props) {
   const { t, dateLocale } = useI18n()
   const [draft, setDraft] = useState('')
+  const [posting, setPosting] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     if (focusNonce) inputRef.current?.focus()
   }, [focusNonce])
 
-  const submit = () => {
+  const submit = async () => {
     const text = draft.trim()
-    if (!text) return
-    onAdd(text)
-    setDraft('')
+    if (!text || posting) return
+    setPosting(true)
+    try {
+      if (await onAdd(text)) setDraft(current => current === draft ? '' : current)
+    } finally {
+      setPosting(false)
+    }
   }
 
   return (
@@ -114,7 +119,7 @@ export function CommentsPane({
             }
           }}
         />
-        <button className="btn-primary" disabled={!draft.trim()} onClick={submit}>
+        <button className="btn-primary" disabled={posting || !draft.trim()} onClick={submit}>
           {t('paneCommentsPost')}
         </button>
       </div>

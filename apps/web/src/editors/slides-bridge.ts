@@ -288,7 +288,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     const source=websitePictureSource(html)
     const captured=session
     if(!source||disposed||opening||!captured||captured.writeProtected)return null
-    const stillCurrent=captureImageTarget(captured)
+    const stillCurrent=captureEditTarget(captured)
     if(!stillCurrent())return null
     const controller=new AbortController()
     controllers.add(controller)
@@ -590,7 +590,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   function applyImage(input: Extract<ImageEdit, {mode:'replace'}>): ReturnType<SlidesApi['replacePictureUrl']>
   async function applyImage(input: ImageEdit){
     const current=requireSession()
-    const stillCurrent = captureImageTarget(current)
+    const stillCurrent = captureEditTarget(current)
     if (!stillCurrent()) return null
     const image=await imageBytes(input)
     if(!image || image.bytesBase64.length > SLIDE_IMAGE_LIMIT || !stillCurrent())return null
@@ -614,7 +614,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     return result
   }
 
-  function captureImageTarget(current: Session) {
+  function captureEditTarget(current: Session) {
     const {revision, generation} = current
     const lease = host.getState(fileId).lease
     return () => {
@@ -631,7 +631,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     const extensions:readonly string[]=input.kind==='video'?VIDEO_EXTS:AUDIO_EXTS
     if(!('base64' in input)||!input.base64||input.base64.length>Math.ceil(WEB_SLIDE_MEDIA_MAX_BYTES/3)*4||!extensions.includes(input.ext))throw mediaInputError()
     const current=requireSession()
-    if(!captureImageTarget(current)())return null
+    if(!captureEditTarget(current)())return null
     const {slideIndex,kind,ext,base64,name,fitWidthPx,centerPx}=input
     const result=await call(current.revision,current.generation,'embedded-media',{slide:slideIndex,kind,ext,bytesBase64:base64,name:name?.slice(0,255),fitWidthPx,centerPx}).catch(error=>{
       if((error as {code?:string}).code==='UNAVAILABLE')throw mediaInputError()
@@ -647,7 +647,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     return {slide:result.slide,sourceId:createdId(result),...(warning?{warning}:{})}
   }
   const insertMedia:SlidesApi['insertMedia']=async (slideIndex,kind,fitWidthPx)=>{
-    const stillCurrent=captureImageTarget(requireSession())
+    const stillCurrent=captureEditTarget(requireSession())
     if(!stillCurrent())return null
     const controller=new AbortController()
     controllers.add(controller)
@@ -666,7 +666,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   const modelError=()=>Error(prefs.language==='en'?'Choose a self-contained GLB file up to 8 MiB.':'请选择不超过 8 MiB 的自包含 GLB 文件。')
   async function editModel3d(method:'model3d-insert'|'model3d-view',input:object){
     const current=requireSession()
-    if(!captureImageTarget(current)())return null
+    if(!captureEditTarget(current)())return null
     const result=await call(current.revision,current.generation,method,input) as ApplyResponse
     if(disposed||session!==current||!result.slide)return null
     current.dirty=result.dirty
@@ -675,7 +675,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     return result
   }
   const pickModel3d:SlidesApi['pickModel3d']=async()=>{
-    const current=requireSession(),stillCurrent=captureImageTarget(current)
+    const current=requireSession(),stillCurrent=captureEditTarget(current)
     if(!stillCurrent())return null
     const controller=new AbortController()
     controllers.add(controller)
@@ -708,7 +708,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   }
 
   async function pickLocalPicture() {
-    const stillCurrent = captureImageTarget(requireSession())
+    const stillCurrent = captureEditTarget(requireSession())
     if (!stillCurrent()) return null
     const controller = new AbortController()
     controllers.add(controller)
@@ -730,7 +730,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   async function addImageBytes(input: AddImageBytesOp, minSidePx = MIN_PASTED_PICTURE_PX): ReturnType<SlidesApi['addImageBytes']> {
     let {base64, ext} = input
     const current = requireSession()
-    const stillCurrent = captureImageTarget(current)
+    const stillCurrent = captureEditTarget(current)
     if (!stillCurrent()) return null
     if (!base64 || base64.length > SLIDE_IMAGE_LIMIT) return {error:'unsupported', ext}
     if (ext === 'webp') {
@@ -773,7 +773,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   type ClipboardResult = PasteSlideResult & {generation:number;dirty:boolean;history:HistoryState;sourceIds:string[]}
   async function clipboardEdit(method:'clipboard-paste'|'clipboard-duplicate',input:object):Promise<ClipboardResult|null|undefined> {
     const current=requireSession()
-    if(!captureImageTarget(current)()||current.writeProtected)return undefined
+    if(!captureEditTarget(current)()||current.writeProtected)return undefined
     const result=await call(current.revision,current.generation,method,input).catch(()=>undefined) as ClipboardResult|null|undefined
     if(disposed||session!==current)return undefined
     if(!result)return result
@@ -784,7 +784,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   }
   async function pasteSlideClipboard(index:number,fitWidthPx:number,mode:PasteSlideMode,replace=false):Promise<PasteSlideResult|null> {
     const current=requireSession()
-    const stillCurrent=captureImageTarget(current)
+    const stillCurrent=captureEditTarget(current)
     if(!stillCurrent()||current.writeProtected)return null
     const {marker}=await readClipboard(false)
     if(marker?.kind!=='slides'||!stillCurrent())return null
@@ -981,7 +981,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async nativeClipboard(op:'cut'|'copy'|'paste') {
       const current=session
       if (!current || disposed || opening) return
-      const canEdit=captureImageTarget(current)
+      const canEdit=captureEditTarget(current)
       if (op!=='copy' && (current.writeProtected || !canEdit())) return
       try {
         if (op==='paste') await pasteSlideText(canEdit)
@@ -1018,7 +1018,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async pasteElements({slideIndex,fitWidthPx,elementReference}) {
       const current=session
       if(!current)return null
-      const stillCurrent=captureImageTarget(current)
+      const stillCurrent=captureEditTarget(current)
       if(!stillCurrent()||current.writeProtected)return null
       const {marker}=await readClipboard(false)
       if(marker?.kind!=='elements'||(elementReference&&marker.id!==elementReference)||!stillCurrent())return null
@@ -1400,7 +1400,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async editBackground(input) {
       const current=requireSession()
       if(input.kind==='image'){
-        const stillCurrent=captureImageTarget(current)
+        const stillCurrent=captureEditTarget(current)
         if(!stillCurrent())return null
         let source:{sourceSlide:number}|{bytesBase64:string;ext:string}
         if(input.pick===false)source={sourceSlide:input.sourceSlideIndex??input.slideIndex}
@@ -1432,7 +1432,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     async editImageFill(input) {
       if(!input.targets.length)return null
-      const current=requireSession(),stillCurrent=captureImageTarget(current)
+      const current=requireSession(),stillCurrent=captureEditTarget(current)
       if(!stillCurrent())return null
       const picked=input.source??await pickLocalPicture()
       const image=picked&&await imageBytes(picked)
@@ -1636,7 +1636,12 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     async addComment(input) {
       const current = requireSession()
-      const result = await applyOps([op('addComment', {target:{slide:input.slideIndex},author:prefs.authorName?.trim()||'Web User',text:input.text})])
+      const stillCurrent = captureEditTarget(current)
+      if (!stillCurrent()) return null
+      const preferences = await host.getPreferences()
+      if (!stillCurrent()) return null
+      const author = preferences.authorName?.trim() || 'Web User'
+      const result = await applyOps([op('addComment', {target:{slide:input.slideIndex},author,text:input.text})])
       if (!result?.changed?.includes(input.slideIndex) || session !== current) return null
       return fetchComments(input.slideIndex)
     },

@@ -376,7 +376,7 @@ test('slides bridge persists comments through the PPTX session instead of acknow
 
   const added = await bridge.api.addComment({slideIndex: 0, text: 'Review this title'})
   assert.deepEqual(server.appliedOps().at(-1), {
-    op: 'addComment', target: {slide: 0}, author: 'Web User', text: 'Review this title',
+    op: 'addComment', target: {slide: 0}, author: 'Alice', text: 'Review this title',
   })
   assert.equal(added[0].text, 'Review this title')
   assert.deepEqual(await bridge.api.getComments(0), added)
