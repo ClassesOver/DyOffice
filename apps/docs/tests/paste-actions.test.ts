@@ -177,6 +177,48 @@ describe('readClipboardPayload', () => {
     expect(await readClipboardPayload()).toEqual({ html: FOREIGN, text: 't', images: [image, jpeg] })
   })
 
+  it('retains readable formats from the same and later clipboard items', async () => {
+    const image = new Blob(['one'], { type: 'image/png' })
+    const readText = vi.fn(async () => 'unrelated fallback')
+    mockClipboard({
+      read: async () => [
+        {
+          types: ['text/plain', 'text/html', 'image/png'],
+          getType: async (type: string) => {
+            if (type === 'image/png') return image
+            throw new Error('advertised format unavailable')
+          },
+        },
+        clipboardItem({ 'text/plain': new Blob(['later text']), 'text/html': new Blob([FOREIGN]) }),
+      ],
+      readText,
+    })
+    expect(await readClipboardPayload()).toEqual({ text: 'later text', html: FOREIGN, images: [image] })
+    expect(readText).not.toHaveBeenCalled()
+  })
+
+  it('recovers unavailable plain text while preserving readable HTML and pictures', async () => {
+    const image = new Blob(['one'], { type: 'image/png' })
+    mockClipboard({
+      read: async () => [
+        { types: ['text/plain'], getType: async () => { throw new Error('format unavailable') } },
+        clipboardItem({ 'text/html': new Blob([FOREIGN]), 'image/png': image }),
+      ],
+      readText: async () => 'fallback',
+    })
+    expect(await readClipboardPayload()).toEqual({ text: 'fallback', html: FOREIGN, images: [image] })
+  })
+
+  it('uses the plain-text fallback when the only advertised format cannot be read', async () => {
+    mockClipboard({
+      read: async () => [
+        { types: ['text/html'], getType: async () => { throw new Error('format unavailable') } },
+      ],
+      readText: async () => 'fallback',
+    })
+    expect(await readClipboardPayload()).toEqual({ text: 'fallback', html: '', images: [] })
+  })
+
   it('falls back to readText when read() is unavailable', async () => {
     mockClipboard({
       read: async () => {

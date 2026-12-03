@@ -111,7 +111,16 @@ async function testLocalPictures(t,method){
     const image=new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type})
     const flavors={[type]:image}
     if(special&&index===0)flavors['text/plain']=new Blob(['Alternate clipboard text'],{type:'text/plain'})
-    return new ClipboardItem(flavors)
+    if(index===0)flavors['text/html']=new Blob(['unreadable'],{type:'text/html'})
+    const item=new ClipboardItem(flavors)
+    if(index===0){
+     const getType=item.getType.bind(item)
+     Object.defineProperty(item,'getType',{value:type=>{
+      if(type==='text/html')throw new DOMException('Representation unavailable','NotFoundError')
+      return getType(type)
+     }})
+    }
+    return item
    })
    Object.defineProperty(navigator.clipboard,'read',{configurable:true,value:async()=>items})
   },{pictures:fixtures.map(({buffer},index)=>({type:['image/png','image/jpeg','image/gif'][index],base64:buffer.toString('base64')})),special})

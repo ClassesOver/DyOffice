@@ -142,13 +142,23 @@ export async function pasteHtmlWithRemoteImages(
 
 export async function readClipboardPayload(): Promise<ClipboardPayload> {
   const payload: ClipboardPayload = { html: '', text: '', images: [] }
+  let plainTextFailed = false
+  let htmlFailed = false
   try {
     for (const item of await navigator.clipboard.read()) {
       if (!payload.text && item.types.includes('text/plain')) {
-        payload.text = await (await item.getType('text/plain')).text()
+        try {
+          payload.text = await (await item.getType('text/plain')).text()
+        } catch {
+          plainTextFailed = true
+        }
       }
       if (!payload.html && item.types.includes('text/html')) {
-        payload.html = await (await item.getType('text/html')).text()
+        try {
+          payload.html = await (await item.getType('text/html')).text()
+        } catch {
+          htmlFailed = true
+        }
       }
       for (const type of item.types) {
         if (!['image/png', 'image/jpeg', 'image/gif'].includes(type)) continue
@@ -161,6 +171,9 @@ export async function readClipboardPayload(): Promise<ClipboardPayload> {
       }
     }
   } catch {
+    plainTextFailed = true
+  }
+  if (!payload.text && (plainTextFailed || (htmlFailed && !payload.html && !payload.images.length))) {
     try {
       payload.text = await navigator.clipboard.readText()
     } catch {
