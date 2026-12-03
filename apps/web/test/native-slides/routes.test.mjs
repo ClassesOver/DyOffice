@@ -24,6 +24,43 @@ const bytes=()=>readFile(new URL('../fixtures/slides/acceptance.pptx',import.met
 const mockSessionHeaders={cookie:'__Host-dyoffice-session='+'s'.repeat(43)}
 const slidesHost={openSession(input,_signal){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}}
 
+test('Web keeps the edited table selected through row insertion, merge, split and cell typing',async t=>{
+ const app=await createApiShell(),fileId=randomUUID(),revision=randomUUID(),editorId=randomUUID(),deck=await bytes()
+ const slides=createSlidesService({files:{openFile:async()=>({format:'pptx',file:{revision}}),download:async()=>({format:'pptx',bytes:deck})},leases:{renewLease:async()=>{}},revisions:{},host:slidesHost})
+ t.after(async()=>{slides.closeAll();await app.close()})
+ registerSlidesRoutes(app,slides,{authenticate:async()=>{}},{originCheck(){},requireSession(){}})
+ const bridge=createSlidesBridge({getState:()=>({revision:{revision},name:'deck.pptx',lease:{editorId,leaseEpoch:1}})},fileId,{language:'en'},{fetchImpl:async(url,init)=>{
+  if(url==='/api/v1/auth/csrf')return Response.json({csrfToken:'a'.repeat(43)})
+  const res=await app.inject({method:init.method,url,headers:mockSessionHeaders,payload:JSON.parse(init.body)})
+  return new Response(res.body,{status:res.statusCode,headers:{'content-type':'application/json'}})
+ }})
+ t.after(()=>bridge.dispose())
+ await bridge.api.openPptx(960)
+ const frame={slideIndex:0,fitWidthPx:960,xPx:42,yPx:75,wPx:350,hPx:90,rows:2,cols:2}
+ await bridge.api.addTable(frame)
+ const added=await bridge.api.addTable({...frame,xPx:402})
+ const selected=result=>{
+  const node=result.slide.nodes.find(n=>n.sourceId===result.sourceId&&n.type==='table')
+  assert.ok(node,'selection must identify a rendered table')
+  assert.ok(node.box.x>350,'the second table must stay selected')
+  return result.sourceId
+ }
+ const original=selected(added)
+ const inserted=await bridge.api.tableStructure({slideIndex:0,sourceId:original,kind:'insert-row',index:1})
+ const merged=await bridge.api.tableMerge({slideIndex:0,sourceId:selected(inserted),kind:'merge-right',row:0,col:0})
+ const split=await bridge.api.tableMerge({slideIndex:0,sourceId:selected(merged),kind:'split',row:0,col:0})
+ await bridge.api.editTableCell({slideIndex:0,sourceId:selected(split),row:2,col:1,paragraphs:[{runs:[{text:'单元格文字',bold:true}]}]})
+ const exported=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/export`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:6}})
+ assert.equal(exported.statusCode,200)
+ const xml=await (await JSZip.loadAsync(exported.rawPayload)).file(added.slide.partPath).async('string')
+ const tables=xml.match(/<a:tbl>[\s\S]*?<\/a:tbl>/g)
+ assert.equal(tables.at(-2).includes('单元格文字'),false)
+ const rows=tables.at(-1).match(/<a:tr [^>]*>[\s\S]*?<\/a:tr>/g)
+ assert.equal(rows.length,3)
+ const cells=rows[2].match(/<a:tc(?:\s[^>]*)?>[\s\S]*?<\/a:tc>/g)
+ assert.match(cells[1],/<a:rPr[^>]* b="1"[^>]*>[\s\S]*?单元格文字/)
+})
+
 test('AI layout audit gets the edited page number after a same-batch slide move',async t=>{
  const app=await createApiShell(),fileId=randomUUID(),revision=randomUUID(),editorId=randomUUID(),deck=await bytes()
  const slides=createSlidesService({files:{openFile:async()=>({format:'pptx',file:{revision}}),download:async()=>({format:'pptx',bytes:deck})},leases:{renewLease:async()=>{}},revisions:{},host:slidesHost})

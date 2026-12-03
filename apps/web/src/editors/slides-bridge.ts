@@ -555,6 +555,12 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       ...(item.groupId ? {group: item.groupId, groupLocalBox: box} : {box, resizeTableGrid: true}),
     })
   }
+  async function editedTable(raw: ApplyResponse | null, originalId: string) {
+    if (!raw?.changed?.length) return null
+    // Row and merge edits reparse the slide and can assign the table a new canvas ID.
+    const after = raw.transaction?.records?.[0]?.after as {elementId?: string} | undefined
+    return {slide: await fetchSlide(raw.changed[0]!), sourceId: after?.elementId ?? originalId}
+  }
   function createdId(raw:ApplyResponse){const value=raw.created?.[0];return typeof value==='string'?value:value?.id??''}
   async function imageBytes(input:{url?:string;base64?:string;ext?:string}){
     let base64=input.base64, mime=''
@@ -1581,13 +1587,11 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     async tableStructure(input) {
       const raw = await applyOps([op('tableStructure', {target: {slide: input.slideIndex, el: input.sourceId}, kind: input.kind, index: input.index, ...(input.before !== undefined ? {before: input.before} : {})})])
-      if (!raw?.changed?.length) return null
-      return {slide: await fetchSlide(raw.changed[0]!), sourceId: createdId(raw) || input.sourceId}
+      return editedTable(raw, input.sourceId)
     },
     async tableMerge(input) {
       const raw = await applyOps([op('tableMerge', {target: {slide: input.slideIndex, el: input.sourceId}, kind: input.kind, row: input.row, col: input.col})])
-      if (!raw?.changed?.length) return null
-      return {slide: await fetchSlide(raw.changed[0]!), sourceId: createdId(raw) || input.sourceId}
+      return editedTable(raw, input.sourceId)
     },
     async setTableColWidth(input) {
       const current = requireSession()

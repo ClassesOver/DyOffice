@@ -1134,6 +1134,9 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
           ...(entry.op.target?.el ? {elementId:entry.op.target.el} : {}),
           ...(record(entry.after) && typeof entry.after.note==='string' ? {note:entry.after.note} : {}),
           ...(entry.created ? {created:entry.created} : {}),
+          ...((entry.op.op === 'tableStructure' || entry.op.op === 'tableMerge') &&
+              record(entry.after) && typeof entry.after.elementId === 'string'
+            ? {after: {elementId: entry.after.elementId}} : {}),
           ...(entry.op.op==='setCustomShows' ? {after:entry.after} : {}),
         }))
         const records=(result.records??[]).map((record,index)=>{
