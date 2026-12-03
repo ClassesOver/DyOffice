@@ -52,6 +52,7 @@ for(const noteOnly of [false,true])test('the homepage blank PDF saves '+(noteOnl
  const frame=page.frameLocator('iframe[data-document-id]')
  await expect(frame.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:20000})
  const [blank]=(await f.files.listFiles(f.alice.token)).files
+ const original=noteOnly?undefined:await importFile(f,f.alice.token,await f.files.readFile(f.alice.token,blank.id,blank.revision),heading+'.PDF')
  assert.equal(blank.name,'未命名.pdf')
  assert.equal((await f.files.openFile(f.alice.token,blank.id)).pdfAutoNamePending,true)
  await frame.getByRole('button',{name:'AI 助手',exact:true}).click()
@@ -73,7 +74,8 @@ for(const noteOnly of [false,true])test('the homepage blank PDF saves '+(noteOnl
   const doc=await PDFDocument.load(bytes)
   assert.ok(doc.getPage(0).node.Annots().asArray().some(ref=>doc.context.lookup(ref).lookup(PDFName.of('Contents'))?.decodeText()==='Check the totals'))
  }else{
-  await expect(page.locator('iframe[data-document-id]')).toHaveAttribute('title',heading+'.pdf')
+  await expect(page.locator('iframe[data-document-id]')).toHaveAttribute('title',heading+'-2.pdf')
+  assert.equal((await f.files.openFile(f.alice.token,original.file.fileId)).file.revision,original.file.revision)
   assert.ok((await readPdfLeafObjects(bytes)).some(item=>item.text===heading))
  }
  const dirty=frame.locator('.dyoffice-pdf-persistence-state')

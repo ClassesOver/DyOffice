@@ -4,7 +4,7 @@ import type { PoolClient } from 'pg'
 import type { BusinessPrincipal, PrincipalTransactions, FileCredential } from '../../db/context.ts'
 import type { ObjectStore } from '../../storage/object-store.ts'
 import { MAX_OBJECT_BYTES } from '../../storage/object-store.ts'
-import { uuid, scope, objectKey, lockAccount, lockUpload, loadFile, runFileTransaction } from '../files/queries.ts'
+import { availableGeneratedName, fileFolderId, uuid, scope, objectKey, lockAccount, lockUpload, loadFile, runFileTransaction } from '../files/queries.ts'
 import type { FileService, FilePolicy } from '../files/service.ts'
 import { validateFileName } from '../files/validation.ts'
 import { assertLiveLease, leaseEpoch } from '../leases/queries.ts'
@@ -156,7 +156,9 @@ export function createRevisionService({ transactions, objects, files, quotaBytes
         if(input.wordVersion!==undefined&&(file.format!=='docx'||principal.job||upload.restored_from))throw authError(400)
         const checkpoint=file.format==='docx' ? await wordCheckpoint(connection,principal,fileId,base,input.wordVersion,passwordChange) : null
         await connection.query('INSERT INTO file_revisions(id,deployment_id,owner_id,file_id,object_key,sha256,size,source,parent_revision,restored_from,word_epoch,word_version,office_signature_protected,office_password_protected) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)',[upload.revision_id,...scope(principal),fileId,objectKey(principal,upload.revision_id),upload.sha256,upload.expected_size,source,base,upload.restored_from,checkpoint?.epoch??null,checkpoint?.version??null,upload.office_signature_protected,upload.office_password_protected])
-        const autoName = file.pdf_auto_name_pending && upload.pdf_auto_name !== file.name ? upload.pdf_auto_name : null
+        const autoName = file.pdf_auto_name_pending && upload.pdf_auto_name && upload.pdf_auto_name !== file.name
+          ? await availableGeneratedName(connection,principal,await fileFolderId(connection,principal,fileId),upload.pdf_auto_name)
+          : null
         const changed = await connection.query('UPDATE files SET current_revision=$4,name=COALESCE($6,name),pdf_auto_name_pending=pdf_auto_name_pending AND $6::text IS NULL,updated_at=clock_timestamp() WHERE deployment_id=$1 AND owner_id=$2 AND id=$3 AND current_revision=$5 RETURNING id',[...scope(principal),fileId,upload.revision_id,base,autoName])
         if (changed.rowCount !== 1) throw authError(409)
         await connection.query("UPDATE uploads SET state='committed',completed_file_id=file_id WHERE deployment_id=$1 AND owner_id=$2 AND id=$3",[...scope(principal),uploadId])

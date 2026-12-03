@@ -1,3 +1,4 @@
+import { fitFileStem } from '../../../../../../packages/web-contracts/src/generated-file-name.ts'
 import type { PoolClient } from 'pg'
 import type { BusinessPrincipal, PrincipalTransactions, FileCredential } from '../../db/context.ts'
 import { authorize } from '../policy/authorize.ts'
@@ -25,6 +26,30 @@ export function runFileTransaction<T>(transactions: PrincipalTransactions, token
   }
   return transactions.withPrincipalTransaction(typeof token==='string' ? {kind:'session',token} : token,operation)
 }
+export async function fileFolderId(connection: PoolClient, principal: BusinessPrincipal, fileId: string) {
+  return (await connection.query<{folder_id:string|null}>(
+    'SELECT folder_id FROM workspace_file_state WHERE deployment_id=$1 AND owner_id=$2 AND file_id=$3 FOR SHARE',
+    [...scope(principal),fileId],
+  )).rows[0]?.folder_id ?? null
+}
+
+export async function availableGeneratedName(connection: PoolClient, principal: BusinessPrincipal, folderId: string|null, name: string) {
+  const dot = name.lastIndexOf('.'), stem = name.slice(0,dot), extension = name.slice(dot)
+  const prefix = fitFileStem(stem,`-${Number.MAX_SAFE_INTEGER}${extension}`)
+  const names = (await connection.query<{name:string}>(`SELECT lower(f.name) AS name FROM files f
+    LEFT JOIN workspace_file_state s ON s.deployment_id=f.deployment_id AND s.owner_id=f.owner_id AND s.file_id=f.id
+    WHERE f.deployment_id=$1 AND f.owner_id=$2 AND f.deleted_at IS NULL AND f.purge_started_at IS NULL
+      AND s.folder_id IS NOT DISTINCT FROM $3::uuid AND starts_with(lower(f.name),lower($4))`,
+    [...scope(principal),folderId,prefix],
+  )).rows
+  const occupied = new Set(names.map(item=>item.name))
+  for (let index = 2; occupied.has(name.toLowerCase());index++) {
+    const ending = `-${index}${extension}`
+    name = fitFileStem(stem,ending)+ending
+  }
+  return name
+}
+
 export async function lockAccount(connection: PoolClient, principal: BusinessPrincipal) {
   const values = scope(principal)
   const workspace = (await connection.query('SELECT id FROM workspaces WHERE deployment_id=$1 AND owner_id=$2', values)).rows[0]

@@ -16,6 +16,8 @@
 
 在根目录已有同名文件时，将待命名的 PPTX、DOCX 和 XLSX 分别移动到子文件夹并保存。三种格式均能在子文件夹中使用“季度 汇报”作为文件名，第二份同标题文件才加上 `-2`。测试按第二份文件的已保存修订读回并核对字节，同时检查旧修订、手动命名的文件和普通导入文件不会触发自动改名。[首次保存命名回归](../../../apps/web/test/local-integration/office-auto-name.test.mjs)
 
+空白 PDF 在提交首个带标题的修订时也按当前文件夹命名。将两份已准备保存的 PDF 移入同一子文件夹并并发提交，得到 `Project Review.pdf` 和 `Project Review-2.pdf`，重发提交仍返回各自原来的修订。另在 Chromium 的首页新建 PDF，插入标题后检查标签页显示带编号的实际文件名，并在后续自动保存后读取页面旋转角度。[PDF 修订测试](../../../apps/web/test/local-integration/pdf-auto-name.test.mjs) [浏览器回归](../../../apps/web/test/local-browser/native-pdf-create-document.test.mjs)
+
 ### Word 和 PDF 助手创建同名文档及恢复回执
 
 在已有 `Recovered report.DOCX` 的工作区创建同名 Word 文档，服务器发布模板后丢弃首次响应。Web 用原上传 ID 再次确认，随后写入正文。文件列表和保存回执均为 `Recovered report-2.docx`，原文件修订不变。下载后检查 `word/document.xml`，并在 Word 编辑器中重开核对正文。另用 90 个表情字符作为 PDF 标题，在已有同名文件的情况下连续丢弃两次发布响应，确认“个人文件”中只新增一份带 `-2` 后缀的 PDF，成品字节与输入一致。[创建与重开回归](../../../apps/web/test/native-docs/create-document.test.mjs)

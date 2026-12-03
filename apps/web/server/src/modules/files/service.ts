@@ -9,7 +9,7 @@ import type { BusinessPrincipal, McpPrincipalTransactions, PrincipalTransactions
 import type { ObjectStore } from '../../storage/object-store.ts'
 import { MAX_OBJECT_BYTES } from '../../storage/object-store.ts'
 import { createFileValidator, validateFileName, validateUpload } from './validation.ts'
-import { assertDshUpload, uuid, scope, objectKey, openResult as unsupportedOpenResult, fileDto, lockAccount, lockUpload, loadFile, releaseReservation, runFileTransaction, type FileRow, type Upload } from './queries.ts'
+import { availableGeneratedName, fileFolderId, assertDshUpload, uuid, scope, objectKey, openResult as unsupportedOpenResult, fileDto, lockAccount, lockUpload, loadFile, releaseReservation, runFileTransaction, type FileRow, type Upload } from './queries.ts'
 import { assertLiveLease } from '../leases/queries.ts'
 import { authError, tokenHash } from '../auth/sessions.ts'
 import { reclaimAbandonedUploads } from './reclamation.ts'
@@ -31,30 +31,6 @@ function assertProtectedOfficeImport(row: Upload, principal: BusinessPrincipal, 
 async function lockImportFolder(connection: PoolClient, principal: BusinessPrincipal, workspaceId: string, folderId: string) {
   const folder = await connection.query('SELECT id FROM workspace_folders WHERE deployment_id=$1 AND owner_id=$2 AND workspace_id=$3 AND id=$4 FOR KEY SHARE', [...scope(principal),workspaceId,folderId])
   if (!folder.rowCount) throw authError(404)
-}
-
-async function fileFolderId(connection: PoolClient, principal: BusinessPrincipal, fileId: string) {
-  return (await connection.query<{folder_id:string|null}>(
-    'SELECT folder_id FROM workspace_file_state WHERE deployment_id=$1 AND owner_id=$2 AND file_id=$3 FOR SHARE',
-    [...scope(principal),fileId],
-  )).rows[0]?.folder_id ?? null
-}
-
-async function availableGeneratedName(connection: PoolClient, principal: BusinessPrincipal, folderId: string|null, name: string) {
-  const dot = name.lastIndexOf('.'), stem = name.slice(0,dot), extension = name.slice(dot)
-  const prefix = fitFileStem(stem,`-${Number.MAX_SAFE_INTEGER}${extension}`)
-  const names = (await connection.query<{name:string}>(`SELECT lower(f.name) AS name FROM files f
-    LEFT JOIN workspace_file_state s ON s.deployment_id=f.deployment_id AND s.owner_id=f.owner_id AND s.file_id=f.id
-    WHERE f.deployment_id=$1 AND f.owner_id=$2 AND f.deleted_at IS NULL AND f.purge_started_at IS NULL
-      AND s.folder_id IS NOT DISTINCT FROM $3::uuid AND starts_with(lower(f.name),lower($4))`,
-    [...scope(principal),folderId,prefix],
-  )).rows
-  const occupied = new Set(names.map(item=>item.name))
-  for (let index = 2; occupied.has(name.toLowerCase());index++) {
-    const ending = `-${index}${extension}`
-    name = fitFileStem(stem,ending)+ending
-  }
-  return name
 }
 
 export interface FilePolicy { quotaBytes?: number; maxUploads?: number; uploadTtlMs?: number }
