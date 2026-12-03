@@ -916,7 +916,8 @@ export class AgentLoop<TSnapshot = unknown> {
     try {
       if(this.fileTurn){
         // The history fetch has no timeout of its own; Stop must still settle the run promptly.
-        const older=await untilAborted(this.fileTurn.history(),this.abortController?.signal,[])
+        const signal=this.abortController?.signal
+        const older=await untilAborted(this.fileTurn.history(signal),signal,[])
         if(generation!==this.generation)return
         this.history.push(...older)
       }

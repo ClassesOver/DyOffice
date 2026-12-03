@@ -39,8 +39,17 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const report='## FRESH-REPLY\n\n| 指标 | 同比 |\n|---|---|\n| 收入 | **+13.5%** |\n\n1. **[查看明细](sheetnav://B12)**'
  const observed=[]
+ let heldReply
  const provider=mockProviderNetwork(t,()=>{
   observed.push(JSON.parse(provider.wire.toString()).messages)
+  if(heldReply&&JSON.stringify(observed.at(-1).at(-1)).includes(heldReply.prompt)){
+   const gate=heldReply.release.promise
+   return Readable.from((async function*(){
+    yield Buffer.from('data: '+JSON.stringify({choices:[{delta:{content:'Partial answer'},finish_reason:null}]})+'\n\n')
+    await gate
+    yield Buffer.from('data: '+JSON.stringify({choices:[{delta:{content:' completed'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n')
+   })())
+  }
   return Readable.from([Buffer.from('data: '+JSON.stringify({choices:[{delta:{content:report},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n')])
  })
  const page=await browser.newPage({viewport:{width:1440,height:1000}})
@@ -123,6 +132,28 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
     await expect.poll(()=>page.evaluate(()=>{const range=globalThis.window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveRange();return [range.getRow(),range.getColumn()]})).toEqual([11,1])
    }
    assert.equal(observed.length,count+2,'restoring a reply does not call the model again')
+   if(format!=='docx'){
+    heldReply={prompt:'Read-only takeover '+format,release:Promise.withResolvers()}
+    try{
+     await peerPanel.locator('textarea').fill(heldReply.prompt)
+     await peerPanel.getByRole('button',{name:'发送',exact:true}).click()
+     await expect(panel.getByText('Partial answer',{exact:true})).toBeVisible()
+     const active=()=>syncFileAssistantChat(f.transactions,f.alice.token,file.fileId,{thread:null})
+     const initial=await active(),turnId=initial.messages.at(-1).turnId
+     await peer.getByRole('button',{name:'接管编辑',exact:true}).click()
+     await expect(peer.getByRole('button',{name:'接管编辑',exact:true})).toHaveCount(0)
+     heldReply.release.resolve()
+     await expect.poll(async()=>{
+      const {thread,messages}=await active(),last=messages.at(-1)
+      return [thread,last.turnId,last.state,last.text]
+     }).toEqual([initial.thread,turnId,'done','Partial answer completed'])
+     await expect(peer.locator('html')).toHaveAttribute('data-document-loading','ready')
+     if(await peerRail.isVisible())await peerRail.click()
+     for(const target of [peerPanel,panel])await expect(target.getByText('Partial answer completed',{exact:true})).toBeVisible()
+     assert.deepEqual(peerRequests.at(-1).tools,[])
+     assert.equal(observed.length,count+3,'taking over does not rerun the question')
+    }finally{heldReply.release.resolve();heldReply=undefined}
+   }
    assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
   })
  }

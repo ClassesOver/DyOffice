@@ -122,9 +122,9 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
       turnId,
       consumedTurns:()=>[...seen],
       restoreConsumedTurns(ids){for(const id of ids)seen.add(id)},
-      async history(){
+      async history(signal){
         await refresh()
-        if(closed||view!==current)return []
+        if(signal?.aborted||closed||view!==current)return []
         const additions:AgentMessage[]=[]
         for(const user of [...records.values()].filter(m=>m.role==='user').sort((a,b)=>a.order-b.order)){
           const answer=records.get(user.turnId+':assistant')

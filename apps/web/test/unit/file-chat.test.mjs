@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {AgentLoop} from '../../../../packages/agent-core/src/loop.ts'
 import {startFileChat} from '../../../../packages/agent-core/src/file-chat.ts'
 import {createFileChat} from '../../src/editors/file-chat.ts'
+import {createReadOnlyFileReply} from '../../src/editors/file-chat-reply.ts'
 
 function transcript({gate,pageSize=32}={}){
   const rows=new Map()
@@ -160,4 +162,75 @@ test('lost New chat acknowledgement cannot move queued messages into a later pee
   assert.deepEqual(texts(chat.read()),['latest question','latest answer'])
   assert.ok(texts(server.archived()).includes('late reply'))
   assert.deepEqual(await queued.history(),[])
+})
+
+test('stopping during a shared history read leaves a peer reply available to the next turn',{timeout:5000},async t=>{
+  const server=transcript(),peerTransport={},requests=[]
+  const transport={stream(request,callbacks){
+    requests.push(texts(request.messages))
+    queueMicrotask(()=>{callbacks.onDelta('Final');callbacks.onDone()})
+    return {cancel(){}}
+  }}
+  let gate
+  const chat=createFileChat('file',transport,async(...args)=>{
+    const response=await server.request(...args)
+    if(gate){gate.started.resolve();await gate.release.promise}
+    return response
+  })
+  const peer=createFileChat('file',peerTransport,server.request)
+  t.after(()=>{chat.dispose();peer.dispose()})
+  await Promise.all([chat.resume('absent',{}),peer.resume('absent',{})])
+  const published=startFileChat(peerTransport,{text:'Peer question'},{})
+  published.finish('Peer answer',false)
+  await peer.resume('absent',{})
+  let completion=Promise.withResolvers()
+  const loop=new AgentLoop({transport,skill:{id:'office',systemPrompt:'',tools:[],executeTool:assert.fail},
+    events:{onDone:value=>completion.resolve(value),onError:message=>completion.reject(Error(message))}})
+  gate={started:Promise.withResolvers(),release:Promise.withResolvers()}
+  loop.run('Withdrawn',undefined,undefined,{text:'Withdrawn'})
+  await gate.started.promise
+  loop.cancel()
+  assert.equal((await completion.promise).cancelled,true)
+  assert.deepEqual(requests,[])
+  gate.release.resolve()
+  gate=undefined
+  await chat.resume('absent',{})
+  completion=Promise.withResolvers()
+  loop.run('Follow up',undefined,undefined,{text:'Follow up'})
+  await completion.promise
+  assert.deepEqual(requests,[['Peer question','Peer answer','Follow up']])
+})
+
+test('starting a new thread on another device stops a read-only reply in its original thread',{timeout:5000},async t=>{
+  const server=transcript()
+  let stream=Promise.withResolvers(),cancelled=0
+  const transport={stream(request,callbacks){
+    stream.resolve({request,callbacks})
+    return {cancel(){cancelled++}}
+  }}
+  const chat=createFileChat('file',transport,server.request)
+  const reply=createReadOnlyFileReply(chat,transport)
+  t.after(()=>{reply.dispose();chat.dispose()})
+  await chat.resume('absent',{})
+  reply.send('Old question')
+  const first=await stream.promise
+  first.callbacks.onDelta('Partial reply')
+  assert.equal(reply.read().busy,true)
+  await server.request('','POST',{thread:0,newThread:true,updates:[],after:0})
+  await chat.resume('absent',{})
+  assert.equal(reply.read().busy,false)
+  assert.equal(cancelled,1)
+  first.callbacks.onDelta('Late text')
+  first.callbacks.onDone()
+  await chat.resume('absent',{})
+  assert.deepEqual(server.archived().map(m=>[m.text,m.state]),[['Old question','done'],['Partial reply','failed']])
+  assert.deepEqual(chat.read(),[])
+  stream=Promise.withResolvers()
+  reply.send('New question')
+  const next=await stream.promise
+  assert.deepEqual(texts(next.request.messages),['New question'])
+  next.callbacks.onDelta('New answer')
+  next.callbacks.onDone()
+  await chat.resume('absent',{})
+  assert.deepEqual(texts(chat.read()),['New question','New answer'])
 })

@@ -6,7 +6,7 @@ export interface FileChatTurn {
   readonly turnId?: string
   consumedTurns?(): readonly string[]
   restoreConsumedTurns?(ids: readonly string[]): void
-  history():Promise<AgentMessage[]>
+  history(signal?:AbortSignal):Promise<AgentMessage[]>
   text(text:string):void
   finish(text:string,failed:boolean):void
 }

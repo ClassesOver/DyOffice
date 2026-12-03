@@ -1,5 +1,6 @@
 import {createFileChat} from './file-chat'
 import {FileChatComposer} from './file-chat-composer'
+import {createReadOnlyFileReply} from './file-chat-reply'
 import {DocumentHandoffMessages,hasDocumentHandoffMessages,resetDocumentHandoffMessages,subscribeDocumentHandoff} from './document-handoff'
 import {Children,Fragment,isValidElement,useCallback,useEffect,useState,useSyncExternalStore,type ReactNode} from 'react'
 import {createAnalysisDocumentRegistry} from '../../../../packages/browser-host/src/analysis-document-registry.ts'
@@ -163,8 +164,9 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
   }
   const editorWorkspace={...(fileHistory?{fileHistory}:{}),
       conversation:(children:ReactNode,navs:readonly MarkdownNav[]=[])=><Conversation navs={navs}>{children}</Conversation>,isOffice:workspace.isOffice,submit:workspace.submit,panel:<WorkspacePanel/>}
-  const readOnlyWorkspace={...editorWorkspace,...(fileChat&&assistant.available&&{
-    composer:<FileChatComposer chat={fileChat} transport={assistant.transport} workspace={editorWorkspace} getLanguage={lang}/>,
+  const readOnlyReply=fileChat&&assistant.available?createReadOnlyFileReply(fileChat,assistant.transport):undefined
+  const readOnlyWorkspace={...editorWorkspace,...(readOnlyReply&&{
+    composer:<FileChatComposer reply={readOnlyReply} workspace={editorWorkspace} getLanguage={lang}/>,
   })}
   const noEvent = () => () => {}
   return {
@@ -193,6 +195,6 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
       openSkillsSettings: () => openSettings('skills'),
       openAiModelSettings: () => openSettings('models'),
     },
-    dispose() {insertDisposed=true;fileChat?.dispose();pdfImages?.dispose();attachments.dispose();workspace.dispose();documents.dispose();deliveries.dispose();channel?.dispose();assistant.dispose(); client.invalidateSession()},
+    dispose() {insertDisposed=true;readOnlyReply?.dispose();fileChat?.dispose();pdfImages?.dispose();attachments.dispose();workspace.dispose();documents.dispose();deliveries.dispose();channel?.dispose();assistant.dispose(); client.invalidateSession()},
   }
 }
