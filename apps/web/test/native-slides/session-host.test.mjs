@@ -222,6 +222,24 @@ test('isolated session accepts GenOffice chart and SmartArt insert operations',a
  assert.ok(rendered.nodes.some(node=>node.type==='group'))
 })
 
+test('inserted field and WordArt run validation preserves the session on invalid input',async t=>{
+ const session=await openIsolatedPptxSession({fileId:'f-run-properties',revision:'r1',bytes:await bytes()},{timeoutMs:60000,unsafeTestOnly:true})
+ t.after(()=>session.close())
+ const inserted=run=>({op:'addElement',kind:'textbox',target:{slide:0},offset:{x:0,y:0,cx:914400,cy:914400},paragraphs:[{runs:[{text:'Label',...run}]}]})
+ const before=(await session.exportBytes(0)).sha256
+ for(const run of [
+  {field:17},{field:' '},{field:'bad\u0000field'},{field:'x'.repeat(257)},
+  {outline:null},{outline:{color:'orange',widthEmu:19050}},{outline:{color:'#ED7D31',widthEmu:-1}},
+  {outline:{color:'#ED7D31',widthEmu:20116801}},
+ ]){
+  await assert.rejects(session.apply(0,[inserted(run)]),{message:'INVALID_RUN'})
+ }
+ await assert.rejects(session.apply(0,[inserted({outline:{color:'#ED7D31',widthEmu:19050,dash:'dash'}})]),{message:'UNSUPPORTED_FIELD'})
+ const edit={op:'setText',target:{slide:0,el:'e_904989a1'},paragraphs:[{runs:[{text:'1',field:'slidenum'}]}]}
+ await assert.rejects(session.apply(0,[edit]),{message:'UNSUPPORTED_FIELD'})
+ assert.equal((await session.exportBytes(0)).sha256,before)
+})
+
 test('isolated session moves a grouped child in rendered slide coordinates',async t=>{
  const session=await openIsolatedPptxSession({fileId:'f-script-group',revision:'r1',bytes:await bytes()},{timeoutMs:60000,unsafeTestOnly:true})
  t.after(()=>session.close())

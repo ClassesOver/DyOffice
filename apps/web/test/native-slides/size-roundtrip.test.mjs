@@ -774,6 +774,75 @@ async function shapeCanvas(page,slide,box){
  }
 }
 
+test('PowerPoint saves live slide numbers, dates and edited outlined WordArt from the ribbon',{timeout:90000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.addSlide()
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer'}))
+ await expect(page.locator('.stage-rel')).toBeVisible()
+ await page.getByRole('button',{name:'Insert',exact:true}).click()
+ const date=await page.evaluate(()=>new Date().toLocaleDateString())
+ for(const name of ['Slide Number','Date & Time']){
+  const [response]=await Promise.all([
+   page.waitForResponse(r=>r.url().endsWith('/slides/apply')),
+   page.getByRole('button',{name,exact:true}).click(),
+  ])
+  assert.equal(response.status(),200,`inserting ${name}`)
+  await response.finished()
+ }
+ await page.getByRole('button',{name:'WordArt',exact:true}).click()
+ await page.locator('.rb-wordart-cell[data-tip="Fill: White; Outline: Orange"]').click()
+ const editor=page.locator('.slide-text-editor')
+ await expect(editor).toBeFocused()
+ const style=await editor.locator('[data-run-container]').first().evaluate(el=>{
+  const css=getComputedStyle(el)
+  return {color:css.color,outline:css.webkitTextStrokeColor,width:parseFloat(css.webkitTextStrokeWidth)}
+ })
+ assert.equal(style.color,'rgb(255, 255, 255)')
+ assert.equal(style.outline,'rgb(237, 125, 49)')
+ assert.ok(style.width>0)
+ await page.keyboard.type('Headline')
+ await page.keyboard.press('Escape')
+ await expect(editor).toHaveCount(0)
+ const thumbs=page.locator('.thumb')
+ await thumbs.first().click({button:'right'})
+ await page.getByText('Duplicate Slide',{exact:true}).click()
+ await expect(thumbs).toHaveCount(2)
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ const parts=saved.file(/^ppt\/slides\/slide\d+\.xml$/)
+ assert.equal(parts.length,2)
+ for(const part of parts){
+  const {fields,art}=await page.evaluate(xml=>{
+   const doc=new DOMParser().parseFromString(xml,'application/xml')
+   const find=(node,tag)=>[...node.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/main',tag)]
+   const fields=find(doc,'fld').map(el=>[el.getAttribute('type'),el.getAttribute('id'),find(el,'t')[0]?.textContent])
+   const headline=find(doc,'r').find(el=>find(el,'t')[0]?.textContent==='Headline')
+   const rPr=headline&&find(headline,'rPr')[0]
+   const stroke=rPr&&find(rPr,'ln')[0]
+   const fill=rPr&&[...rPr.children].find(el=>el.localName==='solidFill')
+   return {fields,art:stroke&&fill?[stroke.getAttribute('w'),find(stroke,'srgbClr')[0]?.getAttribute('val'),find(fill,'srgbClr')[0]?.getAttribute('val')]:null}
+  },await part.async('string'))
+  assert.deepEqual(fields.map(([type])=>type),['slidenum','datetime1'])
+  assert.ok(fields.every(([,id])=>/^\{[0-9a-f-]{36}\}$/i.test(id)))
+  assert.equal(fields[1][2],date)
+  assert.deepEqual(art,['19050','ED7D31','FFFFFF'])
+ }
+ await page.reload()
+ await expect(thumbs).toHaveCount(2)
+ const views=await page.evaluate(async()=>(await window.slidesApi.getRenderSlides()).map(slide=>{
+  const runs=slide.nodes.filter(n=>n.sourceId&&!n.decoration).map(n=>n.text.lines.flatMap(l=>l.runs))
+  return {text:runs.map(parts=>parts.map(r=>r.text).join('')),outline:runs[2][0].outline}
+ }))
+ assert.deepEqual(views.map(v=>v.text),[['1',date,'Headline'],['2',date,'Headline']])
+ for(const {outline} of views){
+  assert.equal(outline.color.replace(/^#/,'').toUpperCase(),'ED7D31')
+  assert.ok(Math.abs(outline.widthPx-style.width)<0.01)
+ }
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+})
+
 test('PowerPoint ribbon inserts equations, charts, tables and drawn text boxes at desktop slide coordinates',{timeout:120000},async t=>{
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
  deck.layout='LAYOUT_WIDE'

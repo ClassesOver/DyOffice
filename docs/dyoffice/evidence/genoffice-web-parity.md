@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+PowerPoint 网页版通过“插入”添加的幻灯片编号和日期会写成 PPTX 动态字段。Chromium 插入这两个字段和白色填充、橙色轮廓的艺术字，将艺术字改为 Headline，再复制整页、保存并重开。两页 XML 均包含带标识符的 `slidenum`、`datetime1` 字段和日期缓存，重开的两张幻灯片分别显示 1 和 2。艺术字在编辑框中显示橙色轮廓，保存的文字填充为 `FFFFFF`，轮廓为 `ED7D31`、1.5 磅。工作区原修订经字节核对。[功能区插入与复制回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [原生会话校验](../../../apps/web/test/native-slides/session-host.test.mjs)
+
 PowerPoint 网页版按桌面插入坐标保存对象。Chromium 在宽屏幻灯片上通过“插入”功能区添加公式、簇状柱形图、两行三列表格和拖绘文本框。保存包中公式框为居中的 1 英寸方框，图表和表格的宽度均约为页面的三分之二，表格顶部位于页高的 10.5%。文本框从页宽 20%、页高 70% 处起笔，拖至页宽 55%。核对 PPTX 中的坐标与尺寸后重开，四个对象的位置和宽度均与成品记录一致。另在 4∶3 和 16∶9 页面验证了缩小预览后的公式和图表默认布局。[浏览器保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [默认插入尺寸](../../../apps/slides/tests/insert-defaults.test.ts)
 
 PowerPoint 网页版在文本框中使用“开始 → 段落 → 图片”时，可以将本地图片用作当前段落的项目符号。Chromium 在三段正文的中间一段选择超过 256 KiB 的 4∶1 PNG，换成 1∶4 窄图，再换回宽图。窄图沿用段落悬挂缩进，宽图为首行正文留出完整图宽。宽图即时预览和重开后的编辑框分别与幻灯片画布布局相比，图宽、图高及首行占位的差值均小于 0.1 像素。保存后按该段的图片关系读取 PPTX 媒体部件，逐字节核对了原图。重开后修改该段文字并再次保存、重开，图片仍随该段显示，两侧均为普通段落。工作区原 PPTX 修订的字节也已核对。[浏览器选择图片与保存重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [媒体校验与成品检查](../../../apps/web/test/native-slides/session-host.test.mjs)

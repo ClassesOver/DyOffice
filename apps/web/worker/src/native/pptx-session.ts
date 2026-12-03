@@ -322,6 +322,7 @@ const OP_FIELDS: Record<string, readonly string[]> = {
 const ADDING_SLIDES = new Set(['addBlankSlide','addSlideWithLayout','duplicateSlide','insertSlidePptx'])
 const PARAGRAPH_KEYS = ['runs','align','level','srcPara','bullet','bulletChar','bulletFont','bulletImage','numType','startAt','lineSpacingPct','spaceBeforePt','spaceAfterPt','rtl']
 const RUN_KEYS = ['text','bold','italic','underline','strike','fontSize','fontFamily','color','baseline','srcRun','link','redact']
+const INSERT_RUN_KEYS = [...RUN_KEYS, 'field', 'outline']
 function aborted(signal?: AbortSignal) { if (signal?.aborted) throw new Error('ABORTED') }
 function record(value: unknown): value is Record<string,unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -422,7 +423,7 @@ function checkPictureBullet(format: Record<string, unknown>) {
     imageContent({bytes, ext})
   }
 }
-function checkParagraphs(value: unknown, allowPictureBullet = false) {
+function checkParagraphs(value: unknown, operation: 'setText' | 'setTableCell' | 'addElement') {
   if (!Array.isArray(value) || value.length > 1000) throw new Error('INVALID_PARAGRAPHS')
   for (const paragraph of value) {
     if (!record(paragraph)) throw new Error('INVALID_PARAGRAPHS')
@@ -430,7 +431,7 @@ function checkParagraphs(value: unknown, allowPictureBullet = false) {
     if (paragraph.align !== undefined && !['left','center','right','justify'].includes(paragraph.align as string)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.level !== undefined && (!Number.isSafeInteger(paragraph.level) || (paragraph.level as number) < 0 || (paragraph.level as number) > 8)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.srcPara !== undefined && (!Number.isSafeInteger(paragraph.srcPara) || (paragraph.srcPara as number) < 0)) throw new Error('INVALID_PARAGRAPHS')
-    if (allowPictureBullet) checkPictureBullet(paragraph)
+    if (operation === 'setText') checkPictureBullet(paragraph)
     else if (paragraph.bulletImage !== undefined || paragraph.bullet === 'blip') throw Error('INVALID_PARAGRAPHS')
     if (paragraph.bullet !== undefined && !['char','number','none','blip'].some(kind=>kind===paragraph.bullet)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.bulletChar !== undefined && (typeof paragraph.bulletChar !== 'string' || Array.from(paragraph.bulletChar).length !== 1)) throw new Error('INVALID_PARAGRAPHS')
@@ -445,7 +446,16 @@ function checkParagraphs(value: unknown, allowPictureBullet = false) {
     if (!Array.isArray(paragraph.runs) || paragraph.runs.length > 1000) throw new Error('INVALID_PARAGRAPHS')
     for (const run of paragraph.runs) {
       if (!record(run) || typeof run.text !== 'string') throw new Error('INVALID_RUN')
-      keys(run, RUN_KEYS)
+      keys(run, operation === 'addElement' ? INSERT_RUN_KEYS : RUN_KEYS)
+      if (run.field !== undefined && (typeof run.field !== 'string' || !run.field.trim() ||
+          run.field.length > 256 || /[\u0000-\u001f]/u.test(run.field))) throw new Error('INVALID_RUN')
+      if (run.outline !== undefined) {
+        const outline = run.outline
+        if (!record(outline)) throw new Error('INVALID_RUN')
+        keys(outline, ['color','widthEmu'])
+        if (!isHexColor(outline.color) || typeof outline.widthEmu !== 'number' ||
+            !Number.isSafeInteger(outline.widthEmu) || outline.widthEmu < 0 || outline.widthEmu > 20116800) throw new Error('INVALID_RUN')
+      }
       for (const flag of ['bold','italic','underline','strike']) if (run[flag] !== undefined && typeof run[flag] !== 'boolean') throw new Error('INVALID_RUN')
       if (run.fontSize !== undefined && (typeof run.fontSize !== 'number' || !Number.isFinite(run.fontSize) || (run.fontSize as number) <= 0 || (run.fontSize as number) > 4000)) throw new Error('INVALID_RUN')
       if (run.fontFamily !== undefined && (typeof run.fontFamily !== 'string' || (run.fontFamily as string).length > 256)) throw new Error('INVALID_RUN')
@@ -522,7 +532,7 @@ function captureOps(input: unknown, isolation?: 'atomic' | 'per_op'): Op[] {
         break
       case 'setText':
       case 'setTableCell':
-        checkParagraphs(value.paragraphs, value.op === 'setText')
+        checkParagraphs(value.paragraphs, value.op)
         break
       case 'addTable':
         checkTableGrid(value)
@@ -560,7 +570,7 @@ function captureOps(input: unknown, isolation?: 'atomic' | 'per_op'): Op[] {
       case 'addElement':
         geometry(value.offset, 'INVALID_GEOMETRY')
         if (typeof value.kind !== 'string' || !/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(value.kind)) throw new Error('INVALID_KIND')
-        if (value.paragraphs !== undefined) checkParagraphs(value.paragraphs)
+        if (value.paragraphs !== undefined) checkParagraphs(value.paragraphs, value.op)
         if (value.fill !== undefined && !isHexColor(value.fill)) throw new Error('INVALID_FILL')
         if (value.stroke !== undefined) checkStrokePatch(value.stroke, false)
         if (value.adjustments !== undefined && (!record(value.adjustments) || Object.entries(value.adjustments).some(([name, amount]) => !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) || !emu(amount)))) throw new Error('INVALID_GEOMETRY')
