@@ -1,4 +1,3 @@
-import { loadShowData } from '../load-show-data'
 /**
  * Slide show — the full-screen playback view.
  *
@@ -47,6 +46,7 @@ import {
   type RehearseTiming,
 } from '../slideshow-utils'
 import { liftShowCurtain } from '../show-actions'
+import { useShowPageData } from '../use-show-page-data'
 import { hitShowLink } from '../show-link-hit-test'
 
 const ANIMATED = [
@@ -130,28 +130,8 @@ export function SlideShowView({
   const keysRef = useRef<ShapeKey[][]>([])
   const curIdx = order[pos]
   const slide = slides[curIdx!]
-  const pageCache = useMemo(() => {
-    const pages = new Map<number, Awaited<ReturnType<typeof readShowPage>>>()
-    const reads = new Map<number, Promise<void>>()
-    const load = (index: number) => {
-      const cached = reads.get(index)
-      if (cached) return cached
-      const read = readShowPage(index).then((data) => { pages.set(index, data) })
-      reads.set(index, read)
-      return read
-    }
-    return { pages, load }
-  }, [slides])
-  const [, refreshPage] = React.useReducer((version: number) => version + 1, 0)
-  const pageData = curIdx == null ? undefined : pageCache.pages.get(curIdx)
+  const pageData = useShowPageData(slides, curIdx, readShowPage)
   const pageReady = covered && pageData !== undefined
-  // Prioritize the current page, including a show starting anywhere in the deck.
-  useEffect(() => {
-    if (curIdx == null || pageData) return
-    let current = true
-    void pageCache.load(curIdx).then(() => { if (current) refreshPage() })
-    return () => { current = false }
-  }, [curIdx, pageData, pageCache])
   /** Morph tween in progress: previous/target page original indexes + replay nonce */
   const [morph, setMorph] = useState<{ fromIdx: number; toIdx: number; nonce: number } | null>(null)
   /** How the current page was entered: forward = initial state playing step by step, others = all-finished state */
@@ -183,11 +163,10 @@ export function SlideShowView({
     void Promise.all(slides.map((_, i) => window.slidesApi.getShapeKeys(i))).then((keys) => {
       if (!cancelled) keysRef.current = keys
     }, () => {})
-    void loadShowData(slides.length, pageCache.load, () => !cancelled)
     return () => {
       cancelled = true
     }
-  }, [slides, pageCache])
+  }, [slides])
 
   const player = useAnimPlayer(slide?.heightPx ?? 540, slide?.widthPx ?? 960)
   /** The slide as shown: a recorded narration plays without its picture */

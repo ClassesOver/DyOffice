@@ -1,4 +1,3 @@
-import { loadShowData } from '../load-show-data'
 /**
  * Presenter view for slide shows.
  *
@@ -15,9 +14,9 @@ import { loadShowData } from '../load-show-data'
  * Keyboard: →/space/enter/PgDn next step; ←/PgUp previous page; Home/End first/last; B/. black
  * screen, W/, white screen; digits + Enter go to that slide number; Esc exit.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RenderSlide } from '@genoffice/pptx-render'
-import type { AnimationItem, ShowSyncState } from '../../shared/ipc'
+import type { ShowSyncState } from '../../shared/ipc'
 import { AnimatedSlideStage, useAnimPlayer } from './AnimatedSlide'
 import { ShowMediaLayer } from './ShowMediaLayer'
 import { useI18n } from '../i18n/locale'
@@ -32,6 +31,7 @@ import {
   type ShowKeyState,
   type ShowScreen,
 } from '../show-keys'
+import { useShowPageData } from '../use-show-page-data'
 import { liftShowCurtain } from '../show-actions'
 
 /** Layout constants (aligned with styles.css) */
@@ -62,6 +62,14 @@ function fmtElapsed(sec: number): string {
 function fmtWallClock(): string {
   const d = new Date()
   return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+async function readPresenterPage(index: number) {
+  const [animations, notes] = await Promise.all([
+    window.slidesApi.getAnimations(index).catch(() => []),
+    window.slidesApi.getNotes(index).catch(() => ''),
+  ])
+  return { animations, notes }
 }
 
 export function PresenterView({
@@ -100,9 +108,6 @@ export function PresenterView({
     setBlank(k.screen)
   }, [])
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
-  /** Per-page animation lists + notes (prefetched once on entry, zero IPC on page turns) */
-  const [allAnims, setAllAnims] = useState<AnimationItem[][] | null>(null)
-  const [allNotes, setAllNotes] = useState<string[]>([])
   /** How the current page was entered: forward = initial state playing step by step, others = all-finished state */
   const navModeRef = useRef<'fresh' | 'all'>('fresh')
   /** Whether an external audience window was opened (swap-displays button availability) */
@@ -139,20 +144,8 @@ export function PresenterView({
   const drawingRef = useRef(false)
   const laserSentAtRef = useRef(0)
 
-  useEffect(() => {
-    let cancelled = false
-    void loadShowData(slides.length, i => window.slidesApi.getAnimations(i), () => !cancelled).then((lists) => {
-      if (!cancelled) setAllAnims(lists)
-    })
-    void loadShowData(slides.length, i => window.slidesApi.getNotes(i), () => !cancelled).then((notes) => {
-      if (!cancelled) setAllNotes(notes)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [slides])
-
   const currentSlideIndex = order[pos]!
+  const pageData = useShowPageData(slides, currentSlideIndex, readPresenterPage)
   const [narration, setNarration] = useState<{index:number;ids:Set<string>}>()
   useEffect(() => {
     if (externalAudio) return
@@ -166,13 +159,13 @@ export function PresenterView({
   const slide = slides[order[pos]!]
   const player = useAnimPlayer(slide?.heightPx ?? 540, slide?.widthPx ?? 960)
 
-  // Load the page's animations when the page changes/prefetch completes (forward = initial state, back/jump = finished state);
-  // loadedRef ticks with player.epoch; the broadcast effect uses it to read the "in place" page number
-  const loadedRef = useRef<{ idx: number; fresh: boolean }>({ idx: order[pos]!, fresh: true })
-  useEffect(() => {
-    loadedRef.current = { idx: order[pos]!, fresh: navModeRef.current === 'fresh' }
-    player.load(allAnims?.[order[pos]!] ?? [], navModeRef.current)
-  }, [allAnims, pos, order, player.load]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Broadcast only after the player's cursor belongs to the newly loaded slide.
+  const loadedRef = useRef<{ idx: number; previousEpoch: number; fresh: boolean } | null>(null)
+  useLayoutEffect(() => {
+    if (!pageData) return
+    loadedRef.current = { idx: currentSlideIndex, previousEpoch: player.epoch, fresh: navModeRef.current === 'fresh' }
+    player.load(pageData.animations, navModeRef.current)
+  }, [pageData, currentSlideIndex, player.load]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Multi-screen: open the audience window on entry, close on exit ─────────────
   useEffect(() => {
@@ -187,8 +180,9 @@ export function PresenterView({
     }
   }, [audienceAvailable])
 
-  // Broadcast show state: epoch change = the new page's animations are loaded and loadedRef matches the player cursor
+  // While a page turn is pending, blackout controls still reach the last visible audience slide.
   useEffect(() => {
+    if (!loadedRef.current || player.epoch === loadedRef.current.previousEpoch) return
     const state: ShowSyncState = {
       idx: loadedRef.current.idx,
       fresh: loadedRef.current.fresh,
@@ -291,10 +285,10 @@ export function PresenterView({
       return
     }
     // Advance in-page animations first; turn the page only when this page's animations are done
-    if (player.advance()) return
+    if (!pageData || player.advance()) return
     if (pos >= order.length - 1) setEnded(true)
     else goTo(pos + 1, true)
-  }, [ended, pos, order.length, goTo, player.advance]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ended, pos, order.length, goTo, pageData, player.advance]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const prev = useCallback(() => {
     if (ended) {
@@ -442,7 +436,6 @@ export function PresenterView({
   const fitH = Math.round(fitW / ar)
 
   const nextSlide = ended ? null : (slides[order[pos + 1] ?? -1] ?? null)
-  const notes = allNotes[order[pos]!] ?? ''
 
   const useShow = () => {
     keepFsRef.current = true
@@ -523,7 +516,7 @@ export function PresenterView({
           >
             {ended ? (
               <div className="pv-end">{t('panePresenterEnded')}</div>
-            ) : (
+            ) : pageData && (
               <div
                 ref={stageboxRef}
                 className={`pv-stagebox${tool !== 'none' ? ` pv-tool-${tool}` : ''}`}
@@ -642,7 +635,7 @@ export function PresenterView({
           </div>
           <div className="pv-section-label">{t('panePresenterNotes')}</div>
           <div className="pv-notes" style={{ fontSize: noteSize }}>
-            {notes.trim() ? notes : t('panePresenterNoNotes')}
+            {pageData && (pageData.notes.trim() ? pageData.notes : t('panePresenterNoNotes'))}
           </div>
           <div className="pv-notes-size">
             <button

@@ -1954,6 +1954,69 @@ test('PPTX slideshow links follow the rotated shape bounds',{timeout:90000},asyn
   await expect(page.locator('.ss-counter')).toHaveText('2 / 2')
 })
 
+test('Web presenter plays the current slide while later notes and animations load',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const {file}=await importFile(f,f.alice.token,await readFile(deckFixture),'Presenter animation.pptx')
+  await openDeck(f,file.fileId,'light')
+  await page.evaluate(async()=>{
+    await window.slidesApi.setNotes({slideIndex:0,text:'Opening remarks'})
+    await window.slidesApi.setNotes({slideIndex:1,text:'Closing remarks'})
+    const shape=await window.slidesApi.addElement({slideIndex:0,kind:'rect',xPx:150,yPx:140,wPx:200,hPx:90,fitWidthPx:960})
+    await window.slidesApi.applyTxn({ops:[{op:'setFill',target:{slide:0,el:shape.sourceId},fill:'#FF0000'}]})
+    const painted=(await window.slidesApi.getRenderSlides())[0].nodes.find(node=>node.fill?.color==='#FF0000')
+    await window.slidesApi.setAnimations({slideIndex:0,items:[{sourceId:painted.sourceId,effect:'appear',trigger:'onClick',durationMs:0,delayMs:0}]})
+    await window.slidesApi.save()
+  })
+  await openDeck(f,file.fileId,'light')
+  await page.getByText('Slide Show',{exact:true}).first().click()
+  const gates=[Promise.withResolvers(),Promise.withResolvers()]
+  const started=[Promise.withResolvers(),Promise.withResolvers()]
+  await page.route('**/slides/animations',async route=>{
+    const index=route.request().postDataJSON().index
+    started[index].resolve()
+    await gates[index].promise
+    await route.continue()
+  })
+  const label=page.locator('.pv-nav-label')
+  const color=()=>page.locator('.pv-stagebox canvas').first().evaluate(canvas=>{
+    const x=Math.floor(250*canvas.width/960),y=Math.floor(185*canvas.height/540)
+    return Array.from(canvas.getContext('2d').getImageData(x,y,1,1).data)
+  })
+  try {
+    await page.getByRole('button',{name:'Presenter View',exact:true}).click()
+    await started[0].promise
+    await page.keyboard.press('ArrowRight')
+    await expect(label).toHaveText('Slide 1 of 2')
+    assert.equal(await page.evaluate(()=>window.slidesApi.audienceReady()),null)
+    gates[0].resolve()
+    await started[1].promise
+    await expect(page.locator('.pv-notes')).toHaveText('Opening remarks')
+    await expect.poll(color).not.toEqual([255,0,0,255])
+    await page.keyboard.press('ArrowRight')
+    await expect.poll(color).toEqual([255,0,0,255])
+    await expect(label).toHaveText('Slide 1 of 2')
+    await page.keyboard.press('ArrowRight')
+    await expect(label).toHaveText('Slide 2 of 2')
+    await expect.poll(()=>page.evaluate(async()=>(await window.slidesApi.audienceReady())?.idx)).toBe(0)
+    await page.keyboard.press('ArrowRight')
+    await expect(page.locator('.pv-end')).toHaveCount(0)
+    await page.keyboard.press('b')
+    await expect.poll(()=>page.evaluate(async()=>(await window.slidesApi.audienceReady())?.black)).toBe(true)
+    await page.keyboard.press('b')
+  } finally { for(const gate of gates)gate.resolve() }
+  await expect(page.locator('.pv-notes')).toHaveText('Closing remarks')
+  await expect.poll(()=>page.evaluate(async()=>(await window.slidesApi.audienceReady())?.idx)).toBe(1)
+  const [audience]=await Promise.all([
+    page.waitForEvent('popup'),
+    page.getByRole('button',{name:'Open Audience Window',exact:true}).click(),
+  ])
+  await expect(audience.locator('.ss-frame canvas').first()).toBeVisible()
+  await audience.keyboard.press('ArrowLeft')
+  await expect(page.locator('.pv-notes')).toHaveText('Opening remarks')
+  await expect.poll(color).toEqual([255,0,0,255])
+})
+
 test('Web presenter opens and exits without a second display or an unhandled error',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
   const {file}=await importFile(f,f.alice.token,await readFile(deckFixture),'presenter.pptx')
