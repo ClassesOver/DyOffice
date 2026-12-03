@@ -433,15 +433,41 @@ test('master edits are lease and generation fenced and exported from the origina
  const layoutXml=await (await JSZip.loadAsync(savedLayout.rawPayload)).file(layout.partPath).async('string')
  assert.match(layoutXml,/StableLayoutElement/)
  assert.match(layoutXml,/<a:path path="rect"><a:fillToRect l="25000" t="75000" r="75000" b="25000"/)
- const [slide]=await bridge.api.getRenderSlides()
- const target={slideIndex:0,sourceId:slide.nodes.find(node=>node.type==='text'&&node.sourceId&&!node.decoration).sourceId}
+ const added=await bridge.api.addElement({
+  slideIndex:0,kind:'roundRect',xPx:30,yPx:40,wPx:200,hPx:100,fitWidthPx:960,
+  text:'New shape label',paragraphs:[],fillColor:'#A1B2C380',stroke:{color:'#456789',widthPt:2.25},
+ })
+ assert.ok(added?.sourceId)
+ const slide=added.slide
+ const afterInsert=await post('export',{generation:4})
+ assert.equal(afterInsert.statusCode,200)
+ const insertXml=await (await JSZip.loadAsync(afterInsert.rawPayload)).file(slide.partPath).async('string')
+ const shapeXml=insertXml.match(/<p:sp(?:\s[^>]*)?>[\s\S]*?<\/p:sp>/g).find(xml=>xml.includes('New shape label'))
+ assert.ok(shapeXml)
+ for(const pattern of [/prst="roundRect"/,/val="A1B2C3"><a:alpha val="50196"/,/<a:ln w="28575"/,/val="456789"/])assert.match(shapeXml,pattern)
+ const target={slideIndex:0,sourceId:added.sourceId}
  const stops=[{pos:0,color:'#AA1133'},{pos:1,color:'#3399FF'}]
  await bridge.api.editFill({...target,fill:{gradient:{from:'#AA1133',to:'#3399FF',angleDeg:22.5}}})
  await bridge.api.editStroke({...target,stroke:{color:'#225588',widthPt:2,dash:'dash',cap:'rnd',join:'bevel',compound:'dbl',gradient:{angleDeg:75,stops}}})
- const formatted=await post('export',{generation:5})
+ const formatted=await post('export',{generation:6})
  assert.equal(formatted.statusCode,200,formatted.body.slice(0,100))
  const slideXml=await (await JSZip.loadAsync(formatted.rawPayload)).file(slide.partPath).async('string')
  for(const pattern of [/<a:lin ang="1350000"/,/<a:lin ang="4500000"/,/<a:prstDash val="dash"/,/cap="rnd"/,/<a:bevel\s*\//,/cmpd="dbl"/])assert.match(slideXml,pattern)
+ assert.ok(await bridge.api.beginHistoryBatch())
+ const line=await bridge.api.addElement({slideIndex:0,kind:'lineArrow',xPx:30,yPx:40,wPx:160,hPx:60,
+  fitWidthPx:960,stroke:{color:'#000000',widthPt:1}})
+ assert.ok(line?.sourceId)
+ await bridge.api.flipElements({slideIndex:0,sourceIds:[line.sourceId],axis:'h'})
+ await bridge.api.endHistoryBatch()
+ const arrows=await post('export',{generation:8})
+ assert.equal(arrows.statusCode,200)
+ const arrowXml=await (await JSZip.loadAsync(arrows.rawPayload)).file(slide.partPath).async('string')
+ const arrow=arrowXml.match(/<p:cxnSp>[\s\S]*?<\/p:cxnSp>/g)?.find(xml=>xml.includes('type="triangle"')&&xml.includes('flipH="1"'))
+ assert.ok(arrow)
+ assert.match(arrow,/<a:ln w="12700"/)
+ const undone=await bridge.api.undo()
+ assert.ok(undone[0].nodes.some(node=>node.sourceId===added.sourceId))
+ assert.ok(!undone[0].nodes.some(node=>node.sourceId===line.sourceId))
 
 })
 

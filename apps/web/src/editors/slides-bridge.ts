@@ -534,6 +534,19 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     const scale = current.size.cx / Math.max(1, fitWidthPx)
     return {x: Math.round(xPx * scale), y: Math.round(yPx * scale), cx: Math.round(wPx * scale), cy: Math.round(hPx * scale)}
   }
+  function newShapeFields(current: Session, input: Omit<AddElementOp, 'slideIndex'>) {
+    const paragraphs = input.paragraphs?.length
+      ? input.paragraphs
+      : input.text ? input.text.split('\n').map(line => ({runs: [{text: line}]})) : undefined
+    return {
+      kind: input.kind,
+      offset: emuBox(current, input.fitWidthPx, input.xPx, input.yPx, input.wPx, input.hPx),
+      ...(paragraphs ? {paragraphs} : {}),
+      ...(input.fillColor ? {fill: input.fillColor} : {}),
+      ...(input.stroke ? {stroke: shapeStrokePatch(input.stroke)} : {}),
+      ...(input.bodyPr ? {bodyPr: input.bodyPr} : {}),
+    }
+  }
   function transformOp(current: Session, slide: number, fitWidthPx: number, item: EditTransformMultiOp['items'][number]) {
     const box = emuBox(current, fitWidthPx, item.xPx, item.yPx, item.wPx, item.hPx)
     return op('setTransform', {
@@ -1086,8 +1099,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     async addElement(input: AddElementOp) {
       const current = requireSession()
-      const paragraphs = input.paragraphs ?? (input.text !== undefined ? String(input.text).split('\n').map(line => ({runs: [{text: line}]})) : [])
-      const payload = op('addElement', {target: {slide: input.slideIndex}, kind: input.kind, offset: emuBox(current, input.fitWidthPx, input.xPx, input.yPx, input.wPx, input.hPx), ...(paragraphs.length ? {paragraphs} : {}), ...(input.fillColor ? {fill: input.fillColor} : {}), ...(input.stroke ? {stroke: input.stroke} : {}), ...(input.bodyPr ? {bodyPr: input.bodyPr} : {})})
+      const payload = op('addElement', {target: {slide: input.slideIndex}, ...newShapeFields(current, input)})
       const raw = await applyOps([payload])
       if (!raw?.changed?.length) return null
       return {slide: await fetchSlide(raw.changed[0]!), sourceId: createdId(raw)}
@@ -1737,11 +1749,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     async masterAddElement(input) {
       if (!master) return null
-      const offset = emuBox(master.session,input.fitWidthPx,input.xPx,input.yPx,input.wPx,input.hPx)
-      const result = await editMaster(op('addElement', {
-        kind:input.kind, offset, paragraphs:input.paragraphs, fill:input.fillColor, bodyPr:input.bodyPr,
-        ...(input.stroke ? {stroke:{color:input.stroke.color,widthEmu:Math.round(input.stroke.widthPt*12700)}} : {}),
-      }))
+      const result = await editMaster(op('addElement', newShapeFields(master.session, input)))
       return result?.slide && result.sourceId ? {slide:result.slide,sourceId:result.sourceId} : null
     },
     presenterStart: async () => ({audience:false}), presenterSwap: async () => false, presenterEnd: async () => {},
