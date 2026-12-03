@@ -15,14 +15,23 @@ import {createGlobalConfigService} from '../../server/src/modules/admin/service.
 
 const nativePdfDirectory=process.env.DYOFFICE_TEST_NATIVE_PDF_DIST
 
-test('native PDF assistant keeps wide tables and code inside their own scroll areas',{skip:!nativePdfDirectory,timeout:90000},async t=>{
+test('native PDF assistant confines wide content and follows streamed replies until the reader scrolls away',{skip:!nativePdfDirectory,timeout:90000},async t=>{
  let app,browser
  t.after(async()=>{await browser?.close();app?.server.closeAllConnections();await app?.close()})
  const origin='http://127.0.0.1:4257',f=await fileFixture(t,{origin,buildApp:false})
  const keyring={activeKeyId:'rich',keys:{rich:new Uint8Array(32).fill(47)}}
  const revision='saved_revision_'.repeat(12)
  const content='# Review summary\n\nReview complete\n\nUse `reviewer_id` to match this record.\n\n## Checked fields\n\n- Reviewer is present\n- Saved version is recorded\n\n| Field | Value |\n| --- | --- |\n| Reviewer | Alice |\n| Source | '+revision+' |\n\n```json\n'+JSON.stringify({reviewer:'Alice',revision})+'\n```'
- mockProviderNetwork(t,()=>Readable.from([Buffer.from(`data: ${JSON.stringify({choices:[{delta:{content}}]})}\n\ndata: ${JSON.stringify({choices:[{delta:{},finish_reason:'stop'}]})}\n\ndata: [DONE]\n\n`)]))
+ const middle=Promise.withResolvers(),last=Promise.withResolvers()
+ t.after(()=>{middle.resolve();last.resolve()})
+ let turns=0
+ const delta=text=>Buffer.from('data: '+JSON.stringify({choices:[{delta:{content:text}}]})+'\n\n')
+ const done=Buffer.from('data: '+JSON.stringify({choices:[{delta:{},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n')
+ mockProviderNetwork(t,()=>++turns===1?Readable.from([delta(content),done]):Readable.from((async function*(){
+  yield delta(Array.from({length:55},(_,i)=>'Paragraph '+i).join('\n\n'))
+  await middle.promise;yield delta('\n\nReading position marker')
+  await last.promise;yield delta('\n\nFinal paragraph');yield done
+ })()))
  await createGlobalConfigService({transactions:f.transactions,keyring}).saveGlobalConfig(f.adminSigned.token,0,{upserts:[{id:'chat',kind:'chat',providerId:'deepseek',label:'Test model',model:'synthetic',baseUrl:'https://provider.example/v1/chat/completions',enabled:true,apiKey:'synthetic-key'}],defaults:{chat:'chat'}})
  const pdf=await PDFDocument.create();pdf.addPage([400,300]).drawText('Rich reply layout')
  const source=(await importFile(f,f.alice.token,Buffer.from(await pdf.save()),'rich.pdf')).file
@@ -60,5 +69,24 @@ test('native PDF assistant keeps wide tables and code inside their own scroll ar
    await assistant.screenshot({path:`test-results/office-dock-unified/pdf-rich-reply-${width}-${theme}.png`,animations:'disabled'})
   }
  }
+ await page.setViewportSize({width:1440,height:1000})
+ const chat=assistant.locator('.shared-assistant-feed')
+ await assistant.getByRole('textbox',{name:'消息',exact:true}).fill('继续核对')
+ await assistant.getByRole('button',{name:'发送',exact:true}).click()
+ try{
+  await expect(assistant.getByText('Paragraph 54',{exact:true})).toBeAttached()
+  const bottomGap=()=>chat.evaluate(node=>node.scrollHeight-node.clientHeight-node.scrollTop)
+  await expect.poll(bottomGap).toBeLessThan(2)
+  await chat.evaluate(node=>new Promise(resolve=>{node.addEventListener('scroll',resolve,{once:true});node.scrollTop=100}))
+  await expect.poll(bottomGap).toBeGreaterThan(48)
+  middle.resolve()
+  await expect(assistant.getByText('Reading position marker',{exact:true})).toBeAttached()
+  assert.equal(await chat.evaluate(node=>node.scrollTop),100)
+  await chat.evaluate(node=>new Promise(resolve=>{node.addEventListener('scroll',resolve,{once:true});node.scrollTop=node.scrollHeight}))
+  await expect.poll(bottomGap).toBeLessThan(2)
+  last.resolve()
+  await expect(assistant.getByText('Final paragraph',{exact:true})).toBeAttached()
+  await expect.poll(bottomGap).toBeLessThan(2)
+ }finally{middle.resolve();last.resolve()}
  assert.equal((await f.files.openFile(f.alice.token,source.fileId)).file.revision,source.revision)
 })

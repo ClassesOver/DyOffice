@@ -32,6 +32,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
  const [skills,setSkills]=useState<string[]>([]),[readingSkills,setReadingSkills]=useState(false)
  const pendingSkills=useRef<AbortController|undefined>(undefined),draftVersion=useRef(0)
  const chatVersion=useRef(0)
+ const feedRef=useRef<HTMLDivElement>(null),followReply=useRef(true)
  const hasFileHistory=useAssistantFileHistory(assistant.workspace)
  const activeFiles=useRef<readonly DraftFile[]>([]),addingFiles=useRef(false)
  const activeImages=useRef<ImageAttachments|undefined>(undefined)
@@ -45,6 +46,10 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
  const focusAfterToggle=useRef(false)
  const changeCollapsed=(next:boolean)=>{focusAfterToggle.current=true;(dock?.setCollapsed??setLocalCollapsed)(next)}
  useEffect(()=>{if(!focusAfterToggle.current)return;focusAfterToggle.current=false;if(collapsed)railRef.current?.focus();else inputRef.current?.focus()},[collapsed])
+ useLayoutEffect(()=>{
+  const feed=feedRef.current
+  if(feed&&!collapsed&&followReply.current)feed.scrollTop=feed.scrollHeight
+ },[items,busy,error,collapsed,hasFileHistory])
  const seq=useRef(0),runToken=useRef<string|undefined>(undefined),continueRef=useRef<(instruction:string,token?:string)=>boolean>(()=>false)
  const recoverableDraft=useRef<ComposerDraft|undefined>(undefined)
  const resuming=useRef<AbortController|undefined>(undefined)
@@ -194,6 +199,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
   if(busy||loop.busy||resuming.current||pendingSkills.current)return false
   const token=assistant.control?.beginRun?.(instruction,continuationToken)
   if(assistant.control?.beginRun&&!token)return false
+  followReply.current=true
   const attachments=composerDraft?.files??[]
   activeFiles.current=attachments
   recoverableDraft.current=composerDraft
@@ -275,6 +281,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
    if(enqueue)return
    const hasExtras=files.length>0||skills.length>0
    if(hasExtras){await assistant.workspace.submit(text,true);return}
+   followReply.current=true
    const id=seq.current++, version=draftVersion.current
    setDraft('')
    setItems(current=>[...current,{id,role:'user',text}])
@@ -328,6 +335,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
   resuming.current?.abort();loop.cancel()
  }
  function newChat(){
+  followReply.current=true
   queue.clear()
   chatVersion.current++;draftVersion.current++
   pendingSkills.current?.abort();pendingSkills.current=undefined;setReadingSkills(false)
@@ -372,7 +380,10 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
    {(items.length>0||hasFileHistory)&&<button type="button" className="ai-header-btn" onClick={newChat} data-tip={newChatLabel} aria-label={newChatLabel}><IconNewChat size={16}/></button>}
    <button type="button" className="ai-header-btn ai-panel-collapse" aria-label={lang==='zh'?'收起 AI 助手':'Collapse AI assistant'} onClick={()=>changeCollapsed(true)}><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M7 3v14m6-10-3 3 3 3"/></svg></button></div></header>
   {assistant.workspace.panel}
-  <div className="shared-assistant-feed ai-chat">{!items.length&&!hasFileHistory&&<div className="ai-chat-empty"><div className="ai-chat-empty-title">{lang==='zh'?'可以帮你做什么？':'How can I help?'}</div><div className="ai-chat-empty-body">{lang==='zh'?'总结内容、核对信息，或描述需要完成的修改。':'Summarize content, check details, or describe a change.'}</div></div>}{conversation?conversation(messages,assistantNav?[assistantNav]:[]):messages}</div>
+  <div ref={feedRef} className="shared-assistant-feed ai-chat" onScroll={event=>{
+   const feed=event.currentTarget
+   if(feed.clientHeight>0)followReply.current=feed.scrollHeight-feed.scrollTop-feed.clientHeight<48
+  }}>{!items.length&&!hasFileHistory&&<div className="ai-chat-empty"><div className="ai-chat-empty-title">{lang==='zh'?'可以帮你做什么？':'How can I help?'}</div><div className="ai-chat-empty-body">{lang==='zh'?'总结内容、核对信息，或描述需要完成的修改。':'Summarize content, check details, or describe a change.'}</div></div>}{conversation?conversation(messages,assistantNav?[assistantNav]:[]):messages}</div>
   <div className="shared-editor-assistant-composer ai-composer">
    <AiComposer queueStrip={<AiQueueStrip items={queue.queued} labels={AI_QUEUE_LABELS[lang]} paused={queue.paused}
     onTogglePause={queue.togglePaused} onUpdate={queue.update} onRemove={queue.remove} onClear={queue.clear} onMove={queue.move}/>}
