@@ -29,16 +29,29 @@ export async function renderSlidesToPngBase64(
   return renderSlidesToImageBase64(slides, images, { format: 'png', pixelRatio })
 }
 
-/**
- * Render each page to base64 (without the data: prefix), in the requested format.
- * 'jpg' flattens onto white first: Chromium's canvas encodes transparent pixels as
- * BLACK in JPEG, so a slide without an explicit background would export black.
- */
+interface SlideImageOptions {
+  format?: 'png' | 'jpg'
+  pixelRatio?: number
+  maxOutputChars?: number
+  signal?: AbortSignal
+}
+
 export async function renderSlidesToImageBase64(
   slides: RenderSlide[],
   images: Map<string, HTMLImageElement>,
-  opts: { format?: 'png' | 'jpg'; pixelRatio?: number; maxOutputChars?: number; signal?: AbortSignal } = {},
+  opts: SlideImageOptions = {},
 ): Promise<string[]> {
+  const pages: string[] = []
+  for await (const page of renderSlideImagePages(slides, images, opts)) pages.push(page)
+  return pages
+}
+
+/** Render on demand so folder exports can release each encoded page after writing it. */
+export async function* renderSlideImagePages(
+  slides: RenderSlide[],
+  images: Map<string, HTMLImageElement>,
+  opts: SlideImageOptions,
+): AsyncGenerator<string> {
   const format = opts.format ?? 'png'
   const pixelRatio = opts.pixelRatio ?? EXPORT_PIXEL_RATIO
   // Offscreen container: mounted outside the body viewport (display:none would give the Konva canvas zero size, unusable)
@@ -46,7 +59,6 @@ export async function renderSlidesToImageBase64(
   container.style.cssText = 'position:fixed;left:-100000px;top:0;pointer-events:none;'
   document.body.appendChild(container)
   const root = createRoot(container)
-  const out: string[] = []
   let encodedChars = 0
   try {
     for (const slide of slides) {
@@ -64,6 +76,7 @@ export async function renderSlidesToImageBase64(
       // Wait one frame for Konva to finish batchDraw, then capture
       await new Promise((r) => requestAnimationFrame(r))
       opts.signal?.throwIfAborted()
+      let page: string
       if (format === 'jpg') {
         // Same pixel size as toDataURL with the same pixelRatio
         const src = stage.toCanvas({ pixelRatio })
@@ -75,21 +88,21 @@ export async function renderSlidesToImageBase64(
         ctx.fillStyle = '#fff'
         ctx.fillRect(0, 0, flat.width, flat.height)
         ctx.drawImage(src, 0, 0)
-        out.push(flat.toDataURL('image/jpeg', 0.92).replace(/^data:image\/jpeg;base64,/, ''))
+        page = flat.toDataURL('image/jpeg', 0.92).replace(/^data:image\/jpeg;base64,/, '')
       } else {
         const dataUrl = stage.toDataURL({ mimeType: 'image/png', pixelRatio })
-        out.push(dataUrl.replace(/^data:image\/png;base64,/, ''))
+        page = dataUrl.replace(/^data:image\/png;base64,/, '')
       }
-      encodedChars += out[out.length - 1]!.length
+      encodedChars += page.length
       if (opts.maxOutputChars !== undefined && encodedChars > opts.maxOutputChars) {
         throw new Error('Slide image export exceeds the download size limit')
       }
+      yield page
     }
   } finally {
     root.unmount()
     container.remove()
   }
-  return out
 }
 
 /** Ink allowance around a node's box for shadows, glows and reflections (px). */

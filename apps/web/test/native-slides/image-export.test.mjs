@@ -658,6 +658,99 @@ test('PPTX exports the same visible-slide PNG and JPEG images in both UI themes 
   assert.deepEqual(await f.files.readFile(f.alice.token,initial.fileId,initial.revision),original)
 })
 
+test('PPTX writes visible slide images into the chosen folder and retries a failed page',{timeout:120000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+  const deck=new PptxGenJS()
+  for(const color of ['FF0000','00FF00','0000FF'])deck.addSlide().background={color}
+  const zip=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer'}))
+  const hidden='ppt/slides/slide2.xml'
+  zip.file(hidden,(await zip.file(hidden).async('string')).replace(/<p:sld(?=\s)/,'<p:sld show="0"'))
+  const original=await zip.generateAsync({type:'nodebuffer'})
+  const {file}=await importFile(f,f.alice.token,original,'Portfolio.pptx')
+  await page.addInitScript(()=>{
+    window.showDirectoryPicker=async options=>{
+      window.pickDetails=[options.mode,navigator.userActivation.isActive]
+      if(window.cancelFolder)throw new DOMException('Cancelled','AbortError')
+      const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures',{create:true})
+      if(!window.failSecond)return dir
+      return {name:dir.name,async getFileHandle(name,options){
+        const file=await dir.getFileHandle(name,options)
+        if(name!=='Portfolio-02.png')return file
+        return {async createWritable(){
+          const writer=await file.createWritable()
+          return {async write(bytes){await writer.write(bytes);throw Error('Disk full')},abort:()=>writer.abort(),close:()=>writer.close()}
+        }}
+      }}
+    }
+  })
+  await openDeck(f,file.fileId,'light',3)
+  const sizes=await page.evaluate(async()=>(await window.slidesApi.getRenderSlides())
+    .filter(slide=>!slide.hidden).map(slide=>[Math.round(slide.widthPx*2),Math.round(slide.heightPx*2)]))
+  const save=async format=>{
+    await page.locator('.ribbon-tab-file').click()
+    await page.getByRole('button',{name:'Save '+format+' images to folder…',exact:true}).click({timeout:5000})
+  }
+  const downloads=[]
+  page.on('download',value=>downloads.push(value.suggestedFilename()))
+  await page.evaluate(async()=>{
+    const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures',{create:true})
+    for(const name of ['Keep.txt','Portfolio-02.png']){
+      const writer=await (await dir.getFileHandle(name,{create:true})).createWritable()
+      await writer.write('Keep me');await writer.close()
+    }
+    window.cancelFolder=true
+  })
+  const entries=()=>page.evaluate(async()=>{
+    const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
+    const names=[]
+    for await(const name of dir.keys())names.push(name)
+    return names.sort()
+  })
+  await save('PNG')
+  assert.deepEqual(await entries(),['Keep.txt','Portfolio-02.png'])
+  await page.evaluate(()=>{window.cancelFolder=false;window.failSecond=true})
+  await save('PNG')
+  await expect(page.locator('.status-msg')).toContainText('1 / 2')
+  await expect(page.locator('.status-msg')).toContainText('Disk full')
+  assert.equal(await page.evaluate(async()=>{
+    const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
+    return (await (await dir.getFileHandle('Portfolio-02.png')).getFile()).text()
+  }),'Keep me')
+  await page.evaluate(()=>{window.failSecond=false})
+  for(const format of ['PNG','JPEG']){
+    const ext=format==='PNG'?'png':'jpg'
+    await save(format)
+    await expect(page.locator('.status-msg')).toContainText('Exported 2 images to Pictures')
+    await expect.poll(entries).toContain('Portfolio-02.'+ext)
+    for(const [index,expected] of [[1,[255,0,0]],[2,[0,0,255]]]){
+      const result=await page.evaluate(async name=>{
+        const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
+        const file=await (await dir.getFileHandle(name)).getFile()
+        const bitmap=await createImageBitmap(file)
+        const canvas=document.createElement('canvas')
+        canvas.width=canvas.height=1
+        const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0,1,1,0,0,1,1)
+        const result={size:[bitmap.width,bitmap.height],rgb:[...ctx.getImageData(0,0,1,1).data].slice(0,3),signature:[...new Uint8Array(await file.slice(0,2).arrayBuffer())]}
+        bitmap.close();return result
+      },'Portfolio-0'+index+'.'+ext)
+      assert.deepEqual(result.size,sizes[index-1])
+      assert.deepEqual(result.signature,ext==='png'?[137,80]:[255,216])
+      assert.ok(result.rgb.every((channel,i)=>Math.abs(channel-expected[i])<=2))
+    }
+  }
+  assert.deepEqual(await page.evaluate(()=>window.pickDetails),['readwrite',true])
+  assert.deepEqual(await entries(),['Keep.txt','Portfolio-01.jpg','Portfolio-01.png','Portfolio-02.jpg','Portfolio-02.png'])
+  assert.equal(await page.evaluate(async()=>{
+    const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
+    return (await (await dir.getFileHandle('Keep.txt')).getFile()).text()
+  }),'Keep me')
+  assert.deepEqual(downloads,[])
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+})
+
 test('PPTX image ZIPs from a 255-byte presentation name extract to disk', {timeout:90000}, async t => {
   const f = await fixture(t), {page} = f
   await f.preferences.update(f.alice.token,{theme:'light'})

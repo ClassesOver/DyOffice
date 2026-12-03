@@ -312,6 +312,7 @@ export interface Props {
   onExportImages: () => void
   /** Export as images (one JPG per page, hidden slides skipped) */
   onExportImagesJpg: () => void
+  imageFolderExport?: {pngLabel: string; jpgLabel: string; run: (format: 'png' | 'jpg') => void} | undefined
   /** Export as video (MP4 of the show, hidden slides skipped) */
   onExportVideo: () => void
   onFormat: (cmd: FormatCmd) => void

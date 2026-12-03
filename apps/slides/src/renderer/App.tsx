@@ -401,6 +401,12 @@ export interface SlidesAppHost {
   openWorkspaceFile?: () => boolean
   saveDownload?: React.ReactNode
   downloadImages?: fileActions.SlideImageDownload
+  imageExportSignal?: AbortSignal
+  imageFolderExport?: {
+    pngLabel: string
+    jpgLabel: string
+    run: (render: (write: fileActions.SlideImageDownload) => Promise<void>) => Promise<void>
+  }
   browserPdfExport?: fileActions.BrowserSlidePdfExport
   searchablePdf?: {label:string; print:fileActions.BrowserSlidePdfPrint}
   namedCopy?: fileActions.SlidesNamedCopy
@@ -1437,13 +1443,20 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     return false
   }, [])
   const exportingImages = useRef(false)
-  const exportImages = useCallback(async (format: 'png' | 'jpg' = 'png') => {
+  const exportImages = useCallback(async (format: 'png' | 'jpg' = 'png', toFolder = false) => {
     if (exportingImages.current) return
     exportingImages.current = true
-    try {
+    const host = hostRef.current
+    const render = async (write?: fileActions.SlideImageDownload) => {
       if (await prepareCanvasOutput('appExportImagesFailed')) {
-        await fileActions.exportImages(ctxRef.current, format, hostRef.current?.downloadImages)
+        await fileActions.exportImages(ctxRef.current, format, write, host?.imageExportSignal)
       }
+    }
+    try {
+      if (toFolder) await host?.imageFolderExport?.run(render)
+      else await render(host?.downloadImages)
+    } catch (error) {
+      setStatus(t('appExportImagesFailed', {error: String(error)}))
     } finally { exportingImages.current = false }
   }, [prepareCanvasOutput])
   const exportingPdf = useRef(false)
@@ -3821,6 +3834,11 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
         onPrint={openPrint}
         onExportImages={() => void exportImages('png')}
         onExportImagesJpg={() => void exportImages('jpg')}
+        imageFolderExport={host?.imageFolderExport && {
+          pngLabel: host.imageFolderExport.pngLabel,
+          jpgLabel: host.imageFolderExport.jpgLabel,
+          run: format => void exportImages(format, true),
+        }}
         onExportVideo={openVideoExport}
         onFormat={onFormat}
         zoom={zoom}

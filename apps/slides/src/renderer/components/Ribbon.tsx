@@ -1094,6 +1094,7 @@ export function Ribbon({
   onPrint,
   onExportImages,
   onExportImagesJpg,
+  imageFolderExport,
   onExportVideo,
   onFormat,
   zoom,
@@ -1838,6 +1839,14 @@ export function Ribbon({
                 >
                   {t('ribbonFileExportImagesJpg')}
                 </button>
+                {imageFolderExport && (['png', 'jpg'] as const).map(format => (
+                  <button key={format} disabled={!hasDoc} onClick={() => {
+                    setFileOpen(false)
+                    imageFolderExport.run(format)
+                  }}>
+                    {format === 'png' ? imageFolderExport.pngLabel : imageFolderExport.jpgLabel}
+                  </button>
+                ))}
                 <button
                   disabled={!hasDoc || !videoExportAvailable}
                   onClick={() => {

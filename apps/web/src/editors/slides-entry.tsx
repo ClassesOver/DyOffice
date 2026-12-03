@@ -89,6 +89,15 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
   let installedDesktop: typeof stage.desktop | undefined
   let downloading = false, takingOver = false, confirming = false, actionError = ''
   const copyLifetime=new AbortController()
+  let exportingImageFolder=false
+  const folderWindow=stage as Window & {
+    showDirectoryPicker?: (options:{mode:'readwrite'})=>Promise<FileSystemDirectoryHandle>
+  }
+  const pickImageFolder=folderWindow.showDirectoryPicker?.bind(folderWindow)
+  const checkImageExport=()=>{
+    copyLifetime.signal.throwIfAborted()
+    if(closing || host.getState(fileId).status==='unauthorized') throw Error(text.unavailable)
+  }
   const clipboardMedia=copyAuthority?.request?createWebAiMediaApi(copyAuthority.request):undefined
   let naming=false,copying=false,copyNotice='',recoveryDownload:'idle'|'sent'|'failed'='idle'
   const searchApi = {
@@ -406,9 +415,26 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     hostProps.notesTextLimit = WEB_NOTES_TEXT_LIMIT
     hostProps.mediaFileSizeLimit = WEB_SLIDE_MEDIA_MAX_BYTES
     hostProps.onScreenRecordingActive = value=>{screenRecordingActive=value}
-    hostProps.downloadImages = async (baseName,format,pages) => {
+    hostProps.imageExportSignal=copyLifetime.signal
+    hostProps.downloadImages = async (baseName,format,count,pages) => {
       const {downloadSlidesImages} = await import('./slides-image-download')
-      return downloadSlidesImages(baseName,format,pages,copyLifetime.signal)
+      return downloadSlidesImages(baseName,format,count,pages,copyLifetime.signal)
+    }
+    if(pickImageFolder) hostProps.imageFolderExport={
+      pngLabel:chinese?'将 PNG 图片保存到文件夹…':'Save PNG images to folder…',
+      jpgLabel:chinese?'将 JPEG 图片保存到文件夹…':'Save JPEG images to folder…',
+      async run(render){
+        exportingImageFolder=true
+        try{
+          checkImageExport()
+          let directory:FileSystemDirectoryHandle
+          try{directory=await pickImageFolder({mode:'readwrite'})}
+          catch(error){if(error instanceof DOMException && error.name==='AbortError')return;throw error}
+          checkImageExport()
+          const {writeSlideImageFolder}=await import('./slides-image-download')
+          await render((name,format,count,pages)=>writeSlideImageFolder(directory,name,format,count,pages,checkImageExport,locale))
+        }finally{exportingImageFolder=false}
+      },
     }
     hostProps.saveAsCopy=saveAsCopy
     hostProps.canSaveAsCopy=loaded&&!readOnly&&!copying&&!!request&&!!proof&&canCopy()
@@ -473,7 +499,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     Object.defineProperty(stage,'desktop',{value:desktop,configurable:true,writable:true})
     installedDesktop=desktop
   }).catch(()=>{}).finally(()=>{assistantLoadFinished=true;if(!disposed){appearance.updatePanelPrefs({showAiSidebar:sharedAssistant?.available===true});changed()}})
-  const closeState=()=>({dirty:dirty()||bridge.isDirty(),blocked:copying||exportingPdf||!!pdfCopies?.hasPending()||downloading||takingOver||confirming||bridge.needsConfirmation()||['unknown','saving'].includes(host.getState(fileId).status)})
+  const closeState=()=>({dirty:dirty()||bridge.isDirty(),blocked:copying||exportingPdf||exportingImageFolder||!!pdfCopies?.hasPending()||downloading||takingOver||confirming||bridge.needsConfirmation()||['unknown','saving'].includes(host.getState(fileId).status)})
   registerDisplayedRevision(()=>{
     const state=closeState(),current=host.getState(fileId)
     const revision=current.revision.revision
@@ -507,7 +533,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     sharedAssistant?.dispose();realtime.dispose();stop();unsubscribe();root.unmount();bridge.dispose()
   }
   const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:()=>editor?.waitForSave()??bridge.waitForSave(),save:()=>editor?.saveAndWait()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;container.inert=value;if(!value)changed()},confirm:()=>stage.confirm('演示文稿有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>stage.alert('保存仍在进行或结果待确认，请先在演示文稿中核对后再关闭。')})
-  return {save:()=>editor?.saveAndWait()??Promise.resolve(false),canClose:lifecycle.canClose,canSleep:()=>!screenRecordingActive&&!audience.current()&&!bridge.videoExportActive()&&!exportingPdf&&!pdfCopies?.hasPending(),dispose:lifecycle.dispose,unload(){void host.releaseLease(fileId,true).catch(()=>{});cleanup()}}
+  return {save:()=>editor?.saveAndWait()??Promise.resolve(false),canClose:lifecycle.canClose,canSleep:()=>!screenRecordingActive&&!audience.current()&&!bridge.videoExportActive()&&!exportingImageFolder&&!exportingPdf&&!pdfCopies?.hasPending(),dispose:lifecycle.dispose,unload(){void host.releaseLease(fileId,true).catch(()=>{});cleanup()}}
 }
 async function bootstrap() {
   const params=new URLSearchParams(location.search),fileId=params.get('fileId')??''

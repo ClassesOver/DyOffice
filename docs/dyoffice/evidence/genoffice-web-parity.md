@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+PowerPoint 网页版可以将可见幻灯片按顺序写入所选文件夹，每次写完一页再渲染下一页。Chromium 用真实目录句柄代替系统选择窗口，将含红、绿、蓝三页的演示文稿分别导出 PNG 和 JPEG；隐藏的绿色页未写出，红色和蓝色两页的文件名、两倍分辨率和像素均已核对。模拟第二页写入失败时显示已完成 1 / 2，原有第二页文件保留，重试后两页均可读取。原工作区修订和 ZIP 下载另作复验。[文件夹写入、失败重试及 ZIP 下载](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 PowerPoint 的 MP4 导出对话框可在支持文件选择器的浏览器中“另存为”，编码时分块写入用户选定的文件。Chromium 自动化用真实浏览器文件句柄替代系统选择窗口，导出并播放 720p 视频。取消覆盖后，已有 MP4 的 SHA-256 一致。另一次导出追加 MP4 空闲空间块，持续写到 129 MiB 后回写块头，文件大小、块长度和播放时长均已核对。普通浏览器下载仍有 128 MiB 内存上限。[浏览器视频保存与播放回归](../../../apps/web/test/native-slides/image-export.test.mjs) [分块写入与取消回归](../../../apps/web/test/shell/slides-browser-video.test.ts)
 
 Excel 网页版通过“页面布局 → 打印区域 → 设置打印区域”保存整行和整列。Chromium 在同一工作簿中先选 B 列、再选第 1 行，分别验证了“打印选定区域”、保存后的工作簿定义名称（`$B:$B` 和 `$1:$1`），以及重新打开后的活动工作表预览。两次预览均排除了位于 A8 的区域外标记，初始修订的字节与导入时一致。[浏览器保存与重开回归](../../../apps/web/test/native-sheets/entry.test.mjs) [混合选区回归](../../../apps/sheets/tests/print-workbook-readiness.test.ts)

@@ -12,7 +12,7 @@ import { waitForSlideFonts } from './doc-fonts'
 import { collectExportPdfLinks } from './export-links'
 import { renderSlidesToPdfPages, type PdfExportPages } from './export-pages'
 import type { NodeRaster } from './export-svg'
-import { rasterizeSlideNode, renderSlidesToImageBase64 } from './export-render'
+import { rasterizeSlideNode, renderSlideImagePages, renderSlidesToImageBase64 } from './export-render'
 import {
   exportVideo,
   type VideoExportOptions,
@@ -226,10 +226,10 @@ export function exportBaseName(ctx: ActionCtx): string {
   return (baseName(ctx.path ?? '') || t('appUntitledPresentation')).replace(/\.pptx$/i, '')
 }
 
-export type SlideImageDownload = (baseName: string, format: 'png' | 'jpg', pages: string[]) => Promise<string>
+export type SlideImageDownload = (baseName: string, format: 'png' | 'jpg', count: number, pages: AsyncIterable<string>) => Promise<string>
 
 /** Render visible slides at 2x, then hand the output to the host. */
-export async function exportImages(ctx: ActionCtx, format: 'png' | 'jpg' = 'png', download?: SlideImageDownload): Promise<void> {
+export async function exportImages(ctx: ActionCtx, format: 'png' | 'jpg' = 'png', download?: SlideImageDownload, signal?: AbortSignal): Promise<void> {
   const visible = ctx.slides.filter((s) => !s.hidden)
   if (visible.length === 0) {
     ctx.setStatus(t('appExportNoSlides'))
@@ -241,10 +241,10 @@ export async function exportImages(ctx: ActionCtx, format: 'png' | 'jpg' = 'png'
         throw new Error('Slide dimensions exceed the image export limit')
       }
       ctx.setStatus(t('appExportImagesProgress', { count: visible.length }))
-      const images = await ctx.loadExportImages(visible)
-      const pages = await renderSlidesToImageBase64(visible, images, {format, maxOutputChars:64 * 1024 * 1024})
-      const archive = await download(exportBaseName(ctx), format, pages)
-      ctx.setStatus(t('appExportImagesDone', {count:pages.length, dir:archive}))
+      const images = await ctx.loadExportImages(visible, signal)
+      const pages = renderSlideImagePages(visible, images, {format, ...(signal ? {signal} : {})})
+      const destination = await download(exportBaseName(ctx), format, visible.length, pages)
+      ctx.setStatus(t('appExportImagesDone', {count:visible.length, dir:destination}))
       return
     }
     const dir = await window.slidesApi.pickExportDir()
