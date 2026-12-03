@@ -672,12 +672,49 @@ test('master edits are lease and generation fenced and exported from the origina
 
 })
 
-test('Web PPTX clipboard pastes editable pages and objects across decks and preserves native undo',async t=>{
- const app=await createApiShell(),revision=randomUUID(),editorId=randomUUID()
+async function numberedDeck(){
  const zip=await JSZip.loadAsync(await bytes()),numberedPart='ppt/slides/slide2.xml'
  const slideXml=await zip.file(numberedPart).async('string')
  zip.file(numberedPart,slideXml.replace(/<a:r>[\s\S]*?<\/a:r>/,'<a:fld id="{D9047A8C-12C1-445A-8D35-2B52209B9889}" type="slidenum"><a:rPr lang="en-US"/><a:t>2</a:t></a:fld>'))
- const deck=await zip.generateAsync({type:'nodebuffer'})
+ return zip.generateAsync({type:'nodebuffer'})
+}
+
+test('Web structural edits refresh inserted pages and shifted automatic page numbers',async t=>{
+ const {bridge,app}=await nativeSlidesBridge(t,undefined,numberedDeck)
+ const reads=[]
+ app.addHook('preHandler',async req=>{
+  if(req.url.endsWith('/slides/slides'))reads.push(req.body.indexes)
+ })
+ const {api}=bridge
+ const opened=await api.openPptx(960)
+ const original=opened.slides.map(slide=>slide.partPath)
+ const inserted=await api.addBlankSlide({sourceIndex:0,fitWidthPx:960})
+ const blank=inserted.order[inserted.index]
+ assert.deepEqual(inserted.order,[original[0],blank,original[1]])
+ const verify=(update,number,expectedPaths)=>{
+  assert.deepEqual(update.slides.map(slide=>slide.partPath),expectedPaths)
+  const numbered=update.slides.find(slide=>slide.partPath===original[1])
+  assert.ok(numbered.nodes.some(n=>n.text?.lines.some(line=>line.runs.some(run=>run.text===String(number)))))
+ }
+ verify(inserted,3,[blank,original[1]])
+ const moved=await api.moveSlide({fromIndex:2,toIndex:0})
+ verify(moved,1,[original[1]])
+ const deleted=await api.deleteSlide(2)
+ assert.deepEqual(deleted.order,[original[1],original[0]])
+ assert.deepEqual(deleted.slides,[])
+ assert.deepEqual(reads,[[1,2],[0]])
+ assert.deepEqual((await api.undo()).map(slide=>slide.partPath),moved.order)
+ const copies=await api.duplicateSlides({slideIndexes:[0,2],fitWidthPx:960})
+ assert.equal(copies.index,3)
+ assert.deepEqual(copies.order.slice(0,3),moved.order)
+ assert.deepEqual(copies.slides.map(slide=>slide.partPath),copies.order.slice(3))
+ assert.ok(copies.slides[0].nodes.some(n=>n.text?.lines.some(line=>line.runs.some(run=>run.text==='4'))))
+ assert.deepEqual(reads.at(-1),[3,4])
+})
+
+test('Web PPTX clipboard pastes editable pages and objects across decks and preserves native undo',async t=>{
+ const app=await createApiShell(),revision=randomUUID(),editorId=randomUUID()
+ const numberedPart='ppt/slides/slide2.xml',deck=await numberedDeck()
  const slides=createSlidesService({files:{openFile:async()=>({format:'pptx',file:{revision}}),download:async()=>({format:'pptx',bytes:deck})},leases:{renewLease:async()=>{}},revisions:{},host:slidesHost})
  t.after(async()=>{slides.dispose();await app.close()})
  registerSlidesRoutes(app,slides,{authenticate:async()=>{}},{originCheck(){},requireSession(){}})

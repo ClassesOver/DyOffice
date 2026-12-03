@@ -38,6 +38,7 @@ export interface SlidesApplyOptions {
   requireRenderableDeck?: boolean
 }
 export interface SlidesApplyView {
+  renumbered?: number[]
   generation: number; stateGeneration: number; canUndo: boolean; canRedo: boolean
   records: Array<{ op: { op: string }; slideId?: string; created?: string[]; after?: unknown }>
   transaction: { applied: boolean; dryRun?: boolean; plan?: string[]; failures?: Array<{ index: number; error: string }>; records?: Array<{ op: { op: string }; slideId?: string; elementId?: string; note?: string; created?: string[]; after?: unknown }> }
@@ -118,7 +119,7 @@ export interface PptxChildSession {
   exportBytes(expectedGeneration: number, signal?: AbortSignal): Promise<{ generation: number; bytes: Uint8Array }>
   close(): void
 }
-interface ChildMessage extends SlidesApplyOptions { password?:string;  model?:SlidesModel3dCommand; media?:SlidesMediaInsert; recording?:SlidesRecordingCommand; copy?:SlidesCopyCommand; paste?:SlidesPasteCommand; snapshotId?:number; id: number; m: string; expected?: number; ops?: unknown; image?:SlidesImageCommand; slide?: number; width?: number; sourceId?:string;patch?:Record<string,unknown>;specJson?:string;images?:Array<{url:string;bytes:Uint8Array;ext:string}>;markers?:string[];mode?:'replace'|'append'|'replace_at'|'insert_at';atIndex?:number; bytes?: Uint8Array; binding?: PptxChildBinding; partPath?:string; operation?:unknown }
+interface ChildMessage extends SlidesApplyOptions { indexes?:number[]; password?:string;  model?:SlidesModel3dCommand; media?:SlidesMediaInsert; recording?:SlidesRecordingCommand; copy?:SlidesCopyCommand; paste?:SlidesPasteCommand; snapshotId?:number; id: number; m: string; expected?: number; ops?: unknown; image?:SlidesImageCommand; slide?: number; width?: number; sourceId?:string;patch?:Record<string,unknown>;specJson?:string;images?:Array<{url:string;bytes:Uint8Array;ext:string}>;markers?:string[];mode?:'replace'|'append'|'replace_at'|'insert_at';atIndex?:number; bytes?: Uint8Array; binding?: PptxChildBinding; partPath?:string; operation?:unknown }
 export interface IsolatedPptxSessionOptions { unsafeTestOnly?: boolean; experimental?: boolean; timeoutMs?: number; childModule?: URL; tsxModule?: URL; mdHooks?: URL; signal?: AbortSignal }
 /** Mirrors the in-process session gate: no oversized package is ever handed to a child. */
 const MAX_INPUT_BYTES = 32 * 1024 * 1024

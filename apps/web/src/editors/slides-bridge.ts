@@ -793,7 +793,10 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     lastClipboardPaste={session:current,id:marker.id,index,generation:result.generation}
     return {order:result.order,slides:result.slides,index:result.index,count:result.count,sourceIds:result.sourceIds}
   }
-  const slideUpdateFrom = (order: string[], deck: {slides: OpenResult['slides']}) => ({order, slides: deck.slides})
+  async function structuralUpdate(raw: ApplyResponse, order: string[]): Promise<SlideUpdate> {
+    if (!raw.changed?.length) return {order, slides: []}
+    return fetchSlideUpdate(raw.changed, raw.generation)
+  }
   const op = (name: string, fields: Record<string, unknown>) => ({op: name, ...fields})
 
   async function editSelection(slideIndex: number, sourceIds: string[], change: ReturnType<typeof op>, groupId?: string) {
@@ -1145,32 +1148,27 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async addSlide(input: AddSlideOp) {
       const raw = await applyOps([op('duplicateSlide', {target: {slide: input.sourceIndex}, ...(input.clearText ? {clearText: true} : {})})])
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), index: raw.index ?? -1, sections: raw.sections ?? []} as SlideUpdate & {index: number}
+      return {...await structuralUpdate(raw, raw.order), index: raw.index ?? -1, sections: raw.sections ?? []} as SlideUpdate & {index: number}
     },
     async addBlankSlide(input: AddBlankSlideOp) {
       const raw = await applyOps(blankSlideOps(input.sourceIndex, input.before))
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), index: raw.index ?? -1, sections: raw.sections ?? []} as SlideUpdate & {index: number}
+      return {...await structuralUpdate(raw, raw.order), index: raw.index ?? -1, sections: raw.sections ?? []} as SlideUpdate & {index: number}
     },
     async addSlideWithLayout(input: AddSlideWithLayoutOp) {
       const raw = await applyOps([op('addSlideWithLayout', {target: {slide: input.sourceIndex}, layoutPath: input.layoutPath})])
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), index: raw.index ?? -1, sections: raw.sections ?? []} as SlideUpdate & {index: number}
+      return {...await structuralUpdate(raw, raw.order), index: raw.index ?? -1, sections: raw.sections ?? []} as SlideUpdate & {index: number}
     },
     async deleteSlide(slideIndex: number) {
       const raw = await applyOps([op('deleteSlide', {target: {slide: slideIndex}})])
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return slideUpdateFrom(raw.order, deck)
+      return structuralUpdate(raw, raw.order)
     },
     async moveSlide(input: MoveSlideOp) {
       const raw = await applyOps([op('moveSlide', {target: {slide: input.fromIndex}, to: input.toIndex})])
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), sections: raw.sections ?? []}
+      return {...await structuralUpdate(raw, raw.order), sections: raw.sections ?? []}
     },
     async reorderElement(input: ReorderElementOp) {
       const raw = await applyOps([op('reorderElement', {target: {slide: input.slideIndex, el: input.sourceId}, dir: input.dir})])
@@ -1270,13 +1268,12 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async removeSectionSlides(input: RemoveSectionSlidesOp) {
       const raw = await applyOps([op('removeSectionSlides', {id: input.id})])
       if (!raw?.order) return null
-      return {...slideUpdateFrom(raw.order, await fetchDeck()), sections: raw.sections ?? sections}
+      return {...await structuralUpdate(raw, raw.order), sections: raw.sections ?? sections}
     },
     async moveSection(input: MoveSectionOp) {
       const raw = await applyOps([op('moveSection', {id: input.id, dir: input.dir})])
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), sections: raw.sections ?? sections}
+      return {...await structuralUpdate(raw, raw.order), sections: raw.sections ?? sections}
     },
     async undo() {
       const current = session
@@ -1666,16 +1663,14 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       }
       const raw = await applyOps(ops)
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), sections: raw.sections ?? []}
+      return {...await structuralUpdate(raw, raw.order), sections: raw.sections ?? []}
     },
     async duplicateSlides(input) {
       const ops = duplicateSlideOps(input.slideIndexes)
       if (!ops.length) return null
       const raw = await applyOps(ops)
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), index: Math.max(...input.slideIndexes) + 1, sections: raw.sections ?? []}
+      return {...await structuralUpdate(raw, raw.order), index: Math.max(...input.slideIndexes) + 1, sections: raw.sections ?? []}
     },
     async moveSlides(input) {
       const current = requireSession()
@@ -1690,8 +1685,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       if (!steps.length) return null
       const raw = await applyOps(steps.map(step => op('moveSlide', {target: {slide: step.from}, to: step.to})))
       if (!raw?.order || session !== current) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), sections: raw.sections ?? []}
+      return {...await structuralUpdate(raw, raw.order), sections: raw.sections ?? []}
     },
     insertImageUrl: (input:Parameters<SlidesApi['insertImageUrl']>[0])=>applyImage({mode:'insert',...input}),
     replacePictureUrl: (input:Parameters<SlidesApi['replacePictureUrl']>[0])=>applyImage({mode:'replace',...input}),

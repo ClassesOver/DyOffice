@@ -907,6 +907,14 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
       }
     }
   }
+  function renumberedSlides(before: Slide[], after: Slide[]): number[] {
+    if (after.every((slide, i) => before[i]?.path === slide.path)) return []
+    const previous = new Map(before.map((slide, i) => [slide.path, i]))
+    return after.flatMap((slide, i) => {
+      const oldIndex = previous.get(slide.path)
+      return oldIndex !== undefined && oldIndex !== i && hasSlideNumberField(slide) ? [i] : []
+    })
+  }
   function renderSlides(state: OpenedPptx, width: number, indexes?: Set<number>): RenderSlide[] {
     if (state.deck.slides.length>MAX_RENDER_SLIDES) throw new Error('RENDER_LIMIT')
     const media = mediaResolver(state)
@@ -1083,10 +1091,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
           // A previous picture paste left the anchor changed in the renderer.
           if(repaste)changed.add(Math.max(index,0))
           if(slidePaste){
-            const previous=new Map(current.slides.map((slide,i)=>[slide.path,i]))
-            state.deck.slides.forEach((slide,i)=>{
-              if(previous.has(slide.path)&&previous.get(slide.path)!==i&&hasSlideNumberField(slide))changed.add(i)
-            })
+            for (const index of renumberedSlides(current.slides, state.deck.slides)) changed.add(index)
           }
           const media=mediaResolver(state)
           const slides=[...changed].map(i=>structuredClone(buildRenderSlide(state.deck.slides[i]!,state.deck.size,{
@@ -1147,7 +1152,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
           if(record.op.op==='addPicture'||pictureBulletBase64Length(record.op)>0)return journal[index]!
           return record
         })
-        return {generation,stateGeneration,...history(),records,...outlineOf(state),created:createdOf(state,result.records ?? []),transaction:{applied:result.applied,...(result.dryRun ? {dryRun:true} : {}),...(result.plan ? {plan:result.plan} : {}),...(result.failures ? {failures:result.failures.map(({index,error})=>({index,error}))} : {}),...(result.records ? {records:journal} : {})}}
+        return {generation,stateGeneration,...history(),records,...outlineOf(state),renumbered:renumberedSlides(before.slides,state.deck.slides),created:createdOf(state,result.records ?? []),transaction:{applied:result.applied,...(result.dryRun ? {dryRun:true} : {}),...(result.plan ? {plan:result.plan} : {}),...(result.failures ? {failures:result.failures.map(({index,error})=>({index,error}))} : {}),...(result.records ? {records:journal} : {})}}
       })
     },
     async editChart(expected,slideIndex,sourceId,patch,signal) {

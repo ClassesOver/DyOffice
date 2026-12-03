@@ -250,7 +250,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
     const replacement = onlyRecord?.op.op === 'findReplace' && view.transaction.applied
       ? onlyRecord.after as {count: number; changedSlides: number[]}
       : undefined
-    const changed: number[] = replacement ? [...replacement.changedSlides] : []
+    const changed: number[] = replacement ? [...replacement.changedSlides] : [...(view.renumbered ?? [])]
     let orderChanged = false, index: number | undefined
     for (const rec of view.records) {
       const name = typeof rec.op === 'string' ? rec.op : String(rec.op?.op ?? '')

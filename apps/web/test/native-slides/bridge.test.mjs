@@ -398,7 +398,7 @@ test('slides bridge moves a multi-selection as a block through one server transa
     {op: 'moveSlide', target: {slide: 3}, to: 1},
   ])
   assert.deepEqual(result.order, ['ppt/slides/slide2.xml', 'ppt/slides/slide4.xml', 'ppt/slides/slide1.xml', 'ppt/slides/slide3.xml'])
-  assert.equal(result.slides.length, 4)
+  assert.deepEqual(result.slides, [])
 })
 
 test('a pending deletion cancels a drag based on the old thumbnail indexes',async t=>{
