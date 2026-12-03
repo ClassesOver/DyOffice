@@ -1,5 +1,5 @@
 import * as numfmt from 'numfmt'
-import { ensureRelationshipNamespace, readRootStartTag, relationshipNamespaceOverride } from './xlsx-namespace.ts'
+import { ensureRelationshipNamespace, relationshipNamespaceOverride } from './xlsx-namespace.ts'
 import { columnLabel } from '../domain/cell-address.ts'
 import { BUILTIN_NUMBER_FORMATS } from '../shared/builtin-number-formats.ts'
 import { finiteDecimalCellValue } from '../shared/decimal-cell-value.ts'
@@ -24,14 +24,14 @@ import {
   relsPathFor,
   type MutablePackage,
 } from './xlsx-drawing-add.ts'
-import { decodeAttribute, parseRelationships, parseSheetElements, relationshipIdsMatch } from './xlsx-sheets.ts'
+import { parseRelationships, parseSheetElements, relationshipIdsMatch } from './xlsx-sheets.ts'
 import { encodeXlsxEscapes } from './xlsx-escapes.ts'
 import {
-  readWorksheetTagAttribute,
   worksheetCellPositions,
   worksheetData,
 } from './xlsx-structure.ts'
-import { childElements, resolvedStyleEntries } from './xlsx-style-entries.ts'
+import { readCellNumberFormats } from './xlsx-style-read.ts'
+import { childElements } from './xlsx-style-entries.ts'
 import { readWorkbookPartPath, resolveWorkbookSheetTarget } from './xlsx-workbook-parts.ts'
 import {
   booleanCellValue,
@@ -355,22 +355,7 @@ type SourceCell = SourceValue | { readonly raw: number; readonly label: string }
 async function readPivotNumberFormats(pkg: MutablePackage): Promise<(string | undefined)[]> {
   const path = await readWorkbookPartPath(pkg, 'styles')
   if (!(await pkg.has(path))) return []
-  const [node] = childElements(await pkg.readText(path))
-  if (!node) return []
-  const root = withNamespaces(node, new Map())
-  const codes = new Map<number, string>()
-  const formats = childByName(root, 'numFmts')
-  for (const entry of resolvedStyleEntries(formats?.inner ?? '', 'numFmt', true)) {
-    const tag = readRootStartTag(entry)
-    const id = readWorksheetTagAttribute(tag, 'numFmtId')
-    const code = readWorksheetTagAttribute(tag, 'formatCode')
-    if (id !== undefined && code !== undefined) codes.set(Number(id), decodeAttribute(code))
-  }
-  const styles = childByName(root, 'cellXfs')
-  return resolvedStyleEntries(styles?.inner ?? '', 'xf', true).map((entry) => {
-    const id = Number(readWorksheetTagAttribute(readRootStartTag(entry), 'numFmtId') ?? 0)
-    return codes.get(id) ?? BUILTIN_NUMBER_FORMATS[id]
-  })
+  return readCellNumberFormats(await pkg.readText(path)).map(({ id, code }) => code ?? BUILTIN_NUMBER_FORMATS[id])
 }
 
 function formatPivotNumber(raw: number, format: string, date1904: boolean): string {

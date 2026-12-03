@@ -1,9 +1,9 @@
 import type { ZipLimits } from '@genoffice/zip-gate'
 import { finiteDecimalCellValue } from '../shared/decimal-cell-value.ts'
 import { booleanCellText, decodeCellMarkup, parseCellText, readSharedStrings } from './xlsx-cell-text.ts'
-import { decodeXmlText } from './xlsx-escapes.ts'
-import { escapeRegExp, parseRelationships, parseSheetElements, relationshipIdsMatch } from './xlsx-sheets.ts'
-import { iterateChildElements, resolvedStyleEntries } from './xlsx-style-entries.ts'
+import { readCellNumberFormats } from './xlsx-style-read.ts'
+import { parseRelationships, parseSheetElements, relationshipIdsMatch } from './xlsx-sheets.ts'
+import { iterateChildElements } from './xlsx-style-entries.ts'
 import { isWorkbookSheetRelationship, readWorkbookPartPath, resolveWorkbookSheetTarget } from './xlsx-workbook-parts.ts'
 import { booleanCellValue, decodeCellText, isElement, scopedChildren, sharedStringAt, spreadsheetPartRoot, withNamespaces, worksheetRoot, type ScopedElement } from './xlsx-worksheet-xml.ts'
 import { createBufferEntrySource } from './xlsx-zip.ts'
@@ -70,22 +70,9 @@ export function isDateFormatCode(code: string): boolean {
 
 /** the cellXfs indexes whose number format is a date or a time */
 export function dateStyleIndexes(stylesXml: string): Set<number> {
-  // Entries as the sidecar reads them: a wrapped (mc:AlternateContent) numFmt
-  // or xf is one entry, read through its Fallback — a Choice branch may give
-  // the same numFmtId another format code.
-  const custom = new Set<number>()
-  const numFmts = /<numFmts\b[^>]*>([\s\S]*?)<\/numFmts>/.exec(stylesXml)?.[1] ?? ''
-  for (const numFmt of resolvedStyleEntries(numFmts, 'numFmt')) {
-    const attributes = /^<numFmt\b([^>]*?)\/?>/.exec(numFmt)?.[1] ?? ''
-    const id = Number(readXmlAttribute(attributes, 'numFmtId'))
-    const code = decodeXmlText(readXmlAttribute(attributes, 'formatCode') ?? '')
-    if (Number.isFinite(id) && isDateFormatCode(code)) custom.add(id)
-  }
   const out = new Set<number>()
-  const cellXfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(stylesXml)?.[1] ?? ''
-  for (const [index, xf] of resolvedStyleEntries(cellXfs, 'xf').entries()) {
-    const id = Number(readXmlAttribute(/^<xf\b([^>]*?)\/?>/.exec(xf)?.[1] ?? '', 'numFmtId'))
-    if (BUILTIN_DATE_FORMATS.has(id) || custom.has(id)) out.add(index)
+  for (const [index, format] of readCellNumberFormats(stylesXml).entries()) {
+    if (format.code !== undefined ? isDateFormatCode(format.code) : BUILTIN_DATE_FORMATS.has(format.id)) out.add(index)
   }
   return out
 }
@@ -208,8 +195,4 @@ export async function resolveWorksheetPath(
     throw new Error(`Worksheet relationship ${relationshipId} was not found.`)
   }
   return resolveWorkbookSheetTarget(relationship.target)
-}
-
-function readXmlAttribute(attributes: string, name: string): string | undefined {
-  return new RegExp(`(?:^|\\s)${escapeRegExp(name)}="([^"]*)"`).exec(attributes)?.[1]
 }

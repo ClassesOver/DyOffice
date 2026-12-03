@@ -232,6 +232,15 @@ describe('date cell formats behind a wrapped numFmt', () => {
       '<xf numFmtId="164" fontId="2" fillId="0" borderId="0" applyNumberFormat="1"/></cellXfs>',
     )
 
+  it.each([SML, 'http://purl.oclc.org/ooxml/spreadsheetml/main'])('reads only spreadsheet styles through namespace aliases (%s)', ns => {
+    const source = `<s:styleSheet xmlns:s="${ns}" xmlns:other="urn:extension">
+      <other:cellXfs><other:xf numFmtId="14"/></other:cellXfs>
+      <s:numFmts>${wrap("<s:numFmt numFmtId='164' formatCode='0.00'/>", "<s:numFmt numFmtId='164' formatCode='yyyy-mm-dd'/>")}</s:numFmts>
+      <s:cellXfs><s:xf/><other:xf numFmtId="14"/><s:xf numFmtId='164'/><s:xf numFmtId='14'/></s:cellXfs>
+    </s:styleSheet>`
+    expect([...dateStyleIndexes(source)]).toEqual([1, 2])
+  })
+
   it('reads the Fallback code, not the Choice one', () => {
     expect([...dateStyleIndexes(withNumFmt('yyyy-mm-dd', '0.00'))]).toEqual([])
     expect([...dateStyleIndexes(withNumFmt('0.00', 'yyyy-mm-dd'))]).toEqual([2])

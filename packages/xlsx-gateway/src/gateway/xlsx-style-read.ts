@@ -1,6 +1,43 @@
 import type { FillSpec, PatternType, StyleColor } from '../domain/style-color.ts'
 import { PATTERN_TYPES } from '../domain/style-color.ts'
 import { resolvedStyleEntries } from './xlsx-style-entries.ts'
+import { isElement, scopedChildren, spreadsheetPartRoot, type ScopedElement } from './xlsx-worksheet-xml.ts'
+
+const compatibilityNamespace = 'http://schemas.openxmlformats.org/markup-compatibility/2006'
+
+function* numberFormatEntries(parent: ScopedElement, name: string, namespace: string | undefined): Generator<ScopedElement> {
+  for (const child of scopedChildren(parent)) {
+    if (isElement(child, name, namespace)) yield child
+    else if (isElement(child, 'AlternateContent', compatibilityNamespace)) {
+      const branches = scopedChildren(child)
+      const branch = branches.find(node => isElement(node, 'Fallback', compatibilityNamespace))
+        ?? branches.find(node => isElement(node, 'Choice', compatibilityNamespace))
+      if (branch) yield* numberFormatEntries(branch, name, namespace)
+    }
+  }
+}
+
+/** Cell format index to number format ID and any workbook-supplied format code. */
+export function readCellNumberFormats(xml: string): { id: number; code: string | undefined }[] {
+  const root = spreadsheetPartRoot(xml)
+  if (root?.local !== 'styleSheet') return []
+  const sections = scopedChildren(root)
+  const formats = sections.find(section => isElement(section, 'numFmts', root.namespace))
+  const styles = sections.find(section => isElement(section, 'cellXfs', root.namespace))
+  if (!styles) return []
+  const codes = new Map<number, string>()
+  if (formats) {
+    for (const format of numberFormatEntries(formats, 'numFmt', root.namespace)) {
+      const id = format.attributes.get('numFmtId')
+      const code = format.attributes.get('formatCode')
+      if (id !== undefined && code !== undefined) codes.set(Number(id), code)
+    }
+  }
+  return Array.from(numberFormatEntries(styles, 'xf', root.namespace), style => {
+    const id = Number(style.attributes.get('numFmtId') ?? 0)
+    return { id, code: codes.get(id) }
+  })
+}
 
 /// Read-only view of xl/styles.xml for echoing colors back the way they are
 /// stored (theme slot + tint, pattern, gradient) — the sidecar only reports

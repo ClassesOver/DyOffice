@@ -700,7 +700,10 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   recipients.file(sheetPath,recipientXml.replace(/<c r="(C[23])"[^>]*>/g,'<c r="$1" s="1">'))
   const workbook='xl/workbook.xml',styles='xl/styles.xml'
   recipients.file(workbook,(await recipients.file(workbook).async('string')).replace('<sheets>',"<s:workbookPr xmlns:s='http://schemas.openxmlformats.org/spreadsheetml/2006/main' date1904='true'/><sheets>"))
-  recipients.file(styles,(await recipients.file(styles).async('string')).replace('<cellXfs count="1">','<cellXfs count="2">').replace('</cellXfs>','<xf numFmtId="14" xfId="0" applyNumberFormat="1"/></cellXfs>'))
+  const dateStyles=(await recipients.file(styles).async('string'))
+    .replace('<cellXfs count="1">','<s:cellXfs xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="2">')
+    .replace('</cellXfs>',"<s:xf numFmtId='14' xfId='0' applyNumberFormat='1'/></s:cellXfs>")
+  recipients.file(styles,dateStyles)
   const xlsx=await recipients.generateAsync({type:'nodebuffer'})
   const workspace=createWorkspaceService(f.transactions)
   const folder=await workspace.createFolder(f.alice.token,{name:'Campaigns',parentId:null})
