@@ -134,3 +134,16 @@ test('PDF Office copies keep an Arabic sentence and its left-to-right number tog
   assert.ok(blocks.some(block=>block.replace(/<[^>]+>/g,'')===text),format)
  }
 })
+
+const numericFont=findFontCovering('١٬٢٣٤٫٥٠۴۵٫۳٪٠٠٧')
+test('Excel conversion writes Arabic and Persian numbers as numeric cells',{skip:!numericFont},async()=>{
+ const lines=['١٬٢٣٤٫٥٠','۴۵٫۳٪','٠٠٧'].map((text,i)=>({text,x:120,y:700-i*50}))
+ const input=Buffer.from(await buildMultilingualPdf(await loadPdfium(),numericFont,lines))
+ const job=createIsolatedPdfOfficeConversionJob()
+ const {bytes}=await job.execute(input,JSON.stringify({version:1,action:'convertOffice',operation:{format:'xlsx'}}))
+ const workbook=await JSZip.loadAsync(bytes)
+ const sheet=await workbook.file('xl/worksheets/sheet1.xml').async('string')
+ assert.match(sheet,/<v>1234\.5<\/v>/)
+ assert.match(sheet,/<v>0\.453<\/v>/)
+ assert.match(sheet,/>٠٠٧</)
+})

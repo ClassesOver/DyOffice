@@ -102,6 +102,11 @@ function percentFmt(digits: number): string {
  */
 export function parseCellValue(raw: string): ParsedCell {
   const text = raw.trim()
+    .replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, digit => String(digit.charCodeAt(0) - 0x06f0))
+    .replaceAll('٫', '.')
+    .replaceAll('٬', ',')
+    .replaceAll('٪', '%')
   const asText: ParsedText = { kind: 'text', text: raw }
   if (text === '') return asText
 

@@ -96,6 +96,14 @@ describe('parseCellValue', () => {
     expect(parseCellValue(' 42 ')).toEqual(num(42))
   })
 
+  it('recognizes Arabic and Persian numerals while retaining source identifiers', () => {
+    expect(parseCellValue('١٬٢٣٤٫٥٠')).toEqual(num(1234.5, '#,##0.00'))
+    expect(parseCellValue('۴۵٫۳٪')).toEqual(num(0.453, '0.0%'))
+    for (const text of ['٠٠٧', '۱۲٬۳۴', 'سنة ٢٠٢٦', '١٢٣٤٥٦٧٨٩٠١٢٣٤٥٦']) {
+      expect(parseCellValue(text)).toEqual({ kind: 'text', text })
+    }
+  })
+
   it('parses percentages as fractions with percent formats', () => {
     expect(parseCellValue('45%')).toEqual(num(0.45, '0%'))
     expect(parseCellValue('45.3%')).toEqual(num(0.453, '0.0%'))
