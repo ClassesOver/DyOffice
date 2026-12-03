@@ -138,6 +138,22 @@ for(const live of [false,true])test(`PPTX ${live?'saves real Codex artifacts wit
   await expect(panel.locator('.ai-msg-error')).toBeVisible()
   await expect(composer).toHaveValue(instruction)
   assert.equal(network.writes,0)
+  let releaseBatch
+  const held=new Promise(resolve=>{releaseBatch=resolve})
+  await page.route('**/slides/history-batch-begin',async route=>{
+   await held
+   await route.continue()
+  },{times:1})
+  try{
+   await Promise.all([
+    page.waitForRequest(request=>request.url().endsWith('/slides/history-batch-begin')),
+    panel.getByRole('button',{name:'发送',exact:true}).press('Enter'),
+   ])
+   await panel.getByRole('button',{name:'停止',exact:true}).press('Enter')
+  }finally{releaseBatch()}
+  await expect(panel.getByText('(已停止)',{exact:true})).toBeVisible()
+  await expect(composer).toHaveValue(instruction)
+  assert.equal(network.writes,0)
   const first=await dispatchTask(instruction,'cancellation')
   const turnId=first.request().postDataJSON().turnId
   assert.equal(first.status(),200)

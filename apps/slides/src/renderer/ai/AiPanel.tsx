@@ -662,6 +662,7 @@ export function AiPanel({
 
   /** Synchronous re-entry guard between runWith trigger and loop.run (see the comment inside runWith) */
   const runStartingRef = useRef(false)
+  const preparationRef = useRef<AbortController | undefined>(undefined)
   const conversationEpoch = useRef(0)
   /**
    * Resolves the in-flight queue page run: AgentLoop reports completion through
@@ -761,6 +762,22 @@ export function AiPanel({
       console.warn('[slides-history] batch closure not confirmed; retry before the next run:', error)
     }).finally(() => { closingBatch.current = undefined })
     return closingBatch.current
+  }
+
+  const prepareRun = async (epoch: number, signal: AbortSignal) => {
+    signal.throwIfAborted()
+    await onBeforeRunRef.current?.()
+    signal.throwIfAborted()
+    await finishHistoryBatch()
+    signal.throwIfAborted()
+    await beginHistoryBatch(epoch)
+  }
+
+  const showPreparationFailure = (error: unknown, cancelled: boolean) => {
+    const message = cancelled
+      ? t('aiStoppedNote')
+      : t('aiErrRequestFailed', { msg: error instanceof Error ? error.message : String(error) })
+    patchLastAssistant(cancelled ? { streaming: false, text: message } : { streaming: false, error: message })
   }
 
   const rollback = async (snapshotId: number) => {
@@ -1785,6 +1802,8 @@ export function AiPanel({
     assistantRunTokenRef.current = runToken
     runStartingRef.current = true
     setRecoveryError('')
+    const preparation = new AbortController()
+    preparationRef.current = preparation
     const preserveComposer = opts?.handoff || opts?.queuedSkills || opts?.retry
     if (!preserveComposer) setInput('')
     // The message consumes the composer attachments: they ride along (echoed on the
@@ -1851,12 +1870,9 @@ export function AiPanel({
         let modelInstruction = await withSkillBodies(instruction, sentSkills)
         const shot = requestedShot ? await captureSlideShot(screenshotPage) : null
         if (epoch !== conversationEpoch.current) return
-        await onBeforeRunRef.current?.()
-        if (epoch !== conversationEpoch.current) return
-        await finishHistoryBatch()
-        if (epoch !== conversationEpoch.current) return
-        await beginHistoryBatch(epoch)
-        if (epoch !== conversationEpoch.current) return
+        await prepareRun(epoch, preparation.signal)
+        preparation.signal.throwIfAborted()
+        preparationRef.current = undefined
         if (requestedShot && canSendSlideImage()) {
           if (shot) {
             images.push(shot)
@@ -1874,12 +1890,16 @@ export function AiPanel({
       .catch((error: unknown) => {
         if (epoch !== conversationEpoch.current) return
         runStartingRef.current = false
+        preparationRef.current = undefined
         restoreComposerDraft()
-        const message = t('aiErrRequestFailed', { msg: error instanceof Error ? error.message : String(error) })
-        patchLastAssistant({ streaming: false, error: message })
+        const cancelled = preparation.signal.aborted
+        showPreparationFailure(error, cancelled)
         const token = assistantRunTokenRef.current
         assistantRunTokenRef.current = undefined
-        if (token) assistantControl?.endRun?.(token, {text:'The presentation task failed.',cancelled:false,failed:true})
+        if (token) assistantControl?.endRun?.(token, {
+          text: cancelled ? t('aiStoppedNote') : 'The presentation task failed.',
+          cancelled, failed: !cancelled,
+        })
         void finishHistoryBatch().finally(() => { if (epoch === conversationEpoch.current) setBusy(false) })
       })
   }
@@ -1890,7 +1910,11 @@ export function AiPanel({
     if (!assistantControl) return
     return assistantControl.register({
       isBusy: () => !!loopRef.current?.busy || runStartingRef.current,
-      cancelRun: token => { if (assistantRunTokenRef.current === token) loopRef.current?.cancel() },
+      cancelRun: token => {
+        if (assistantRunTokenRef.current !== token) return
+        preparationRef.current?.abort()
+        loopRef.current?.cancel()
+      },
       requestYield: taskIds => loopRef.current?.requestYield(taskIds),
       continue: (instruction, token) => { continueOfficeRunRef.current(instruction, token); return true },
       async execute(instruction, signal) {
@@ -1955,19 +1979,20 @@ export function AiPanel({
       runStartedAtRef.current = Date.now()
       setBusy(true)
       queueRunResolverRef.current = resolve
-      void Promise.resolve(onBeforeRunRef.current?.())
-        .then(async () => {
-          if (epoch !== conversationEpoch.current) return
-          await finishHistoryBatch()
-          if (epoch !== conversationEpoch.current) return
-          await beginHistoryBatch(epoch)
-          if (epoch !== conversationEpoch.current) return
+      const preparation = new AbortController()
+      preparationRef.current = preparation
+      void prepareRun(epoch, preparation.signal)
+        .then(() => {
+          preparation.signal.throwIfAborted()
+          preparationRef.current = undefined
           runStartingRef.current = false
           loop.run(instruction)
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           if (epoch !== conversationEpoch.current) return
           runStartingRef.current = false
+          preparationRef.current = undefined
+          showPreparationFailure(error, preparation.signal.aborted)
           queueRunResolverRef.current = null
           void finishHistoryBatch().finally(() => { if (epoch === conversationEpoch.current) setBusy(false) })
           resolve(false)
@@ -2188,6 +2213,7 @@ export function AiPanel({
   }
 
   const cancel = () => {
+    preparationRef.current?.abort()
     msgQueue.hold()
     dismissClarify()
     qcAbortRef.current?.abort()
@@ -2195,8 +2221,11 @@ export function AiPanel({
     loopRef.current?.cancel()
   }
 
-  // Abort a QC pass still running when the panel unmounts (new file / panel remount by key)
-  useEffect(() => () => qcAbortRef.current?.abort(), [])
+  // A panel remounted for another file must not dispatch its old request.
+  useEffect(() => () => {
+    preparationRef.current?.abort()
+    qcAbortRef.current?.abort()
+  }, [])
 
   const retry = () =>
     runWith(lastInstructionRef.current, lastDisplayTextRef.current, {
@@ -2206,6 +2235,8 @@ export function AiPanel({
 
   const newChat = (local: boolean) => {
     conversationEpoch.current++
+    preparationRef.current?.abort()
+    preparationRef.current = undefined
     recoveryObserver.current?.abort()
     recoveryObserver.current = undefined
     resumedHarnessRun.current = false

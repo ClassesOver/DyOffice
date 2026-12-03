@@ -18,6 +18,8 @@ Chromium 中取消第一个 Codex 任务，再将第二个任务交付的报告�
 
 PowerPoint 助手在发送前会先为本轮编辑打开撤销批次。Chromium 让该请求首次返回 HTTP 503，旧构建清空输入且未显示错误。修复后，同一故障在消息中显示错误，输入框恢复原文，模型尚未收到请求。重试后实际 Codex 任务可以取消，下一次交付的报告、表格和图表可插入、保存和重开。组件测试还核对了等待期间另写的新草稿会保留。远端旧候选曾在模型收到首次请求前超时，其报告未记录撤销批次的响应，无法据此确定原因。[助手运行回归](../../../apps/slides/tests/ai-panel-run-lifecycle.test.ts) [远端失败运行](https://github.com/ClassesOver/DyOffice/actions/runs/47199675426)
 
+在撤销批次请求等待响应时点击「停止」，旧实现会在响应到达后继续启动模型。Chromium 复验时暂缓该请求，点击停止后再放行，界面显示「已停止」，输入框恢复原文，模型请求数为零。使用同一草稿重试后，可以取消实际 Codex 任务并完成下一次图表交付。组件回归还覆盖准备期间开启新会话后旧请求失败的情况。[PowerPoint 生命周期回归](../../../apps/slides/tests/ai-panel-run-lifecycle.test.ts) [Chromium 及 Codex 回归](../../../apps/web/test/native-slides/analysis-live.test.mjs)
+
 ### PDF 跨窗口新对话与未发送草稿
 
 在两个独立登录的 Chromium 窗口中打开同一 PDF，分别使用 1440 和 390 像素宽的视口。窄窗口输入草稿后，宽窗口新建对话。窄窗口清空旧消息并保留原草稿，模型请求数仍为两次。用户随后发送保留的草稿，模型请求包含新会话的上一条回答。刷新后两个窗口都只显示新会话的四条消息。此用例使用真实 PostgreSQL 和模拟模型。[跨窗口浏览器回归](../../../apps/web/test/local-browser/file-assistant-thread.test.mjs)
