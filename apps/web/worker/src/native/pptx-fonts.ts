@@ -28,18 +28,24 @@ const carlitoFiles = {
   italic: 'Carlito-Italic.ttf',
   boldItalic: 'Carlito-BoldItalic.ttf',
 } as const
+// The standalone CommonJS session embeds the same assets via esbuild's binary loader.
+const embeddedCarlito = {
+  regular: () => require('../../../../../packages/ui/src/fonts/Carlito-Regular.ttf'),
+  bold: () => require('../../../../../packages/ui/src/fonts/Carlito-Bold.ttf'),
+  italic: () => require('../../../../../packages/ui/src/fonts/Carlito-Italic.ttf'),
+  boldItalic: () => require('../../../../../packages/ui/src/fonts/Carlito-BoldItalic.ttf'),
+} satisfies Record<EmbeddedFontStyle, () => Uint8Array>
 const bundled = new Map<EmbeddedFontStyle, OpentypeFontLike | undefined>()
 
 // These four immutable assets also back the slide canvas and the exported pages.
 function bundledCarlito(style: EmbeddedFontStyle) {
   if (!bundled.has(style)) {
-    const url = new URL(
-      '../../../../../packages/ui/src/fonts/' + carlitoFiles[style],
-      import.meta.url,
-    )
     let font: OpentypeFontLike | undefined
     try {
-      const parsed = parseEmbeddedFontMetrics(readFileSync(url))
+      const bytes = import.meta.url
+        ? readFileSync(new URL('../../../../../packages/ui/src/fonts/' + carlitoFiles[style], import.meta.url))
+        : embeddedCarlito[style]()
+      const parsed = parseEmbeddedFontMetrics(bytes)
       if (parsed) font = prepareFaceMetrics(parsed, 'Carlito GO')
     } catch {
       /* Missing packaged font: use the normal layout fallback. */

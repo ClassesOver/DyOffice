@@ -23,6 +23,10 @@
 | PowerPoint | 核对可编辑形状、链接、动画、图表、另存副本及回执确认。两种主题下检查形状填充色、重新编辑和 PNG/JPEG 导出。综合用例首次在另存副本时显示失败，同一构建的两次独立复跑均通过，首次失败原因尚未定位。[保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [主题与导出](../../../apps/web/test/native-slides/image-export.test.mjs) |
 | PDF | 普通页面和旋转裁切页面各用同一份原始字节在两种主题下添加表单勾选。保存下载并重开后，两种主题的逐页 PDFium 像素哈希一致，未编辑页与原件一致。另验证页序调整后的表单、文字与图片编辑、保存回执恢复。[PDF 回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) |
 
+### PowerPoint 独立运行包中的桌面字体
+
+原生会话打成 CommonJS 后，使用 Calibri 的文本曾在排版时触发 `Invalid URL`，导致演示文稿无法打开。独立包现内嵌与桌面端相同的四种 Carlito GO 字体。Node.js 24.23.0 的构建验收核对了字体字节摘要、四种字形的换行和上升高度，以及编辑、导出和重开。同一份源码通过 Chromium 编辑器和下载 PDF 的 Calibri 排版复验。使用 PostgreSQL 16 与 MinIO 的 PowerPoint 保存专项 12 项通过，覆盖重开、租约接管、回执丢失、重复提交及数据库回滚。[独立包](../../../apps/web/test/runtime-artifacts/pptx-candidate.test.mjs) [排版与重开](../../../apps/web/test/runtime-artifacts/pptx-candidate-ipc.test.mjs) [浏览器与 PDF](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 ### 历史版本恢复与并发保存
 
 F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本并准备恢复后，原件又提交了一次编辑。提交旧恢复和按旧基线重新准备都返回 409，当前修订仍含后续编辑。按新基线重新准备并提交后，历史中只增加一个恢复版本，其父版本是最新编辑，内容与选定的历史原件逐字节一致。[版本提交回归](../../../apps/web/test/local-integration/revision-commit.test.mjs)
