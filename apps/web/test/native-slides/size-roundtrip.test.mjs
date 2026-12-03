@@ -989,6 +989,75 @@ test('PowerPoint edits selected rich text through the browser context clipboard 
  await expect(editor).toHaveText('Budget approved')
 })
 
+test('PowerPoint pastes HTML lists as editable numbered and bulleted paragraphs',{timeout:120_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.addSlide().addText('Agenda',{x:1,y:1,w:7,h:3,fontSize:20,valign:'top'})
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer',compression:true}))
+ await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(page.url()).origin})
+ await expect(page.locator('.stage-rel')).toBeVisible()
+ const slide=await page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0])
+ const shape=slide.nodes.find(n=>n.sourceId&&!n.decoration)
+ const {point}=await shapeCanvas(page,slide,shape.box),inside=point(.2,.1)
+ const editor=page.locator('.slide-text-editor')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ let last=file.file.revision
+ await page.mouse.dblclick(inside.x,inside.y)
+ for(const route of ['menu','keyboard']){
+  await expect(editor).toBeFocused()
+  await page.keyboard.press('Control+a')
+  await page.evaluate(route=>navigator.clipboard.write([new ClipboardItem({
+   'text/html':new Blob(['<ol start="3" type="A"><li><b>Plan</b><ul><li>Review</li></ul></li><li>Approve '+route+'</li></ol>'],{type:'text/html'}),
+  })]),route)
+  if(route==='menu')await page.getByRole('button',{name:'Paste',exact:true}).click()
+  else await page.keyboard.press('Control+v')
+  await expect(editor).toContainText('Approve '+route)
+  await page.keyboard.press('Escape')
+  await expect(editor).toHaveCount(0)
+  await page.keyboard.press('Control+s')
+  await expect.poll(revision).not.toBe(last)
+  last=await revision()
+  const zip=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,last))
+  const xml=await zip.file('ppt/slides/slide1.xml').async('string')
+  const paragraphs=await page.evaluate(xml=>{
+   const doc=new DOMParser().parseFromString(xml,'application/xml')
+   const nodes=(el,tag)=>Array.from(el.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/main',tag))
+   return nodes(doc,'p').map(p=>({
+    text:nodes(p,'t').map(t=>t.textContent).join(''),level:Number(nodes(p,'pPr')[0]?.getAttribute('lvl')??0),
+    number:nodes(p,'buAutoNum')[0]?.getAttribute('type')??null,start:nodes(p,'buAutoNum')[0]?.getAttribute('startAt')??null,
+    bullet:nodes(p,'buChar').length>0,
+   }))
+  },xml)
+  assert.deepEqual(paragraphs,[
+   {text:'Plan',level:0,number:'alphaUcPeriod',start:'3',bullet:false},
+   {text:'Review',level:1,number:null,start:null,bullet:true},
+   {text:'Approve '+route,level:0,number:'alphaUcPeriod',start:'3',bullet:false},
+  ])
+  await page.reload()
+  await expect(page.locator('.stage-rel')).toBeVisible()
+  await page.mouse.dblclick(inside.x,inside.y)
+  await expect(editor.locator(':scope > div')).toHaveText(['Plan','Review','Approve '+route])
+  const markers=await editor.locator(':scope > div').evaluateAll(rows=>rows.map(row=>row.dataset.bulletText))
+  assert.equal(markers[0],'C.')
+  assert.ok(markers[1])
+  assert.equal(markers[2],'D.')
+  if(route==='keyboard'){
+   await editor.getByText('Review',{exact:true}).click()
+   await expect(editor).toBeFocused()
+   await page.keyboard.press('End')
+   await page.keyboard.type(' notes')
+   await page.keyboard.press('Escape')
+   await expect(editor).toHaveCount(0)
+  }
+ }
+ await page.keyboard.press('Control+s')
+ await expect.poll(revision).not.toBe(last)
+ await page.reload()
+ await expect(page.locator('.stage-rel')).toBeVisible()
+ await page.mouse.dblclick(inside.x,inside.y)
+ await expect(editor.locator(':scope > div')).toHaveText(['Plan','Review notes','Approve keyboard'])
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+})
+
 test('PowerPoint Home clipboard keeps edits inside the active text box',{timeout:90_000},async t=>{
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
  deck.addSlide().addText('Quarterly plan',{x:2,y:1.5,w:4,h:1,fontSize:32,align:'center',valign:'middle'})

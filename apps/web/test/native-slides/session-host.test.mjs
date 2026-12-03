@@ -352,6 +352,11 @@ test('isolated AI ops preserve paragraph, shape and table formatting in the PPTX
   /<a:tr h="450000"/, /<a:tr h="750000"/, /gridSpan="2"/, /hMerge="1"/, /Merged header/])assert.match(xml,pattern)
  await assert.rejects(session.apply(changed.generation,[{...edits[3],cellProps:[[{anchor:'ctr" unsafe="1'}]]}]),{message:'INVALID_TABLE'})
  await assert.rejects(session.apply(changed.generation,[{...edits[1],fill:{...edits[1].fill,path:'unsupported'}}]),{message:'INVALID_FILL'})
+ for(const numbering of [{numType:'unknown'},{startAt:0},{startAt:32768},{startAt:1.5}]){
+  await assert.rejects(session.apply(changed.generation,[{op:'setText',target,paragraphs:[
+   {runs:[{text:'Invalid numbering'}],bullet:'number',...numbering},
+  ]}]),{message:'INVALID_PARAGRAPHS'})
+ }
  const coveredText=await session.apply(changed.generation,[{...edits[3],cells:[['Header','Would be lost'],['A','B']]}])
  assert.equal(coveredText.transaction.applied,false)
  assert.match(coveredText.transaction.failures[0].error,/put text in the merge anchor/)

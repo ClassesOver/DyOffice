@@ -1,8 +1,12 @@
 import {DECK_LINK_PROTOCOLS, decodeLinkTarget} from '../../../slides/src/shared/run-link'
 
-const textTags = new Set('a b br div em font i p s span strike strong sub sup u del'.split(' '))
+const textTags = new Set('a b br div em font i li ol p s span strike strong sub sup u ul del'.split(' '))
 const textStyles = ['color', 'font-family', 'font-size', 'font-style', 'font-weight', 'text-align',
   'text-decoration-line', 'vertical-align', 'white-space']
+const richTextAttributes = new Map([
+  ['font', ['face', 'color', 'size']], ['ul', ['type']],
+  ['ol', ['type', 'start', 'reversed']], ['li', ['type', 'value']],
+])
 
 /** Project clipboard HTML onto the text runs the slide editor can save. Parse in an inert
  * template so pictures and other embedded content never load in the editor. */
@@ -21,11 +25,13 @@ function clipboardRuns(html: string): string {
     for (const property of textStyles) {
       clean.style.setProperty(property, source.style.getPropertyValue(property))
     }
-    if (tag === 'font') {
-      for (const attribute of ['face', 'color', 'size']) {
-        const value = source.getAttribute(attribute)
-        if (value !== null) clean.setAttribute(attribute, value)
-      }
+    const attributes = richTextAttributes.get(tag) ?? []
+    for (const attribute of attributes) {
+      const value = source.getAttribute(attribute)
+      if (value !== null) clean.setAttribute(attribute, value)
+    }
+    if (tag === 'ol' || tag === 'ul' || tag === 'li') {
+      clean.style.listStyleType = source.style.listStyleType
     }
     if (tag === 'a') {
       const href = source.getAttribute('href')

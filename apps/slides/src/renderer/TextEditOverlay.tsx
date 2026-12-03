@@ -1101,6 +1101,35 @@ function splitSoftBreaks(runs: EditRun[]): EditRun[] {
   return out
 }
 
+const htmlNumberSchemes = new Map([
+  ['upper-alpha', 'alphaUcPeriod'],
+  ['upper-latin', 'alphaUcPeriod'],
+  ['lower-alpha', 'alphaLcPeriod'],
+  ['lower-latin', 'alphaLcPeriod'],
+  ['upper-roman', 'romanUcPeriod'],
+  ['lower-roman', 'romanLcPeriod'],
+])
+const htmlBulletChars = new Map([['disc', '•'], ['circle', '○'], ['square', '▪']])
+
+type PastedListMarker = Pick<EditParagraph, 'bullet' | 'bulletChar' | 'numType' | 'startAt'>
+
+function pastedListMarker(style: string, ordered: boolean, ordinal: number, startAt: number):
+  {format: PastedListMarker; prefix?: string} {
+  if (style === 'none') return {format: {bullet: 'none'}}
+  const bulletChar = htmlBulletChars.get(style)
+  const numType = htmlNumberSchemes.get(style)
+  if (bulletChar || (!ordered && !numType && style !== 'decimal')) {
+    return {format: {bullet: 'char', bulletChar: bulletChar ?? '•'}}
+  }
+  const scheme = numType ?? 'arabicPeriod'
+  // HTML permits ordinals outside DrawingML's 1..32767 startAt range.
+  if (ordinal < 1 || ordinal > 32767) {
+    const label = ordinal < 1 ? ordinal + '.' : formatAutoNum(ordinal, scheme)
+    return {format: {bullet: 'none'}, prefix: label + ' '}
+  }
+  return {format: {bullet: 'number', numType: scheme, startAt}}
+}
+
 /** Walk the contentEditable DOM → paragraph/run structure. <br>/<div> split paragraphs, span styles → run format,
  * div/root text-align → paragraph alignment (product of execCommand justify*).
  * data-src-para/data-src-run carry back source indexes (browser Enter splits divs copying data attributes,
@@ -1116,7 +1145,11 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
   let curSrcPara: number | undefined
   let curLevel = 0
   let curFmt: Partial<EditParagraph> = {}
+  let listItem: {level: number; format: PastedListMarker; prefix?: string; paragraphs: number} | undefined
   const pushPara = () => {
+    if (listItem?.prefix && !listItem.paragraphs && cur.length) {
+      cur[0] = { ...cur[0]!, text: listItem.prefix + cur[0]!.text }
+    }
     paragraphs.push({
       runs: cur.length
         ? splitSoftBreaks(mergeAdjacentRuns(cur))
@@ -1125,13 +1158,19 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
       level: curLevel,
       ...(curSrcPara != null ? { srcPara: curSrcPara } : {}),
       ...curFmt,
+      ...(listItem && {
+        level: listItem.level,
+        ...(listItem.paragraphs ? {bullet: 'none' as const} : listItem.format),
+      }),
     })
+    if (listItem) listItem.paragraphs++
     cur = []
   }
 
   const walk = (node: Node, inherited: Partial<EditRun>) => {
     if (node.nodeType === Node.TEXT_NODE) {
       const text = node.textContent ?? ''
+      if (listItem && !cur.length && /^[\t\n\r ]+$/.test(text)) return
       if (text) {
         cur.push({
           text,
@@ -1159,7 +1198,8 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
       pushPara()
       return
     }
-    const isBlock = el.tagName === 'DIV' || el.tagName === 'P'
+    const isList = el.tagName === 'OL' || el.tagName === 'UL'
+    const isBlock = el.tagName === 'DIV' || el.tagName === 'P' || el.tagName === 'LI' || isList
     if (isBlock && cur.length) {
       // Some browsers use <div> for line breaks
       pushPara()
@@ -1267,7 +1307,39 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
         }
       }
     }
-    for (const child of Array.from(el.childNodes)) walk(child, next)
+    if (isList) {
+      const parentItem = listItem
+      const ordered = el instanceof HTMLOListElement
+      const step = ordered && el.reversed ? -1 : 1
+      let ordinal = ordered && el.hasAttribute('start') ? el.start : 1
+      if (step < 0 && !el.hasAttribute('start')) ordinal = el.querySelectorAll(':scope > li').length
+      let startAt = ordinal
+      let previousStyle: string | undefined
+      for (const item of Array.from(el.childNodes)) {
+        if (!(item instanceof HTMLLIElement)) {
+          if (item.nodeType !== Node.TEXT_NODE || item.textContent?.trim()) walk(item, next)
+          continue
+        }
+        if (cur.length) pushPara()
+        const marker = getComputedStyle(item).listStyleType || cs.listStyleType
+        if (item.hasAttribute('value')) ordinal = item.value
+        if (item.hasAttribute('value') || step < 0 || marker !== previousStyle) startAt = ordinal
+        previousStyle = marker
+        if (startAt < 1 || startAt > 32767) startAt = ordinal
+        listItem = {
+          level: Math.min(8, (parentItem?.level ?? -1) + 1),
+          ...pastedListMarker(marker, ordered, ordinal, startAt),
+          paragraphs: 0,
+        }
+        walk(item, next)
+        if (!listItem.paragraphs) pushPara()
+        ordinal += step
+        if (listItem.paragraphs > 1) startAt = ordinal
+        listItem = parentItem
+      }
+    } else {
+      for (const child of Array.from(el.childNodes)) walk(child, next)
+    }
     if (isBlock) {
       // Block end = paragraph end (alignment/source paragraph doesn't leak into following siblings)
       if (cur.length) pushPara()

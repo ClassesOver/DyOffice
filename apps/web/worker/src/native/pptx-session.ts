@@ -1,3 +1,4 @@
+import {AUTO_NUMBER_SCHEMES} from '../../../../../packages/ppt2pptx/src/text-style'
 import {MAX_RENDER_SLIDES, PPTX_OPERATION_BYTES, withinPptxBatchLimit} from '../../../shared/pptx-operation-batch.ts'
 import {isSelfContainedGlb} from '../../../../slides/src/shared/model3d-glb'
 import {decodeInkPayload,encodeInkPayload,INK_NAME_PREFIX,MAX_INK_PAYLOAD_BYTES} from '../../../../slides/src/shared/ink-payload'
@@ -318,7 +319,7 @@ const OP_FIELDS: Record<string, readonly string[]> = {
   deleteComment: ['op','target','authorId','idx'],
 }
 const ADDING_SLIDES = new Set(['addBlankSlide','addSlideWithLayout','duplicateSlide','insertSlidePptx'])
-const PARAGRAPH_KEYS = ['runs','align','level','srcPara','bullet','bulletChar','lineSpacingPct','spaceBeforePt','spaceAfterPt','rtl']
+const PARAGRAPH_KEYS = ['runs','align','level','srcPara','bullet','bulletChar','numType','startAt','lineSpacingPct','spaceBeforePt','spaceAfterPt','rtl']
 const RUN_KEYS = ['text','bold','italic','underline','strike','fontSize','fontFamily','color','baseline','srcRun','link','redact']
 function aborted(signal?: AbortSignal) { if (signal?.aborted) throw new Error('ABORTED') }
 function record(value: unknown): value is Record<string,unknown> {
@@ -412,6 +413,8 @@ function checkParagraphs(value: unknown) {
     if (paragraph.srcPara !== undefined && (!Number.isSafeInteger(paragraph.srcPara) || (paragraph.srcPara as number) < 0)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.bullet !== undefined && !['char','number','none'].some(kind=>kind===paragraph.bullet)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.bulletChar !== undefined && (typeof paragraph.bulletChar !== 'string' || Array.from(paragraph.bulletChar).length !== 1)) throw new Error('INVALID_PARAGRAPHS')
+    if (paragraph.numType !== undefined && !(AUTO_NUMBER_SCHEMES as readonly unknown[]).includes(paragraph.numType)) throw new Error('INVALID_PARAGRAPHS')
+    if (paragraph.startAt !== undefined && (typeof paragraph.startAt !== 'number' || !Number.isInteger(paragraph.startAt) || paragraph.startAt < 1 || paragraph.startAt > 32767)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.rtl !== undefined && typeof paragraph.rtl !== 'boolean') throw new Error('INVALID_PARAGRAPHS')
     for (const [field,max] of Object.entries({lineSpacingPct:13200,spaceBeforePt:1584,spaceAfterPt:1584})) {
       const amount=paragraph[field]
