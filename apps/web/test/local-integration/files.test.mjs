@@ -652,6 +652,25 @@ test('editor assets use a bounded quota separate from document entry and file AP
  assert.equal((await request(pdfAsset)).statusCode,429)
 })
 
+test('session proof checks and document requests have independent bounded quotas',async t=>{
+ const f=await fileFixture(t,{buildApp:false})
+ const {buildLocalApp}=await import('../../server/src/app.ts')
+ const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,
+  origin:restrictedOrigin,csrfKey:f.csrfKey,objectStore:f.objects,rateLimit:{max:2,windowMs:60000}})
+ f.cleanup.unshift(()=>app.close())
+ const {file}=await importFile(f,f.alice.token,await docxBytes())
+ const headers=signedHeaders(f),proof='/api/v1/auth/session-proof',metadata='/api/v1/files/'+file.fileId
+ const status=async(url,remoteAddress)=>(await app.inject({url,headers,remoteAddress})).statusCode
+ for(const [ip,first,second] of [['192.0.2.1',proof,metadata],['192.0.2.2',metadata,proof]]){
+  for(const path of [first,second]){
+   assert.equal(await status(path,ip),200)
+   assert.equal(await status(path,ip),200)
+   assert.equal(await status(path,ip),429)
+  }
+ }
+ assert.equal((await app.inject({url:proof,remoteAddress:'192.0.2.3'})).statusCode,401)
+})
+
 test('a zero-byte CSV survives upload, download, duplicate and version restore without adding bytes', async t => {
   const f=await fileFixture(t),token=f.alice.token,empty=Buffer.alloc(0)
   const csrf=createCsrfService({db:f.db,deploymentId:f.deploymentId,origin:restrictedOrigin,key:f.csrfKey})

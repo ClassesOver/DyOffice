@@ -61,7 +61,9 @@ Chromium 通过已登录的工作区生成 XLSX，在服务端写入完成后丢
 
 ### PDF 转为 Office 副本后的编辑与重开
 
-Chromium 在指定文件夹中生成 DOCX、XLSX 和 PPTX 副本，分别在 Word 追加正文、在 Excel 的 D4 写入 517、在 PowerPoint 添加演讲者备注。逐份按 Ctrl+S 后，测试从新修订的 OOXML 中核对编辑内容，再关闭工作区并在新页面打开三份文件，读回相同结果。PPTX 的原 PDF 页面以图片保留，三份副本的初始修订和源 PDF 的历史字节均通过比对。此定向用例使用 PostgreSQL，测试服务的每分钟请求限额为 5,000。[工作区转换回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
+Chromium 在指定文件夹中生成 DOCX、XLSX 和 PPTX 副本，分别在 Word 追加正文、在 Excel 的 D4 写入 517、在 PowerPoint 添加演讲者备注。逐份按 Ctrl+S 后，测试从新修订的 OOXML 中核对编辑内容，再关闭工作区并在新页面打开三份文件，读回相同结果。PPTX 的原 PDF 页面以图片保留，三份副本的初始修订和源 PDF 的历史字节均通过比对。此定向用例使用 PostgreSQL 和服务端默认限额。[工作区转换回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
+
+此前在默认限额下，Word 重开时读取正文返回 HTTP 429。浏览器在此之前已完成 274 次会话校验。现在每个客户端 IP 的会话校验与常规 API 分别计数，各自默认每分钟 600 次。集成测试将两类限额均设为 2，按两种顺序分别用尽配额，确认各自第三次请求返回 429，匿名校验仍返回 401。[限额集成回归](../../../apps/web/test/local-integration/files.test.mjs)
 
 ### PDF 保存和副本的上传回执
 

@@ -1023,7 +1023,6 @@ test('workspace converts a PDF into named editable Office copies in the selected
  },{enabled:true})
  f.cleanup.unshift(()=>sheets.close())
  const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,
-  rateLimit:{max:5000,windowMs:60000},
   origin,csrfKey:f.csrfKey,objectStore:f.objects,localShellDirectory:officeBrowserAsset('local-shell'),
   nativeDocsDirectory:officeBrowserAsset('docs'),nativeSlidesDirectory:officeBrowserAsset('slides'),nativePdfDirectory:officeBrowserAsset('pdf'),
   slidesHost:{openSession:input=>openIsolatedPptxSession(input,{timeoutMs:60000,unsafeTestOnly:true})},...sheets,
@@ -1035,6 +1034,8 @@ test('workspace converts a PDF into named editable Office copies in the selected
  const original=Buffer.from(await pdf.save()),{file}=await importFile(f,token,original,'Quarterly report.pdf')
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const context=await browser.newContext({viewport:{width:1440,height:1000}})
+ const limited=[]
+ context.on('response',response=>{if(response.status()===429)limited.push(new URL(response.url()).pathname)})
  const page=await context.newPage()
  await context.addInitScript(()=>{window.__genofficeDebugHooks=true})
  await stubHomeHero(page)
@@ -1156,6 +1157,7 @@ test('workspace converts a PDF into named editable Office copies in the selected
   }else await expect(copy.locator(notes)).toHaveValue(marker)
   await reopened.close()
  }
+ assert.deepEqual(limited,[])
 })
 
 test('workspace PowerPoint exports a named PDF to a folder and confirms a separate PPTX copy',{skip:!built,timeout:120000},async t=>{

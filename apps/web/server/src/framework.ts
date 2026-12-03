@@ -68,7 +68,13 @@ export async function createApiShell(limits?: { max: number; timeWindow: number 
     global: true,
     max: request => isWorkspaceAsset(request) ? apiMax * 4 : apiMax,
     timeWindow: limits?.timeWindow ?? 60_000,
-    keyGenerator: request => isWorkspaceAsset(request) ? request.ip + ':workspace-assets' : request.ip,
+    keyGenerator: request => {
+      if (isWorkspaceAsset(request)) return request.ip + ':workspace-assets'
+      // Bound editor reads recheck the session after receiving data. Count those
+      // checks separately so opening several files leaves capacity for the files.
+      if (request.routeOptions.url === '/api/v1/auth/session-proof') return request.ip + ':session-proof'
+      return request.ip
+    },
   })
   return app
 }
