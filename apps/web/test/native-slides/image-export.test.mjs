@@ -1263,9 +1263,14 @@ test('PowerPoint menu pastes and saves a bitmap near the 5 MiB limit',{timeout:9
   bmp.writeInt32LE(height,22)
   bmp.writeUInt16LE(1,26)
   bmp.writeUInt16LE(24,28)
-  await page.evaluate(base64=>{
-    const image=new Blob([Uint8Array.fromBase64(base64)],{type:'image/bmp'})
-    Object.defineProperty(navigator.clipboard,'read',{value:async()=>[new ClipboardItem({'image/bmp':image})]})
+  await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:f.origin})
+  await page.bringToFront()
+  await page.evaluate(async base64=>{
+    const image=new Blob([Uint8Array.fromBase64(base64)],{type:'application/octet-stream'})
+    await navigator.clipboard.write([new ClipboardItem({
+      'web application/octet-stream':image,
+      'text/plain':new Blob(['Bitmap caption'],{type:'text/plain'}),
+    })])
   },bmp.toString('base64'))
   const paste=page.getByRole('button',{name:'Paste',exact:true})
   if (!await paste.isVisible()) await page.getByRole('button',{name:'Home',exact:true}).click()

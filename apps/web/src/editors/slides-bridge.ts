@@ -134,6 +134,10 @@ const clipboardImageExtensions = new Map([
   ['image/bmp', 'bmp'], ['image/webp', 'webp'], ['image/tiff', 'tif'],
 ])
 
+function isClipboardPictureType(mime: string) {
+  return mime === 'application/octet-stream' || clipboardImageExtensions.has(mime)
+}
+
 async function clipboardPicture(blob: Blob) {
   if (!blob.size || blob.size > 5 * 1024 * 1024) return null
   const bytes = new Uint8Array(await blob.arrayBuffer())
@@ -149,7 +153,9 @@ async function readSystemClipboard(readPicture?:ReadClipboardPicture):ReturnType
   // Match the desktop paste order across all clipboard items.
   for (const item of items) {
     for (const type of item.types) {
-      if (!clipboardImageExtensions.has(type)) continue
+      // Web custom formats expose the original MIME type with a "web " prefix.
+      const mime = type.startsWith('web ') ? type.slice(4) : type
+      if (!isClipboardPictureType(mime)) continue
       try {
         const picture = await clipboardPicture(await item.getType(type))
         if (picture) return picture
@@ -181,7 +187,7 @@ async function readBrowserPaste(transfer:DataTransfer,readPicture?:ReadClipboard
   const text = transfer.getData('text/plain').slice(0, 4 * 1024 * 1024)
   const html = readPicture ? transfer.getData('text/html') : ''
   const images = Array.from(transfer.files).filter(file =>
-    !file.type || file.type === 'application/octet-stream' || clipboardImageExtensions.has(file.type)
+    !file.type || isClipboardPictureType(file.type)
   )
   const { marker, markerItem } = await readClipboard(false)
   // The system item provides a current reference; a remembered marker can

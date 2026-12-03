@@ -127,6 +127,13 @@ test('PowerPoint keyboard and menu paste prefer supported raster files over clip
     transfer.files.push(new File([bytes], 'clipboard-file', {type}))
     assert.deepEqual(await bridge.readBrowserPaste(transfer), {kind:'image', base64:bytes.toString('base64'), ext:'gif'})
   }
+  for (const type of ['application/octet-stream', 'web application/octet-stream', 'web image/gif']) {
+    const image = new Blob([bytes])
+    clipboard.items = [new ClipboardItem({'text/plain':text, [type]:image})]
+    assert.deepEqual(await bridge.api.clipboardExternal(), {kind:'image', base64:bytes.toString('base64'), ext:'gif'})
+    clipboard.items = [new ClipboardItem({'text/plain':text, [type]:text})]
+    assert.deepEqual(await bridge.api.clipboardExternal(), {kind:'text', text:'image caption'})
+  }
   const invalid = new Blob(['not a picture'], {type:'image/png'})
   clipboard.items = [new ClipboardItem({'image/png':invalid, 'text/plain':text})]
   assert.deepEqual(await bridge.api.clipboardExternal(), {kind:'text', text:'image caption'})
