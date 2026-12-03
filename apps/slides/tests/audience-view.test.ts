@@ -19,6 +19,11 @@ vi.mock('../src/renderer/components/ShowInk', () => ({
   InkLayer: ({ strokes, laser }: ShowInkState) => createElement('samp', null, JSON.stringify({ strokes, laser })),
 }))
 
+vi.mock('../src/renderer/components/MorphStage', () => ({
+  MorphStage: ({ from, to }: { from: RenderSlide; to: RenderSlide }) =>
+    createElement('output', null, JSON.stringify([from, to].map(slide => slide.nodes.map(node => node.sourceId)))),
+}))
+
 import { AudienceView } from '../src/renderer/components/AudienceView'
 
 afterEach(() => { vi.unstubAllGlobals() })
@@ -38,6 +43,7 @@ it('loads the synced desktop audience slide first and reapplies edits at the sam
   vi.stubGlobal('slidesApi', {
     getRenderSlides: async () => slides, getAnimations,
     getTransition: async () => 'none', getShapeKeys: async () => [],
+    getShowTiming: async () => ({ advanceMs: null, narrationIds: [] }),
     audienceReady: async () => snapshot, onShowSync: () => () => {}, onShowInk: () => () => {},
     onDeckChanged: (handler: typeof onDeckChanged) => { onDeckChanged = handler; return () => {} },
   })
@@ -63,7 +69,8 @@ it('mirrors desktop pen and laser events until the presenter clears ink or turns
   let sync!: (state: ShowSyncState) => void
   vi.stubGlobal('slidesApi', {
     getRenderSlides: async () => [slide, slide], getAnimations: async () => [],
-    getTransition: async () => 'none', getShapeKeys: async () => [], audienceReady: async () => initial,
+    getTransition: async () => 'none', getShapeKeys: async () => [],
+    getShowTiming: async () => ({ advanceMs: null, narrationIds: [] }), audienceReady: async () => initial,
     onShowInk: (listener: typeof ink) => { ink = listener; return () => {} },
     onShowSync: (listener: typeof sync) => { sync = listener; return () => {} },
   })
@@ -84,6 +91,32 @@ it('mirrors desktop pen and laser events until the presenter clears ink or turns
     expect(shownInk().strokes).toHaveLength(1)
     await act(async () => { sync({ ...initial, idx: 1 }) })
     expect(shownInk()).toEqual({ strokes: [], laser: null })
+  } finally {
+    act(() => root.unmount())
+  }
+})
+
+it('keeps ordinary audio pictures and hides both narration posters during a morph', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const slides = [0, 1].map(i => ({
+    widthPx: 960, heightPx: 540,
+    nodes: ['ordinary', 'recorded'].map(kind => ({ type: 'picture', sourceId: kind + i, name: 'Narration' })),
+  }) as unknown as RenderSlide)
+  const initial: ShowSyncState = { idx: 0, fresh: true, played: 0, playing: false, black: false, ended: false }
+  let sync!: (state: ShowSyncState) => void
+  vi.stubGlobal('slidesApi', {
+    getRenderSlides: async () => slides, getAnimations: async () => [], getShapeKeys: async () => [],
+    getShowTiming: async (i: number) => ({ advanceMs: null, narrationIds: ['recorded' + i] }),
+    getTransition: async () => 'morph', audienceReady: async () => initial,
+    onShowSync: (listener: typeof sync) => { sync = listener; return () => {} }, onShowInk: () => () => {},
+  })
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  try {
+    await act(async () => { root.render(createElement(AudienceView)) })
+    await act(async () => { sync({ ...initial, idx: 1 }) })
+    expect(JSON.parse(container.querySelector('output')!.textContent!)).toEqual([['ordinary0'], ['ordinary1']])
+    expect(slides.map(slide => slide.nodes.length)).toEqual([2, 2])
   } finally {
     act(() => root.unmount())
   }

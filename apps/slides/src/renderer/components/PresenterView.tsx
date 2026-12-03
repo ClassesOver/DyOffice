@@ -32,7 +32,7 @@ import {
   type ShowKeyState,
   type ShowScreen,
 } from '../show-keys'
-import { useShowPageData } from '../use-show-page-data'
+import { readShowPlayback, useShowPageData } from '../use-show-page-data'
 import { liftShowCurtain } from '../show-actions'
 
 /** Layout constants (aligned with styles.css) */
@@ -66,12 +66,12 @@ function fmtWallClock(): string {
   return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-async function readPresenterPage(index: number) {
-  const [animations, notes] = await Promise.all([
-    window.slidesApi.getAnimations(index).catch(() => []),
+async function readPresenterPage(index: number, slide: RenderSlide) {
+  const [playback, notes] = await Promise.all([
+    readShowPlayback(index, slide),
     window.slidesApi.getNotes(index).catch(() => ''),
   ])
-  return { animations, notes }
+  return { playback, notes }
 }
 
 export function PresenterView({
@@ -149,16 +149,6 @@ export function PresenterView({
   const currentSlideIndex = order[pos]!
   const pages = useShowPageData(slides, currentSlideIndex, readPresenterPage)
   const pageData = pages.get(currentSlideIndex)
-  const [narration, setNarration] = useState<{index:number;ids:Set<string>}>()
-  useEffect(() => {
-    if (externalAudio) return
-    let cancelled = false
-    void window.slidesApi.getShowTiming(currentSlideIndex).then(
-      (timing) => { if (!cancelled) setNarration({ index: currentSlideIndex, ids: new Set(timing.narrationIds) }) },
-      () => {},
-    )
-    return () => { cancelled = true }
-  }, [externalAudio, currentSlideIndex])
   const slide = slides[order[pos]!]
   const player = useAnimPlayer(slide?.heightPx ?? 540, slide?.widthPx ?? 960)
 
@@ -167,7 +157,7 @@ export function PresenterView({
   useLayoutEffect(() => {
     if (!pageData) return
     loadedRef.current = { idx: currentSlideIndex, previousEpoch: player.epoch, fresh: navModeRef.current === 'fresh' }
-    player.load(pageData.animations, navModeRef.current)
+    player.load(pageData.playback.animations, navModeRef.current)
   }, [pageData, currentSlideIndex, player.load]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Multi-screen: open the audience window on entry, close on exit ─────────────
@@ -526,9 +516,7 @@ export function PresenterView({
                 onPointerLeave={onStagePointerLeave}
               >
                 <AnimatedSlideStage
-                  slide={narration?.index === currentSlideIndex
-                    ? { ...slide, nodes: slide.nodes.filter(node => !narration.ids.has(node.sourceId)) }
-                    : slide}
+                  slide={pageData.playback.shownSlide}
                   images={images}
                   width={fitW}
                   states={player.states}
@@ -543,7 +531,7 @@ export function PresenterView({
                   mediaBase={player.mediaBase}
                   muted={externalAudio}
                   interactive={!externalAudio && tool === 'none'}
-                  {...(narration?.index === currentSlideIndex ? { hiddenIds: narration.ids } : {})}
+                  hiddenIds={pageData.playback.narrationIds}
                 />
                 <InkLayer strokes={strokes} laser={laser} width={fitW} height={fitH} />
                 {blank !== 'none' && (
@@ -669,7 +657,7 @@ export function PresenterView({
           </div>
         ))}
       </div>
-      {browserAudience?.render?.({ slides, images, ink: { strokes, laser }, animationsForSlide: index => pages.get(index)?.animations })}
+      {browserAudience?.render?.({ slides, images, ink: { strokes, laser }, playbackForSlide: index => pages.get(index)?.playback })}
     </div>
   )
 }

@@ -19,7 +19,7 @@ import { useI18n } from '../i18n/locale'
 import { MorphStage } from './MorphStage'
 import { InkLayer, type InkStroke, type ShowInkState } from './ShowInk'
 import { mergeBroadcastUpdate } from '../../shared/slide-update'
-import { useShowPageData } from '../use-show-page-data'
+import { readShowPlayback, useShowPageData, type ShowPlayback } from '../use-show-page-data'
 import { setImageSource } from '../image-loader'
 
 const ANIMATED = ['fade', 'push', 'wipe', 'split', 'circle'] as const
@@ -90,14 +90,13 @@ function useShowSync() {
 }
 
 const EMPTY_SLIDES: RenderSlide[] = []
-const readAnimations = (index: number) => window.slidesApi.getAnimations(index).catch(() => [])
 
 export function AudienceView() {
   const [slides, setSlides] = useState<RenderSlide[] | null>(null)
   const images = useSlideImages(slides)
   const sync = useShowSync()
   const index = sync && slides?.[sync.idx] ? sync.idx : undefined
-  const animations = useShowPageData(slides ?? EMPTY_SLIDES, index, readAnimations)
+  const pages = useShowPageData(slides ?? EMPTY_SLIDES, index, readShowPlayback)
   const [strokes, setStrokes] = useState<InkStroke[]>([])
   const [laser, setLaser] = useState<{ x: number; y: number } | null>(null)
   useLayoutEffect(() => {
@@ -161,29 +160,29 @@ export function AudienceView() {
     [],
   )
 
-  return <AudienceScreen target={window} slides={slides} images={images} sync={sync} animations={animations.get(index!)} ink={{ strokes, laser }} />
+  return <AudienceScreen target={window} slides={slides} images={images} sync={sync} playbackForSlide={i => pages.get(i)} ink={{ strokes, laser }} />
 }
 
 export interface BrowserAudienceDeck {
   ink: ShowInkState
   slides: RenderSlide[]
   images: Map<string, HTMLImageElement>
-  animationsForSlide: (index: number) => AnimationItem[] | undefined
+  playbackForSlide: (index: number) => ShowPlayback | undefined
 }
 
 export function BrowserAudienceView({ target, deck }: { target: Window; deck: BrowserAudienceDeck }) {
   const sync = useShowSync()
   return <AudienceScreen target={target} slides={deck.slides} images={deck.images} sync={sync} ink={deck.ink}
-    animations={sync ? deck.animationsForSlide(sync.idx) : undefined} />
+    playbackForSlide={deck.playbackForSlide} />
 }
 
-function AudienceScreen({ target, slides, images, sync, animations, ink }: {
+function AudienceScreen({ target, slides, images, sync, playbackForSlide, ink }: {
   ink: ShowInkState
   target: Window
   slides: RenderSlide[] | null
   images: Map<string, HTMLImageElement>
   sync: ShowSyncState | null
-  animations: AnimationItem[] | undefined
+  playbackForSlide: BrowserAudienceDeck['playbackForSlide']
 }) {
   const { t } = useI18n()
   const [size, setSize] = useState({ w: target.innerWidth, h: target.innerHeight })
@@ -240,6 +239,8 @@ function AudienceScreen({ target, slides, images, sync, animations, ink }: {
   }, [target])
 
   const slide = sync && slides ? slides[sync.idx] : null
+  const playback = sync && playbackForSlide(sync.idx)
+  const animations = playback?.animations
   const player = useAnimPlayer(slide?.heightPx ?? 540, slide?.widthPx ?? 960)
 
   // Apply synced state: animation cursor seek alignment; play the transition effect on page turns (forward only)
@@ -280,6 +281,8 @@ function AudienceScreen({ target, slides, images, sync, animations, ink }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sync, animations])
 
+  const morphFrom = morph && playbackForSlide(morph.fromIdx)?.shownSlide
+  const morphTo = morph && playbackForSlide(morph.toIdx)?.shownSlide
   if (!slide || !sync) {
     return <div className="slideshow" />
   }
@@ -298,13 +301,13 @@ function AudienceScreen({ target, slides, images, sync, animations, ink }: {
     >
       {sync.ended ? (
         <div className="ss-end">{t('paneShowEnded')}</div>
-      ) : animations && (
+      ) : playback && (
         <div className="ss-stagebox" style={{ width: fitW, height: fitH }}>
-          {morph && slides![morph.fromIdx] && slides![morph.toIdx] ? (
+          {morph && morphFrom && morphTo ? (
             <div key={`morph-${morph.nonce}`} className="ss-frame">
               <MorphStage
-                from={slides![morph.fromIdx]!}
-                to={slides![morph.toIdx]!}
+                from={morphFrom}
+                to={morphTo}
                 fromKeys={keysRef.current[morph.fromIdx] ?? []}
                 toKeys={keysRef.current[morph.toIdx] ?? []}
                 images={images}
@@ -319,7 +322,7 @@ function AudienceScreen({ target, slides, images, sync, animations, ink }: {
             >
               <div style={{ position: 'relative', width: fitW, margin: '0 auto' }}>
                 <AnimatedSlideStage
-                  slide={slide}
+                  slide={playback.shownSlide}
                   images={images}
                   width={fitW}
                   states={player.states}
@@ -332,6 +335,7 @@ function AudienceScreen({ target, slides, images, sync, animations, ink }: {
                   commands={player.mediaCmds}
                   epoch={player.epoch}
                   mediaBase={player.mediaBase}
+                  hiddenIds={playback.narrationIds}
                   interactive={false}
                 />
               </div>

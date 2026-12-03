@@ -16,7 +16,6 @@ import type { RenderSlide } from '@genoffice/pptx-render'
 import type {
   LinkTargetOp,
   ShapeKey,
-  ShowTiming,
   TransitionKind,
 } from '../../shared/ipc'
 import { RecordingBar } from '../narration/RecordingBar'
@@ -46,7 +45,7 @@ import {
   type RehearseTiming,
 } from '../slideshow-utils'
 import { liftShowCurtain } from '../show-actions'
-import { useShowPageData } from '../use-show-page-data'
+import { readShowPlayback, useShowPageData } from '../use-show-page-data'
 import { hitShowLink } from '../show-link-hit-test'
 
 const ANIMATED = [
@@ -64,14 +63,14 @@ const ANIMATED = [
 const IS_MAC = navigator.platform.toLowerCase().includes('mac')
 const GRID_THUMB_W = 200
 
-async function readShowPage(index: number) {
-  const [shapes, runs, animations] = await Promise.all([
+async function readShowPage(index: number, slide: RenderSlide) {
+  const [shapes, runs, playback] = await Promise.all([
     window.slidesApi.getSlideLinks(index).catch(() => []),
     window.slidesApi.getRunLinks(index).catch(() => []),
-    window.slidesApi.getAnimations(index).catch(() => []),
+    readShowPlayback(index, slide),
   ])
   return {
-    animations,
+    ...playback,
     shapes: new Map(shapes.map(({ sourceId, target }) => [sourceId, target])),
     runs: new Map(runs.map((run) => [`${run.sourceId}:${run.paraIndex}:${run.runIndex}`, run.target])),
   }
@@ -124,13 +123,13 @@ export function SlideShowView({
   const [covered, setCovered] = useState(false)
   /** Per-page transition effects (prefetched once when the show starts, zero IPC on page turns) */
   const transRef = useRef<TransitionKind[]>([])
-  /** Per-page advance time and narration (also prefetched once) */
-  const [timings, setTimings] = useState<ShowTiming[] | null>(null)
   /** Per-page element Morph pairing keys (also prefetched once) */
   const keysRef = useRef<ShapeKey[][]>([])
   const curIdx = order[pos]
   const slide = slides[curIdx!]
-  const pageData = useShowPageData(slides, curIdx, readShowPage).get(curIdx!)
+  const pages = useShowPageData(slides, curIdx, readShowPage)
+  const pageData = pages.get(curIdx!)
+  const shownSlide = pageData?.shownSlide
   const pageReady = covered && pageData !== undefined
   /** Morph tween in progress: previous/target page original indexes + replay nonce */
   const [morph, setMorph] = useState<{ fromIdx: number; toIdx: number; nonce: number } | null>(null)
@@ -157,9 +156,6 @@ export function SlideShowView({
     void Promise.all(slides.map((_, i) => window.slidesApi.getTransition(i))).then((kinds) => {
       if (!cancelled) transRef.current = kinds
     }, () => {})
-    void Promise.all(slides.map((_, i) => window.slidesApi.getShowTiming(i))).then((list) => {
-      if (!cancelled) setTimings(list)
-    }, () => {})
     void Promise.all(slides.map((_, i) => window.slidesApi.getShapeKeys(i))).then((keys) => {
       if (!cancelled) keysRef.current = keys
     }, () => {})
@@ -169,19 +165,6 @@ export function SlideShowView({
   }, [slides])
 
   const player = useAnimPlayer(slide?.heightPx ?? 540, slide?.widthPx ?? 960)
-  /** The slide as shown: a recorded narration plays without its picture */
-  const narrationIds = useMemo(
-    () => new Set(timings?.[order[pos]!]?.narrationIds ?? []),
-    [timings, order, pos],
-  )
-  const shownSlide = useMemo(
-    () =>
-      slide && narrationIds.size > 0
-        ? { ...slide, nodes: slide.nodes.filter((n) => !narrationIds.has(n.sourceId)) }
-        : slide,
-    [slide, narrationIds],
-  )
-
   // ── Rehearsal timing: start timing the first page on entry; accumulate the previous page's dwell on turn; redraw the timer bar every 500ms ──
   const rehearseRef = useRef<RehearseTiming | null>(null)
   const [, setRehearseTick] = useState(0)
@@ -356,7 +339,7 @@ export function SlideShowView({
   // Saved timings (Rehearse Timings, Record) advance the show as in PowerPoint; clicks still do.
   // The timer turns the page outright: a slide's recorded time covers its click animations too,
   // so stepping one animation per timer would stall on an animated slide.
-  const advanceMs = curIdx == null ? null : (timings?.[curIdx]?.advanceMs ?? null)
+  const advanceMs = pageData?.advanceMs ?? null
   const turnPage = useCallback(() => {
     if (ended) return
     if (pos >= order.length - 1) setEnded(true)
@@ -501,6 +484,8 @@ export function SlideShowView({
     next()
   }
 
+  const morphFrom = morph && pages.get(morph.fromIdx)?.shownSlide
+  const morphTo = morph && pages.get(morph.toIdx)?.shownSlide
   if (!slide) return null
   const fitW = Math.round(Math.min(size.w, (size.h * slide.widthPx) / slide.heightPx))
   // Rehearsal timer bar values: current page dwell (including earlier revisit accumulation) + total elapsed
@@ -560,11 +545,11 @@ export function SlideShowView({
         <div className="ss-end">{t('paneShowEndedClick')}</div>
       ) : (
         <>
-          {morph && slides[morph.fromIdx] && slides[morph.toIdx] ? (
+          {morph && morphFrom && morphTo ? (
             <div key={`morph-${morph.nonce}`} className="ss-frame">
               <MorphStage
-                from={slides[morph.fromIdx]!}
-                to={slides[morph.toIdx]!}
+                from={morphFrom}
+                to={morphTo}
                 fromKeys={keysRef.current[morph.fromIdx] ?? []}
                 toKeys={keysRef.current[morph.toIdx] ?? []}
                 images={images}
@@ -598,7 +583,7 @@ export function SlideShowView({
                 <ShowMediaLayer
                   key={order[pos]!}
                   slide={recordMode ? shownSlide! : slide}
-                  hiddenIds={narrationIds}
+                  hiddenIds={pageData!.narrationIds}
                   slideIndex={order[pos]!}
                   width={fitW}
                   commands={player.mediaCmds}

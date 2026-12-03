@@ -2259,6 +2259,41 @@ test('Web saves a pointer-drawn PPTX stroke with its original vector data',{time
 })
 
 
+test('Web presenter and audience hide a narration poster while playing its audio',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const {file}=await importFile(f,f.alice.token,await readFile(deckFixture),'Narrated show.pptx')
+  await openDeck(f,file.fileId,'light')
+  const {encodeWav}=await import('../../../slides/src/renderer/narration/wav.ts')
+  const wav=Buffer.from(encodeWav(new Float32Array(48000).fill(0.25),24000)).toString('base64')
+  assert.equal(await page.evaluate(async base64=>{
+    const recorded=await window.slidesApi.saveRecording({slides:[{slideIndex:1,wavBase64:base64,durationMs:2000,advanceMs:60000}]})
+    const ordinary=await window.slidesApi.addMediaBytes({slideIndex:1,kind:'audio',ext:'wav',name:'Narration',base64,fitWidthPx:960})
+    return !!recorded&&!!ordinary&&(await window.slidesApi.save()).ok
+  },wav),true)
+  await openDeck(f,file.fileId,'light')
+  await page.getByText('Slide Show',{exact:true}).first().click()
+  await page.getByRole('button',{name:'Presenter View',exact:true}).click()
+  const [audience]=await Promise.all([
+    page.waitForEvent('popup'),
+    page.getByRole('button',{name:'Open Audience Window',exact:true}).click(),
+  ])
+  await expect(audience.locator('.ss-frame canvas').first()).toBeVisible()
+  await audience.keyboard.press('ArrowRight')
+  await expect(page.locator('.pv-nav-label')).toHaveText('Slide 2 of 2')
+  const preview=page.locator('.pv-stagebox'),screen=audience.locator('.ss-frame')
+  for(const stage of [preview,screen]) {
+    await expect(stage.locator('audio')).toHaveCount(2)
+    await expect(stage.locator('audio + span')).toHaveCount(1)
+  }
+  const narration='audio:not(:has(+ span))'
+  assert.equal(await preview.locator(narration).evaluate(audio=>audio.muted),true)
+  assert.equal(await screen.locator(narration).evaluate(audio=>audio.muted),false)
+  await expect.poll(()=>screen.locator(narration).evaluate(audio=>audio.currentTime)).toBeGreaterThan(0)
+  await audience.keyboard.press('ArrowLeft')
+  await expect(screen.locator('audio')).toHaveCount(0)
+})
+
 test('Web records microphone narration, saves it, and plays and clears it after reopening',{timeout:90000},async t=>{
   const f=await fixture(t,['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'])
   const {page}=f

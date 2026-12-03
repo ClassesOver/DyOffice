@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+PowerPoint 演示者视图和观众窗口按 PPTX 的旁白标记隐藏录音图标。Chromium 将录制旁白和名为 Narration 的普通音频保存到同一页，重开后从观众窗口翻到该页。两边均只显示普通音频的按钮；演示者预览静音，观众窗口的旁白播放时间实际递增。回到上一页后，音频元素移除。共享渲染测试还检查了平滑切换的起始页与目标页。[双窗口播放回归](../../../apps/web/test/native-slides/image-export.test.mjs) [平滑切换回归](../../../apps/slides/tests/audience-view.test.ts)
+
 PowerPoint 网页版从缩略图间隙的右键菜单新建幻灯片时，选中插入位置的新页。Chromium 在单页文稿的第一页之前插入，撤销、重做后又在两页之间和末尾插入。保存的 PPTX 经独立原生会话与网页重开核对，原页文字仍在第三页，其余三页为空白。另以只有自定义标题版式和空白版式的文稿复验摘要缩放：摘要页排在最前，缩略图指向第 2、4 页，原分节标识、名称和成员以及历史原件均保留。[缩略图右键与自定义版式复验](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
 
 PowerPoint 放映按页读取形状链接和文字链接。Chromium 延迟摘要页的文字链接响应时，点击放映背景仍停留在第一页；放行本页响应并继续延迟第二页响应后，第一页即可展示，首次点击摘要缩略图跳到第四页。另复验了旋转形状的点击范围、入场动画前后的链接可用性和定时翻页。[摘要缩放与延迟读取](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [放映交互回归](../../../apps/web/test/native-slides/image-export.test.mjs)
