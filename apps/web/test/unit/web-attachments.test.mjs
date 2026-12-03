@@ -28,11 +28,13 @@ test('Web image attachments remain local and return the native multimodal image 
  client.dispose()
 })
 
-test('Web attachments reject text truncated by the server parser',async()=>{
+test('Web attachments reject a partial preview without a verified full text length',async()=>{
  const client=createWebAttachments(async()=>({ok:true,kind:'text',text:'partial',truncated:true}))
  const path=client.getPathForFile(new File(['full source'],'large.txt'))
  const result=await client.addAttachmentPaths([path])
  assert.deepEqual(result,{accepted:[],rejected:['large.txt: extracted text exceeds the Web attachment limit.']})
+ const mismatch=createWebAttachments(async()=>({ok:true,kind:'text',text:'wrong',totalChars:11,truncated:true}))
+ assert.deepEqual(await mismatch.addFiles([new File(['full source'],'large.txt')]),result)
 })
 
 

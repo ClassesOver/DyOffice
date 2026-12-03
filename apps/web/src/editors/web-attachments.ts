@@ -1,3 +1,4 @@
+import { decodeTextBytes } from '../../../../packages/file-parse/src/decode-text'
 import { TEXT_ATTACHMENT_EXTENSIONS } from '../../../../packages/file-parse/src/text-extensions'
 import { SPREADSHEET_ATTACHMENT_EXTS } from '../../../sheets/src/shared/attachment-formats'
 
@@ -6,7 +7,7 @@ const MAX_IMAGE_BYTES=5*1024*1024
 const IMAGE_MIME:Record<string,string>={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'}
 const SUPPORTED=new Set([...TEXT_ATTACHMENT_EXTENSIONS,'doc','docx','pdf','pptx','ppt','xlsx','xlsm','xls',...Object.keys(IMAGE_MIME)])
 type Metadata={path:string;name:string;ext:string;sizeBytes:number}
-type Parsed={ok:boolean;kind:'text'|'image'|'unsupported';text?:string;error?:string;truncated?:boolean}
+type Parsed={ok:boolean;kind:'text'|'image'|'unsupported';text?:string;error?:string;truncated?:boolean;totalChars?:number}
 type WebAttachment={file:File;metadata:Metadata;text?:string;truncated?:boolean}
 type AddResult={accepted:Metadata[];rejected:string[]}
 type Request=<T=unknown>(path:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<T>
@@ -30,6 +31,13 @@ export function createWebAttachments(request:Request,format?:string){
    if(!IMAGE_MIME[ext]){
     const parsed=await request<Parsed>(`/api/v1/ai/attachments/parse?name=${encodeURIComponent(file.name)}`,'POST',file,lifetime.signal)
     if(!parsed.ok||parsed.kind!=='text'||typeof parsed.text!=='string')throw new Error(parsed.error??`${file.name}: text extraction failed`)
+    if(parsed.truncated && TEXT_ATTACHMENT_EXTENSIONS.has(ext) && typeof parsed.totalChars==='number' && parsed.totalChars>parsed.text.length){
+     const fullText=decodeTextBytes(new Uint8Array(await file.arrayBuffer()))
+     if(fullText?.length===parsed.totalChars && fullText.startsWith(parsed.text)){
+      attachment.text=fullText
+      return attachment
+     }
+    }
     // Excel merges the original file, independently of the extracted preview.
     if(parsed.truncated&&ext!=='xlsx'&&!(format==='xlsx'&&SPREADSHEET_ATTACHMENT_EXTS.has(ext)))
      throw new Error(`${file.name}: extracted text exceeds the Web attachment limit.`)

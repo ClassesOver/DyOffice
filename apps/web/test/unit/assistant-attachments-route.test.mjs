@@ -43,6 +43,16 @@ test('assistant reads complete TXT and Word attachments at the preview limit and
   assert.deepEqual(rejected,[])
   assert.deepEqual(await client.readAttachment(accepted[0].path,limit-2),{ok:true,name:file.name,totalChars:limit,offset:limit-2,text:'尾页'})
  }
+ const tail='跨页尾行'
+ const utf16=Buffer.concat([Buffer.from([0xff,0xfe]),Buffer.from(text+tail,'utf16le')])
+ for(const file of [new File([utf16],'large.txt'),new File([text+tail],'large.csv')]){
+  const {accepted,rejected}=await client.addFiles([file])
+  assert.deepEqual(rejected,[])
+  assert.deepEqual(await client.readAttachment(accepted[0].path,limit-2),{
+   ok:true,name:file.name,totalChars:limit+tail.length,offset:limit-2,text:'尾页'+tail,
+  })
+  assert.equal(await client.getFileForPath(accepted[0].path),file)
+ }
  const overflow=await client.addFiles([await docx([text.slice(1),'末'])])
  assert.equal(overflow.accepted.length,0)
  assert.match(overflow.rejected[0],/extracted text exceeds/)
