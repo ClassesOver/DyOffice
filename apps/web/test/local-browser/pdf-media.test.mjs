@@ -208,6 +208,9 @@ test('native PDF inserts and replaces from current image attachments without fet
   assert.equal(imageCounts[index],image?1:0)
   if(stale)assert.match(results[index].output,/reference is unavailable/)
   if(image){
+   const thumbnail=assistant.locator('.ai-msg-user').filter({hasText:'Use image attachment '+index}).getByRole('img',{name:'sample.png'})
+   await expect(thumbnail).toHaveAttribute('src','data:image/png;base64,'+image.toString('base64'))
+   await expect.poll(()=>thumbnail.evaluate(img=>img.naturalWidth)).toBe(4)
    assert.ok(references[index])
    assert.ok(!references.slice(0,index).includes(references[index]))
   }else assert.equal(references[index],undefined)

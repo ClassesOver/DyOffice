@@ -14,9 +14,12 @@ type Assistant=Awaited<ReturnType<typeof createEditorAssistant>>
 type DraftFile=AiAttachmentLike&{image?:AgentImage}
 type ComposerDraft={text:string;files:DraftFile[];skills:string[];version:number}
 type AssistantPreset={text:string;nonce:number}
-type ChatItem={id:number;role:'user'|'assistant';text:string;sender?:'dsh';files?:AiAttachmentLike[];skills?:string[];tools?:ToolActivity[]}
+type ChatItem={id:number;role:'user'|'assistant';text:string;sender?:'dsh';files?:AiAttachmentLike[];previews?:Record<string,string>;skills?:string[];tools?:ToolActivity[]}
 type ImageAttachments=ReadonlyMap<string,{name:string;image:AgentImage}>
 const toolImageAttachments=new WeakMap<AbortSignal,ImageAttachments>()
+function imagePreview(image:AgentImage){
+ return `data:${image.mime};base64,${image.base64}`
+}
 export function resolveTurnImageAttachment(reference:string,signal?:AbortSignal){
  return signal&&!signal.aborted?toolImageAttachments.get(signal)?.get(reference)?.image:undefined
 }
@@ -193,7 +196,8 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
   activeFiles.current=attachments
   recoverableDraft.current=composerDraft
   localEdit.current=handoff?undefined:'local'
-  runToken.current=token;setError('');setItems(current=>[...current,{id:seq.current++,role:'user',text:instruction,files:attachments.map(({path,name,ext,sizeBytes})=>({path,name,ext,sizeBytes})),skills:composerDraft?.skills,...(handoff&&{sender:'dsh' as const})},{id:seq.current++,role:'assistant',text:''}]);setBusy(true)
+  const previews=Object.fromEntries(attachments.flatMap(file=>file.image?[[file.path,imagePreview(file.image)]]:[]))
+  runToken.current=token;setError('');setItems(current=>[...current,{id:seq.current++,role:'user',text:instruction,previews,files:attachments.map(({path,name,ext,sizeBytes})=>({path,name,ext,sizeBytes})),skills:composerDraft?.skills,...(handoff&&{sender:'dsh' as const})},{id:seq.current++,role:'assistant',text:''}]);setBusy(true)
   try{
    if(handoff)return loop.runDocumentHandoff(instruction,handoff)
    if(imageAttachmentReferences){
@@ -327,7 +331,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
  const messages:ReactNode=<>
   {items.map((item,index)=><div data-sender={item.sender} className={`ai-msg ai-msg-${item.role}`} key={item.id}>
    {!!item.tools?.length&&<ToolChipList tools={item.tools} requestRunning={busy&&index===items.length-1}/>}
-   {item.text?<>{!!item.files?.length&&<SentAttachments atts={item.files} previews={{}}/>}<Markdown text={item.text} nav={item.role==='assistant'?assistantNav:undefined}/><AiSkillChips lang={lang} names={item.skills??[]}/></>:busy&&item.role==='assistant'&&index===items.length-1&&!item.tools?.length?<span role="status">{lang==='zh'?'正在思考…':'Thinking…'}</span>:null}
+   {item.text?<>{!!item.files?.length&&<SentAttachments atts={item.files} previews={item.previews??{}}/>}<Markdown text={item.text} nav={item.role==='assistant'?assistantNav:undefined}/><AiSkillChips lang={lang} names={item.skills??[]}/></>:busy&&item.role==='assistant'&&index===items.length-1&&!item.tools?.length?<span role="status">{lang==='zh'?'正在思考…':'Thinking…'}</span>:null}
   </div>)}
   {error&&<p role="alert">{error}</p>}
  </>
@@ -345,7 +349,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
    <AiSkillChips lang={lang} names={skills} onRemove={toggleSkill}/>
    {readingSkills&&<span role="status">{lang==='zh'?'正在读取技能…':'Reading skills…'}</span>}
    {(files.length>0||attaching)&&<div className="shared-assistant-file-list">
-    {files.map(file=><span key={file.path}><span>{file.name}</span><button type="button" disabled={attaching} aria-label={(lang==='zh'?'移除附件 ':'Remove attachment ')+file.name} onClick={()=>{draftVersion.current++;setFiles(current=>current.filter(item=>item.path!==file.path))}}>×</button></span>)}
+    {files.map(file=><span key={file.path}>{file.image&&<img src={imagePreview(file.image)} alt=""/>}<span>{file.name}</span><button type="button" disabled={attaching} aria-label={(lang==='zh'?'移除附件 ':'Remove attachment ')+file.name} onClick={()=>{draftVersion.current++;setFiles(current=>current.filter(item=>item.path!==file.path))}}>×</button></span>)}
     {attaching&&<span role="status">{lang==='zh'?'正在读取附件…':'Reading attachments…'}</span>}
    </div>}
    </>}

@@ -29,6 +29,27 @@ test('Office messages stream through the shared assistant transport',async()=>{
  expect(f.stream).toHaveBeenCalledOnce();expect(f.host.textContent).toContain('流式回答')
 })
 
+test('PDF assistant shows the attached picture before and after sending the message',async()=>{
+ const f=fixture()
+ const file=new File(['image'],'diagram.png',{type:'image/png'})
+ const meta={name:file.name,path:'web-attachment:diagram',ext:'png',sizeBytes:file.size}
+ const assistant={...(f.assistant as object),api:{skillsList:async()=>[],
+  addAttachmentFiles:async()=>({accepted:[meta],rejected:[]}),
+  readAttachmentImage:async()=>({ok:true,mime:'image/png',base64:'aW1hZ2U='}),
+ }} as never
+ await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant,lang:'en'})))
+ const input=f.host.querySelector('textarea')!
+ const paste=new Event('paste',{bubbles:true,cancelable:true})
+ Object.defineProperty(paste,'clipboardData',{value:{files:[file]}})
+ await act(async()=>{input.dispatchEvent(paste)})
+ const preview='data:image/png;base64,aW1hZ2U='
+ expect(f.host.querySelector('.shared-assistant-file-list img')?.getAttribute('src')).toBe(preview)
+ await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'Describe this diagram');input.dispatchEvent(new Event('input',{bubbles:true}))})
+ await act(async()=>f.host.querySelector<HTMLButtonElement>('[aria-label="Send"]')!.click())
+ expect(f.host.querySelector('.ai-msg-user img[alt="diagram.png"]')?.getAttribute('src')).toBe(preview)
+ expect(f.host.querySelector('.shared-assistant-file-list')).toBeNull()
+})
+
 test('shared chat shows the final reply without an execution card and preserves tool results',async()=>{
  const f=fixture(),onLocalEditDone=vi.fn()
  const output=JSON.stringify({items:[

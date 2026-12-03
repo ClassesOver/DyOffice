@@ -8,6 +8,9 @@
 .shared-editor-assistant-composer textarea{width:100%;min-height:72px;max-height:180px;box-sizing:border-box;resize:vertical;padding:10px 12px;line-height:22px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);font-family:inherit;font-size:14px}
 .shared-assistant-file-list{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0;min-width:0;font-size:12px}
 .shared-assistant-file-list>span{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:4px 7px;border:1px solid var(--border);border-radius:6px;overflow-wrap:anywhere}
+.shared-assistant-file-list>span>img,.shared-editor-assistant .ai-attachment-thumb>img{display:block;object-fit:cover}
+.shared-assistant-file-list>span>img{width:56px;height:56px;border-radius:12px}
+.shared-editor-assistant .ai-attachment-thumb>img{width:44px;height:44px;border-radius:8px}
 .shared-assistant-file-list button{flex:none;border:0;padding:0;background:none;color:inherit;cursor:pointer}
 .shared-editor-assistant .ai-msg-attachments{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
 .shared-editor-assistant .ai-msg-attachments .ai-attachment-card{display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:12px}
