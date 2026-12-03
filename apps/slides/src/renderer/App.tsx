@@ -99,7 +99,7 @@ import {
 } from './ai/edit-queue'
 import { FormatBackgroundPane, type BgPaneOp } from './components/FormatBackgroundPane'
 import { FormatPane } from './components/FormatPane'
-import { CommentsPane } from './components/CommentsPane'
+import { CommentsPane, useSlideCommentDraft } from './components/CommentsPane'
 import { AnimationPane } from './components/AnimationPane'
 import { AnimPreviewOverlay } from './components/AnimatedSlide'
 import { EquationDialog, HeaderFooterDialog, LinkDialog } from './components/InsertDialogs'
@@ -2607,6 +2607,8 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     [current, showChangedComments, t],
   )
 
+  const commentDraft = useSlideCommentDraft(documentOpenEpoch.current, commentPart ?? current, addComment)
+
   const deleteComment = useCallback(
     async (c: SlideComment) => {
       try {
@@ -5068,7 +5070,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
                     slideIndex={current}
                     comments={comments}
                     focusNonce={commentsFocusNonce}
-                    onAdd={addComment}
+                    draft={commentDraft}
                     onDelete={(c) => void deleteComment(c)}
                     onCollapse={() => setShowComments(false)}
                   />

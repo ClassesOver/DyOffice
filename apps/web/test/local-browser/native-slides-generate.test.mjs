@@ -522,8 +522,9 @@ test('PPTX comments retain the workspace account and configured author after sav
  await page.goto(origin+'/native-pptx/?fileId='+file.fileId)
  async function openComments(){
   await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:25000})
-  await page.getByRole('button',{name:'Insert',exact:true}).click()
-  await page.getByRole('button',{name:'Comment',exact:true}).click()
+  const comment=page.getByRole('button',{name:'Comment',exact:true})
+  if(!await comment.isVisible())await page.getByRole('button',{name:'Insert',exact:true}).click()
+  await comment.click()
  }
  const author=text=>page.locator('.comment-card').filter({hasText:text}).locator('.comment-author')
  async function post(text,name){
@@ -532,6 +533,17 @@ test('PPTX comments retain the workspace account and configured author after sav
   await expect(author(text)).toHaveText(name)
  }
  await openComments()
+ const thumbs=page.locator('.thumb')
+ const draft=page.locator('.comment-new textarea')
+ await draft.fill('First slide draft')
+ await thumbs.nth(1).click()
+ await expect(draft).toHaveValue('')
+ await draft.fill('Second slide draft')
+ await page.locator('.comments-pane .ai-header-btn').click()
+ await openComments()
+ await expect(draft).toHaveValue('Second slide draft')
+ await thumbs.first().click()
+ await expect(draft).toHaveValue('First slide draft')
  await post('Account review',account)
  await f.preferences.update(f.alice.token,{authorName:'Editorial Team'})
  await post('Team review','Editorial Team')
@@ -549,7 +561,6 @@ test('PPTX comments retain the workspace account and configured author after sav
  await expect(author('Account review')).toHaveText(account)
  await expect(author('Team review')).toHaveText('Editorial Team')
  // Delay delivery of a successful delete until the other slide has loaded its own comments.
- const thumbs=page.locator('.thumb')
  await thumbs.nth(1).click()
  await post('Second slide review','Editorial Team')
  await thumbs.first().click()
