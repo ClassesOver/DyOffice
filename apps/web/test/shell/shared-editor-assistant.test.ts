@@ -72,6 +72,32 @@ test('PDF assistant accepts a multi-file drop and leaves plain text drops to the
   .toEqual(['Remove attachment first.txt','Remove attachment second.txt'])
 })
 
+test.each([true,false])('PDF composer waits for the attachment result before sending (accepted: %s)',async accepted=>{
+ const f=fixture()
+ const file=new File(['notes'],'notes.txt')
+ const result={accepted:accepted?[{name:file.name,path:'web-attachment:notes',ext:'txt',sizeBytes:file.size}]:[],rejected:accepted?[]:['Could not read notes.txt']}
+ let finish!:()=>void
+ const assistant={...(f.assistant as object),api:{skillsList:async()=>[],
+  addAttachmentFiles:()=>new Promise(resolve=>{finish=()=>resolve(result)}),
+ }} as never
+ await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant,lang:'en'})))
+ const input=f.host.querySelector('textarea')!
+ const paste=new Event('paste',{bubbles:true,cancelable:true})
+ Object.defineProperty(paste,'clipboardData',{value:{files:[file]}})
+ await act(async()=>{input.dispatchEvent(paste)})
+ await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'Read my notes');input.dispatchEvent(new Event('input',{bubbles:true}))})
+ const send=f.host.querySelector<HTMLButtonElement>('[aria-label="Send"]')!
+ expect(send.disabled).toBe(true)
+ await act(async()=>{input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));send.click()})
+ expect(f.stream).not.toHaveBeenCalled()
+ await act(async()=>finish())
+ expect(send.disabled).toBe(false)
+ expect(input.value).toBe('Read my notes')
+ if(!accepted)expect(f.host.querySelector('[role="alert"]')?.textContent).toContain('Could not read notes.txt')
+ await act(async()=>send.click())
+ expect(f.stream).toHaveBeenCalledOnce()
+})
+
 test('shared chat shows the final reply without an execution card and preserves tool results',async()=>{
  const f=fixture(),onLocalEditDone=vi.fn()
  const output=JSON.stringify({items:[
