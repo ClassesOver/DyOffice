@@ -381,6 +381,36 @@ test('workspace opens XLSM, writes cell edits and saves XLSM copies with the ori
  await verify(copy.id,copy.revision)
 })
 
+test('read-only workbook preview retains sparse cell coordinates after a download retry',{skip:!built,timeout:45000},async t=>{
+ const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+24
+ const origin='http://localhost:'+port
+ const f=await fileFixture(t,{origin,localShellDirectory:officeBrowserAsset('local-shell')})
+ const zip=await JSZip.loadAsync(await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url)))
+ const sheet='xl/worksheets/sheet1.xml'
+ zip.file(sheet,(await zip.file(sheet).async('string')).replace('</sheetData>','<row r="100"><c r="AA100"><v>27</v></c></row></sheetData>'))
+ const bytes=await zip.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,bytes,'Sparse workbook.xlsx')
+ await f.app.listen({port,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage()
+ await stubHomeHero(page)
+ await page.goto(origin)
+ await page.getByLabel('用户名',{exact:true}).fill('alice')
+ await page.getByLabel('密码',{exact:true}).fill(password)
+ await page.getByRole('button',{name:'登录',exact:true}).click()
+ await expect(page.locator('.home')).toBeVisible()
+ const content='/api/v1/files/'+file.fileId+'/content?revision='+file.revision
+ await page.route(origin+content,route=>route.fulfill({status:503}),{times:1})
+ await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
+ await page.getByRole('button',{name:'重新加载预览'}).click()
+ const grid=page.locator('.document-preview-main table')
+ await expect(grid.getByRole('columnheader').nth(26)).toHaveText('AA')
+ const row=grid.getByRole('row').filter({has:page.getByRole('rowheader',{name:'100',exact:true})})
+ await expect(row.getByRole('cell').nth(26)).toHaveText('27')
+ await expect(page.locator('.document-preview-main a[download]')).toHaveAttribute('href',content)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
+})
+
 test('workspace accepts Ctrl+O as soon as Home mounts after sign-in',{skip:!built,timeout:30000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+14
  const origin='http://localhost:'+port

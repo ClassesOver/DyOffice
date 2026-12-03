@@ -1,6 +1,8 @@
 import {useEffect,useRef,useState} from 'react'
 import {Button,Card} from 'antd'
 import JSZip from 'jszip'
+import {MAX_GRID_ROWS} from '../../../../packages/xlsx-gateway/src/shared/grid-bounds'
+import {columnLabel,parseAddress} from '../../../../packages/xlsx-gateway/src/domain/cell-address'
 import type {SettingsRequest} from '../../../../packages/browser-host/src/preferences'
 import {CitedRevisionChanged} from '../../../../packages/browser-host/src/session-files'
 import {DocumentLoading} from '../editors/DocumentLoading'
@@ -30,7 +32,8 @@ function previewElements(node: Document | Element, family: keyof typeof previewN
  return [...node.getElementsByTagNameNS('*', localName)].filter(element => previewNamespaces[family].includes(element.namespaceURI ?? ''))
 }
 
-type PreviewPage={name:string;rows:string[][]}
+type PreviewRow={number?:number;values:string[]}
+type PreviewPage={name:string;rows:PreviewRow[]}
 type Metadata={file:{fileId:string;revision:string};downloadEndpoint:string}
 export function resolvePreviewContentUrl(fileId:string,metadata:Metadata){
  const revision=metadata?.file?.revision
@@ -67,13 +70,31 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
  const shared=strings?previewElements(strings,'spreadsheet','si').map(node=>node.textContent??''):[]
  let cells=0
  for(const path of paths){const doc=await xml(path.path);if(!doc)continue
-  const rows:string[][]=[]
+  const rows:PreviewRow[]=[]
   if(format==='xlsx')for(const row of previewElements(doc,'spreadsheet','row').slice(0,200)){
    const values:string[]=[]
-   for(const cell of previewElements(row,'spreadsheet','c')){if(++cells>20000)throw Error('单元格数量超过预览限制。');const ref=cell.getAttribute('r')?.match(/^[A-Z]+/)?.[0];const index=ref?[...ref].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0)-1:values.length;if(index>199)continue;while(values.length<index)values.push('');const value=previewElements(cell,'spreadsheet','v')[0]?.textContent??'';values[index]=cell.getAttribute('t')==='s'?shared[Number(value)]??'':cell.getAttribute('t')==='inlineStr'?previewElements(cell,'spreadsheet','is')[0]?.textContent??'':value}
-   rows.push(values)
+   let rowNumber=row.hasAttribute('r')?Number(row.getAttribute('r')):undefined
+   let nextColumn=0
+   for(const cell of previewElements(row,'spreadsheet','c')){
+    if(++cells>20000)throw Error('单元格数量超过预览限制。')
+    const ref=cell.getAttribute('r')
+    const address=ref?parseAddress(ref):undefined
+    if(address){
+     rowNumber??=address.row+1
+     if(address.row+1!==rowNumber)throw Error('单元格行号与工作表不一致。')
+    }
+    const index=address?.column??nextColumn
+    nextColumn=index+1
+    if(index>=200)continue
+    while(values.length<index)values.push('')
+    const value=previewElements(cell,'spreadsheet','v')[0]?.textContent??''
+    values[index]=cell.getAttribute('t')==='s'?shared[Number(value)]??'':cell.getAttribute('t')==='inlineStr'?previewElements(cell,'spreadsheet','is')[0]?.textContent??'':value
+   }
+   rowNumber??=(rows.at(-1)?.number??0)+1
+   if(!Number.isInteger(rowNumber)||rowNumber<1||rowNumber>MAX_GRID_ROWS)throw Error('工作表行号无效。')
+   rows.push({number:rowNumber,values})
   }
-  else for(const text of previewElements(doc,'drawing','t')){if(++cells>20000)throw Error('文本数量超过预览限制。');rows.push([text.textContent??''])}
+  else for(const text of previewElements(doc,'drawing','t')){if(++cells>20000)throw Error('文本数量超过预览限制。');rows.push({values:[text.textContent??'']})}
   pages.push({name:path.name||(format==='xlsx'?`工作表 ${pages.length+1}`:`幻灯片 ${pages.length+1}`),rows})
  }
  if(!pages.length)throw Error('此文档没有可预览的内容，请下载原件。')
@@ -136,10 +157,16 @@ export function DocumentPreview({fileId,name,format,request,sourceRevision}:{fil
     <Card title={name} extra={url&&<Button href={url} download={name}>下载原件</Button>}>
      <DocumentNotifications key={fileId} items={[
       {id:'preview-mode',level:'info',title:'只读预览',message:'仅提取文本与缓存数值，不执行公式或外部连接，不保证原始排版。每张工作表最多显示 200 行、200 列。'},
-      ...(error?[{id:'preview-error',level:'error' as const,title:'预览未完成',message:error,actions:<Button disabled={busy} onClick={retry}>重新加载预览</Button>}]:[]),
+      ...(error?[{id:'preview-error',level:'error' as const,title:'预览未完成',message:error,actions:!citationExpired&&<Button disabled={busy} onClick={retry}>重新加载预览</Button>}]:[]),
      ]}/>
      {pages.map((page,index)=><Card key={index} title={page.name} style={{marginTop:16}}>
-      <div style={{overflow:'auto'}}><table><tbody>{page.rows.map((row,rowIndex)=><tr key={rowIndex}>{row.map((value,columnIndex)=><td key={columnIndex} style={{border:'1px solid var(--border)',padding:'6px 10px',whiteSpace:'pre-wrap'}}>{value}</td>)}</tr>)}</tbody></table></div>
+      <div style={{overflow:'auto'}}><table>
+       {format==='xlsx'&&<thead><tr><th aria-hidden="true"/>{Array.from({length:Math.max(0,...page.rows.map(row=>row.values.length))},(_,column)=><th key={column} scope="col">{columnLabel(column)}</th>)}</tr></thead>}
+       <tbody>{page.rows.map((row,rowIndex)=><tr key={rowIndex}>
+        {row.number!==undefined&&<th scope="row">{row.number}</th>}
+        {row.values.map((value,column)=><td key={column} style={{border:'1px solid var(--border)',padding:'6px 10px',whiteSpace:'pre-wrap'}}>{value}</td>)}
+       </tr>)}</tbody>
+      </table></div>
      </Card>)}
     </Card>
    </section>

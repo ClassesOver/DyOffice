@@ -6,7 +6,7 @@ import {DocumentPreview} from '../../src/shell/DocumentPreview'
 let root:Root,host:HTMLDivElement
 const metadata=(revision='r1')=>({file:{fileId:'a',revision},downloadEndpoint:`/api/v1/files/a/content?revision=${revision}`})
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.restoreAllMocks()})
-async function mount(request:()=>Promise<ReturnType<typeof metadata>>){Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});host=document.createElement('div');document.body.append(host);root=createRoot(host);await act(async()=>root.render(h(DocumentPreview,{fileId:'a',name:'a.xlsx',format:'xlsx',request})))}
+async function mount(request:()=>Promise<ReturnType<typeof metadata>>,sourceRevision?:string,format:'xlsx'|'pptx'='xlsx'){Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});host=document.createElement('div');document.body.append(host);root=createRoot(host);await act(async()=>root.render(h(DocumentPreview,{fileId:'a',name:'a.'+format,format,request,sourceRevision})))}
 const retry=()=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='重新加载预览')!
 async function bytes(){const zip=new JSZip();zip.file('xl/worksheets/sheet1.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c r="A1"><v>42</v></c></row></sheetData></worksheet>');return zip.generateAsync({type:'uint8array'})}
 test.each(['metadata','content'])('a failed %s request can retry the latest revision without closing the tab',async stage=>{
@@ -44,4 +44,39 @@ test('a late retry response cannot publish an old download address after changin
  await act(async()=>finish(metadata('late-a')))
  expect(host.querySelector('a')?.getAttribute('href')).toBe('/api/v1/files/b/content?revision=b1')
  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+test('retrying a citation after the source changes never offers the newer bytes',async()=>{
+ const request=vi.fn().mockResolvedValueOnce(metadata()).mockResolvedValueOnce(metadata('r2'))
+ const fetch=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(null,{status:503}))
+ await mount(request,'r1')
+ await act(async()=>retry().click())
+ expect(host.textContent).toContain('引用的版本已失效')
+ expect(host.querySelector('a')).toBeNull()
+ expect(retry()).toBeUndefined()
+ expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+test('a sparse sheet displays the original row numbers and column letters',async()=>{
+ const zip=new JSZip()
+ zip.file('xl/worksheets/sheet1.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c r="A1"><v>1</v></c></row><row r="100"><c r="AA100"><v>27</v></c><c><v>28</v></c><c r="GS100"><v>outside</v></c><c><v>also outside</v></c></row><row><c><v>101</v></c></row><row><c r="B120"><v>120</v></c></row></sheetData></worksheet>')
+ vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
+ await mount(async()=>metadata())
+ await vi.waitFor(()=>expect(host.querySelector('table')).not.toBeNull())
+ const rows=[...host.querySelectorAll('tbody tr')]
+ expect(rows.map(row=>row.querySelector('th[scope=row]')?.textContent)).toEqual(['1','100','101','120'])
+ const columns=[...host.querySelectorAll('th[scope=col]')].map(cell=>cell.textContent)
+ expect(columns.slice(25)).toEqual(['Z','AA','AB'])
+ expect(host.textContent).not.toContain('outside')
+ expect(rows[1].querySelectorAll('td')[26].textContent).toBe('27')
+ expect(rows[1].querySelectorAll('td')[27].textContent).toBe('28')
+})
+
+test('slide previews retain text without adding spreadsheet headers',async()=>{
+ const zip=new JSZip()
+ zip.file('ppt/slides/slide1.xml','<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:t>Slide title</a:t></p:sld>')
+ vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
+ await mount(async()=>metadata(),undefined,'pptx')
+ await vi.waitFor(()=>expect(host.querySelector('td')?.textContent).toBe('Slide title'))
+ expect(host.querySelector('th')).toBeNull()
 })
