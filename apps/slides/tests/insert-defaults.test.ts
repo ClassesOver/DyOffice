@@ -6,6 +6,7 @@ import {
   EQUATION_FONT_PT,
   equationInsertFrame,
   graphicFrameInsertFrame,
+  insertionViewport,
   summaryZoomLayout,
   zoomCascadeFrames,
   zoomInsertFrame,
@@ -65,6 +66,20 @@ describe('insert default frames (PowerPoint for Mac measurements)', () => {
   it('chart / SmartArt: 2/3 of the slide width in a 3:2 aspect, centered on both deck sizes', () => {
     expectPt(wide, graphicFrameInsertFrame(wide), [160, 56.67, 640, 426.67])
     expectPt(standard, graphicFrameInsertFrame(standard), [120, 110, 480, 320])
+  })
+
+  it('uses the same physical insert frames at different preview widths on both slide sizes', () => {
+    for (const slide of [wide, standard]) {
+      const preview = {
+        widthPx: slide.widthPx * 0.75,
+        heightPx: slide.heightPx * 0.75,
+        scale: slide.scale * 0.75,
+      }
+      expect(equationInsertFrame(insertionViewport(preview))).toEqual(equationInsertFrame(slide))
+      expect(graphicFrameInsertFrame(insertionViewport(preview))).toEqual(
+        graphicFrameInsertFrame(slide),
+      )
+    }
   })
 
   it('slide zoom: a quarter-size thumbnail centered', () => {

@@ -774,6 +774,75 @@ async function shapeCanvas(page,slide,box){
  }
 }
 
+test('PowerPoint ribbon inserts equations, charts, tables and drawn text boxes at desktop slide coordinates',{timeout:120000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.layout='LAYOUT_WIDE'
+ deck.addSlide()
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer'}))
+ const tab=page.getByRole('button',{name:'Insert',exact:true})
+ const editor=page.locator('.slide-text-editor'),stage=page.locator('.stage-rel')
+ await expect(stage).toBeVisible()
+ await tab.click()
+ await page.getByRole('button',{name:'Equation',exact:true}).click()
+ const dialog=page.getByRole('dialog',{name:'Insert Equation'})
+ await dialog.getByRole('textbox').fill('π')
+ await dialog.getByRole('button',{name:'Insert',exact:true}).click()
+ await expect(editor).toBeFocused()
+ await page.keyboard.press('Escape')
+ await expect(editor).toHaveCount(0)
+ const chartButton=page.getByRole('button',{name:'Chart',exact:true})
+ if(!await chartButton.isVisible())await tab.click()
+ await chartButton.click()
+ await page.getByRole('button',{name:'Clustered Column',exact:true}).click()
+ await expect.poll(()=>page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0].nodes.some(n=>n.type==='chart'))).toBe(true)
+ await expect(page.locator('.ribbon-tab-context.active')).toBeVisible()
+ await tab.click()
+ await page.locator('button[data-tip]').filter({has:page.getByText('Table',{exact:true})}).click()
+ await page.locator('.rb-table-grid .rb-table-cell').nth(12).click()
+ await expect.poll(()=>page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0].nodes.some(n=>n.type==='table'))).toBe(true)
+ await expect(page.locator('.ribbon-tab-context.active')).toBeVisible()
+ await tab.click()
+ await page.getByRole('button',{name:'Text Box',exact:true}).click()
+ const area=await stage.boundingBox()
+ await page.mouse.move(area.x+area.width*0.2,area.y+area.height*0.7)
+ await page.mouse.down()
+ await page.mouse.move(area.x+area.width*0.55,area.y+area.height*0.8,{steps:8})
+ await page.mouse.up()
+ await expect(editor).toBeFocused()
+ await page.keyboard.type('Placement')
+ await page.keyboard.press('Escape')
+ await expect(editor).toHaveCount(0)
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const zip=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ const frames=await page.evaluate(xml=>{
+  const doc=new DOMParser().parseFromString(xml,'application/xml')
+  return Array.from(doc.getElementsByTagNameNS('*','spTree')[0].children).filter(el=>['sp','graphicFrame'].includes(el.localName)).map(el=>{
+   const transform=el.getElementsByTagNameNS('*','xfrm')[0]
+   const offset=transform.getElementsByTagNameNS('*','off')[0],extent=transform.getElementsByTagNameNS('*','ext')[0]
+   return {text:Array.from(el.getElementsByTagNameNS('*','t'),t=>t.textContent).join(''),box:[offset.getAttribute('x'),offset.getAttribute('y'),extent.getAttribute('cx'),extent.getAttribute('cy')].map(Number)}
+  })
+ },await zip.file('ppt/slides/slide1.xml').async('string'))
+ assert.deepEqual(frames.map(f=>f.text),['π','','','Placement'])
+ // Desktop uses a 1280 × 720 insertion viewport for this widescreen slide.
+ const px=frames.map(f=>f.box.map(emu=>emu/9525))
+ const close=(actual,expected,tolerance)=>assert.ok(Math.abs(actual-expected)<=tolerance,`expected ${expected} ± ${tolerance}, got ${actual}`)
+ for(const [i,value] of [592,312,96,96].entries())close(px[0][i],value,1)
+ for(const [i,value] of [214,76,853,569].entries())close(px[1][i],value,1)
+ for(const [i,value] of [1280/6,720*0.105,1280*2/3,2*29.2*96/72].entries())close(px[2][i],value,1)
+ for(const [i,value] of [256,504,448].entries())close(px[3][i],value,3)
+ await page.reload()
+ await expect(stage).toBeVisible()
+ const reopened=await page.evaluate(async()=>{
+  const slide=(await window.slidesApi.getRenderSlides())[0]
+  return slide.nodes.filter(n=>!n.decoration&&n.sourceId).map(n=>[n.box.x,n.box.y,n.box.w].map(v=>v*1280/slide.widthPx))
+ })
+ assert.equal(reopened.length,4)
+ for(const [i,box] of reopened.entries())for(const [j,v] of box.entries())close(v,px[i][j],1)
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+})
+
 test('PowerPoint previews Edit Points drags and saves the released freeform outline',{timeout:120_000},async t=>{
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
  const deck=new PptxGenJS()

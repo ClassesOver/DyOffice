@@ -23,6 +23,7 @@ import {
   Path,
 } from 'react-konva'
 import type Konva from 'konva'
+import { FIT_WIDTH } from './app-constants'
 import type {
   RenderSlide,
   RenderNode,
@@ -1430,10 +1431,13 @@ export function SlideCanvas({
           setDrawPreview(null)
           if (!d || !onDrawCommit) return
           // Click (no real drag) = insert at the predefined default size, PowerPoint-style
+          const factor = FIT_WIDTH / slide.widthPx
+          const x = d.x1 * factor
+          const y = d.y1 * factor
           const rect =
             Math.hypot(d.x2 - d.x1, d.y2 - d.y1) * zoom <= 3
-              ? { x: d.x1, y: d.y1, ...defaultDrawSize(drawMode.kind), click: true }
-              : resolveDrawRect(drawMode.kind, d.x1, d.y1, d.x2, d.y2, d.shift)
+              ? { x, y, ...defaultDrawSize(drawMode.kind), click: true }
+              : resolveDrawRect(drawMode.kind, x, y, d.x2 * factor, d.y2 * factor, d.shift)
           onDrawCommit(rect)
           return
         }
