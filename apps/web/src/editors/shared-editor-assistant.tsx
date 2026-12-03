@@ -274,8 +274,11 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
    execute:(instruction,signal)=>loop.runScoped(instruction,{signal,allowedTools:control.allowedTools}),
   })
  },[assistant,loop])
+ function canAttach(){
+  return !addingFiles.current&&!pendingSkills.current&&!resuming.current&&(!(busy||loop.busy)||assistant.workspace.isOffice())
+ }
  async function attach(load:()=>ReturnType<Assistant['api']['pickAttachments']>){
-  if(busy||loop.busy||addingFiles.current||pendingSkills.current)return
+  if(!canAttach())return
   const version=chatVersion.current
   addingFiles.current=true;setAttaching(true);setError('')
   try{
@@ -415,7 +418,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
    onDragOver={event=>{
     if(!event.dataTransfer.types.includes('Files'))return
     event.preventDefault();event.stopPropagation()
-    const available=!busy&&!readingSkills&&!attaching
+    const available=canAttach()
     event.dataTransfer.dropEffect=available?'copy':'none'
     setDragOver(available)
    }}

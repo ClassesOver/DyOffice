@@ -1639,11 +1639,18 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
  assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrf.csrfToken},data:{username:'alice',password}})).status(),200)
  await page.route('**/api/v1/ai/catalog',route=>route.fulfill({json:{entries:[{id:'mock',label:'Office test model'}],defaultId:'mock'}}))
  const requests=[]
+ let attachmentResult
  let release
  const hold=new Promise(resolve=>{release=resolve})
  await page.route('**/api/v1/ai/turns',async route=>{
-  const message=route.request().postDataJSON().request.messages.findLast(item=>item.role==='user').text
+  const {messages}=route.request().postDataJSON().request
+  if(messages.at(-1)?.role==='tool'&&requests.length===2){
+   attachmentResult=messages.at(-1)
+   return route.fulfill({contentType:'text/event-stream',body:'event: delta\ndata: {"text":"Quick action reply 2"}\n\nevent: done\ndata: {}\n\n'})
+  }
+  const message=messages.findLast(item=>item.role==='user').text
   const n=requests.push(message)
+  if(n===2)return route.fulfill({contentType:'text/event-stream',body:'event: tool_call\ndata: '+JSON.stringify({id:'read-queued',name:'read_attachment',input:{index:1}})+'\n\nevent: done\ndata: {}\n\n'})
   if(n===9)return route.fulfill({contentType:'text/event-stream',body:'event: error\ndata: {"message":"Temporary failure"}\n\nevent: done\ndata: {}\n\n'})
   if(n===1)await hold
   await route.fulfill({contentType:'text/event-stream',body:`event: delta\ndata: {"text":"Quick action reply ${n}"}\n\nevent: done\ndata: {}\n\n`})
@@ -1663,17 +1670,24 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
   await action('AI Key Points').click()
   await expect(composer).toHaveValue('Keep this draft.\n\nPlease extract the key points of this document as a list.')
   assert.equal(requests.length,1)
+  await composer.evaluate(input=>{
+   const transfer=new DataTransfer()
+   transfer.items.add(new File([],'blank.md',{type:'text/markdown'}))
+   transfer.items.add(new File(['Queued attachment evidence'],'queued.txt',{type:'text/plain'}))
+   input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}))
+  })
+  await expect(assistant.getByRole('button',{name:'Remove attachment blank.md'})).toBeVisible()
+  await composer.press('Enter')
+  await expect(composer).toHaveValue('')
+  await composer.fill('Draft while the attachment waits')
  }finally{release()}
  await reply(1)
- await composer.evaluate(input=>{
-  const transfer=new DataTransfer()
-  transfer.items.add(new File([],'blank.md',{type:'text/markdown'}))
-  input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}))
- })
- await expect(assistant.getByRole('button',{name:'Remove attachment blank.md'})).toBeVisible()
- await assistant.getByRole('button',{name:'Send',exact:true}).click()
  await reply(2)
  assert.match(requests[1],/Keep this draft\..*extract the key points/s)
+ assert.match(requests[1],/0 \| blank\.md/)
+ assert.match(JSON.stringify(attachmentResult),/Queued attachment evidence/)
+ await expect(composer).toHaveValue('Draft while the attachment waits')
+ await composer.fill('')
  for(const [tab,button,prompt] of [
   [null,'AI Summarize',/summarize the main content/],
   ['Annotate','AI Process Notes',/work through the notes/],
@@ -1734,7 +1748,7 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
  await page.reload()
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
  if(!await assistant.isVisible())await action('Open AI assistant').click()
- const restoredAttachment=assistant.locator('.ai-msg-user').filter({hasText:'Keep this draft.'}).locator('.ai-attachment-card')
+ const restoredAttachment=assistant.locator('.ai-msg-user').filter({hasText:'Keep this draft.'}).locator('.ai-attachment-card[title="blank.md"]')
  await expect(restoredAttachment).toHaveAttribute('title','blank.md')
  await expect(restoredAttachment.locator('.ai-attachment-card-size')).toHaveText('0.00 KB')
  await expect(sent.locator('.ai-msg-scope-text')).toHaveText('Selected text for the assistant')

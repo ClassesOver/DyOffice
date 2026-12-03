@@ -148,13 +148,17 @@ test.each([true,false])('PDF composer waits for the attachment result before sen
 
 test.each(['finish','stop','reset'])('PDF handles a queued follow-up when the current run ends with %s',async action=>{
  const f=fixture()
+ const file=new File(['queued'],'queued.txt')
+ const assistant={...(f.assistant as object),api:{skillsList:async()=>[],addAttachmentFiles:async()=>({
+  accepted:[{path:'queued-file',name:file.name,ext:'txt',sizeBytes:file.size}],rejected:[],
+ })}} as never
  let selected='Selected at send'
  let finish!:()=>void
  f.stream.mockImplementation((_input,callbacks)=>{
   finish=()=>{callbacks.onDelta('Done');callbacks.onDone()}
   return {cancel(){callbacks.onDone()}}
  })
- await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant:f.assistant,lang:'en',getSelection:()=>({quote:{label:'Page 1',text:selected},context:selected})})))
+ await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant,lang:'en',getSelection:()=>({quote:{label:'Page 1',text:selected},context:selected})})))
  const input=f.host.querySelector('textarea')!
  const type=(text:string)=>act(async()=>{
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,text)
@@ -162,7 +166,16 @@ test.each(['finish','stop','reset'])('PDF handles a queued follow-up when the cu
  })
  const enter=()=>act(async()=>{input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))})
  await type('First question');await enter()
+ const transfer={types:['Files'],files:[file],dropEffect:'none'}
+ for(const type of ['dragover','drop']){
+  const event=new Event(type,{bubbles:true,cancelable:true})
+  Object.defineProperty(event,'dataTransfer',{value:transfer})
+  await act(async()=>{input.dispatchEvent(event)})
+  expect(transfer.dropEffect).toBe('copy')
+ }
+ expect(f.host.querySelector('.shared-assistant-file-list')?.textContent).toContain(file.name)
  await type('Follow up');await enter()
+ expect(f.host.querySelector('.shared-assistant-file-list')).toBeNull()
  expect(f.stream).toHaveBeenCalledTimes(1)
  expect(input.value).toBe('')
  expect(f.host.querySelector('.ai-queue-toggle')?.textContent).toContain('1')
@@ -177,6 +190,7 @@ test.each(['finish','stop','reset'])('PDF handles a queued follow-up when the cu
  expect(f.host.querySelector('.ai-queue-toggle')).toBeNull()
  expect(f.stream).toHaveBeenCalledTimes(action==='reset'?1:2)
  if(action!=='reset'){
+  expect(f.stream.mock.calls[1]![0].messages.at(-1).text).toContain(file.name)
   expect(f.stream.mock.calls[1]![0].messages.at(-1).text).toContain('Follow up')
   expect(f.stream.mock.calls[1]![0].messages.at(-1).text).toContain('Selected at send')
   expect(f.stream.mock.calls[1]![0].messages.at(-1).text).not.toContain('Selected later')
