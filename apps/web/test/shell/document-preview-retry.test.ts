@@ -95,3 +95,17 @@ test.each(['http://schemas.openxmlformats.org/spreadsheetml/2006/main','http://p
  await vi.waitFor(()=>expect(host.querySelector('table')).not.toBeNull())
  expect([...host.querySelectorAll('tbody td')].map(cell=>cell.textContent)).toEqual(['北京 市 ','北京 市 ','Line\nTwo &amp; _x0041_','TRUE','FALSE'])
 })
+
+test.each([false,true])('previews workbook number formats on stored values (1904 dates: %s)',async date1904=>{
+ const zip=new JSZip()
+ const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+ zip.file('xl/workbook.xml',`<workbook xmlns="${ns}" xmlns:r="${rel}"><workbookPr date1904="${date1904}"/><sheets><sheet name="Ledger" r:id="sheet"/></sheets></workbook>`)
+ zip.file('xl/_rels/workbook.xml.rels',`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="sheet" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="style" Type="${rel}/styles" Target="formats/ledger.xml"/><Relationship Id="str" Type="${rel}/sharedStrings" Target="strings/ledger.xml"/></Relationships>`)
+ zip.file('xl/strings/ledger.xml',`<sst xmlns="${ns}"><si><t>007</t></si></sst>`)
+ zip.file('xl/formats/ledger.xml',`<styleSheet xmlns="${ns}"><numFmts><numFmt numFmtId="164" formatCode="000000"/><numFmt numFmtId="165" formatCode="yyyy-mm-dd"/></numFmts><cellXfs><xf/><xf numFmtId="10"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="46"/></cellXfs></styleSheet>`)
+ zip.file('xl/worksheets/sheet1.xml',`<worksheet xmlns="${ns}"><sheetData><row><c s="1"><f>1/2</f><v>0.125</v></c><c s="2"><v>27</v></c><c s="3"><v>${date1904?43889:45351}</v></c><c s="4"><v>1.5</v></c><c s="2"/><c t="str" s="2"><v>0007</v></c><c s="1" t="e"><v>#N/A</v></c><c t="s" s="2"><v>0</v></c></row></sheetData></worksheet>`)
+ vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
+ await mount(async()=>metadata())
+ await vi.waitFor(()=>expect(host.querySelector('table')).not.toBeNull())
+ expect([...host.querySelectorAll('tbody td')].map(cell=>cell.textContent)).toEqual(['12.50%','000027','2024-02-29','36:00:00','','0007','#N/A','007'])
+})

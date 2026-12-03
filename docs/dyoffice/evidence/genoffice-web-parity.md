@@ -79,6 +79,8 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 在未启用原生 Excel 编辑器的工作区中，打开第 3 行之后直接跳到第 100 行的工作簿。Chromium 模拟首次下载返回 503，重试后在第 100 行、AA 列读到 27，下载链接指向打开的修订，原件字节核对一致。另测知识库引用在重试前过期的情形：界面提示重新检索，未请求新修订内容，也未提供新修订的下载链接。[工作区只读预览回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [单元格坐标和引用回归](../../../apps/web/test/shell/document-preview-retry.test.ts)
 
+Chromium 核对同一只读工作表的日期、百分比和自定义单位格式，分别显示 `1/1/2024`、`12.50%` 和 `1234.57 kg`。公式使用文件保存的缓存值。组件回归另测六位补零编号、两种日期系统、36 小时累计时长，以及通过工作簿关系定位的样式表。[只读工作区回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [数字格式回归](../../../apps/web/test/shell/document-preview-retry.test.ts)
+
 同一工作簿的 AB100 包含两段富文本和拼音注音。Chromium 核对只读预览显示“北京 市”，保留第二段的前导空格，AC100 显示布尔值 `TRUE`。组件回归对 Transitional 和 Strict 工作簿分别核对共享字符串索引、内联富文本、带转义换行的公式缓存及真假值。[预览回归](../../../apps/web/test/shell/document-preview-retry.test.ts) [浏览器读回](../../../apps/web/test/local-browser/workspace-print.test.mjs)
 
 Chromium 在英文工作区打开 `pinned.pdf`，模拟编辑器入口第一次返回 503。错误提示显示文件名和英文重试按钮，点击后同一标签页成功打开 PDF。组件测试另行核对：编辑器启动前收到有效错误响应可以关闭；编辑器启动后重试需先通过其关闭检查；引用版本失效时提示重新检索。[工作区重试回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [加载状态回归](../../../apps/web/test/shell/document-loading.test.ts) [关闭检查回归](../../../apps/web/test/shell/document-frame.test.ts)

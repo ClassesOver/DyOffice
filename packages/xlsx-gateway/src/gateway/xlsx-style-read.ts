@@ -1,3 +1,4 @@
+import { BUILTIN_NUMBER_FORMATS } from '../shared/builtin-number-formats.ts'
 import type { FillSpec, PatternType, StyleColor } from '../domain/style-color.ts'
 import { PATTERN_TYPES } from '../domain/style-color.ts'
 import { resolvedStyleEntries } from './xlsx-style-entries.ts'
@@ -37,6 +38,10 @@ export function readCellNumberFormats(xml: string): { id: number; code: string |
     const id = Number(style.attributes.get('numFmtId') ?? 0)
     return { id, code: codes.get(id) }
   })
+}
+
+export function readCellNumberFormatCodes(xml: string): (string | undefined)[] {
+  return readCellNumberFormats(xml).map(({ id, code }) => code ?? BUILTIN_NUMBER_FORMATS[id])
 }
 
 /// Read-only view of xl/styles.xml for echoing colors back the way they are

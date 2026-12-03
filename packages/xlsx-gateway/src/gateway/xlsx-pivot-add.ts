@@ -1,7 +1,6 @@
-import * as numfmt from 'numfmt'
+import { formatWorkbookNumber } from '../shared/format-workbook-number.ts'
 import { ensureRelationshipNamespace, relationshipNamespaceOverride } from './xlsx-namespace.ts'
 import { columnLabel } from '../domain/cell-address.ts'
-import { BUILTIN_NUMBER_FORMATS } from '../shared/builtin-number-formats.ts'
 import { finiteDecimalCellValue } from '../shared/decimal-cell-value.ts'
 import { shortDateNumFmtId } from '../shared/short-date.ts'
 import { isValidPivotFilter, type PivotFilterDef } from '../domain/pivot-filters.ts'
@@ -30,7 +29,7 @@ import {
   worksheetCellPositions,
   worksheetData,
 } from './xlsx-structure.ts'
-import { readCellNumberFormats } from './xlsx-style-read.ts'
+import { readCellNumberFormatCodes } from './xlsx-style-read.ts'
 import { childElements } from './xlsx-style-entries.ts'
 import { readWorkbookPartPath, resolveWorkbookSheetTarget } from './xlsx-workbook-parts.ts'
 import {
@@ -355,17 +354,7 @@ type SourceCell = SourceValue | { readonly raw: number; readonly label: string }
 async function readPivotNumberFormats(pkg: MutablePackage): Promise<(string | undefined)[]> {
   const path = await readWorkbookPartPath(pkg, 'styles')
   if (!(await pkg.has(path))) return []
-  return readCellNumberFormats(await pkg.readText(path)).map(({ id, code }) => code ?? BUILTIN_NUMBER_FORMATS[id])
-}
-
-function formatPivotNumber(raw: number, format: string, date1904: boolean): string {
-  try {
-    const type = date1904 ? numfmt.getFormatInfo(format).type : undefined
-    const serial = type === 'date' || type === 'datetime' ? raw + 1462 : raw
-    return numfmt.format(format, serial, { nbsp: true, throws: false })
-  } catch {
-    return String(raw)
-  }
+  return readCellNumberFormatCodes(await pkg.readText(path))
 }
 
 function childByName(element: ScopedElement, name: string): ScopedElement | undefined {
@@ -450,7 +439,7 @@ async function readSourceRows(
     const raw = extractCellValue(cell, sharedStrings)
     const format = styles[Number(cell.attributes.get('s') ?? 0)]
     outputRow[field] = typeof raw === 'number' && dimensions.has(field) && format && format !== 'General'
-      ? { raw, label: formatPivotNumber(raw, format, date1904) }
+      ? { raw, label: formatWorkbookNumber(raw, format, date1904) }
       : raw
   }
   return rows

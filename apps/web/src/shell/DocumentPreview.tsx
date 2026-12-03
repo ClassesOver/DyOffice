@@ -2,6 +2,10 @@ import {useEffect,useRef,useState} from 'react'
 import {Button,Card} from 'antd'
 import {booleanCellValue,normalizeCellText,sharedStringAt} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-worksheet-xml'
 import JSZip from 'jszip'
+import {readCellNumberFormatCodes} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-style-read'
+import {workbookPartPath} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-workbook-parts'
+import {formatWorkbookNumber} from '../../../../packages/xlsx-gateway/src/shared/format-workbook-number'
+import {finiteDecimalCellValue} from '../../../../packages/xlsx-gateway/src/shared/decimal-cell-value'
 import {MAX_GRID_ROWS} from '../../../../packages/xlsx-gateway/src/shared/grid-bounds'
 import {columnLabel,parseAddress} from '../../../../packages/xlsx-gateway/src/domain/cell-address'
 import type {SettingsRequest} from '../../../../packages/browser-host/src/preferences'
@@ -47,7 +51,7 @@ function worksheetString(container:Element){
  return value
 }
 
-function previewCellValue(cell:Element,shared:string[]){
+function previewCellValue(cell:Element,shared:string[],formats:(string|undefined)[],date1904:boolean){
  const value=directChildren(cell,'v')[0]?.textContent??''
  switch(cell.getAttribute('t')){
   case 's':return sharedStringAt(shared,value)??''
@@ -59,6 +63,12 @@ function previewCellValue(cell:Element,shared:string[]){
   case 'b':{
    const boolean=booleanCellValue(value)
    return boolean===null?'':boolean?'TRUE':'FALSE'
+  }
+  case null:
+  case 'n':{
+   const pattern=sharedStringAt(formats,cell.getAttribute('s')??'0')
+   const number=finiteDecimalCellValue(value)
+   return pattern&&pattern!=='General'&&number!==null?formatWorkbookNumber(number,pattern,date1904):value
   }
   default:return value
  }
@@ -79,11 +89,27 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
  if(entries.length>512)throw Error('文档条目过多，请下载原件。')
  let size=0
  for(const entry of entries){const declared=(entry as unknown as {_data?:{uncompressedSize?:number}})._data?.uncompressedSize??0;size+=declared;if(declared>8*1024*1024||size>32*1024*1024)throw Error('文档解压大小超过预览限制。')}
- async function xml(path:string){const file=zip.file(path);if(!file)return null;const content=await file.async('uint8array');if(content.byteLength>8*1024*1024)throw Error('文档内容超过预览限制。');const source=new TextDecoder().decode(content);if(/<!DOCTYPE|<!ENTITY/i.test(source))throw Error('文档 XML 不支持。');const document=new DOMParser().parseFromString(source,'application/xml');if(document.getElementsByTagName('parsererror').length)throw Error('文档 XML 无效。');return document}
+ async function xmlText(path:string){
+  const file=zip.file(path)
+  if(!file)return null
+  const content=await file.async('uint8array')
+  if(content.byteLength>8*1024*1024)throw Error('文档内容超过预览限制。')
+  const source=new TextDecoder().decode(content)
+  if(/<!DOCTYPE|<!ENTITY/i.test(source))throw Error('文档 XML 不支持。')
+  return source
+ }
+ function parseXml(source:string|null){
+  if(source===null)return null
+  const document=new DOMParser().parseFromString(source,'application/xml')
+  if(document.getElementsByTagName('parsererror').length)throw Error('文档 XML 无效。')
+  return document
+ }
+ async function xml(path:string){return parseXml(await xmlText(path))}
  const pages:PreviewPage[]=[]
  let paths=entries.filter(entry=>!entry.dir&&(format==='xlsx'?/^xl\/worksheets\/sheet\d+\.xml$/:/^ppt\/slides\/slide\d+\.xml$/).test(entry.name)).sort((a,b)=>Number(a.name.match(/\d+/)?.[0])-Number(b.name.match(/\d+/)?.[0])).map(entry=>({path:entry.name,name:''}))
  const base=format==='xlsx'?'xl':'ppt',indexPath=format==='xlsx'?'workbook':'presentation'
- const index=await xml(`${base}/${indexPath}.xml`),relationships=await xml(`${base}/_rels/${indexPath}.xml.rels`)
+ const index=await xml(`${base}/${indexPath}.xml`),relsXml=await xmlText(`${base}/_rels/${indexPath}.xml.rels`)
+ const relationships=parseXml(relsXml)
  if(index){
   if(!relationships)throw Error('文档页索引缺失，请下载原件。')
   const nodes=format==='xlsx'?previewElements(index,'spreadsheet','sheet'):previewElements(index,'presentation','sldId')
@@ -98,7 +124,12 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
   })
  }
  if(paths.length>100)throw Error('文档页数超过预览限制。')
- const strings=format==='xlsx'?await xml('xl/sharedStrings.xml'):null
+ const styles=format==='xlsx'?await xmlText(workbookPartPath(relsXml??'','styles')):null
+ const formats=styles?readCellNumberFormatCodes(styles):[]
+ const workbook=index?.documentElement
+ const date1904=format==='xlsx'&&workbook?.localName==='workbook'&&previewNamespaces.spreadsheet.includes(workbook.namespaceURI??'')&&
+  booleanCellValue(directChildren(workbook,'workbookPr')[0]?.getAttribute('date1904')??'')===true
+ const strings=format==='xlsx'?await xml(workbookPartPath(relsXml??'','sharedStrings')):null
  const table=strings?.documentElement
  const shared=table?.localName==='sst'&&previewNamespaces.spreadsheet.includes(table.namespaceURI??'')?directChildren(table,'si').map(worksheetString):[]
  let cells=0
@@ -120,7 +151,7 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'xlsx'|'pptx'):
     nextColumn=index+1
     if(index>=200)continue
     while(values.length<index)values.push('')
-    values[index]=previewCellValue(cell,shared)
+    values[index]=previewCellValue(cell,shared,formats,date1904)
    }
    rowNumber??=(rows.at(-1)?.number??0)+1
    if(!Number.isInteger(rowNumber)||rowNumber<1||rowNumber>MAX_GRID_ROWS)throw Error('工作表行号无效。')
