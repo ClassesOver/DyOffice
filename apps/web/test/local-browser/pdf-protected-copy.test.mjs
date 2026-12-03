@@ -139,6 +139,21 @@ test('Web PDF downloads or saves an encrypted copy while leaving the original ed
  await unlock.press('Enter')
  await expect(copy.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  await expect(copy.locator('.tb-readonly')).toContainText('encrypted PDFs')
+ const zoom=copy.locator('.status-bar .zoom-value')
+ const initialZoom=await zoom.innerText()
+ await copy.locator('.status-bar').getByRole('button',{name:'Zoom in',exact:true}).click()
+ await expect(zoom).not.toHaveText(initialZoom)
+ const customZoom=await zoom.innerText()
+ await expect.poll(()=>page.evaluate(id=>{
+  const key=Object.keys(localStorage).find(key=>key.startsWith('genoffice-pdf-view-state:'))
+  return key && JSON.parse(localStorage.getItem(key))[id]?.fitMode===null
+ },committed.fileId)).toBe(true)
+ await page.goto(origin+'/native-pdf/?fileId='+committed.fileId)
+ const passwordPrompt=page.getByRole('dialog').locator('input[type=password]')
+ await passwordPrompt.fill(userPassword)
+ await passwordPrompt.press('Enter')
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
+ await expect(page.locator('.status-bar .zoom-value')).toHaveText(customZoom)
 
  const savedFiles=(await workspace.listFiles(f.alice.token,{folderId:folder.id})).files
  assert.deepEqual(savedFiles.map(file=>[file.id,file.name]),[[committed.fileId,'Restricted review.pdf']])

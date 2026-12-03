@@ -601,9 +601,9 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
   const [compareBusy, setCompareBusy] = useState(false)
   const [compareSwapped, setCompareSwapped] = useState(false)
   const compareSidesRef = useRef<{ mine: PageText[]; theirs: PageText[] } | null>(null)
-  const [sidebarW, setSidebarW] = useState(loadSidebarW)
+  const [sidebarW, setSidebarW] = useState(() => loadSidebarW(hostReadingStorage))
   /** raster width for thumbnails — only updated when a drag ends (re-rastering every frame would jank) */
-  const [thumbRasterW, setThumbRasterW] = useState(() => loadSidebarW() - SIDEBAR_CHROME)
+  const [thumbRasterW, setThumbRasterW] = useState(sidebarW - SIDEBAR_CHROME)
   // Re-clamp when the window shrinks (max is 40% of the window), same as slides
   useEffect(() => {
     const onResize = () => setSidebarW((w) => clampSidebarW(w))
@@ -635,7 +635,12 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostRea
       document.body.style.userSelect = ''
       setSidebarW(w)
       setThumbRasterW(w - SIDEBAR_CHROME)
-      localStorage.setItem(SIDEBAR_W_KEY, String(Math.round(w)))
+      try {
+        const storage = hostReadingStorage ?? localStorage
+        storage.setItem(SIDEBAR_W_KEY, String(Math.round(w)))
+      } catch {
+        // The resized pane remains usable when browser storage is unavailable.
+      }
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
