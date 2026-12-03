@@ -100,6 +100,30 @@ test('a stale PDF tool cannot bind to an account already changed before generati
  },loadFont:async()=>assert.fail('must reject stale source identity before generation')})
  await assert.rejects(creator(input),/登录状态/)
 })
+test('cancelling the font request stops PDF creation and allows a later creation without a signal',async t=>{
+ const controller=new AbortController()
+ let saves=0
+ const started=Promise.withResolvers()
+ t.mock.method(globalThis,'fetch',async(_url,init)=>{
+  if(init.signal){
+   assert.equal(init.signal,controller.signal)
+   started.resolve()
+   await new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(init.signal.reason),{once:true}))
+  }
+  return new Response(new Uint8Array([1]))
+ })
+ const creator=createPdfDocumentCreator({
+  prepare:async()=>({docxEditable:false,save:async()=>{saves++;return receipt}}),
+  renderPdf:async()=>new Uint8Array([37,80,68,70]),
+ })
+ const pending=creator(input,controller.signal)
+ await started.promise
+ controller.abort()
+ await assert.rejects(pending,{name:'AbortError'})
+ assert.equal(saves,0)
+ assert.deepEqual(await creator(input),receipt)
+ assert.equal(saves,1)
+})
 test('the default creator renders a real PDF and waits for its saved revision receipt',async()=>{
  const {JSDOM}=await import('jsdom'),{readFile}=await import('node:fs/promises'),{PDFDocument}=await import('pdf-lib')
  const previousParser=globalThis.DOMParser;globalThis.DOMParser=new JSDOM('').window.DOMParser

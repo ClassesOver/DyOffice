@@ -25,7 +25,7 @@ export function createPdfDocumentCreator(options:{
    let file:Blob|undefined
    if(input.type==='pdf'){
     const font=await (options.loadFont??(async()=>{
-     const response=await fetch(new URL('../../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2',import.meta.url),{signal})
+     const response=await fetch(new URL('../../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2',import.meta.url),{signal:signal??null})
      if(!response.ok)throw Error('PDF font unavailable.')
      return new Uint8Array(await response.arrayBuffer())
     }))()
