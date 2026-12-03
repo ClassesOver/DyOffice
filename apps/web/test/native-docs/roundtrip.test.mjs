@@ -519,7 +519,8 @@ test('Word Protect Document saves and rotates the open password, then removes it
 test('workspace imports encrypted DOCX with one password, saves encrypted edits and reopens',{timeout:150000},async t=>{
  const shellDirectory=process.env.DYOFFICE_TEST_WORKSPACE_DIRECTORY??fileURLToPath(new URL('../../dist-local-shell/',import.meta.url))
  const f=await fixture(t,{localShellDirectory:shellDirectory}),{page}=f
- const name='protected-browser.docx',secret='  文档 🔑 ',encrypted=Buffer.from(officeCrypto.encrypt(f.original,{password:secret}))
+ const recoveryStem='报'.repeat(77)+'📈'
+ const name=recoveryStem+'季度末.docx',secret='  文档 🔑 ',encrypted=Buffer.from(officeCrypto.encrypt(f.original,{password:secret}))
  const opens=[]
  page.on('request',request=>{
   const route=new URL(request.url()).pathname
@@ -593,8 +594,11 @@ test('workspace imports encrypted DOCX with one password, saves encrypted edits 
   await expect(confirm).toHaveCount(0)
  }finally{releaseRecovery()}
  const recovery=await downloaded
- assert.match(recovery.suggestedFilename(),/-unsaved-draft\.docx$/)
- const recoveryBytes=await readFile(await recovery.path())
+ assert.equal(recovery.suggestedFilename(),recoveryStem+'-unsaved-draft.docx')
+ assert.ok(Buffer.byteLength(recovery.suggestedFilename(),'utf8')<=255)
+ const recoveryPath=join(f.directory,recovery.suggestedFilename())
+ await recovery.saveAs(recoveryPath)
+ const recoveryBytes=await readFile(recoveryPath)
  const archive=await JSZip.loadAsync(await officeCrypto.decrypt(recoveryBytes,{password:secret}))
  assert.match(await archive.file('word/document.xml').async('string'),new RegExp(lateMarker))
  assert.equal(commits.length,2)

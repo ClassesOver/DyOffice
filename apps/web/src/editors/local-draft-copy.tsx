@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import type {DocsEditorHandle} from '../../../docs/src/renderer/file-actions'
+import {fitExportStem} from '../../../../packages/ui/src/export-image-names'
 import type {DraftCopyAuthority} from './draft-copy-authority'
 type DraftEditor=Pick<DocsEditorHandle,'serialize'>
 type SealDraft=(bytes:Uint8Array)=>Promise<Uint8Array>
@@ -8,8 +9,9 @@ const copyText={
  en:{encryptedHint:'Download the draft encrypted with this tab’s last confirmed open password. This leaves the workspace revision as saved.',button:'Download unsaved draft copy',working:'Preparing draft copy…',hint:'Local draft copy only. This does not save to the server or clear unsaved or unconfirmed state.',requested:'Draft download requested. Confirm the local copy before closing; later edits may not be included. Server save status is unchanged.',failed:'Draft copy was not downloaded. Your draft and unconfirmed state are preserved; keep this page open.'},
 }
 function filename(name:string){
- const stem=name.replace(/\.docx$/i,'').replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g,' ').replace(/^\.+|\.+$/g,'').trim().slice(0,80)||'document'
- return `${stem}-unsaved-draft.docx`
+ const stem=name.replace(/\.docx$/i,'').replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g,' ').replace(/^\.+|\.+$/g,'').trim()||'document'
+ const suffix='-unsaved-draft.docx'
+ return fitExportStem(stem,suffix)+suffix
 }
 /** No host save/lease/reconcile capability: only an explicitly requested local snapshot. */
 export function LocalDraftCopy({name,locale,getEditor,authority,seal}:{name:string;locale:'zh'|'en';getEditor():DraftEditor|null;authority:DraftCopyAuthority;seal?:SealDraft}){
