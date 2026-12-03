@@ -507,6 +507,24 @@ test('bulk 10001 cells over the UTF-8 limit remain unsaved without a download or
   assert.deepEqual(await f.files.readFile(f.alice.token, head.fileId, head.revision), f.original)
 })
 
+test('an in-place XLSX download settles formulas once and saves the updated values', {timeout:120000}, async t => {
+  const {page} = await fixture(t, false, false, undefined, undefined, false, true)
+  await page.evaluate(() => {
+    const api = window.__genofficeDebug.univerAPI
+    api.getActiveWorkbook().getActiveSheet().getRange('A2').setValue(21.25)
+    const facade = Object.getPrototypeOf(api.getFormula())
+    const calculate = facade.executeCalculation
+    window.saveCalculations = 0
+    facade.executeCalculation = function (...args) {
+      window.saveCalculations++
+      return calculate.apply(this, args)
+    }
+  })
+  const [download] = await Promise.all([page.waitForEvent('download'), saveAndDownload(page).click()])
+  assert.equal(await page.evaluate(() => window.saveCalculations), 1)
+  await assertWorkbook(await readFile(await download.path()), 21.25)
+})
+
 test('dirty download submits the latest editor snapshot and downloads those exact native bytes', { timeout: 120000 }, async t => {
   const f = await fixture(t)
   // No formula/chart debounce wait: the product must settle before capture.

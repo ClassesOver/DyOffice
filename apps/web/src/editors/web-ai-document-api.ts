@@ -3,6 +3,7 @@ import {workbookExportCsvRequestSchema,type WorkbookExportCsvRequest,type Workbo
 
 type CreateApi={createDocument:(input:WorkbookCreateDocumentRequest)=>Promise<WorkbookCreateDocumentResult>}
 type CsvRequest={type:'csv';title:string;content:string}
+type WorkbookCopyExtension='.xlsx'|'.xlsm'
 type CsvChoice='csv'|'xlsx'|'cancel'
 type DownloadPlatform={document:Pick<Document,'createElement'|'body'>;url:Pick<typeof URL,'createObjectURL'|'revokeObjectURL'>;schedule?:(callback:()=>void)=>unknown}
 type CsvAction = CsvChoice | 'file'
@@ -12,13 +13,13 @@ type CsvFilePicker = (options: {
  types: {description: string; accept: Record<string,string[]>}[]
  excludeAcceptAllOption: boolean
 }) => Promise<FileSystemFileHandle>
-interface CsvDialogOptions { language: string; offerXlsx: boolean; offerFile?: boolean; proposedName?: string; signal: AbortSignal | undefined }
+interface CsvDialogOptions { language: string; offerXlsx: boolean; copyExtension?: WorkbookCopyExtension | undefined; offerFile?: boolean; proposedName?: string; signal: AbortSignal | undefined }
 
 function csvTitle(title: string): string {
  return browserExportStem(title, 'Untitled', '.csv').replace(/[.\s]+$/g, '')
 }
 
-function chooseCsvExport(message: string, {language, offerXlsx, offerFile, proposedName, signal}: CsvDialogOptions): Promise<CsvDecision> {
+function chooseCsvExport(message: string, {language, copyExtension, offerXlsx, offerFile, proposedName, signal}: CsvDialogOptions): Promise<CsvDecision> {
  if (signal?.aborted) return Promise.resolve({choice:'cancel'})
  const en = language === 'en'
  const dialog = document.createElement('dialog')
@@ -49,8 +50,8 @@ function chooseCsvExport(message: string, {language, offerXlsx, offerFile, propo
  if (offerFile) choices.push('file')
  choices.push('cancel')
  const labels = en
-  ? {file:'Save CSV as…',xlsx:'Save as .xlsx',csv:filename ? 'Download CSV' : 'Continue as CSV',cancel:'Cancel'}
-  : {file:'另存为 CSV…',xlsx:'另存为 .xlsx',csv:filename ? '下载 CSV' : '继续保存为 CSV',cancel:'取消'}
+  ? {file:'Save CSV as…',xlsx:`Save as ${copyExtension}`,csv:filename ? 'Download CSV' : 'Continue as CSV',cancel:'Cancel'}
+  : {file:'另存为 CSV…',xlsx:`另存为 ${copyExtension}`,csv:filename ? '下载 CSV' : '继续保存为 CSV',cancel:'取消'}
  return new Promise((resolve, reject) => {
   const finish = (choice: CsvChoice, saveToFile = false) => {
    signal?.removeEventListener('abort', cancel)
@@ -98,7 +99,7 @@ export async function confirmWebCsvSave(language:string,offerCopy:boolean,signal
  const message=language==='en'
   ? 'Keep this file in CSV format? CSV saves the current sheet’s values. Formulas, formatting, and other sheets are lost.'
   : '保留 CSV 格式？CSV 仅保存当前工作表的值，公式、格式和其他工作表会丢失。'
- return (await chooseCsvExport(message,{language,offerXlsx:offerCopy,signal})).choice
+ return (await chooseCsvExport(message,{language,offerXlsx:offerCopy,copyExtension:'.xlsx',signal})).choice
 }
 
 export function downloadWebCsv(input:CsvRequest,platform:DownloadPlatform={document,url:URL}){
@@ -140,7 +141,7 @@ async function saveCsvFile(
  }
 }
 
-export function createWebWorkbookDocumentApi<T extends CreateApi>(base:T,downloadCsv:(input:CsvRequest)=>Promise<void>,{language='zh',signal,canExport=()=>true,chooseCsvExport:choose=chooseCsvExport}:{language?:string;signal?:AbortSignal;canExport?:()=>boolean;chooseCsvExport?:typeof chooseCsvExport}={}){
+export function createWebWorkbookDocumentApi<T extends CreateApi>(base:T,downloadCsv:(input:CsvRequest)=>Promise<void>,{language='zh',workbookCopyExtension,signal,canExport=()=>true,chooseCsvExport:choose=chooseCsvExport}:{language?:string;workbookCopyExtension?:()=>WorkbookCopyExtension|undefined;signal?:AbortSignal;canExport?:()=>boolean;chooseCsvExport?:typeof chooseCsvExport}={}){
  return {
   ...base,
   async exportCsv(input:WorkbookExportCsvRequest):Promise<WorkbookExportCsvResult>{
@@ -153,7 +154,8 @@ export function createWebWorkbookDocumentApi<T extends CreateApi>(base:T,downloa
     ? `CSV loses formatting.${request.hasFormulas?' Formulas will be exported as values.':''}${request.activeSheetName?` Only the active sheet (${request.activeSheetName}) will be exported.`:''} Continue exporting CSV?`
     : `CSV 不保留格式。${request.hasFormulas?'公式将导出为计算后的数值。':''}${request.activeSheetName?`仅导出当前工作表（${request.activeSheetName}）。`:''}是否继续导出 CSV？`
    const suggested=csvTitle(request.fileName.replace(/\.csv$/i,''))+'.csv'
-   const {choice,name,saveToFile}=await choose(warning,{language,offerFile:typeof picker==='function',offerXlsx:request.hasFormulas,proposedName:suggested,signal})
+   const copyExtension=workbookCopyExtension?.()
+   const {choice,name,saveToFile}=await choose(warning,{language,offerFile:typeof picker==='function',copyExtension,offerXlsx:!!copyExtension&&request.hasFormulas,proposedName:suggested,signal})
    if(!active()||choice==='cancel')return {canceled:true}
    if(choice==='xlsx')return {canceled:true,saveAsXlsxInstead:true}
    const title=csvTitle((name??suggested).replace(/\.csv$/i,''))

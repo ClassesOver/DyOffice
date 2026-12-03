@@ -27,6 +27,15 @@ function harness(pendingFormula = true, appliedBarrier = true) {
     pendingFormula ? { f: '=A1*B1' } : { f: '=A1*B1', v: 6 },
   ]
   const display = () => [cells.map((cell) => (cell.v === undefined ? '' : String(cell.v)))]
+  const sheetModel = (row: typeof cells) => ({
+    getRowVisible: () => true,
+    getColVisible: () => true,
+    getCellMatrix: () => ({
+      getValue: (_row: number, column: number) => row[column],
+      forValue: (visit: (row: number, column: number, cell: { f?: string }) => unknown) =>
+        row.forEach((cell, column) => visit(0, column, cell)),
+    }),
+  })
   const worksheet = {
     getSheetId: () => 'sheet-1',
     getSheetName: () => 'Sheet1',
@@ -37,7 +46,6 @@ function harness(pendingFormula = true, appliedBarrier = true) {
     getMergedRanges: () => [],
     getRange: () => ({
       getValues: () => [cells.map((cell) => cell.v ?? null)],
-      getRawValues: () => [cells.map((cell) => cell.v ?? null)],
       getDisplayValues: display,
       getCellStyleData: () => null,
     }),
@@ -45,14 +53,7 @@ function harness(pendingFormula = true, appliedBarrier = true) {
     getMaxColumns: () => 10,
     isSheetHidden: () => false,
     getSelection: () => null,
-    getSheet: () => ({
-      getRowVisible: () => true,
-      getColVisible: () => true,
-      getCellMatrix: () => ({
-        forValue: (visit: (row: number, column: number, cell: { f?: string }) => unknown) =>
-          cells.forEach((cell, column) => visit(0, column, cell)),
-      }),
-    }),
+    getSheet: () => sheetModel(cells),
   }
   const calculate = vi.fn()
   let calculationEnd: ((state: number) => void) | null = null
@@ -67,9 +68,9 @@ function harness(pendingFormula = true, appliedBarrier = true) {
     ...worksheet,
     getSheetId: () => 'sheet-2',
     getSheetName: () => 'Other sheet',
+    getSheet: () => sheetModel([{ v: 99 }]),
     getRange: () => ({
       ...worksheet.getRange(),
-      getRawValues: () => [[99]],
       getDisplayValues: () => [['99']],
     }),
     getLastColumn: () => 0,
@@ -128,6 +129,8 @@ function harness(pendingFormula = true, appliedBarrier = true) {
     sheetProtections: new Map(),
     sheetProtectedRanges: new Map(),
     showFormulaSheets: new Set<string>(),
+    formulaText: new Map(),
+    formulaTextTruncated: new Set<string>(),
   } as unknown as LazyWorkbookState
   const refs = {
     univerRef: { current: runtime },
@@ -232,7 +235,7 @@ describe('exports right after the load wait for the formula results', () => {
     h.finishCalculation()
     await exported
     expect(exportCsv).toHaveBeenCalledWith(expect.objectContaining({
-      activeSheetName: 'Other sheet', content: '99\r\n',
+      activeSheetName: 'Other sheet', content: '99\r\n', hasFormulas: false,
     }))
   })
 

@@ -1,14 +1,14 @@
 import type {Pool} from 'pg'
 import {randomBytes,createHash} from 'node:crypto'
-import {assertRuntimePool} from '../../db/roles.ts'
+import {createRuntimePoolCheck} from '../../db/roles.ts'
 
 export interface BackgroundClaim {taskId:string;conversationId:string;credential:string;claimId:string;expired:boolean;token:string}
 export function createAssistantBackgroundStore({pool,deploymentId}:{pool:Pool;deploymentId:string}) {
- let admitted:ReturnType<typeof assertRuntimePool>|undefined
+ const checkPool=createRuntimePoolCheck(pool,'worker')
  const hash=(token:string)=>createHash('sha256').update(token).digest('hex')
  return {
   async take():Promise<BackgroundClaim|null>{
-   await (admitted??=assertRuntimePool(pool,'worker'))
+   await checkPool()
    const token=randomBytes(32).toString('base64url')
    const result=(await pool.query('SELECT take_assistant_background($1,$2) AS value',[deploymentId,hash(token)])).rows[0].value
    return result?{...result,token}:null

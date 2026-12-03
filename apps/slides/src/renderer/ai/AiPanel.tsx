@@ -2,7 +2,7 @@ import {bindDocumentHandoff} from '@genoffice/agent-core'
 import { AssistantSendButton, useAssistantFocusRoot, useAiPanelResize } from '@genoffice/ui'
 import {
   AssistantConversation,
-  useAssistantFileHistory,
+  useAssistantFileHistory, useAssistantThreadChange,
   AssistantParticipants,
   type AssistantParticipant,
   type AssistantWorkspace,
@@ -2199,7 +2199,7 @@ export function AiPanel({
       retry: true,
     })
 
-  const newChat = () => {
+  const newChat = (local: boolean) => {
     conversationEpoch.current++
     recoveryObserver.current?.abort()
     recoveryObserver.current = undefined
@@ -2208,7 +2208,7 @@ export function AiPanel({
     runStartingRef.current = false
     recoverableDraftRef.current = undefined
     assistantRunTokenRef.current = undefined
-    assistantWorkspace?.fileHistory?.reset()
+    if (local) assistantWorkspace?.fileHistory?.reset()
     assistantControl?.resetConversation?.()
     queueRunResolverRef.current?.(false)
     queueRunResolverRef.current = null
@@ -2236,8 +2236,10 @@ export function AiPanel({
     setAttachNotice(null)
     sentAttachmentsRef.current = []
     readAttachmentPathsRef.current.clear()
-    inputRef.current?.focus()
+    if (local) inputRef.current?.focus()
   }
+
+  useAssistantThreadChange(assistantWorkspace, () => newChat(false))
 
   const copyMessage = (text: string, idx: number) => {
     void navigator.clipboard.writeText(text)
@@ -2336,7 +2338,7 @@ export function AiPanel({
           {(chat.length > 0 || historicChat.length > 0 || hasFileHistory) && (
             <button
               className="ai-header-btn"
-              onClick={newChat}
+              onClick={() => newChat(true)}
               data-tip={t('aiNewChat')}
               aria-label={t('aiNewChat')}
             >
@@ -2571,7 +2573,7 @@ export function AiPanel({
         </AssistantConversation>
       </div>
 
-      {activeClarify ? (
+      {assistantWorkspace?.composer ?? (activeClarify ? (
         /* Docked in the composer slot with the composer's own outer spacing */
         <div className="ai-composer">
           <ClarifyCard
@@ -2730,7 +2732,7 @@ export function AiPanel({
             </div>
           </div>
         </div>
-      )}
+      ))}
     </aside>
   )
 }

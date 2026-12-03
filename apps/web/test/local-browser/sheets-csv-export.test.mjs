@@ -14,7 +14,7 @@ import {fileFixture,importFile} from '../helpers/files.mjs'
 import {password} from '../helpers/identity.mjs'
 import {stubHomeHero} from '../helpers/home-hero.mjs'
 
-test('XLSX exports only the current sheet as a UTF-8 CSV without saving the workbook',{timeout:120000},async t=>{
+test('XLSX exports the current edit, rich text and booleans on the active sheet without saving the workbook',{timeout:120000},async t=>{
  const port=4293,origin='http://127.0.0.1:'+port
  const f=await fileFixture(t,{origin,buildApp:false})
  await f.preferences.update(f.alice.token,{language:'zh',autoSave:false})
@@ -33,13 +33,15 @@ test('XLSX exports only the current sheet as a UTF-8 CSV without saving the work
  await append('xl/_rels/workbook.xml.rels','</Relationships>','<Relationship Id="rIdCSV" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>')
  await append('[Content_Types].xml','</Types>','<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>')
  zip.file('xl/worksheets/sheet2.xml',`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <dimension ref="A1:B4"/><sheetData>
+  <dimension ref="A1:B6"/><sheetData>
   <row r="1"><c r="A1" t="inlineStr"><is><t>项目,名称</t></is></c><c r="B1" t="inlineStr"><is><t>数量</t></is></c></row>
   <row r="2"><c r="A2" t="inlineStr"><is><t>收入"甲"</t></is></c><c r="B2"><f>20+22</f><v>42</v></c></row>
   <row r="3"><c r="A3" t="inlineStr"><is><r><rPr><b/></rPr><t>加粗</t></r><r><t>项目</t></r></is></c>
    <c r="B3" t="inlineStr"><is><t xml:space="preserve">第一行&#10;第二行&#10;</t></is></c></row>
   <row r="4"><c r="A4" t="inlineStr"><is><t>上行&#10;"下行"</t></is></c>
    <c r="B4" t="str"><f>"金额"&amp;CHAR(10)&amp;"总计"</f><v>金额&#10;总计</v></c></row>
+   <row r="5"><c r="A5"><v>1</v></c><c r="B5" t="b"><f>A5=1</f><v>1</v></c></row>
+   <row r="6"><c r="A6" t="b"><v>0</v></c><c r="B6" t="b"><v>1</v></c></row>
   </sheetData></worksheet>`)
  const original=await zip.generateAsync({type:'nodebuffer'})
  const initial=(await importFile(f,f.alice.token,original,'销售.xlsx')).file
@@ -48,7 +50,8 @@ test('XLSX exports only the current sheet as a UTF-8 CSV without saving the work
  await app.listen({port,host:'127.0.0.1'})
  const browser=await launchTestBrowser()
  f.cleanup.unshift(()=>browser.close())
- const page=await browser.newPage(),errors=[]
+ const context=await browser.newContext()
+ const page=await context.newPage(),errors=[]
  page.on('pageerror',error=>errors.push(error.message))
  await page.addInitScript(()=>{window.__genofficeDebugHooks=true})
  await stubHomeHero(page)
@@ -78,10 +81,19 @@ test('XLSX exports only the current sheet as a UTF-8 CSV without saving the work
   await expect(button).toBeEnabled()
   await button.click()
  }
+ await editor.locator('body').evaluate(()=>{
+  const book=window.__genofficeDebug.univerAPI.getActiveWorkbook()
+  book.getActiveSheet().getRange('A2').activate()
+  book.startEditing()
+ })
+ await expect.poll(()=>editor.locator('body').evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().isCellEditing())).toBe(true)
+ await page.keyboard.press('End')
+ await page.keyboard.type('new')
  await openExport()
  const warning=editor.getByRole('dialog').filter({hasText:'CSV 不保留格式'})
  await expect(warning).toContainText('仅导出当前工作表（本月数据）')
  await expect(warning).toContainText('公式将导出为计算后的数值')
+ await expect(warning.getByRole('button',{name:'另存为 .xlsx',exact:true})).toBeVisible()
  const filename=warning.getByRole('textbox',{name:'文件名',exact:true})
  await expect(filename).toHaveValue('销售修订.csv',{timeout:5000})
  const downloadCsv=()=>Promise.all([page.waitForEvent('download',{timeout:20000}),warning.getByRole('button',{name:'下载 CSV',exact:true}).click()]).then(([download])=>download)
@@ -95,7 +107,7 @@ test('XLSX exports only the current sheet as a UTF-8 CSV without saving the work
  const savedPath=join(directory,saved.suggestedFilename())
  await saved.saveAs(savedPath)
  const bytes=await readFile(savedPath)
- const expected='\uFEFF"项目,名称",数量\r\n"收入""甲""",42\r\n加粗项目,"第一行\n第二行\n"\r\n"上行\n""下行""","金额\n总计"\r\n'
+ const expected='\uFEFF"项目,名称",数量\r\n"收入""甲""new",42\r\n加粗项目,"第一行\n第二行\n"\r\n"上行\n""下行""","金额\n总计"\r\n1,TRUE\r\nFALSE,TRUE\r\n'
  assert.deepEqual(bytes,Buffer.from(expected))
  assert.deepEqual(await readFile(await suggested.path()),bytes)
  await editor.locator('body').evaluate(()=>{

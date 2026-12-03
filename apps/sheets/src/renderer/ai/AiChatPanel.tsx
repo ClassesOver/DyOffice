@@ -1,4 +1,4 @@
-import { AssistantConversation, useAssistantFileHistory, useAiPanelResize, useAssistantFocusRoot } from '@genoffice/ui'
+import { AssistantConversation, useAssistantFileHistory, useAssistantThreadChange, useAiPanelResize, useAssistantFocusRoot } from '@genoffice/ui'
 import { AssistantParticipants, DelegatedAgentResultCard, type AssistantParticipant, type DelegatedAgentResult } from '@genoffice/ui'
 import {
   AiPanelSideButton,
@@ -308,6 +308,8 @@ export function AiChatPanel({
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
   }
 
+  useAssistantThreadChange(assistantWorkspace, msgQueue.clear)
+
   if (!isOpen) {
     // the sidebar setting is off: nothing to show until an explicit AI action opens the panel
     if (hideRail) return <></>
@@ -607,7 +609,7 @@ export function AiChatPanel({
         </AssistantConversation>
       </div>
 
-      <div className="ai-composer">
+      {assistantWorkspace?.composer ?? <div className="ai-composer">
         {attachNotice && <div className="ai-attach-notice">{attachNotice}</div>}
         <AiComposer
           queueStrip={
@@ -761,7 +763,7 @@ export function AiChatPanel({
           }}
           onPasteFiles={typeof window.desktopApi?.addAttachmentPaths === 'function' ? onPasteFiles : undefined}
         />
-      </div>
+      </div>}
     </aside>
   )
 }

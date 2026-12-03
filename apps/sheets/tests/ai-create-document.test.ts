@@ -215,16 +215,11 @@ function fakeSheet(rows: string[][], options: FakeSheetOptions = {}): CsvWorkshe
           for (let c = column; c < column + numColumns; c += 1) out.push(sourceRow[c] ?? '')
           return out
         }),
-      getRawValues: () =>
-        rows.slice(row, row + numRows).map((sourceRow) => {
-          const out: unknown[] = []
-          for (let c = column; c < column + numColumns; c += 1) out.push(sourceRow[c] ?? '')
-          return out
-        }),
     }),
     getSheet: () => ({
       getCell: (row, column) => ({ v: rows[row]?.[column] }),
       getCellMatrix: () => ({
+        getValue: (row, column) => ({ v: rows[row]?.[column] ?? '' }),
         forValue: (callback) => {
           if (hasFormulas) callback(0, 0, { f: '=SUM(A1)' })
         },

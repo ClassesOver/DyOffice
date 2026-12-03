@@ -178,6 +178,6 @@ export { AssistantParticipants, AssistantAvatar, DelegatedAgentResultCard, deleg
 export type { AssistantControl } from './assistant-control'
 export type { AssistantWorkspace } from './assistant-workspace'
 
-export { AssistantConversation, useAssistantFileHistory } from './assistant-workspace'
+export { AssistantConversation, useAssistantFileHistory, useAssistantThreadChange } from './assistant-workspace'
 export { assistantHoldsKeyboard, registerAssistantFocusRoot, useAssistantFocusRoot } from './assistant-focus'
 export { exportImageArchiveName, exportImageNames } from './export-image-names'

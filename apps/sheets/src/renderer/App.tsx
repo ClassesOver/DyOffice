@@ -2,7 +2,7 @@ import {bindDocumentHandoff} from '@genoffice/agent-core'
 import {createAnalysisSaveConsent} from '../../../../packages/browser-host/src/analysis-save-consent'
 import {captureSheetAnalysis,invalidatesAnalysisCapture} from './analysis-insert'
 import {journalFingerprint} from './edit-journal'
-import { delegatedAgentResult, compactDelegatedTranscript } from '@genoffice/ui'
+import { delegatedAgentResult, compactDelegatedTranscript, useAssistantThreadChange } from '@genoffice/ui'
 import { ICommandService } from '@univerjs/core'
 import { vetoUniverCommand } from './very-hidden-sheets'
 import { admitMutation, blocksSaveWrite, installMutationInputAdmission, mutationAdmission, MUTATION_SAVE_MESSAGE, type MutationLease, type MutationPhase } from './mutation-admission'
@@ -593,6 +593,7 @@ import {
   getChartElementSelection,
   installWorkbookVisuals,
   isVisualDragActive,
+  isChartEditorOpen,
   setChartDialogListener,
   setVisualCommandListener,
   setVisualSelectionListener,
@@ -650,7 +651,6 @@ export interface SheetsEditorHandle {
   prepareHandoff(): Promise<void>
   nameWithAi(): Promise<void>
   saveAndWait(): Promise<boolean>
-  saveForDownload(): Promise<boolean>
   saveAsCopy(): void
   openPrintPreview(): void
   exportCsv(): Promise<void>
@@ -816,11 +816,10 @@ export function App({
       flush: () => saveGateRef.current.run(flushEditor),
       waitForSave: () => saveGateRef.current.waitForCurrent(),
       saveAndWait,
-      saveForDownload: saveAndWait,
       saveAsCopy: () => menuActionRef.current('save-as'),
       nameWithAi,
       openPrintPreview: () => menuActionRef.current('print'),
-      exportCsv: () => handleExportCsvImpl({ ...csvExportContext(), prepare: prepareCsvExport }),
+      exportCsv: () => handleExportCsvImpl(csvExportContext()),
       reload: () => saveGateRef.current.run(async () => {
         if (editorIsDirty()) return false
         const selected = await window.desktopApi.selectWorkbook()
@@ -966,6 +965,9 @@ export function App({
       // AutoSave would silently flatten the user's file.
       if (
         !state ||
+        // A structural save can reinstall the grid and interrupt a chart gesture.
+        isVisualDragActive() ||
+        isChartEditorOpen() ||
         !shouldRunSaveTick({
           saveInFlight: saveGateRef.current.busy,
           hasWorkbook: true,
@@ -1473,6 +1475,7 @@ export function App({
       lazyWorkbookRef,
       ...(hostRef.current?.getDocumentName && { getDocumentName: hostRef.current.getDocumentName }),
       setMessage,
+      ...(hostRef.current?.inPlaceSave ? { prepare: prepareCsvExport } : {}),
       requestSaveAs: () => {
         if (hostRef.current?.inPlaceSave) void saveWorkspaceCopy(false, true)
         else void handleSaveRef.current('save-as')
@@ -1487,6 +1490,7 @@ export function App({
       lazyWorkbookRef,
       setMessage,
       openLazyWorkbook,
+      isCellEditing,
       onMutationPhase: (phase) => {
         mutationLockedRef.current = phase !== 'open'
         setMutationPhase(phase)
@@ -2446,6 +2450,8 @@ export function App({
     lazyPreviewRef.current = null
     setMessage(t('appNewConversation'))
   }
+
+  useAssistantThreadChange(host?.assistant?.workspace, handleNewChat)
 
   /** DSL context the AgentSkill reads/writes through — reuses the exact same
    * preview-then-apply path handlePlan/handleLazyPlan already exercise. */
@@ -6121,7 +6127,10 @@ export function App({
 
   async function saveUntilClean(): Promise<SaveOutcome> {
     for (let attempt = 0; attempt < 4; attempt++) {
-      if (!(await flushEditor())) return {ok:false}
+      const state = lazyWorkbookRef.current
+      if (!(await commitActiveEditor()) || lazyWorkbookRef.current !== state) {
+        return {ok:false}
+      }
       const saved = await handleSaveImpl(saveContext(), 'save', true)
       if (!saved.ok && saved.reason !== 'no-edits') return saved
       if (!editorIsDirty()) {
@@ -6220,9 +6229,9 @@ export function App({
       if (hostRef.current?.readOnly || lazyWorkbookRef.current !== state || !(await commitActiveEditor())) return { ok: false }
       return exportWorkbookDraft(saveContext(), exportCopy)
     }, xlsxOnly ? undefined : async () => {
-      if (!(await commitActiveEditor()) || !(await prepareCsvExport()) ||
-          hostRef.current?.readOnly || lazyWorkbookRef.current !== state) return null
-      return (await captureActiveSheetCsv(csvExportContext()))?.content ?? null
+      if (hostRef.current?.readOnly || lazyWorkbookRef.current !== state) return null
+      const csv = await captureActiveSheetCsv(csvExportContext())
+      return hostRef.current?.readOnly || lazyWorkbookRef.current !== state ? null : csv?.content ?? null
     })
   }
 

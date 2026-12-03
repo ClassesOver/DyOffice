@@ -117,6 +117,22 @@ test('cancel state refresh aborts only the active scoped task',async t=>{
  completion.resolve({text:'',cancelled:true});await tick();await tick()
 })
 
+for(const [name,reply,expected] of [
+ ['exact byte limit','a'.repeat(32768),'a'.repeat(32768)],
+ ['escaped request exceeds the HTTP limit','"'.repeat(32768),'"'.repeat(5999)+'…'],
+ ['blank reply',' \n ','Office task completed without findings'],
+ ['invalid document characters','a\0b\ud800c','a�b�c'],
+])test('a delegated Office result is deliverable for '+name,async t=>{
+ const f=fixture(t)
+ f.setSnapshot({tasks:[task('peer-read')]})
+ f.register(async()=>({text:reply,cancelled:false}))
+ await f.client.start();await tick();await tick()
+ const receipts=f.calls.filter(call=>call.body?.action?.kind==='result')
+ assert.equal(receipts.length,1)
+ assert.equal(receipts[0].body.action.summary,expected)
+ assert.equal(receipts[0].body.action.outcome,'succeeded')
+})
+
 test('a failed peer read retains the registered executor for later work',async t=>{
  const f=fixture(t)
  f.setSnapshot({tasks:[task('failed-task')]})
