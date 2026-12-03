@@ -12,6 +12,10 @@
 
 ## 四格式核心保存与重开复验
 
+### PDF 跨窗口新对话与未发送草稿
+
+在两个独立登录的 Chromium 窗口中打开同一 PDF，分别使用 1440 和 390 像素宽的视口。窄窗口输入草稿后，宽窗口新建对话。窄窗口清空旧消息并保留原草稿，模型请求数仍为两次。用户随后发送保留的草稿，模型请求包含新会话的上一条回答。刷新后两个窗口都只显示新会话的四条消息。此用例使用真实 PostgreSQL 和模拟模型。[跨窗口浏览器回归](../../../apps/web/test/local-browser/file-assistant-thread.test.mjs)
+
 ### PDF 预编译 worker 的保存与重开
 
 Chromium 打开一份带彩色背景和英文正文的 2048 × 2048 扫描页时，原实现提交的 PNG 超过 OCR 请求上限，服务器返回 HTTP 413。Web 现在按实际编码长度判断是否要缩小识别位图。使用真实 Tesseract 复验，OCR 返回 200，保存的 PDF 可提取 “quick brown fox”，PDFium 渲染的整页像素与原件一致。[彩色扫描页浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
