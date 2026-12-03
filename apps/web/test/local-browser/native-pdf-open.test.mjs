@@ -18,7 +18,8 @@ import {isHomeHeroRequest,stubHomeHero} from '../helpers/home-hero.mjs'
 import {buildLocalApp} from '../../server/src/app.ts'
 import {createAssistantChannelService} from '../../server/src/modules/assistant-channel/service.ts'
 import {fileURLToPath} from 'node:url'
-import {readFile} from 'node:fs/promises'
+import {mkdtemp,readFile,writeFile} from 'node:fs/promises'
+import {join} from 'node:path'
 import {Readable} from 'node:stream'
 import {createGlobalConfigService} from '../../server/src/modules/admin/service.ts'
 import {mockProviderNetwork} from '../helpers/provider-network.mjs'
@@ -915,7 +916,10 @@ test('native Web PDF exports A0 pages as PNG and JPG after saving rotations',{sk
  pdf.addPage([240,300]).drawRectangle({x:0,y:0,width:240,height:300,color:rgb(0,0,1)})
  pdf.addPage([3600,4800]).drawRectangle({x:0,y:0,width:3600,height:4800,color:rgb(0,1,0)})
  const original=Buffer.from(await pdf.save())
- const {file}=await importFile(f,f.alice.token,original,'Large plan.pdf')
+ const prefix='a'.repeat(199)+'界'.repeat(15)
+ const imageStem=prefix+'📈'
+ const {file}=await importFile(f,f.alice.token,original,imageStem+'xyz.pdf')
+ const output=await mkdtemp(join(f.directory,'export-'))
  app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
  f.cleanup.unshift(()=>app.close())
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
@@ -932,12 +936,14 @@ test('native Web PDF exports A0 pages as PNG and JPG after saving rotations',{sk
   await page.getByRole('button',{name:'PDF Converter',exact:true}).click()
   const action=page.getByRole('button',{name:`Export as ${format.toUpperCase()}`,exact:true})
   const [download]=await Promise.all([page.waitForEvent('download',{timeout:17000}),action.click()])
-  assert.equal(download.suggestedFilename(),`Large plan-${format}.zip`)
-  const zip=await JSZip.loadAsync(await readFile(await download.path()))
-  assert.deepEqual(Object.keys(zip.files),[1,2,3].map(number=>`Large plan-0${number}.${format}`))
-  const big=await zip.file(`Large plan-01.${format}`).async('nodebuffer')
-  const small=await zip.file(`Large plan-02.${format}`).async('nodebuffer')
-  const limited=await zip.file(`Large plan-03.${format}`).async('nodebuffer')
+  assert.equal(download.suggestedFilename(),`${prefix}-${format}.zip`)
+  const archivePath=join(output,download.suggestedFilename())
+  await download.saveAs(archivePath)
+  const zip=await JSZip.loadAsync(await readFile(archivePath))
+  const names=[1,2,3].map(number=>`${imageStem}-p${number}.${format}`)
+  assert.deepEqual(Object.keys(zip.files),names)
+  for(const name of names)await writeFile(join(output,name),await zip.file(name).async('nodebuffer'))
+  const [big,small,limited]=await Promise.all(names.map(name=>readFile(join(output,name))))
   if(format==='png'){
    assert.deepEqual([big.readUInt32BE(16),big.readUInt32BE(20)],[7020,4966])
    const blue=PNG.sync.read(small)
@@ -2267,7 +2273,7 @@ test('native Web PDF compares local files and downloads page images and an embed
  const attachment=Buffer.from('Embedded test content')
  await pdf.attach(attachment,'evidence.txt',{mimeType:'text/plain'})
  const original=Buffer.from(await pdf.save())
- const {file}=await importFile(f,f.alice.token,original,'comparison.pdf')
+ const {file}=await importFile(f,f.alice.token,original,'comparison.v2..pdf')
  app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
  f.cleanup.unshift(()=>app.close())
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
@@ -2329,9 +2335,10 @@ test('native Web PDF compares local files and downloads page images and an embed
  await page.getByRole('button',{name:'PDF Converter',exact:true}).click()
  await expect(page.getByRole('button',{name:'PDF to Markdown',exact:true})).toBeEnabled()
  const [images]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export as PNG',exact:true}).click()])
+ assert.equal(images.suggestedFilename(),'comparison.v2.-png.zip')
  const archive=await JSZip.loadAsync(await readFile(await images.path()))
- assert.deepEqual(Object.keys(archive.files),['comparison-01.png'])
- const raster=PNG.sync.read(await archive.file('comparison-01.png').async('nodebuffer'))
+ assert.deepEqual(Object.keys(archive.files),['comparison.v2.-p1.png'])
+ const raster=PNG.sync.read(await archive.file('comparison.v2.-p1.png').async('nodebuffer'))
  assert.deepEqual([raster.width,raster.height],[500,625])
  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
  await page.getByRole('button',{name:'View',exact:true}).click()
@@ -2360,8 +2367,9 @@ test('native Web PDF compares local files and downloads page images and an embed
  await page.getByRole('button',{name:'Home',exact:true}).click()
  await page.getByRole('button',{name:'PDF Converter',exact:true}).click()
  const [afterSave]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export as JPG',exact:true}).click()])
+ assert.equal(afterSave.suggestedFilename(),'comparison.v2.-jpg.zip')
  const afterZip=await JSZip.loadAsync(await readFile(await afterSave.path()))
- assert.deepEqual(Object.keys(afterZip.files),['comparison-01.jpg'])
+ assert.deepEqual(Object.keys(afterZip.files),['comparison.v2.-p1.jpg'])
  await expect.poll(head,{timeout:30000}).not.toBe(file.revision)
  await page.reload()
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')

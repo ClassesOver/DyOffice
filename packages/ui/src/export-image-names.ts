@@ -10,6 +10,17 @@ export function exportImageArchiveName(baseName: string, ext: 'png' | 'jpg'): st
   return fitExportStem(baseName, suffix) + suffix
 }
 
+/** The page or archive suffix follows the stem, so a final dot in the PDF stem is valid. */
+export function pdfImageExportStem(baseName: string): string {
+  return baseName.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\p{Cs}]/gu, '_') || 'page'
+}
+
+/** PDF exports identify the original page even when only a subset is selected. */
+export function exportPdfPageImageName(baseName: string, page: number, ext: 'png' | 'jpg'): string {
+  const suffix = `-p${page}.${ext}`
+  return fitExportStem(baseName, suffix) + suffix
+}
+
 /** Page order and padding shared by the desktop folder and Web archive exports. */
 export function exportImageNames(baseName: string, count: number, ext: 'png' | 'jpg'): string[] {
   const pad = count >= 100 ? 3 : 2
