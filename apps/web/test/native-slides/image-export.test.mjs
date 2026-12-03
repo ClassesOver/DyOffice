@@ -2181,6 +2181,78 @@ test('Web reads existing footer and timed transitions without changing the deck'
  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
 })
 
+test('Web respects saved slide timings in presenter and audience windows',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const {openPptx,savePptx,setShowNarration,setSlideAdvanceTime,insertBlankSlide,elementSpid,setSlideAnimations}=await import('@genoffice/pptx-engine')
+  const deck=await openPptx(await readFile(deckFixture))
+  assert.ok(insertBlankSlide(deck,1))
+  setSlideAdvanceTime(deck.deck.slides[1],1000)
+  setSlideAdvanceTime(deck.deck.slides[2],1000)
+  const spid=elementSpid(deck.deck.slides[1].elements[0])
+  assert.ok(spid!=null)
+  setSlideAnimations(deck.deck.slides[1],[{spid,effect:'appear',trigger:'onClick',durationMs:0,delayMs:0}])
+  setShowNarration(deck)
+  const zip=await JSZip.loadAsync(await savePptx(deck))
+  const props=await zip.file('ppt/presProps.xml').async('string')
+  assert.match(props,/useTimings="1"/)
+  for(const enabled of [true,false]){
+    zip.file('ppt/presProps.xml',props.replace('useTimings="1"',enabled?'useTimings="1"':'useTimings="false"'))
+    const {file}=await importFile(f,f.alice.token,await zip.generateAsync({type:'nodebuffer'}),enabled?'Timed.pptx':'Manual.pptx')
+    await openDeck(f,file.fileId,'light',3)
+    assert.equal(await page.evaluate(async()=>(await window.slidesApi.getShowTiming(1)).advanceMs),1000)
+    await page.getByText('Slide Show',{exact:true}).first().click()
+    await page.getByRole('button',{name:'Presenter View',exact:true}).click()
+    const [audience]=await Promise.all([
+      page.waitForEvent('popup'),page.getByRole('button',{name:'Open Audience Window',exact:true}).click(),
+    ])
+    await expect(audience.locator('.ss-frame canvas').first()).toBeVisible()
+    await audience.keyboard.press('ArrowRight')
+    await expect(page.locator('.pv-nav-label')).toHaveText('Slide 2 of 3')
+    const syncedIndex=()=>page.evaluate(async()=>(await window.slidesApi.audienceReady())?.idx)
+    if(enabled){
+      await expect.poll(syncedIndex).toBe(2)
+      await expect(page.locator('.pv-end')).toBeVisible()
+      await expect(audience.locator('.ss-end')).toBeVisible()
+      await audience.keyboard.press('ArrowLeft')
+      await expect(page.locator('.pv-end')).toHaveCount(0)
+      await audience.keyboard.press('ArrowLeft')
+      await expect.poll(syncedIndex).toBe(1)
+      await audience.keyboard.press('ArrowLeft')
+      await expect.poll(syncedIndex).toBe(0)
+      // An expired timer from either abandoned slide must not advance this untimed page.
+      await page.waitForTimeout(1300)
+      await expect(page.locator('.pv-nav-label')).toHaveText('Slide 1 of 3')
+      await expect(page.locator('.pv-end')).toHaveCount(0)
+    }else{
+      await expect.poll(syncedIndex).toBe(1)
+      await page.waitForTimeout(1300)
+      await expect(page.locator('.pv-nav-label')).toHaveText('Slide 2 of 3')
+      await expect(page.locator('.pv-end')).toHaveCount(0)
+      await expect(audience.locator('.ss-frame canvas').first()).toBeVisible()
+      await audience.keyboard.press('ArrowRight')
+      await expect.poll(()=>page.evaluate(async()=>(await window.slidesApi.audienceReady())?.played)).toBe(1)
+      await expect(page.locator('.pv-nav-label')).toHaveText('Slide 2 of 3')
+      await audience.keyboard.press('ArrowRight')
+      await expect.poll(syncedIndex).toBe(2)
+      await audience.keyboard.press('ArrowRight')
+      await expect(audience.locator('.ss-end')).toBeVisible()
+    }
+    await page.getByRole('button',{name:/End Show/}).click()
+    await expect(page.locator('.presenter')).toHaveCount(0)
+    if(!enabled){
+      await page.getByRole('button',{name:'From Beginning',exact:true}).click()
+      await expect(page.locator('.ss-counter')).toHaveText('1 / 3')
+      await page.keyboard.press('ArrowRight')
+      await expect(page.locator('.ss-counter')).toHaveText('2 / 3')
+      await page.waitForTimeout(1300)
+      await expect(page.locator('.ss-counter')).toHaveText('2 / 3')
+      await page.keyboard.press('Escape')
+    }
+    assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  }
+})
+
 test('Web preserves the fixed slide date and reads Morph pairing keys for each rendered page',{timeout:90000},async t=>{
  const f=await fixture(t),{page}=f
  const {openPptx,applyHeaderFooter,setSlideTransition,savePptx}=await import('@genoffice/pptx-engine')

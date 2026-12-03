@@ -32,6 +32,7 @@ import {
   type ShowKeyState,
   type ShowScreen,
 } from '../show-keys'
+import { useSlideAdvance } from '../use-slide-advance'
 import { readShowPlayback, useShowPageData } from '../use-show-page-data'
 import { liftShowCurtain } from '../show-actions'
 
@@ -274,6 +275,11 @@ export function PresenterView({
     setPos(nextPos)
   }, [])
 
+  const turnPage = useSlideAdvance(
+    pos, order.length,
+    covered && !ended ? pageData?.playback.advanceMs ?? null : null,
+    goTo, setEnded,
+  )
   const next = useCallback(() => {
     if (ended) {
       exitRef.current()
@@ -281,9 +287,8 @@ export function PresenterView({
     }
     // Advance in-page animations first; turn the page only when this page's animations are done
     if (!pageData || player.advance()) return
-    if (pos >= order.length - 1) setEnded(true)
-    else goTo(pos + 1, true)
-  }, [ended, pos, order.length, goTo, pageData, player.advance]) // eslint-disable-line react-hooks/exhaustive-deps
+    turnPage()
+  }, [ended, pageData, turnPage, player.advance])
 
   const prev = useCallback(() => {
     if (ended) {

@@ -117,6 +117,7 @@ import {
   elementSpid,
   narrationSpids,
   getSlideAdvanceTime,
+  areSlideTimingsEnabled,
   getSlideAnimations,
   getSlideShapeKeys,
   listEmbeddedFonts,
@@ -4188,10 +4189,12 @@ export function registerSlidesIpc(): void {
   })
 
   ipcMain.handle('slides:get-show-timing', (e, slideIndex: number): ShowTiming => {
-    const slide = sessions.get(e.sender.id)?.opened.deck.slides[slideIndex]
-    if (!slide) return { advanceMs: null, narrationIds: [] }
+    const opened = sessions.get(e.sender.id)?.opened
+    const slide = opened?.deck.slides[slideIndex]
+    if (!opened || !slide) return { advanceMs: null, narrationIds: [] }
     const narration = new Set(narrationSpids(slide))
     return {
+      ...(!areSlideTimingsEnabled(opened) && { useTimings: false as const }),
       advanceMs: getSlideAdvanceTime(slide),
       narrationIds: slide.elements
         .filter((el) => narration.has(elementSpid(el) ?? -1))

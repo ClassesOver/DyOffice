@@ -45,6 +45,7 @@ import {
   type RehearseTiming,
 } from '../slideshow-utils'
 import { liftShowCurtain } from '../show-actions'
+import { useSlideAdvance } from '../use-slide-advance'
 import { readShowPlayback, useShowPageData } from '../use-show-page-data'
 import { hitShowLink } from '../show-link-hit-test'
 
@@ -325,6 +326,11 @@ export function SlideShowView({
     goTo(p, false, true)
   }, [goTo])
 
+  const turnPage = useSlideAdvance(
+    pos, order.length,
+    pageReady && !ended && !recordMode && !rehearseMode ? pageData?.advanceMs ?? null : null,
+    goTo, setEnded,
+  )
   const next = useCallback(() => {
     if (ended) {
       exitRef.current()
@@ -332,26 +338,8 @@ export function SlideShowView({
     }
     // Advance in-page animations first; turn the page only when this page's animations are done
     if (!pageReady || player.advance()) return
-    if (pos >= order.length - 1) setEnded(true)
-    else goTo(pos + 1, true)
-  }, [ended, pageReady, pos, order.length, goTo, player.advance]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Saved timings (Rehearse Timings, Record) advance the show as in PowerPoint; clicks still do.
-  // The timer turns the page outright: a slide's recorded time covers its click animations too,
-  // so stepping one animation per timer would stall on an animated slide.
-  const advanceMs = pageData?.advanceMs ?? null
-  const turnPage = useCallback(() => {
-    if (ended) return
-    if (pos >= order.length - 1) setEnded(true)
-    else goTo(pos + 1, true)
-  }, [ended, pos, order.length, goTo])
-  const turnPageRef = useRef(turnPage)
-  turnPageRef.current = turnPage
-  useEffect(() => {
-    if (!pageReady || recordMode || rehearseMode || ended || advanceMs == null) return
-    const timer = window.setTimeout(() => turnPageRef.current(), advanceMs)
-    return () => window.clearTimeout(timer)
-  }, [pos, pageReady, advanceMs, ended, recordMode, rehearseMode])
+    turnPage()
+  }, [ended, pageReady, turnPage, player.advance])
 
   const prev = useCallback(() => {
     if (ended) {

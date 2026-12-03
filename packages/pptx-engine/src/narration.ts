@@ -4,13 +4,15 @@
  * slide, under a `<p:audio isNarration="1">` media node whose `showWhenStopped="0"` hides it
  * during the show, and presProps' `<p:showPr showNarration="1">` for the whole deck.
  */
+import { XMLParser } from 'fast-xml-parser'
+import { asXmlNode } from './xml-utils'
 import { elementSpid, getSlideAnimations, setSlideAnimations } from './animation'
 import type { OpenedPptx } from './index'
 import { deleteElement } from './insert'
 import { addMedia } from './media-insert'
 import { addContentTypeOverride, appendRelationship } from './notes'
 import type { Slide } from './types'
-import { resolveTarget } from './zip'
+import { relsPathFor, resolveTarget } from './zip'
 
 const PRES_PATH = 'ppt/presentation.xml'
 const PRES_PROPS_REL =
@@ -102,12 +104,49 @@ export function addNarration(
   return added
 }
 
+function existingPresPropsPath(opened: OpenedPptx): string | null {
+  for (const rel of opened.archive.readRels(PRES_PATH).values()) {
+    if (rel.targetMode === 'External') continue
+    if (rel.type === PRES_PROPS_REL || rel.type === 'http://purl.oclc.org/ooxml/officeDocument/relationships/presProps') {
+      return resolveTarget(PRES_PATH, rel.target)
+    }
+  }
+  return null
+}
+
+const showPropsParser = new XMLParser({ ignoreAttributes: false, removeNSPrefix: true })
+
+// Desktop requests timing per slide. Reuse the result while both package parts are unchanged.
+const timingSettings = new WeakMap<OpenedPptx['archive'], {
+  rels: Uint8Array | null
+  path: string | null
+  part: Uint8Array | null
+  enabled: boolean
+}>()
+
+/** PresentationML defaults useTimings to true when the part, show properties or flag is absent. */
+export function areSlideTimingsEnabled(opened: OpenedPptx): boolean {
+  const { archive } = opened
+  const rels = archive.readBytes(relsPathFor(PRES_PATH))
+  const cached = timingSettings.get(archive)
+  const path = cached && cached.rels === rels ? cached.path : existingPresPropsPath(opened)
+  const part = path ? archive.readBytes(path) : null
+  if (cached && cached.rels === rels && cached.part === part) return cached.enabled
+  let enabled = true
+  if (part) {
+    const doc = asXmlNode(showPropsParser.parse(Buffer.from(part).toString('utf8')))
+    const flag = asXmlNode(asXmlNode(doc.presentationPr).showPr)['@_useTimings']
+    enabled = flag !== 'false' && flag !== '0'
+  }
+  timingSettings.set(archive, { rels, path, part, enabled })
+  return enabled
+}
+
 /** The deck's presProps part, created and registered when missing. */
 function presPropsPath(opened: OpenedPptx): string | null {
+  const existing = existingPresPropsPath(opened)
+  if (existing) return existing
   const { archive } = opened
-  for (const rel of archive.readRels(PRES_PATH).values()) {
-    if (rel.type === PRES_PROPS_REL) return resolveTarget(PRES_PATH, rel.target)
-  }
   if (!archive.has(PRES_PATH)) return null
   const path = 'ppt/presProps.xml'
   archive.entries.set(

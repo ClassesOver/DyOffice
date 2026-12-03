@@ -11,7 +11,7 @@ import {pictureFrame} from '../../../../slides/src/main/picture-frame.ts'
 import {tiffToPng} from '../../../../slides/src/main/tiff-decode.ts'
 import type {CustomShowInfo} from '@genoffice/pptx-engine'
 import type {AnimationItem,RunLink,SlidePresentationInfo} from './pptx-session-host'
-import {getCustomShows,getRunLinks,getSlideTransition,getSlideAdvanceTime,getSlideShapeKeys,getSections,narrationSpids,readHeaderFooter,MAX_INSERT_TABLE_DIM,NAMED_ACTIONS} from '@genoffice/pptx-engine'
+import {getCustomShows,getRunLinks,getSlideTransition,getSlideAdvanceTime,areSlideTimingsEnabled,getSlideShapeKeys,getSections,narrationSpids,readHeaderFooter,MAX_INSERT_TABLE_DIM,NAMED_ACTIONS} from '@genoffice/pptx-engine'
 import type {LinkTarget as LinkTargetOp} from '@genoffice/pptx-engine'
 import { openPptx, savePptx, getChartElementData, getSlideLinks, getSlideAnimations, elementSpid, parseTheme, getSlideNotes, getSlideComments, materializeSlide, listSlideLayouts, builtinLayoutInfos, builtinLayoutKey, shouldOfferBuiltinLayouts, type OpenedPptx, type SectionInfo, type Slide, type TextElement, type SlideSize, type SlideComment } from '@genoffice/pptx-engine'
 import { matchesElementRef } from '@genoffice/pptx-engine/identity'
@@ -1412,19 +1412,23 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
       return enqueue(expected,signal,state=>{const accents=themeAccents(state);return ['default','colorful','colorful2',...accents.map((_,i)=>`mono-accent${i+1}`)].map(key=>({key,colors:chartColors(state,key,accents)!}))})
     },
     slideInfo(expected,signal) {
-      return enqueue(expected,signal,state=>state.deck.slides.map(slide=>{
-        const narration=new Set(narrationSpids(slide))
-        return {
-          transition:getSlideTransition(slide),
-          timing:{
-            advanceMs:getSlideAdvanceTime(slide),
-            narrationIds:slide.elements.filter(element=>narration.has(elementSpid(element)??-1))
-              .map(element=>element.id),
-          },
-          headerFooter:readHeaderFooter(slide),
-          shapeKeys:getSlideShapeKeys(slide),
-        }
-      }))
+      return enqueue(expected,signal,state=>{
+        const useTimings=areSlideTimingsEnabled(state)
+        return state.deck.slides.map(slide=>{
+          const narration=new Set(narrationSpids(slide))
+          return {
+            transition:getSlideTransition(slide),
+            timing:{
+              advanceMs:getSlideAdvanceTime(slide),
+              ...(!useTimings && {useTimings:false as const}),
+              narrationIds:slide.elements.filter(element=>narration.has(elementSpid(element)??-1))
+                .map(element=>element.id),
+            },
+            headerFooter:readHeaderFooter(slide),
+            shapeKeys:getSlideShapeKeys(slide),
+          }
+        })
+      })
     },
     animations(expected,slide,signal) {
       return enqueue(expected,signal,state=>{

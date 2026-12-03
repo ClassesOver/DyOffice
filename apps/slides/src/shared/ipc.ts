@@ -650,6 +650,8 @@ export interface SetAdvanceTimesOp {
 
 /** What the show needs to play a slide by itself: its saved advance time and its narration. */
 export interface ShowTiming {
+  /** The presentation explicitly requests manual slide advances. */
+  useTimings?: false
   advanceMs: number | null
   /** Element ids of the slide's recorded narration pictures, hidden during the show */
   narrationIds: string[]

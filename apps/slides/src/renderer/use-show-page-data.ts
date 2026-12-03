@@ -12,7 +12,7 @@ export async function readShowPlayback(index: number, slide: RenderSlide) {
   const shownSlide = narrationIds.size
     ? { ...slide, nodes: slide.nodes.filter(node => !narrationIds.has(node.sourceId)) }
     : slide
-  return { animations, narrationIds, shownSlide, advanceMs: timing?.advanceMs ?? null }
+  return { animations, narrationIds, shownSlide, advanceMs: timing?.useTimings === false ? null : timing?.advanceMs ?? null }
 }
 
 export type ShowPlayback = Awaited<ReturnType<typeof readShowPlayback>>
