@@ -1206,8 +1206,8 @@ test('Node XLSX keeps password-protected ranges locked while saving allowed cell
  await expect.poll(values,{timeout:30000}).toEqual([12,19,25,36])
 })
 
-for (const theme of ['light','dark']) test(`native Sheets saves and downloads formulas and chart colors with the ${theme} UI theme`,{timeout:90000},async t=>{
- const f=await fixture(t)
+for (const nodeEngine of [false,true]) for (const theme of ['light','dark']) test(`${nodeEngine?'Node XLSX':'native Sheets'} saves and downloads formulas and chart colors with the ${theme} UI theme`,{timeout:90000},async t=>{
+ const f=await fixture(t,{nodeEngine})
  await f.preferences.update(f.alice.token,{theme})
  const response=await f.page.goto(f.origin+'/native-xlsx/?fileId='+f.opened.file.fileId)
  assert.equal(response.status(),200,'Native Sheets entry must exist and authorize the owned workbook')
@@ -1252,8 +1252,13 @@ for (const theme of ['light','dark']) test(`native Sheets saves and downloads fo
  assert.match(savedChart,/<c:pt idx="1"><c:v>7\.5<\/c:v><\/c:pt>/)
  assert.match(savedChart,/<c:spPr><a:solidFill><a:srgbClr val="4472C4"\/>/)
  assert.deepEqual(await before.file('xl/drawings/drawing1.xml').async('nodebuffer'),await after.file('xl/drawings/drawing1.xml').async('nodebuffer'))
+ assert.deepEqual(await f.files.readFile(f.alice.token,saved.file.fileId,f.opened.file.revision),f.original)
  await f.page.reload()
- await expect.poll(()=>f.page.evaluate(()=>window.__genofficeDebug?.univerAPI.getActiveWorkbook()?.getActiveSheet()?.getRange('A2').getValue()),{timeout:30000}).toBe(21.25)
+ await expect(f.page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ await expect.poll(()=>f.page.evaluate(()=>{
+  const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet()
+  return [sheet.getRange('A2').getValue(),sheet.getRange('B2').getFormula(),sheet.getRange('B2').getValue()]
+ })).toEqual([21.25,'=A2*2',42.5])
 
 })
 

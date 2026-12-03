@@ -1900,11 +1900,8 @@ test('native PDF renders a JPEG 2000 image with the packaged decoder',{skip:!dir
  assert.deepEqual(colors,[[0,128,255,255],[255,192,0,255]])
 })
 
-for (const theme of ['light','dark']) test(`native PDF saves and reopens an assistant mark without changing other page colors in the ${theme} UI theme`,{skip:!directory,timeout:90000},async t=>{
- const origin='http://localhost:4267',f=await fileFixture(t,{origin,buildApp:false})
- await f.preferences.update(f.alice.token,{theme})
+for(const rotated of [false,true])test(`native PDF saves and reopens an assistant mark with identical page colors in both UI themes (${rotated?'rotated crop':'ordinary page'})`,{skip:!directory,timeout:180000},async t=>{
  const source=await PDFDocument.create(),sheet=source.addPage([300,240])
- const rotated=theme==='dark'
  if(rotated){
   sheet.setCropBox(10,20,270,200)
   sheet.setRotation(degrees(90))
@@ -1913,7 +1910,19 @@ for (const theme of ['light','dark']) test(`native PDF saves and reopens an assi
  sheet.drawRectangle({x:40,y:140,width:16,height:16,borderWidth:1,borderColor:rgb(0,0,0)})
  sheet.drawText('Consent',{x:64,y:141,size:12})
  source.addPage([300,240]).drawRectangle({x:24,y:30,width:180,height:120,color:rgb(0.15,0.45,0.85)})
- const original=Buffer.from(await source.save()),{file}=await importFile(f,f.alice.token,original,'printed-check.pdf')
+ const original=Buffer.from(await source.save())
+ const pixels=[]
+ for(const theme of ['light','dark']){
+  await t.test(theme,async t=>{pixels.push(await savePdfMarkWithTheme(t,theme,original,rotated))})
+ }
+ assert.equal(pixels.length,2)
+ assert.deepEqual(pixels[0],pixels[1])
+})
+
+async function savePdfMarkWithTheme(t,theme,original,rotated){
+ const origin='http://localhost:4267',f=await fileFixture(t,{origin,buildApp:false})
+ await f.preferences.update(f.alice.token,{theme})
+ const {file}=await importFile(f,f.alice.token,original,'printed-check.pdf')
  const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,
   nativePdfDirectory:directory,localShellDirectory:process.env.DYOFFICE_TEST_LOCAL_SHELL_DIRECTORY??fileURLToPath(new URL('../../dist-local-shell',import.meta.url))})
  f.cleanup.unshift(()=>app.close())
@@ -1987,7 +1996,8 @@ for (const theme of ['light','dark']) test(`native PDF saves and reopens an assi
  await expect(mark).toHaveClass(/pdf-imgedit-selected/)
  assert.equal(await head(),revision)
  assert.equal(commits,1)
-})
+ return after.pages.map(page=>page.pixels)
+}
 
 test('GenOffice PDF assistant and ribbon edits preview and save, including recovery from lost receipts'+(liveImageConfig?' with real model image editing':''),{skip:!directory,timeout:liveImageConfig?210000:180000},async t=>{
  const origin='http://localhost:4239',f=await fileFixture(t,{origin,buildApp:false})
