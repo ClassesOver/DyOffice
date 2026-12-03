@@ -107,7 +107,6 @@ import {
   listSlideLayouts,
   editChartElement,
   getChartElementData,
-  materializeSlide,
   listMasterParts,
   parseMasterPart,
   EMU_PER_PT,
@@ -1161,8 +1160,8 @@ export function applySessionTxn(session: Session, req: ApplyTxnOp): ApplyTxnResu
   // covers the archive-only ones.
   markMetaDirty(session)
   // Post-pass mirroring the dedicated shims (autofit/reparse are render concerns and live
-  // outside the executor): text ops get autofit resize + fontScale write-back, level changes
-  // materialize, and XML-patching ops reparse the page so the final render reflects them.
+  // outside the executor): text ops get autofit resize + fontScale write-back, and XML-patching
+  // ops reparse the page. Paragraph level changes were resolved by the transaction.
   // Slides are re-found by the executor-stamped durable id: a numeric target.slide drifts
   // when a later structural op (deleteSlide/moveSlide/duplicateSlide) shifts pages.
   const slideIdxOf = (rec: OpRecord): number => {
@@ -1189,8 +1188,6 @@ export function applySessionTxn(session: Session, req: ApplyTxnOp): ApplyTxnResu
       o.op === 'setParagraphFormat' &&
       (o.format as { indentDelta?: number } | undefined)?.indentDelta
     ) {
-      materializeSlide(session.opened, idx)
-      renderedByIdx.delete(idx)
       continue
     }
     let rendered = renderedByIdx.has(idx) ? renderedByIdx.get(idx)! : rebuildSlide(session, idx)
@@ -1596,8 +1593,7 @@ export function registerSlidesIpc(): void {
       return null
     }
     if (op.indentDelta) {
-      // Level changes affect inherited defaults; bake into bytes then reparse
-      materializeSlide(session.opened, op.slideIndex)
+      // The transaction already resolved inherited styles for the new levels.
       return rebuildSlide(session, op.slideIndex)
     }
     let rendered = rebuildSlide(session, op.slideIndex)

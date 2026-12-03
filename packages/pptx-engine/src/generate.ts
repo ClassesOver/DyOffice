@@ -195,10 +195,15 @@ export function patchParagraphPPrXml(paraXml: string, p: Paragraph, which: PPrDi
   if (which.rtl) setPPrAttr('rtl', p.rtl != null ? (p.rtl ? '1' : '0') : undefined)
   if (which.level) setPPrAttr('lvl', p.level ? String(p.level) : undefined)
   if (which.indents) {
-    setPPrAttr('marL', p.marL != null ? String(clampInt(p.marL, 0, 51206400)) : undefined)
+    // Inherited margins must continue to resolve against the new list level.
+    const explicit = p.pPrExplicit
+    setPPrAttr(
+      'marL',
+      (!explicit || explicit.marL) && p.marL != null ? String(clampInt(p.marL, 0, 51206400)) : undefined,
+    )
     setPPrAttr(
       'indent',
-      p.indent != null ? String(clampInt(p.indent, -51206400, 51206400)) : undefined,
+      (!explicit || explicit.indent) && p.indent != null ? String(clampInt(p.indent, -51206400, 51206400)) : undefined,
     )
   }
 

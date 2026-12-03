@@ -1352,6 +1352,64 @@ test('PowerPoint previews a Bezier control drag on an imported freeform without 
  await expect.poll(pixel).toEqual([0,136,68])
 })
 
+test('PowerPoint ribbon indentation immediately resolves inherited list styles and keeps the shape selected',{timeout:90_000},async t=>{
+ const source=await JSZip.loadAsync(await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)))
+ const part='ppt/slides/slide1.xml',xml=await source.file(part).async('string')
+ const levels='<a:lstStyle><a:lvl1pPr marL="342900" indent="-228600"><a:buChar char="•"/><a:defRPr sz="2400"/></a:lvl1pPr>'+
+  '<a:lvl2pPr marL="914400" indent="-228600"><a:buChar char="–"/><a:defRPr sz="1600"/></a:lvl2pPr></a:lstStyle>'
+ source.file(part,xml.replace('<a:lstStyle/>',levels))
+ const {page,f,id,file,original}=await openPresentation(t,await source.generateAsync({type:'nodebuffer'}))
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30_000})
+ const read=()=>page.evaluate(async()=>{
+  const [slide]=await window.slidesApi.getRenderSlides(),shape=slide.nodes.find(n=>n.durableId==='e_904989a1')
+  const runs=shape.text.lines[0].runs,body=runs.find(r=>!r.isBullet)
+  return {marker:runs.find(r=>r.isBullet)?.text,size:body.fontSizePx,x:body.x}
+ })
+ const initial=await read()
+ assert.equal(initial.marker,'•')
+ const slide=await page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0])
+ const box=slide.nodes.find(n=>n.durableId==='e_904989a1').box
+ const {point}=await shapeCanvas(page,slide,box),inside=point(.3,.4)
+ await page.mouse.click(inside.x,inside.y)
+ await page.getByRole('button',{name:'Paragraph',exact:true}).click()
+ const increase=page.getByRole('button',{name:'Increase Indent',exact:true}),decrease=page.getByRole('button',{name:'Decrease Indent',exact:true})
+ await increase.click()
+ await expect.poll(async()=>(await read()).marker).toBe('–')
+ const nested=await read()
+ assert.ok(nested.size<initial.size)
+ assert.ok(nested.x>initial.x)
+ await decrease.click()
+ await expect.poll(read).toEqual(initial)
+ await increase.click()
+ await expect.poll(read).toEqual(nested)
+ await page.keyboard.press('Escape')
+ await page.keyboard.press('Control+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+ await expect.poll(revision).not.toBe(file.file.revision)
+ const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ const shape=(await saved.file(part).async('string')).match(/<p:sp>.*?<\/p:sp>/s)[0]
+ assert.ok(shape.includes(levels))
+ assert.match(shape,/<a:pPr[^>]* lvl="1"/)
+ await page.reload()
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30_000})
+ assert.deepEqual(await read(),nested)
+ const nestedRevision=await revision()
+ await page.mouse.dblclick(inside.x,inside.y)
+ const editor=page.locator('.slide-text-editor')
+ await expect(editor).toBeFocused()
+ await page.keyboard.press('End')
+ await page.keyboard.press('Shift+Tab')
+ await page.keyboard.press('Escape')
+ await expect(editor).toHaveCount(0)
+ await expect.poll(read).toEqual(initial)
+ await page.keyboard.press('Control+s')
+ await expect.poll(revision).not.toBe(nestedRevision)
+ const promoted=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,await revision()))
+ const paragraph=(await promoted.file(part).async('string')).match(/<a:p>.*?<\/a:p>/s)[0]
+ assert.doesNotMatch(paragraph,/<a:pPr[^>]* (?:lvl|marL|indent)=/)
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+})
+
 test('PowerPoint canvas edit fits a right-aligned nowrap title and saves its anchored bounds',{timeout:90_000},async t=>{
  const zip=await JSZip.loadAsync(await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)))
  const part='ppt/slides/slide1.xml',xml=await zip.file(part).async('string')

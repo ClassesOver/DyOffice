@@ -150,3 +150,25 @@ it('keeps a right-aligned autofit title anchored across edit, save and undo', as
   call('slides:undo')
   expect(session.opened.deck.slides[0]!.elements[0]!.transform.offset).toEqual(bounds)
 })
+
+it('keeps the same selection usable for consecutive list level changes', async () => {
+  addElement(session.opened.deck.slides[0]!, {
+    kind: 'textbox', offset: { x: 0, y: 0, cx: 1800000, cy: 800000 },
+    paragraphs: [{ runs: [{ text: 'Selected item' }] }],
+  })
+  session.opened = await openPptx(await savePptx(session.opened))
+  const sourceIds = [session.opened.deck.slides[0]!.elements[0]!.id]
+  const changeLevel = (indentDelta: number) =>
+    call('slides:set-element-paragraph-format', { slideIndex: 0, sourceIds, indentDelta })
+  const level = () => {
+    const selected = session.opened.deck.slides[0]!.elements.find(el => el.id === sourceIds[0])
+    if (selected?.type !== 'text' || !selected.text) throw Error('Selected list item was lost')
+    return selected.text.paragraphs[0]!.level ?? 0
+  }
+  expect(changeLevel(1)).toBeTruthy()
+  expect(level()).toBe(1)
+  expect(changeLevel(-1)).toBeTruthy()
+  expect(level()).toBe(0)
+  call('slides:undo')
+  expect(level()).toBe(1)
+})

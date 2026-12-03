@@ -26,6 +26,8 @@ PowerPoint 网页版按桌面插入坐标保存对象。Chromium 在宽屏幻灯
 
 网页与 PC 共用 PowerPoint 文本自动适应的回写逻辑。Chromium 在画布上将右对齐、不换行的标题改为 “Net sales”，文本框宽高随内容缩小，保存的右边缘坐标与原文件精确一致，重开后的边界与保存前相同。原生会话另验证了九行标题自动增高、固定文本框写入缩字比例，以及编辑后在同批移动页面、撤销和重做。另一页的 XML 与历史原件均经核对。PC 主进程用例复验了右对齐标题缩短后的右边缘、保存和撤销。[桌面编辑回归](../../../apps/slides/tests/slide-lifecycle-dirty.test.ts) [画布编辑与保存重开回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [自动适应事务回归](../../../apps/web/test/native-slides/session-host.test.mjs)
 
+在 Web PowerPoint 的“段落”面板连续增减缩进，文本框保持选中，画布立即切换列表级别对应的项目符号、字号和左边距。Chromium 验证了从一级圆点切到二级短横线、保存重开、在文本编辑框内按 Shift+Tab 回到一级，成品 XML 继续从列表样式继承边距。原生会话还覆盖组合内的文本、同批移页、撤销和重做，单独设置字号的文字保留原值。PC 主进程用同一选区连续调整两次并撤销。[浏览器缩进回归](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [组合文本回归](../../../apps/web/test/native-slides/session-host.test.mjs) [PC 选区回归](../../../apps/slides/tests/slide-lifecycle-dirty.test.ts)
+
 PowerPoint 网页版在文本框中使用“开始 → 段落 → 图片”时，可以将本地图片用作当前段落的项目符号。Chromium 在三段正文的中间一段选择超过 256 KiB 的 4∶1 PNG，换成 1∶4 窄图，再换回宽图。窄图沿用段落悬挂缩进，宽图为首行正文留出完整图宽。宽图即时预览和重开后的编辑框分别与幻灯片画布布局相比，图宽、图高及首行占位的差值均小于 0.1 像素。保存后按该段的图片关系读取 PPTX 媒体部件，逐字节核对了原图。重开后修改该段文字并再次保存、重开，图片仍随该段显示，两侧均为普通段落。工作区原 PPTX 修订的字节也已核对。[浏览器选择图片与保存重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [媒体校验与成品检查](../../../apps/web/test/native-slides/session-host.test.mjs)
 
 PowerPoint 文本框编辑时可用“开始 → 段落”分别设置各段的项目符号。Chromium 在三段正文中依次给前两段选择空心圆和对勾。保存的 PPTX 将第一段记录为 Courier New 的 `o`、第二段记录为 Wingdings 的 `ü`，第三段保持普通正文。重开后核对了排版使用的字体、对应的符号编码和原修订的字节。横排和竖排的专项回归还验证了符号可单独使用 Courier New 和 75% 字号。[浏览器保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [文本布局](../../../packages/pptx-render/tests/text-layout.test.ts)

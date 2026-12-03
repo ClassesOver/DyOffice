@@ -105,6 +105,45 @@ test('text autofit writes the final shape bounds and shrink scale to the moved s
  assert.deepEqual(redone.slides[1],edited)
 })
 
+test('a grouped list refreshes its inherited level on the final page and preserves live edit targets',async t=>{
+ const zip=await JSZip.loadAsync(await bytes()),part='ppt/slides/slide1.xml'
+ const xml=await zip.file(part).async('string')
+ const list='<a:lstStyle><a:lvl1pPr marL="342900" indent="-228600"><a:buChar char="•"/><a:defRPr sz="2400"/></a:lvl1pPr>'+
+  '<a:lvl2pPr marL="914400" indent="-228600"><a:buChar char="–"/><a:defRPr sz="1600"/></a:lvl2pPr></a:lstStyle>'
+ zip.file(part,xml.replace('<a:lstStyle/>',list).replace('<a:t>Acceptance title</a:t></a:r>',
+  '<a:t>Headline</a:t></a:r><a:r><a:rPr sz="3000"/><a:t>Override</a:t></a:r>'))
+ const session=await openIsolatedPptxSession({fileId:'list-levels',revision:'r1',bytes:await zip.generateAsync({type:'uint8array'})},{timeoutMs:60000,unsafeTestOnly:true})
+ t.after(()=>session.close())
+ const grouped=await session.apply(0,[{op:'groupElements',target:{slide:0},els:['e_904989a1','e_eb117e0a']}])
+ assert.equal(grouped.transaction.applied,true)
+ const before=await session.renderAll(1),group=before[0].nodes.find(n=>n.type==='group'),child=group.children[0]
+ const format={op:'setParagraphFormat',target:{slide:0,el:child.sourceId},group:group.sourceId,format:{indentDelta:1}}
+ const failed=await session.apply(1,[format,{...format,target:{slide:0,el:'missing-child'}}])
+ assert.equal(failed.transaction.applied,false)
+ assert.deepEqual(await session.renderAll(1),before)
+ const applied=await session.apply(1,[format,{op:'moveSlide',target:{slide:0},to:1}])
+ assert.equal(applied.transaction.applied,true)
+ const page=await session.render(2,1)
+ const moved=page.nodes.find(n=>n.sourceId===group.sourceId)?.children.find(n=>n.sourceId===child.sourceId)
+ assert.ok(moved)
+ const runs=node=>node.text.lines.flatMap(line=>line.runs)
+ const font=(node,text)=>runs(node).find(run=>run.text===text).fontSizePx
+ assert.equal(runs(moved).find(run=>run.isBullet).text,'–')
+ assert.ok(font(moved,'Headline')<font(child,'Headline'))
+ assert.equal(font(moved,'Override'),font(child,'Override'))
+ assert.deepEqual((await session.undo(2)).slides,before)
+ assert.deepEqual((await session.redo(3)).slides[1],page)
+ const promote=await session.apply(4,[{op:'setText',group:group.sourceId,target:{slide:1,el:child.sourceId},
+  paragraphs:[{level:0,runs:[{text:'Headline'},{text:'Override'}]}]}])
+ assert.equal(promote.transaction.applied,true)
+ const promoted=(await session.render(5,1)).nodes.find(n=>n.sourceId===group.sourceId).children[0]
+ assert.equal(runs(promoted).find(run=>run.isBullet).text,'•')
+ assert.equal(font(promoted,'Headline'),font(child,'Headline'))
+ assert.equal(runs(promoted).find(r=>r.text==='Headline').x,runs(child).find(r=>r.text==='Headline').x)
+ const saved=await JSZip.loadAsync((await session.exportBytes(5)).bytes)
+ assert.equal(await saved.file('ppt/slides/slide2.xml').async('string'),await zip.file('ppt/slides/slide2.xml').async('string'))
+})
+
 test('isolated AI history batches restore the exact pre-run deck and remain undoable',async t=>{
  const session=await openIsolatedPptxSession({fileId:'f-ai-history',revision:'r-1',bytes:await bytes()},{timeoutMs:60000,unsafeTestOnly:true})
  t.after(()=>session.close())
