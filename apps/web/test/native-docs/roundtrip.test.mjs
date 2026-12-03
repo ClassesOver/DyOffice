@@ -911,6 +911,37 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   assert.equal((await f.files.listFiles(f.alice.token)).files.length,9)
 })
 
+test('Word mail merge downloads a portable ZIP with distinct letters for duplicate recipient names',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f,id=f.opened.file.fileId
+  const stem='CON.'+'报'.repeat(78)+'📈'
+  await f.files.renameFile(f.alice.token,id,stem+'季度.docx')
+  await page.goto(f.origin+'/native-docx/?fileId='+id)
+  const editor=page.locator('.tiptap.doc-page[contenteditable="true"]').first()
+  await expect(editor).toBeVisible({timeout:30000})
+  await editor.click()
+  await page.getByRole('button',{name:'Mailings',exact:true}).click()
+  await page.getByRole('button',{name:'Start Mail Merge',exact:true}).click()
+  const panel=page.locator('.modal-mailmerge')
+  await panel.getByRole('button',{name:/Select Recipient List/}).click()
+  const picker=page.getByRole('dialog',{name:'Select a recipient list',exact:true})
+  const [chooser]=await Promise.all([page.waitForEvent('filechooser'),picker.getByRole('button',{name:'Choose local file…',exact:true}).click()])
+  await chooser.setFiles({name:'recipients.csv',mimeType:'text/csv',buffer:Buffer.from('Name,Code\nNUL.team,West\nNUL.team,East')})
+  await panel.getByRole('button',{name:'Code',exact:true}).click()
+  await panel.getByRole('radio',{name:'One document per record'}).check()
+  await panel.getByRole('button',{name:'Finish & Merge',exact:true}).click()
+  const output=page.getByRole('dialog',{name:'Save a copy to your workspace',exact:true})
+  const [download]=await Promise.all([page.waitForEvent('download'),output.getByRole('button',{name:'Download merge output',exact:true}).click()])
+  assert.equal(download.suggestedFilename(),'_'+stem+'-merged.zip')
+  const path=join(f.directory,download.suggestedFilename())
+  await download.saveAs(path)
+  const zip=await JSZip.loadAsync(await readFile(path))
+  assert.deepEqual(Object.keys(zip.files),['_NUL.team.docx','_NUL.team-2.docx'])
+  for(const [name,code] of [['_NUL.team.docx','West'],['_NUL.team-2.docx','East']]){
+    const letter=await JSZip.loadAsync(await zip.file(name).async('nodebuffer'))
+    assert.ok((await letter.file('word/document.xml').async('string')).includes(code))
+  }
+})
+
 test('Web Word compares an unsaved draft with a local DOCX without changing either file',{timeout:120000},async t=>{
   const f=await fixture(t),{page}=f
   async function comparisonDoc(paragraphs){

@@ -1,7 +1,7 @@
 import type { MergeDataSource, MergeOutputRequest, MergeOutputResponse } from '../../../docs/src/shared/ipc'
 import { BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES, mergeSourceFromRows } from '../../../docs/src/shared/merge-data'
 import { csvRows, decodeCsvBuffer, sniffDelimiter } from '@genoffice/xlsx-gateway/gateway/csv-import'
-import { browserFileName, downloadBrowserFile } from './browser-download'
+import { browserExportStem, browserFileName, downloadBrowserFile } from './browser-download'
 import { createPdfExtraction } from './pdf-extraction'
 
 export const MAIL_MERGE_SOURCE_MAX_BYTES = 16 * 1024 * 1024
@@ -124,6 +124,10 @@ export function createMailMergeWorkspaceOutput(options: Parameters<typeof create
   }
 }
 
+function mergeDownloadName(stem: string, suffix: string): string {
+  return browserExportStem(stem, 'document', suffix) + suffix
+}
+
 export async function downloadMailMerge(
   request: MergeOutputRequest,
   templateName: string,
@@ -134,7 +138,7 @@ export async function downloadMailMerge(
   if (!files.length) return { ok:false }
   if (request.mode === 'single' || request.mode === 'labels') {
     const file = files[0]!
-    const name = file.name
+    const name = mergeDownloadName(file.name.slice(0, -5), '.docx')
     downloadBrowserFile(new Blob([file.data], {type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}), name)
     return { ok:true, path:name, count:1 }
   }
@@ -144,14 +148,14 @@ export async function downloadMailMerge(
   const used = new Set<string>()
   for (const file of files) {
     const stem = file.name.slice(0, -5)
-    let entry = file.name
-    for (let i = 2; used.has(entry.toLowerCase()); i++) entry = `${stem}-${i}.docx`
+    let entry = mergeDownloadName(stem, '.docx')
+    for (let i = 2; used.has(entry.toLowerCase()); i++) entry = mergeDownloadName(stem, `-${i}.docx`)
     zip.file(entry, file.data)
     used.add(entry.toLowerCase())
   }
   const archive = await zip.generateAsync({type:'blob',compression:'STORE'})
   signal.throwIfAborted()
-  const name = browserFileName(templateName.replace(/\.docx$/i, ''), 'document') + '-merged.zip'
+  const name = mergeDownloadName(templateName.replace(/\.docx$/i, ''), '-merged.zip')
   downloadBrowserFile(archive, name)
   return { ok:true, path:name, count:files.length }
 }
