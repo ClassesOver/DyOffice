@@ -50,6 +50,28 @@ test('PDF assistant shows the attached picture before and after sending the mess
  expect(f.host.querySelector('.shared-assistant-file-list')).toBeNull()
 })
 
+test('PDF assistant accepts a multi-file drop and leaves plain text drops to the input',async()=>{
+ const f=fixture()
+ const files=['first.txt','second.txt'].map(name=>new File([name],name))
+ const addAttachmentFiles=vi.fn(async(incoming:File[])=>({
+  accepted:incoming.map(file=>({path:file.name,name:file.name,ext:'txt',sizeBytes:file.size})),rejected:[],
+ }))
+ const assistant={...(f.assistant as object),api:{skillsList:async()=>[],addAttachmentFiles}} as never
+ await act(async()=>f.root.render(h(SharedEditorAssistant,{assistant,lang:'en'})))
+ const input=f.host.querySelector('textarea')!
+ const drop=(types:string[],files:File[])=>{
+  const event=new Event('drop',{bubbles:true,cancelable:true})
+  Object.defineProperty(event,'dataTransfer',{value:{types,files}})
+  return input.dispatchEvent(event)
+ }
+ expect(drop(['text/plain'],[])).toBe(true)
+ expect(addAttachmentFiles).not.toHaveBeenCalled()
+ await act(async()=>{expect(drop(['Files'],files)).toBe(false)})
+ expect(addAttachmentFiles).toHaveBeenCalledWith(files)
+ expect(Array.from(f.host.querySelectorAll('.shared-assistant-file-list button'),button=>button.getAttribute('aria-label')))
+  .toEqual(['Remove attachment first.txt','Remove attachment second.txt'])
+})
+
 test('shared chat shows the final reply without an execution card and preserves tool results',async()=>{
  const f=fixture(),onLocalEditDone=vi.fn()
  const output=JSON.stringify({items:[

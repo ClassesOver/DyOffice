@@ -27,6 +27,7 @@ export function resolveTurnImageAttachment(reference:string,signal?:AbortSignal)
 export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onPresetHandled,widthKey,onMovePanel,onLocalEditDone,assistantNav,imageAttachmentReferences=false}:{assistant:Assistant;lang:'zh'|'en';context?:string;dock?:{collapsed:boolean;setCollapsed(value:boolean):void};preset?:AssistantPreset|null;onPresetHandled?:(preset:AssistantPreset)=>void;widthKey?:string;onMovePanel?:(side:AiPanelSide)=>Promise<AiPanelPrefs>;onLocalEditDone?:()=>void;assistantNav?:MarkdownNav;imageAttachmentReferences?:boolean}){
  const [items,setItems]=useState<ChatItem[]>([]),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
  const [files,setFiles]=useState<DraftFile[]>([]),[attaching,setAttaching]=useState(false)
+ const [dragOver,setDragOver]=useState(false)
  const [skills,setSkills]=useState<string[]>([]),[readingSkills,setReadingSkills]=useState(false)
  const pendingSkills=useRef<AbortController|undefined>(undefined),draftVersion=useRef(0)
  const chatVersion=useRef(0)
@@ -337,7 +338,24 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
  </>
  return <div ref={focusRoot} className={`ai-dock shared-assistant-dock${collapsed?' collapsed':''}${collapsed&&!railEnabled?' ai-dock-off':''}${resizing?' ai-panel-resizing':''}`} style={widthKey?{'--ai-panel-width':`${width}px`} as CSSProperties:undefined}>
   <button ref={railRef} type="button" className="ai-rail" hidden={!collapsed||!railEnabled} aria-label={lang==='zh'?'展开 AI 助手':'Expand AI assistant'} onClick={()=>changeCollapsed(false)}><GensparkMark size={22}/></button>
-  <section hidden={collapsed} className="shared-editor-assistant ai-panel" aria-label={lang==='zh'?'Office 助手':'Office assistant'}>
+  <section hidden={collapsed} className={`shared-editor-assistant ai-panel${dragOver?' ai-panel-dragover':''}`} aria-label={lang==='zh'?'Office 助手':'Office assistant'}
+   onDragOver={event=>{
+    if(!event.dataTransfer.types.includes('Files'))return
+    event.preventDefault();event.stopPropagation()
+    const available=!busy&&!readingSkills&&!attaching
+    event.dataTransfer.dropEffect=available?'copy':'none'
+    setDragOver(available)
+   }}
+   onDragLeave={event=>{
+    if(!(event.relatedTarget instanceof Node)||!event.currentTarget.contains(event.relatedTarget))setDragOver(false)
+   }}
+   onDrop={event=>{
+    setDragOver(false)
+    const dropped=Array.from(event.dataTransfer.files)
+    if(!dropped.length)return
+    event.preventDefault();event.stopPropagation()
+    void attach(()=>assistant.api.addAttachmentFiles(dropped))
+   }}>
   <header className="shared-editor-assistant-head ai-panel-header"><span className="ai-panel-title"><GensparkMark size={22}/>{lang==='zh'?'AI 助手':'AI Assistant'}</span><div className="ai-panel-header-actions">
    {onMovePanel&&<AiPanelSideButton lang={lang} onMove={onMovePanel}/>}
    {(items.length>0||hasFileHistory)&&<button type="button" className="ai-header-btn" onClick={newChat} data-tip={newChatLabel} aria-label={newChatLabel}><IconNewChat size={16}/></button>}

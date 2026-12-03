@@ -195,10 +195,20 @@ test('native PDF inserts and replaces from current image attachments without fet
  const assistant=page.locator('.shared-editor-assistant')
  for(const [index,[,,image,stale]] of steps.entries()){
   if(image){
-   await assistant.locator('.ai-plus-btn').click()
-   const chooser=page.waitForEvent('filechooser')
-   await assistant.getByRole('menuitem',{name:'添加文件',exact:true}).click()
-   await (await chooser).setFiles({name:'sample.png',mimeType:'image/png',buffer:image})
+   if(index===0){
+    const dropped=await assistant.evaluate((panel,bytes)=>{
+     const transfer=new DataTransfer()
+     transfer.items.add(new File([new Uint8Array(bytes)],'sample.png',{type:'image/png'}))
+     const dispatch=type=>panel.dispatchEvent(new DragEvent(type,{dataTransfer:transfer,bubbles:true,cancelable:true}))
+     return [dispatch('dragover'),dispatch('drop')]
+    },Array.from(image))
+    assert.deepEqual(dropped,[false,false],'the assistant accepts the file drop and prevents browser navigation')
+   }else{
+    await assistant.locator('.ai-plus-btn').click()
+    const chooser=page.waitForEvent('filechooser')
+    await assistant.getByRole('menuitem',{name:'添加文件',exact:true}).click()
+    await (await chooser).setFiles({name:'sample.png',mimeType:'image/png',buffer:image})
+   }
    await expect(assistant.getByRole('button',{name:'移除附件 sample.png',exact:true})).toBeVisible()
   }
   await assistant.getByRole('textbox',{name:'消息',exact:true}).fill('Use image attachment '+index)
