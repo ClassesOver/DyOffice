@@ -9975,6 +9975,7 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
                   t={t}
                   result={compareResult}
                   otherName={comparison?.name ?? null}
+                  openPageCount={pageCount}
                   busy={compareBusy}
                   onPick={() => void runCompare()}
                   onSwap={() => setCompareSwapped(swapped => !swapped)}

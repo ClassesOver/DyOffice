@@ -5110,7 +5110,11 @@ button {
   font: inherit;
 }
 
-.pdf-compare-row:hover {
+.pdf-compare-row:disabled {
+  cursor: default;
+}
+
+.pdf-compare-row:enabled:hover {
   background: var(--hover);
 }
 

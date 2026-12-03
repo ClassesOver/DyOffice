@@ -77,6 +77,8 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 ### 其他定向复验
 
+Chromium 比较一页原件与两页对照 PDF，第 1 页差异可跳转，第 2 页的文字差异可读。交换新旧后，第 2 页的增删方向随之更新，跳转仍禁用。[页数不同的 PDF 比较](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
+
 PDF 比较在读取工作区文件期间也可交换新旧方向。Chromium 暂停文件响应并交换方向，恢复读取后显示删除一行，再次交换显示新增一行。比较面板采用选中文件的最新名称，内容请求锁定到已确认的修订，比较期间没有发出写入请求。[工作区 PDF 比较回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
 
 PDF 标签页改名后，从“PDF Converter”导出的 PNG 和 JPG 压缩包使用新名称，包内图片保留新名称和页码。Chromium 在包含中文及 emoji 的长文件名下核对了两种格式的三个图片文件名、旋转后尺寸和页面颜色。[逐页图片导出回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
