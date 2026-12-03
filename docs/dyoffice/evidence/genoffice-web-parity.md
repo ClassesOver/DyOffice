@@ -12,6 +12,8 @@
 
 ## 四格式核心保存与重开复验
 
+Excel 助手处理上一条消息时，用户可选中 A2:B3、附上文件和技能，再按 Enter 将问题排队。Chromium 使用 Node 工作簿引擎和模拟模型响应，入队后改选 A1:B2 并输入下一条草稿。排队请求仍包含 A2:B3 和所选技能正文，消息显示原选区及附件名称，输入框保留下一条草稿。[Excel 排队消息回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)
+
 Excel 助手发送失败后，点击失败消息的“重试”会沿用原消息的选区。Chromium 分别在选中 A2:B3 和无范围引用时发送消息，模拟连接失败，再改选 A1:B2 并重试。两次重试的模型请求分别保留 A2:B3 和无范围引用，文件修订号保持一致。[Excel 选区重试回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)
 
 Word、Excel 和 PowerPoint 的文件聊天记录可恢复发送消息时的选区。Chromium 分别选中 Word 正文、Excel 的 A2:B3 和幻灯片上的圆角矩形，发送消息后逐项核对服务器记录，以及刷新前后用户消息上的引用。Word 保留选区标签和文字摘录，Excel 与 PowerPoint 保留范围或对象标签。三个文件的修订号均保持一致。[三格式聊天记录回归](../../../apps/web/test/local-browser/office-new-chat.test.mjs)

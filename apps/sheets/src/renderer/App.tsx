@@ -210,7 +210,7 @@ import {
   type FrozenSelection,
   type SheetsSkillDeps,
 } from './ai/tools'
-import { scopeLabel, type AiChatMessage } from './ai/AiChatPanel'
+import { scopeLabel, type AiChatMessage, type QueuedSheetDraft } from './ai/AiChatPanel'
 import { pruneFailedExchange } from './ai/retry-prune'
 import { parseSheetNavHref } from './ai/sheet-nav'
 import {
@@ -4517,10 +4517,11 @@ export function App({
     overrideInstruction?: string,
     overrideAttachments?: readonly AttachmentMeta[],
     retryIndex?: number,
-  ): void {
-    if (hostRef.current?.readOnly || hostRef.current?.assistantAvailable === false) return
+    queued?: QueuedSheetDraft,
+  ): boolean {
+    if (hostRef.current?.readOnly || hostRef.current?.assistantAvailable === false) return false
     const instruction = (overrideInstruction ?? prompt).trim()
-    if (!instruction || aiBusy || harnessResumeRef.current) return
+    if (!instruction || aiBusy || runStartingRef.current || agentLoopRef.current?.busy || harnessResumeRef.current) return false
     runToolsRef.current = []
     runUsageRef.current = undefined
     // The message consumes the composer attachments: they ride along (echoed on the
@@ -4528,8 +4529,8 @@ export function App({
     // Retry passes the failed message's original set instead.
     const sentAtts = overrideAttachments ?? attachmentsRef.current
     // skills ride with this one message only: the chips clear like attachments do
-    const sentSkills = overrideInstruction ? [] : attachedSkillsRef.current
-    if (sentSkills.length > 0) setAttachedSkills([])
+    const sentSkills = queued?.skills ?? (overrideInstruction ? [] : attachedSkillsRef.current)
+    if (!overrideInstruction && sentSkills.length > 0) setAttachedSkills([])
     const agentConfigured = isAgentConfigured()
     // Retry re-sends in place: drop the failed bubble and its error reply instead
     // of stacking a "Not sent" duplicate above the resent copy.
@@ -4541,7 +4542,7 @@ export function App({
     // write is skipped while the chat refs are still resolving, so re-issue it
     // then instead of dropping the question from the stored transcript.
     // a retry quotes what the failed message quoted; a fresh send the live scope runAgent freezes for the run
-    const selection = retryIndex !== undefined ? chat[retryIndex]?.selection ?? null : aiScopeDismissed ? null : aiScope
+    const selection = queued ? queued.selection : retryIndex !== undefined ? chat[retryIndex]?.selection ?? null : aiScopeDismissed ? null : aiScope
     const scope = retryIndex !== undefined ? chat[retryIndex]?.scope :
       selection ? { label: scopeLabel(selection.a1, selection.columns ?? null, t) } : undefined
     const persisted =
@@ -4558,25 +4559,26 @@ export function App({
     })
     if (!overrideInstruction) setPrompt('')
     // the deterministic path consumes the composer too — the bubble already echoes the set
-    if (!overrideAttachments && sentAtts.length > 0) {
+    if (sentAtts.length > 0) {
       const seen = new Set(sentAttachmentsRef.current.map((a) => a.path))
       sentAttachmentsRef.current = [
         ...sentAttachmentsRef.current,
         ...sentAtts.filter((a) => !seen.has(a.path)),
       ]
-      setAttachments([])
+      if (!overrideAttachments) setAttachments([])
     }
     // real LLM configured → let the agent read context and propose operations;
     // otherwise fall back to the local, deterministic regex planner
     // (kept for offline use and for the fixed micro-DSL it still supports).
     if (agentConfigured) {
       runAgent(instruction, sentAtts, sentSkills, undefined, undefined, overrideInstruction === undefined ? prompt : undefined, {selection,scope})
-      return
+      return true
     }
     const outcome = runDeterministicPlan(instruction)
     setMessage(outcome.text)
     appendChat({ role: 'assistant', text: outcome.text, tools: [], isError: outcome.isError })
     persistChatMessage('assistant', outcome.text)
+    return true
   }
 
   /// AI edits on imported workbooks preview against the live sheet, then
@@ -6761,6 +6763,12 @@ export function App({
         onRemoveAttachment={handleRemoveAttachment}
         onPromptChange={setPrompt}
         onSend={handleSend}
+        takeQueuedDraft={() => {
+          const draft = {attachments, skills: attachedSkills, selection: aiScopeDismissed ? null : aiScope}
+          setAttachments([])
+          setAttachedSkills([])
+          return draft
+        }}
         onStop={handleStopAgent}
         onNewChat={handleNewChat}
         onUndo={handleUndo}

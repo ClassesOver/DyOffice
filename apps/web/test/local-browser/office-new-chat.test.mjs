@@ -29,6 +29,55 @@ function selectGridRange(page,address){
  },address)
 }
 
+async function verifyQueuedGridDraft(page,panel,composer){
+ const requests=[]
+ const skill={name:'excel-queue',description:'Excel workbook analysis',body:'QUEUE-SKILL-INSTRUCTION'}
+ const list=route=>route.fulfill({json:[skill]})
+ const detail=route=>route.fulfill({json:skill})
+ await page.route('**/api/v1/skills',list)
+ await page.route('**/api/v1/skills/excel-queue',detail)
+ let release
+ const hold=new Promise(resolve=>{release=resolve})
+ const simulate=async route=>{
+  requests.push(route.request().postDataJSON().request.messages.findLast(m=>m.role==='user').text)
+  if(requests.length===1)await hold
+  await route.fulfill({contentType:'text/event-stream',body:'event: delta\ndata: {"text":"Queue reply"}\n\nevent: done\ndata: {}\n\n'})
+ }
+ await page.route('**/api/v1/ai/turns',simulate)
+ try{
+  await composer.fill('First running question')
+  await composer.press('Enter')
+  await expect.poll(()=>requests.length).toBe(1)
+  await selectGridRange(page,'A2:B3')
+  await panel.locator('.ai-plus-btn').click()
+  const picker=page.waitForEvent('filechooser')
+  await page.getByRole('menuitem',{name:'添加文件'}).click()
+  await (await picker).setFiles({name:'queue.txt',mimeType:'text/plain',buffer:Buffer.from('Queue attachment')})
+  await expect(panel.locator('.ai-attachments')).toContainText('queue.txt')
+  await panel.locator('.ai-plus-btn').click()
+  await page.getByRole('menuitem',{name:'技能'}).click()
+  await page.getByRole('menuitemcheckbox',{name:/excel-queue/}).click()
+  await page.getByRole('menuitemcheckbox',{name:/excel-queue/}).press('Escape')
+  await composer.fill('Queued question')
+  await composer.press('Enter')
+  await expect(composer).toHaveValue('')
+  await selectGridRange(page,'A1:B2')
+  await composer.fill('Unsent next question')
+  release()
+  await expect.poll(()=>requests.length).toBe(2)
+  assert.match(requests[1],/QUEUE-SKILL-INSTRUCTION/)
+  await expect(panel.locator('.ai-msg-user').filter({hasText:'Queued question'})).toContainText('queue.txt')
+  assert.match(requests[1],/User selection: A2:B3/)
+  await expect(panel.locator('.ai-msg-user').filter({hasText:'Queued question'}).locator('.ai-msg-scope')).toContainText('A2:B3')
+  await expect(composer).toHaveValue('Unsent next question')
+ }finally{
+  release()
+  await page.unroute('**/api/v1/ai/turns',simulate)
+  await page.unroute('**/api/v1/skills',list)
+  await page.unroute('**/api/v1/skills/excel-queue',detail)
+ }
+}
+
 test('Word, Sheets and Slides can start a fresh chat after restoring file history',{timeout:120000},async t=>{
  const origin='http://127.0.0.1:43691',f=await fileFixture(t,{origin,buildApp:false})
  const keyring={activeKeyId:'fixture',keys:{fixture:new Uint8Array(32).fill(42)}}
@@ -160,6 +209,7 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
       await expect(retry).toHaveCount(0)
      }finally{await page.unroute('**/api/v1/ai/turns',simulate)}
     }
+    await verifyQueuedGridDraft(page,panel,composer)
    }
    assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
   })

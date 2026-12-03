@@ -83,7 +83,7 @@ import type {
   WorkbookConnection as QueryConnection,
   WorkbookQueriesResult,
 } from '../shared/desktop-api'
-import { AiChatPanel, type AiChatMessage } from './ai/AiChatPanel'
+import { AiChatPanel, type AiChatMessage, type QueuedSheetDraft } from './ai/AiChatPanel'
 import { AiSelectionAsk } from './ai/AiSelectionAsk'
 import type { SelectionAskAnchor } from './ai/selection-ask'
 import {
@@ -278,7 +278,9 @@ interface ExcelShellProps {
     instruction?: string,
     attachments?: readonly AttachmentMeta[],
     retryIndex?: number,
-  ) => void
+    queued?: QueuedSheetDraft,
+  ) => boolean
+  readonly takeQueuedDraft: () => QueuedSheetDraft
   readonly onStop: () => void
   readonly onNewChat: () => void
   readonly onUndo: (steps?: number) => void
@@ -559,6 +561,7 @@ export function ExcelShell({
   onStop,
   onNewChat,
   onUndo,
+  takeQueuedDraft,
   aiScopeRange,
   aiScopeColumns,
   aiScopeLocked,
@@ -1089,11 +1092,8 @@ export function ExcelShell({
           sessionUsage={sessionUsage}
           onPromptChange={onPromptChange}
           onSend={onSend}
-          onSendQueued={(text, atts) => {
-            if (aiBusy) return false
-            onSend(text, atts)
-            return true
-          }}
+          takeQueuedDraft={takeQueuedDraft}
+          onSendQueued={(text, draft) => onSend(text, draft.attachments, undefined, draft)}
           onStop={onStop}
           onNewChat={onNewChat}
           onUndo={onUndo}
