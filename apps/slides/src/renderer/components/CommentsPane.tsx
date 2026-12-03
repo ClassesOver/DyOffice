@@ -6,6 +6,7 @@
  */
 import React, { useEffect, useMemo, useReducer, useRef } from 'react'
 import type { SlideComment } from '../../shared/ipc'
+import { useImeEnterGuard } from '@genoffice/ui'
 import { useI18n } from '../i18n/locale'
 import { IconComment, IconSidebarCollapse } from './icons'
 
@@ -70,6 +71,7 @@ export function CommentsPane({
   onCollapse,
 }: Props) {
   const { t, dateLocale } = useI18n()
+  const ime = useImeEnterGuard()
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
@@ -129,7 +131,13 @@ export function CommentsPane({
           value={draft.text}
           placeholder={t('paneCommentsPlaceholder')}
           onChange={(e) => draft.setText(e.target.value)}
+          onCompositionStart={ime.handleCompositionStart}
+          onCompositionEnd={ime.handleCompositionEnd}
           onKeyDown={(e) => {
+            if ((e.key === 'Enter' || e.key === 'Escape') && ime.isImeConfirm(e.nativeEvent)) {
+              e.stopPropagation()
+              return
+            }
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
               e.preventDefault()
               void draft.submit()
