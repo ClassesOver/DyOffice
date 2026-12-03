@@ -12,6 +12,12 @@
 
 ## 四格式核心保存与重开复验
 
+### PDF 预编译 worker 的保存与重开
+
+从 `1c9cfed8d` 重建 PDF 前端及编辑 worker，确认启动器选择 `dist-pdf-worker/pdf-edit-worker.mjs`。Chromium 和 PostgreSQL 下的四项复验通过：逐页保存 PNG/JPEG 并重试写入失败的页；同时保存旋转、墨迹、书签和表单控件删除；修改文字字体后重开并检查字体；对中英文扫描页运行 Tesseract，保存后验证文字可提取、四页渲染像素逐页一致。OCR 场景的助手使用模拟模型。[浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
+
+首次运行时，中文表单字段因缺少覆盖“张三”的字体返回 `PDF_TEXT_FONT_UNAVAILABLE`。安装 Web CI 所用的 `fonts-noto-cjk` 后，原用例在预编译 worker 中保存成功，重开读回字段值。表单、图片、文字、旋转及混合编辑等服务端定向用例共 42 项通过。[子进程表单回归](../../../apps/web/test/pdf-form-fields-isolated.test.mjs) [混合编辑回归](../../../apps/web/test/pdf-apply-ops-isolated.test.mjs)
+
 ### 首次保存时按所在文件夹分配标题
 
 在根目录已有同名文件时，将待命名的 PPTX、DOCX 和 XLSX 分别移动到子文件夹并保存。三种格式均能在子文件夹中使用“季度 汇报”作为文件名，第二份同标题文件才加上 `-2`。测试按第二份文件的已保存修订读回并核对字节，同时检查旧修订、手动命名的文件和普通导入文件不会触发自动改名。[首次保存命名回归](../../../apps/web/test/local-integration/office-auto-name.test.mjs)
