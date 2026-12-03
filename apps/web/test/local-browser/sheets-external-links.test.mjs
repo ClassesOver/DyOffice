@@ -409,25 +409,35 @@ for(const mode of modes)test(mode!=='node'
   await unlock()
   await expect.poll(async()=>(await readExternalCell()).value,{timeout:30000}).toBe(37)
  })
- if(mode==='hybrid')await t.test('refreshes a readable source while a password-protected sibling retains its cache',async()=>{
+ if(mode==='hybrid'||mode==='wasi')await t.test('refreshes a readable source alongside locked and damaged workbook sources',async()=>{
   const password='Protected source fixture'
   const ciphertext=Buffer.from(officeCrypto.encrypt(sourceBytes,{password}))
   const upload=await f.files.stageUpload(f.alice.token,{name:'Locked source.xlsx',size:ciphertext.length})
   await f.files.receiveUpload(f.alice.token,upload.uploadId,ciphertext,{password})
   const {file:locked}=await f.files.finishUpload(f.alice.token,upload.uploadId)
   const lockedTarget=origin+'/api/v1/files/'+locked.fileId+'/content?revision='+locked.revision
+  const incomplete=await JSZip.loadAsync(sourceBytes)
+  incomplete.remove('xl/styles.xml')
+  const damagedBytes=await incomplete.generateAsync({type:'nodebuffer'})
+  const {file:damaged}=await importFile(f,f.alice.token,damagedBytes,'Damaged catalog.xlsx')
+  const damagedTarget=origin+'/api/v1/files/'+damaged.fileId+'/content?revision='+damaged.revision
   const mixed=await JSZip.loadAsync(original)
-  const link2=link.replace('Link1','Link2'),rels2=linkRelationships.replace('Link1','Link2')
   const append=async(path,end,xml)=>mixed.file(path,(await mixed.file(path).async('string')).replace(end,xml+end))
-  await append(book,'</externalReferences>','<externalReference r:id="rIdExternal2"/>')
-  await append(bookRelationships,'</Relationships>',relationship.replace('External1','External2').replace('Link1','Link2'))
-  await append('[Content_Types].xml','</Types>',`<Override PartName="/${link2}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml"/>`)
-  mixed.file(link2,(await mixed.file(link).async('string')).replace('<v>84</v>','<v>96</v>'))
   const rels=await mixed.file(linkRelationships).async('string')
-  mixed.file(linkRelationships,rels.replace(externalTarget.replace('&','&amp;'),sourceTarget))
-  mixed.file(rels2,rels.replace(externalTarget.replace('&','&amp;'),lockedTarget))
+  const linkXml=await mixed.file(link).async('string')
+  const sourceRels=target=>rels.replace(externalTarget.replace('&','&amp;'),target)
+  mixed.file(linkRelationships,sourceRels(sourceTarget))
+  for(const [index,target,value] of [[2,lockedTarget,96],[3,damagedTarget,72]]){
+   const part=link.replace('Link1','Link'+index)
+   await append(book,'</externalReferences>',`<externalReference r:id="rIdExternal${index}"/>`)
+   await append(bookRelationships,'</Relationships>',relationship.replace('External1','External'+index).replace('Link1','Link'+index))
+   await append('[Content_Types].xml','</Types>',`<Override PartName="/${part}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml"/>`)
+   mixed.file(part,linkXml.replace('<v>84</v>',`<v>${value}</v>`))
+   mixed.file(linkRelationships.replace('Link1','Link'+index),sourceRels(target))
+  }
   const cached='<c r="I3"><f>[2]Catalog!$A$1</f><v>96</v></c>'
-  mixed.file(worksheet,(await mixed.file(worksheet).async('string')).replace(formula,formula+cached))
+  const combined='<c r="J3"><f>[1]Catalog!A1+[3]Catalog!A1</f><v>109</v></c>'
+  mixed.file(worksheet,(await mixed.file(worksheet).async('string')).replace(formula,formula+cached+combined))
   const bytes=await mixed.generateAsync({type:'nodebuffer'})
   const {file}=await importFile(f,f.alice.token,bytes,'Mixed sources.xlsx')
   await page.goto(origin+'/native-xlsx/?fileId='+file.fileId)
@@ -440,20 +450,24 @@ for(const mode of modes)test(mode!=='node'
    reopenedPanel.getByRole('button',{name:'Update Values',exact:true}).click(),
   ])
   assert.equal(preview.status(),200)
-  assert.deepEqual((await preview.json()).links.map(row=>[row.index,row.reachable]),[[1,true],[2,false]])
+  assert.deepEqual((await preview.json()).links.map(row=>[row.index,row.reachable]),[[1,true],[2,false],[3,false]])
   const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
   await expect.poll(head,{timeout:30000}).not.toBe(file.revision)
   const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await head()))
   const xml=await saved.file(worksheet).async('string')
   assert.ok(xml.includes(formula.replace('<v>84</v>','<v>37</v>')))
   assert.ok(xml.includes(cached))
-  assert.ok((await saved.file(rels2).async('string')).includes(lockedTarget))
+  assert.ok(xml.includes(combined))
+  for(const [index,target] of [[2,lockedTarget],[3,damagedTarget]]){
+   assert.ok((await saved.file(linkRelationships.replace('Link1','Link'+index)).async('string')).includes(target))
+  }
   await page.reload()
   await expect.poll(()=>page.evaluate(()=>{
    const sheet=window.__genofficeDebug?.univerAPI.getActiveWorkbook()?.getActiveSheet()
-   return ['G3','I3'].map(cell=>sheet?.getRange(cell).getValue())
-  }),{timeout:30000}).toEqual([37,96])
+   return ['G3','I3','J3'].map(cell=>sheet?.getRange(cell).getValue())
+  }),{timeout:30000}).toEqual([37,96,109])
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
+  assert.deepEqual(await f.files.readFile(f.alice.token,damaged.fileId,damaged.revision),damagedBytes)
   assert.deepEqual(await f.files.readFile(f.alice.token,locked.fileId,locked.revision),ciphertext)
  })
  assert.equal(externalRequests,0)

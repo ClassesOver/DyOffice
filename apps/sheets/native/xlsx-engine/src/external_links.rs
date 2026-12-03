@@ -468,7 +468,12 @@ pub(crate) fn refresh_bound_external_links(
             if !is_file {
                 return Err(invalid_binding());
             }
-            Some(load_model(path)?)
+            match load_model(path) {
+                Ok(model) => Some(model),
+                // Leave formulas that need this source on their saved values.
+                Err(SidecarError::Workbook(_)) => None,
+                Err(error) => return Err(error),
+            }
         } else {
             None
         };
@@ -1666,6 +1671,42 @@ pub(crate) mod tests {
         // the live `[1]Sheet1!A1` inlines
         let literal = cell_of(&report, "[1]Sheet1!A1&\"[1]Sheet1!A2\"");
         assert_eq!(literal.formatted, "10[1]Sheet1!A2");
+    }
+
+    #[test]
+    fn bound_refresh_keeps_cached_values_when_one_source_cannot_be_imported() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = dir.path().join("dependent.xlsx");
+        write_two_link_dependent_fixture(&book, "raw-target.xlsx", "raw-target.xlsx");
+        write_source_fixture(&dir.path().join("raw-target.xlsx"));
+        let parts = [1, 2].map(|index| BoundExternalLinkSource {
+            index,
+            part: format!("part-{}", uuid::Uuid::new_v4()),
+        });
+        let good = dir.path().join(&parts[0].part);
+        let damaged = dir.path().join(&parts[1].part);
+        write_source_fixture(&good);
+        std::fs::write(&damaged, b"Incomplete workbook").unwrap();
+
+        let report = refresh_bound_external_links(&book, &parts).unwrap();
+        assert!(report.links[0].reachable);
+        assert!(!report.links[1].reachable);
+        assert_eq!(cell_of(&report, "[1]Sheet1!A1+[2]Sheet1!A1").number, Some(99.0));
+        assert_eq!(cell_of(&report, "[2]Sheet1!B1&\"!\"").formatted, "Total!");
+        assert_eq!(
+            cell_of(&report, "[1]Sheet1!A1&\"[1]Sheet1!A2\"").formatted,
+            "10[1]Sheet1!A2"
+        );
+
+        write_source_fixture(&damaged);
+        let retried = refresh_bound_external_links(&book, &parts).unwrap();
+        assert!(retried.links[1].reachable);
+        assert_eq!(cell_of(&retried, "[1]Sheet1!A1+[2]Sheet1!A1").number, Some(20.0));
+        std::fs::remove_file(&damaged).unwrap();
+        assert!(matches!(
+            refresh_bound_external_links(&book, &parts),
+            Err(SidecarError::InvalidRequest(_))
+        ));
     }
 
     /// The dependent workbook with one link and four formula cells covering
