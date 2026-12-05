@@ -49,13 +49,6 @@ export function createIdentityStore(pool: Pool) {
         await connection.query('SELECT pg_advisory_xact_lock(733920101)')
         await assertDedicatedIdentityDatabase(connection)
         await connection.query('CREATE TABLE IF NOT EXISTS identity_migrations(version integer PRIMARY KEY, sha256 text NOT NULL)')
-        // The target branch shipped the thread migration at 75 while this
-        // branch used 75–77 for other changes. Move only that exact ledger
-        // entry under the migration lock, preserving the deployed schema.
-        await connection.query(
-          'UPDATE identity_migrations SET version=78 WHERE version=75 AND sha256=$1',
-          ['fb7f1af001e9742a16e9f2becc6f0f633d18deea6a6d80138ddb96534aa370c5'],
-        )
         const versions = await connection.query('SELECT version FROM identity_migrations')
         if (versions.rows.some(row => !migrations.some(m => m.version === row.version))) throw new Error('Unknown identity migration version')
         for (const migration of migrations) {

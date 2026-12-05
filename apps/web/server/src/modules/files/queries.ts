@@ -34,7 +34,7 @@ export async function fileFolderId(connection: PoolClient, principal: BusinessPr
 }
 
 export async function availableGeneratedName(connection: PoolClient, principal: BusinessPrincipal, folderId: string|null, name: string) {
-  const dot = name.lastIndexOf('.'), stem = name.slice(0,dot), extension = name.slice(dot)
+  const dot = name.lastIndexOf('.'), stem = dot > 0 ? name.slice(0, dot) : name, extension = dot > 0 ? name.slice(dot) : ''
   // The caller holds the account lock. Compare both sides in PostgreSQL so
   // file names use the same case mapping throughout the allocation.
   let index = 1

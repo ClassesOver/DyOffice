@@ -9,6 +9,7 @@ export function createConversionOcr() {
   return png => {
     if (remainingMs < 1) return null
     const image = Buffer.from(png.buffer, png.byteOffset, png.byteLength)
+    if (image.length < 24) return null
     const width = image.readUInt32BE(16), height = image.readUInt32BE(20)
     if (!width || !height || width * height > MAX_OCR_PIXELS) return null
     const start = performance.now()
