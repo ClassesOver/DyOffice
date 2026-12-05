@@ -911,6 +911,7 @@ export class AgentLoop<TSnapshot = unknown> {
   }
 
   private replaceUserText(index: number, previous: Extract<AgentMessage, {role: 'user'}>, text: string): void {
+    if (index < 0) return
     const replacement = {...previous, text}
     this.history[index] = replacement
     const id = this.chatUserIds.get(previous)
@@ -957,7 +958,7 @@ export class AgentLoop<TSnapshot = unknown> {
         if (generation !== this.generation) return
         this.mergeFileHistory(older, turn)
       }
-      await this.maybeCompact()
+      if (!this.cancelled) await this.maybeCompact()
     } catch {
       // Proceed with the run even if compaction fails (an over-budget history only costs more, it's still correct)
     }
