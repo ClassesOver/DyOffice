@@ -188,7 +188,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
         }
         // A resumable turn may still be running on another device.
         for(let index=0;index<updates.length;index+=8){
-          postOnClose(path,{thread:view.id,after:cursor,updates:updates.slice(index,index+8)})
+          postOnClose(path,{thread:view.id,after:Number.MAX_SAFE_INTEGER,updates:updates.slice(index,index+8)})
         }
       }
     }
