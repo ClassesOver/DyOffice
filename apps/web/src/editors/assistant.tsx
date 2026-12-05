@@ -1,7 +1,7 @@
 import {createFileChat} from './file-chat'
 import {FileChatComposer} from './file-chat-composer'
 import {DocumentHandoffMessages,hasDocumentHandoffMessages,resetDocumentHandoffMessages,subscribeDocumentHandoff} from './document-handoff'
-import {Children,Fragment,isValidElement,useCallback,useEffect,useState,useSyncExternalStore,type ReactNode} from 'react'
+import {Children,Fragment,isValidElement,useCallback,useEffect,useRef,useState,useSyncExternalStore,type ReactNode} from 'react'
 import {createAnalysisDocumentRegistry} from '../../../../packages/browser-host/src/analysis-document-registry.ts'
 import {createAnalysisDeliveryClient} from '../../../../packages/browser-host/src/analysis-delivery-client.ts'
 import {ANALYSIS_INSERT_TOOLS,createAnalysisInsertSkill} from '../../../../packages/browser-host/src/analysis-insert-skill.ts'
@@ -124,20 +124,24 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
   let latestConnection=channel?connectChannel():undefined
   function ChannelConnection(){
     const [state,setState]=useState<'connecting'|'connected'|'failed'>('connecting')
+    const mounted=useRef(true)
     const connect=useCallback(async()=>{
       setState('connecting')
-      latestConnection=connectChannel()
-      setState(await latestConnection?'connected':'failed')
+      const attempt=connectChannel()
+      latestConnection=attempt
+      const ok=await attempt
+      if(mounted.current&&latestConnection===attempt)setState(ok?'connected':'failed')
     },[])
     useEffect(()=>{
+      mounted.current=true
       const unsubscribe=channel!.subscribe(()=>{
         if(channel!.error())setState('failed')
         else if(channel!.connected())setState('connected')
         else if(!channel!.snapshot())setState('failed')
       })
-      let active=true
-      void latestConnection!.then(ok=>{if(active)setState(ok&&channel!.connected()&&!channel!.error()?'connected':'failed')})
-      return()=>{active=false;unsubscribe()}
+      const attempt=latestConnection!
+      void attempt.then(ok=>{if(mounted.current&&latestConnection===attempt)setState(ok&&channel!.connected()&&!channel!.error()?'connected':'failed')})
+      return()=>{mounted.current=false;unsubscribe()}
     },[])
     if(state==='connected')return null
     const zh=lang()==='zh'
