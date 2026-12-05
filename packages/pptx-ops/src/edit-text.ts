@@ -292,5 +292,5 @@ export function fontSizeDriftNote(
   const after = sizes(newParas)
   if (before.length === 0 || before.join() === after.join()) return undefined
   const fmt = (v: number[]) => v.map((n) => `${n}pt`).join('/')
-  return `font size changed ${fmt(before)} → ${fmt(after)}; if the user did not ask to resize the text, resend setText with runs that carry only "text" so the original size is kept`
+  return `font size changed ${fmt(before)} → ${fmt(after)}. To restore the previous sizes, set fontSize explicitly on the affected runs using their pre-edit formatting.`
 }

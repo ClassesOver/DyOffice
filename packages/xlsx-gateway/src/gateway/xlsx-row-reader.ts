@@ -1,11 +1,11 @@
 import type { ZipLimits } from '@genoffice/zip-gate'
 import { finiteDecimalCellValue } from '../shared/decimal-cell-value.ts'
-import { booleanCellText, decodeCellMarkup, readSharedStrings } from './xlsx-cell-text.ts'
-import { decodeXmlText } from './xlsx-escapes.ts'
-import { escapeRegExp, parseRelationships, parseSheetElements, relationshipIdsMatch } from './xlsx-sheets.ts'
-import { resolvedStyleEntries } from './xlsx-style-entries.ts'
+import { booleanCellText, decodeCellMarkup, parseCellText, readSharedStrings } from './xlsx-cell-text.ts'
+import { readCellNumberFormats } from './xlsx-style-read.ts'
+import { parseRelationships, parseSheetElements, relationshipIdsMatch } from './xlsx-sheets.ts'
+import { iterateChildElements } from './xlsx-style-entries.ts'
 import { isWorkbookSheetRelationship, readWorkbookPartPath, resolveWorkbookSheetTarget } from './xlsx-workbook-parts.ts'
-import { decodeCellText, sharedStringAt } from './xlsx-worksheet-xml.ts'
+import { booleanCellValue, decodeCellText, isElement, scopedChildren, sharedStringAt, spreadsheetPartRoot, withNamespaces, worksheetRoot, type ScopedElement } from './xlsx-worksheet-xml.ts'
 import { createBufferEntrySource } from './xlsx-zip.ts'
 
 interface SheetRowLimits {
@@ -37,7 +37,11 @@ export async function readSheetRows(buffer: Uint8Array, sheetName?: string, limi
   const dateStyles = (await zip.has(stylesPath))
     ? dateStyleIndexes(await zip.readText(stylesPath))
     : new Set<number>()
-  const date1904 = /<workbookPr\b[^>]*\bdate1904="(?:1|true)"/.test(workbookXml)
+  const root = spreadsheetPartRoot(workbookXml)
+  const properties = root?.local === 'workbook'
+    ? scopedChildren(root).find(child => isElement(child, 'workbookPr', root.namespace))
+    : undefined
+  const date1904 = booleanCellValue(properties?.attributes.get('date1904') ?? '') === true
   return worksheetRows(worksheetXml, sharedStrings, { dateStyles, date1904 }, limits)
 }
 
@@ -66,22 +70,9 @@ export function isDateFormatCode(code: string): boolean {
 
 /** the cellXfs indexes whose number format is a date or a time */
 export function dateStyleIndexes(stylesXml: string): Set<number> {
-  // Entries as the sidecar reads them: a wrapped (mc:AlternateContent) numFmt
-  // or xf is one entry, read through its Fallback — a Choice branch may give
-  // the same numFmtId another format code.
-  const custom = new Set<number>()
-  const numFmts = /<numFmts\b[^>]*>([\s\S]*?)<\/numFmts>/.exec(stylesXml)?.[1] ?? ''
-  for (const numFmt of resolvedStyleEntries(numFmts, 'numFmt')) {
-    const attributes = /^<numFmt\b([^>]*?)\/?>/.exec(numFmt)?.[1] ?? ''
-    const id = Number(readXmlAttribute(attributes, 'numFmtId'))
-    const code = decodeXmlText(readXmlAttribute(attributes, 'formatCode') ?? '')
-    if (Number.isFinite(id) && isDateFormatCode(code)) custom.add(id)
-  }
   const out = new Set<number>()
-  const cellXfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(stylesXml)?.[1] ?? ''
-  for (const [index, xf] of resolvedStyleEntries(cellXfs, 'xf').entries()) {
-    const id = Number(readXmlAttribute(/^<xf\b([^>]*?)\/?>/.exec(xf)?.[1] ?? '', 'numFmtId'))
-    if (BUILTIN_DATE_FORMATS.has(id) || custom.has(id)) out.add(index)
+  for (const [index, format] of readCellNumberFormats(stylesXml).entries()) {
+    if (format.code !== undefined ? isDateFormatCode(format.code) : BUILTIN_DATE_FORMATS.has(format.id)) out.add(index)
   }
   return out
 }
@@ -101,11 +92,9 @@ export function serialDateText(serial: number, date1904: boolean): string {
 
 /** the name of the first sheet in workbook.xml */
 function firstSheetName(workbookXml: string): string {
-  const sheetPattern = /<sheet\b((?:"[^"]*"|'[^']*'|[^>"'])*?)\/?>/g
-  const match = sheetPattern.exec(workbookXml)
-  const name = match ? readXmlAttribute(match[1] ?? '', 'name') : undefined
+  const name = parseSheetElements(workbookXml)[0]?.name
   if (!name) throw new Error('Workbook contains no readable worksheets.')
-  return decodeXmlText(name)
+  return name
 }
 
 /** the zero-based column an A1 address names */
@@ -119,18 +108,18 @@ function columnIndexOf(address: string): number {
 
 /** the text of one cell, whatever the file stored it as */
 function cellText(
-  body: string,
-  type: string | undefined,
+  cell: ScopedElement,
   sharedStrings: readonly string[],
   asDate = false,
   date1904 = false,
 ): string {
+  const type = cell.attributes.get('t')
+  const children = scopedChildren(cell)
   if (type === 'inlineStr') {
-    return [...body.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)]
-      .map((textMatch) => decodeCellText(textMatch[1] ?? ''))
-      .join('')
+    const inline = children.find(child => isElement(child, 'is', cell.namespace))
+    return inline ? parseCellText(inline.inner, undefined, inline).value : ''
   }
-  const rawValue = /<v(?:\s[^>]*)?>([\s\S]*?)<\/v>/.exec(body)?.[1]
+  const rawValue = children.find(child => isElement(child, 'v', cell.namespace))?.inner
   if (rawValue === undefined) return ''
   if (type === 's') return sharedStringAt(sharedStrings, decodeCellMarkup(rawValue)) ?? ''
   if (type === 'str') return decodeCellText(rawValue)
@@ -154,25 +143,26 @@ function worksheetRows(
 ): string[][] {
   const rows: string[][] = []
   let characters = 0
-  const rowPattern = /<row\b([^>]*)>([\s\S]*?)<\/row>/g
-  let rowMatch: RegExpExecArray | null
-  while ((rowMatch = rowPattern.exec(worksheetXml)) !== null) {
-    const rowNumber = Number(readXmlAttribute(rowMatch[1] ?? '', 'r'))
+  const root = worksheetRoot(worksheetXml)
+  const data = root && scopedChildren(root).find(child => isElement(child, 'sheetData', root.namespace))
+  if (!data) return rows
+  for (const rowElement of iterateChildElements(data.inner)) {
+    const row = withNamespaces(rowElement, data.namespaces)
+    if (!isElement(row, 'row', data.namespace)) continue
+    const rowNumber = Number(row.attributes.get('r'))
     const rowIndex = Number.isFinite(rowNumber) && rowNumber > 0 ? rowNumber - 1 : rows.length
     if (limits && rowIndex >= limits.rows) throw new RangeError('Recipient list exceeds its row limit.')
     const cells: string[] = []
-    const cellPattern = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g
-    let cellMatch: RegExpExecArray | null
-    while ((cellMatch = cellPattern.exec(rowMatch[2] ?? '')) !== null) {
-      const attributes = cellMatch[1] ?? ''
-      const address = readXmlAttribute(attributes, 'r')
+    for (const cellElement of iterateChildElements(row.inner)) {
+      const cell = withNamespaces(cellElement, row.namespaces)
+      if (!isElement(cell, 'c', row.namespace)) continue
+      const address = cell.attributes.get('r')
       const column = address ? columnIndexOf(address) : cells.length
       if (column < 0) continue
       if (limits && column >= limits.columns) throw new RangeError('Recipient list exceeds its column limit.')
-      const style = Number(readXmlAttribute(attributes, 's'))
+      const style = Number(cell.attributes.get('s'))
       const value = cellText(
-        cellMatch[2] ?? '',
-        readXmlAttribute(attributes, 't'),
+        cell,
         sharedStrings,
         options.dateStyles.has(style),
         options.date1904,
@@ -205,8 +195,4 @@ export async function resolveWorksheetPath(
     throw new Error(`Worksheet relationship ${relationshipId} was not found.`)
   }
   return resolveWorkbookSheetTarget(relationship.target)
-}
-
-function readXmlAttribute(attributes: string, name: string): string | undefined {
-  return new RegExp(`(?:^|\\s)${escapeRegExp(name)}="([^"]*)"`).exec(attributes)?.[1]
 }

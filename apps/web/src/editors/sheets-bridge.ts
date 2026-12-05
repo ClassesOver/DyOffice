@@ -1,8 +1,10 @@
+import type {CreatedDocumentReceipt} from '../shell/pdf-create-document-skill'
 import type {SessionFileHost} from '../../../../packages/browser-host/src/files.ts'
 import {isSpreadsheetArchive} from '../../../../packages/web-contracts/src/api.ts'
 import {hostError} from '../../../../packages/web-contracts/src/errors.ts'
 import {messages} from './messages.ts'
 import {browserEditorTheme} from './browser-editor-theme'
+import {browserEditorAuthor} from './browser-editor-author'
 import {browserAutoSaveDefault} from './browser-autosave-default'
 import {pickLocalFiles} from './pick-local-files.ts'
 import {createAiPdf} from './create-ai-pdf.ts'
@@ -33,8 +35,8 @@ type ParentAiWindow = Window & {
   aiOffice?: Pick<HomeApi,'revealPath'>
   dyofficeRegisterWorkbookPicker?:RegisterWorkbookPicker
   dyofficeCreateAiCsv?: (request:{title:string;content:string}) => Promise<string>
-  dyofficeCreateAiXlsx?: (request:{title:string;sheetName?:string;content:string;layout?:import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout})=>Promise<void>
-  dyofficeCreateAiDoc?: (request:{type?:'docx'|'pdf';title:string;content:string;file?:Blob})=>Promise<void>
+  dyofficeCreateAiXlsx?: (request:{title:string;sheetName?:string;content:string;layout?:import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout})=>Promise<string|void>
+  dyofficeCreateAiDoc?: (request:{type?:'docx'|'pdf';title:string;content:string;file?:Blob})=>Promise<CreatedDocumentReceipt|void>
 }
 type SaveResult = {canceled: false; file: WorkbookFile; touchedEntries: string[]}
 type SavedWorkbook = Awaited<ReturnType<SessionFileHost['saveSheets']>>
@@ -98,7 +100,7 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
   const unavailable = async (): Promise<never> => { throw new Error(text.unavailable) }
   const session = (id: string) => { const current = sessions.get(id); if (disposed || !current) throw hostError('INVALID_REVISION','workbook session'); return current }
   async function prepareDraftCopy(id: string, phases: WorkbookSaveRequest[], name: string, proof: string, signal: AbortSignal, folderId?: string):
-    Promise<{blob:Blob}|{uploadId:string;check:()=>void}> {
+    Promise<{blob:Blob}|{uploadId:string;fileId:string;content:{sha256:string;size:number};check:()=>void}> {
     const current = session(id), { lease } = host.getState(fileId)
     const grant = unlockGrant
     const revision = current.revision
@@ -122,9 +124,9 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
       headers:{'content-type':'application/json','x-csrf-token':proof,...(protectedCopy?{'x-dyoffice-workbook-unlock':protectedCopy.id}:{})},body})
     if (!response.ok) throw hostError('UNAVAILABLE','workbook draft copy')
     if (protectedCopy) {
-      const {uploadId} = await response.json()
-      if (typeof uploadId !== 'string' || !workbookId.test(uploadId)) throw hostError('INVALID_RESPONSE','workbook draft copy')
-      return {uploadId,check}
+      const {uploadId,fileId:copyId,sha256,size} = await response.json()
+      if (typeof uploadId !== 'string' || !workbookId.test(uploadId)||typeof copyId!=='string'||!workbookId.test(copyId)||copyId===fileId) throw hostError('INVALID_RESPONSE','workbook draft copy')
+      return {uploadId,fileId:copyId,content:{sha256,size},check}
     }
     if (response.headers.get('content-type') !== 'application/octet-stream') throw hostError('UNAVAILABLE','workbook draft copy')
     const blob = await response.blob()
@@ -371,15 +373,14 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
     catch { return undefined }
   })()
   const workspaceLinks = {
-    async pickSource(signal:AbortSignal) {
-      if(!workspaceSources)throw hostError('UNAVAILABLE','workspace source')
+    ...(workspaceSources ? {async pickSource(signal:AbortSignal) {
       const {pickWorkspaceSourceRevision}=await import('./workspace-source-picker')
       const source=await pickWorkspaceSourceRevision(workspaceSources,{
         title:prefs.language==='en'?'Choose a workbook source':'选择来源工作簿',
         formats:['xlsx','xlsm'],language:prefs.language,excludeFileId:fileId,
       },signal)
       return source?{id:source.fileId,revision:source.revision}:null
-    },
+    }} : {}),
     sourceTarget:workspaceSourceTarget,
     ...(workspaceHome?.revealPath ? {async revealSource(sessionId:string,index:number){
       const current=session(sessionId), revision=current.revision
@@ -416,6 +417,7 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
       return {...report,links:savedLinks}
     },
   }
+  const author = browserEditorAuthor(prefs)
   const parentWindow = () => typeof window === 'undefined' ? undefined : window.parent as ParentAiWindow
   const api = {
     saveEditsInlineMaxBytes: 4 * 1024 * 1024,
@@ -423,8 +425,8 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
     ...browserEditorTheme(prefs),
     ...browserAutoSaveDefault(prefs),
     getAiPanelPrefs: async () => ({side:'left' as const,fontSize:'default' as const,customFontSize:14,spellcheck:true,openInNewDocs:false,showAiSidebar:false,showAiAskTrigger:true}),
-    getUserDisplayName: async () => prefs.authorName ?? '',
-    onLanguageChanged:noEvent,onAiPanelPrefsChanged:noEvent,onUserDisplayNameChanged:noEvent,
+    getUserDisplayName: author.getAuthorName,
+    onLanguageChanged:noEvent,onAiPanelPrefsChanged:noEvent,onUserDisplayNameChanged:author.onAuthorNameChanged,
     onWorkbookPickArmed:picker?.onArmed??noEvent,onWorkbookPickSelected:picker?.onSelected??noEvent,onWorkbookPickCancelled:picker?.onCancelled??noEvent,
     isCopyEmfAvailable:async()=>false,
     onChromePressed:noEvent,onCloseSaveRequest:noEvent,onRecoveryPrompt:noEvent,onSidecarCrashed:noEvent,
@@ -540,15 +542,21 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
           downloadWebCsv({type:'csv',title,content:'\ufeff'+content})
           return {ok:true,downloaded:true}
         }
-        if(input.type==='xlsx'&&typeof parent?.dyofficeCreateAiXlsx==='function'){await parent.dyofficeCreateAiXlsx({title:input.title,...(input.sheetName?{sheetName:input.sheetName,...(getExportLayout?{layout:getExportLayout(input.sheetName)}:{})}:{}),content:input.content});return {ok:true}}
-        if(input.type==='docx'&&docxCreationAvailable&&typeof parent?.dyofficeCreateAiDoc==='function'){await parent.dyofficeCreateAiDoc({title:input.title,content:input.content});return {ok:true}}
+        if(input.type==='xlsx'&&typeof parent?.dyofficeCreateAiXlsx==='function'){
+          const name=await parent.dyofficeCreateAiXlsx({title:input.title,...(input.sheetName?{sheetName:input.sheetName,...(getExportLayout?{layout:getExportLayout(input.sheetName)}:{})}:{}),content:input.content})
+          return typeof name==='string'?{ok:true,name}:{ok:true}
+        }
+        if(input.type==='docx'&&docxCreationAvailable&&typeof parent?.dyofficeCreateAiDoc==='function'){
+          const receipt=await parent.dyofficeCreateAiDoc({title:input.title,content:input.content})
+          return receipt?.name?{ok:true,name:receipt.name}:{ok:true}
+        }
         if(input.type==='pdf'&&typeof parent?.dyofficeCreateAiDoc==='function'){
           const response=await fetchImpl(new URL('../../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2',import.meta.url))
           if(!response.ok)throw new Error(text.unavailable)
           const bytes=await createAiPdf(input.title,input.content,new Uint8Array(await response.arrayBuffer()))
           if(disposed)throw new Error(text.unavailable)
-          await parent.dyofficeCreateAiDoc({type:'pdf',title:input.title,content:input.content,file:new Blob([new Uint8Array(bytes).buffer as ArrayBuffer],{type:'application/pdf'})})
-          return {ok:true}
+          const receipt=await parent.dyofficeCreateAiDoc({type:'pdf',title:input.title,content:input.content,file:new Blob([new Uint8Array(bytes).buffer as ArrayBuffer],{type:'application/pdf'})})
+          return receipt?.name?{ok:true,name:receipt.name}:{ok:true}
         }
         return {ok:false,error:text.unavailable}
       }catch(error){return {ok:false,error:error&&typeof error==='object'&&'message'in error&&typeof error.message==='string'?error.message:text.unavailable}}

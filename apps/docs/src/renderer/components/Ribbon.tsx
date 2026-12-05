@@ -1,5 +1,5 @@
 import { applyPictureBytes as replacePictureBytes } from '../editor/apply-picture-bytes'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Lang } from '@genoffice/i18n'
 
@@ -261,6 +261,8 @@ import {
 interface RibbonProps {
   embeddedDocument?: boolean
   fileActions?: React.ReactNode
+  pageImageFolder?: {label:string; run:()=>void} | undefined
+  imageExportAvailable?: boolean
   desktopActionsAvailable?: boolean
   mailMergeAvailable?: boolean
   compareAvailable?: boolean
@@ -729,6 +731,8 @@ function RibbonInner({
   actionsRef,
   quickActions,
   desktopActionsAvailable = true,
+  imageExportAvailable = desktopActionsAvailable,
+  pageImageFolder,
   mailMergeAvailable = desktopActionsAvailable,
   compareAvailable = desktopActionsAvailable,
   openAvailable = desktopActionsAvailable,
@@ -2138,6 +2142,7 @@ function RibbonInner({
   }
 
   const [pasteSpecial, setPasteSpecial] = useState(false)
+  const closePasteSpecial = useCallback(() => setPasteSpecial(false), [])
   const pasteAs = (mode?: PasteMode) => {
     setDropdown(null)
     if (canEdit) void pasteFromClipboard(ed, mode)
@@ -2202,7 +2207,7 @@ function RibbonInner({
       ['images', 'ribbonConvertImages'],
     ] as const
   ).map(([format, key]) => {
-    const unavailable = !desktopActionsAvailable && format === 'images'
+    const unavailable = !imageExportAvailable && format === 'images'
     return (
       <button
         key={format}
@@ -2217,6 +2222,13 @@ function RibbonInner({
       </button>
     )
   })
+
+  if (pageImageFolder) convertItems.push(
+    <button key="image-folder" disabled={!hasDoc} onClick={() => {
+      setDropdown(null)
+      pageImageFolder.run()
+    }}>{pageImageFolder.label}</button>,
+  )
 
   return (
     <div
@@ -3608,7 +3620,7 @@ function RibbonInner({
                   )}
                   {pasteSpecial &&
                     createPortal(
-                      <PasteSpecialDialog editor={ed} onClose={() => setPasteSpecial(false)} />,
+                      <PasteSpecialDialog editor={ed} onClose={closePasteSpecial} />,
                       document.body,
                     )}
                 </div>

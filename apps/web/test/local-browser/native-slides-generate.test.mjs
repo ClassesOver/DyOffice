@@ -136,6 +136,7 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
    }else delta=call('list-style','list_style_templates',{})
   }else if(pageNumber==='2'&&user.includes(revisedPage[0])){
    assert.ok(user.includes(revisedPage[1]))
+   assert.ok(user.includes(style),'The reopened presentation style should reach the page-redo model')
    phases.push('redesign page 2')
    delta={content:JSON.stringify(pageSpec(revisedPage))}
   }else if(request===revise){
@@ -211,7 +212,17 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
   await expect(composer.or(rail)).toBeVisible()
   if(await rail.isVisible())await rail.click()
   await composer.fill(message)
-  await panel.getByRole('button',{name:'Send',exact:true}).click()
+  const submit=panel.getByRole('button',{name:'Send',exact:true})
+  await expect(submit).toBeEnabled()
+  await Promise.all([
+   page.waitForRequest(request=>{
+    if(request.method()!=='POST'||new URL(request.url()).pathname!=='/api/v1/ai/turns')return false
+    const turn=request.postDataJSON()?.request
+    const last=turn?.messages?.at(-1)
+    return turn?.format==='pptx'&&last?.role==='user'&&last.text.includes(message)
+   }),
+   submit.click(),
+  ])
  }
  const renderedText=()=>page.evaluate(async()=>{
   const slides=await window.slidesApi.getRenderSlides()
@@ -343,11 +354,7 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
 
   acceptedTools.clear()
   const redoInstruction='用 regenerate_slide 只重做第 2 页。标题必须是 Cobalt Review，请在正文要求评审人核对发布清单。第 1 页保持原样。'
-  await Promise.all([
-   page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/ai/turns'&&
-    request.postDataJSON()?.request?.messages.some(message=>message.role==='user'&&message.text?.includes(redoInstruction)),{timeout:30000}),
-   send(redoInstruction),
-  ])
+  await send(redoInstruction)
   await waitForPage(1,redoTitle,270000)
   await settled()
   assert.ok(acceptedTools.has('regenerate_slide'),'The real model requested regeneration and received a successful result')
@@ -422,6 +429,8 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
  const generatedSlides=await savedSlides(generated)
  assert.deepEqual(generatedSlides.map(slide=>slide.text),contents)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+ await page.reload()
+ await requireReady()
  await send(saveStyle)
  await expect(panel.getByText(styleSaved,{exact:true})).toBeVisible({timeout:15000})
  const persistedTemplate=await createStyleTemplateService(f.transactions).load(f.alice.token,template)
@@ -468,6 +477,7 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
  assert.deepEqual(await revisions(),[file.revision,saved,updated])
  const updatedSlides=await savedSlides(await f.files.readFile(f.alice.token,file.fileId,updated))
  assert.deepEqual(updatedSlides.map(slide=>slide.text),revisedDeck)
+ assert.equal(updatedSlides[1].background?.toUpperCase(),'FFF8E7')
  assert.equal(updatedSlides[0].source,generatedSlides[0].source)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,saved),generated)
  await page.reload()
@@ -498,4 +508,104 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
  await requireReady()
  await expect.poll(renderedText).toEqual([...revisedDeck,followUp])
  recordVerifiedOfficeEffect('pptx','list_style_templates')
+})
+
+test('PPTX comments retain the workspace account and configured author after saving',{skip:!nativeSlidesDirectory,timeout:90000},async t=>{
+ const port=43686,origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
+ const original=await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url))
+ const {file}=await importFile(f,f.alice.token,original,'Review.pptx')
+ await f.preferences.update(f.alice.token,{language:'en',showAssistant:false,autoSave:false,authorName:''})
+ const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,
+  origin,csrfKey:f.csrfKey,objectStore:f.objects,nativeSlidesDirectory,
+  slidesHost:{openSession:input=>openIsolatedPptxSession(input,{timeoutMs:60000,unsafeTestOnly:true})}})
+ f.cleanup.unshift(()=>app.close())
+ await app.listen({port,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage({viewport:{width:1440,height:1000}})
+ const {csrfToken}=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
+ assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrfToken},data:{username:'alice',password}})).status(),200)
+ const {user}=await(await page.request.get(origin+'/api/v1/auth/me')).json(),account=user.displayName||user.username
+ await page.goto(origin+'/native-pptx/?fileId='+file.fileId)
+ async function openComments(){
+  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:25000})
+  const comment=page.getByRole('button',{name:'Comment',exact:true})
+  if(!await comment.isVisible())await page.getByRole('button',{name:'Insert',exact:true}).click()
+  await comment.click()
+ }
+ const author=text=>page.locator('.comment-card').filter({hasText:text}).locator('.comment-author')
+ async function post(text,name){
+  await page.locator('.comment-new textarea').fill(text)
+  await page.getByRole('button',{name:'Post',exact:true}).click()
+  await expect(author(text)).toHaveText(name)
+ }
+ await openComments()
+ const thumbs=page.locator('.thumb')
+ const draft=page.locator('.comment-new textarea')
+ await draft.fill('第一页草稿')
+ await draft.evaluate(input=>{
+  input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))
+  input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,cancelable:true,isComposing:true}))
+  input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}))
+  input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:true,bubbles:true,cancelable:true}))
+ })
+ await thumbs.nth(1).click()
+ await expect(draft).toHaveValue('')
+ await draft.fill('Second slide draft')
+ await page.locator('.comments-pane .ai-header-btn').click()
+ await openComments()
+ await expect(draft).toHaveValue('Second slide draft')
+ await thumbs.first().click()
+ await expect(draft).toHaveValue('第一页草稿')
+ await draft.fill('Account review')
+ await draft.press('Control+Enter')
+ await expect(author('Account review')).toHaveText(account)
+ await expect(author('第一页草稿')).toHaveCount(0)
+ await f.preferences.update(f.alice.token,{authorName:'Editorial Team'})
+ await post('Team review','Editorial Team')
+ await page.keyboard.press('Control+s')
+ const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await expect.poll(head,{timeout:20000}).not.toBe(file.revision)
+ const zip=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await head()))
+ const xml=new JSDOM(await zip.file('ppt/commentAuthors.xml').async('string'),{contentType:'text/xml'})
+ try{
+  const authors=[...xml.window.document.getElementsByTagNameNS('*','cmAuthor')].map(el=>el.getAttribute('name'))
+  assert.ok(authors.includes(account)&&authors.includes('Editorial Team'))
+ }finally{xml.window.close()}
+ await page.reload()
+ await openComments()
+ await expect(author('Account review')).toHaveText(account)
+ await expect(author('Team review')).toHaveText('Editorial Team')
+ // Delay delivery of a successful delete until the other slide has loaded its own comments.
+ await thumbs.nth(1).click()
+ await post('Second slide review','Editorial Team')
+ await thumbs.first().click()
+ await expect(author('Account review')).toHaveText(account)
+ await page.evaluate(()=>{
+  const remove=window.slidesApi.deleteComment
+  window.slidesApi.deleteComment=async input=>{
+   const result=await remove(input)
+   await new Promise(resolve=>{window.releaseCommentDelete=resolve})
+   return result
+  }
+ })
+ await page.locator('.comment-card').filter({hasText:'Account review'}).getByRole('button').click()
+ await page.waitForFunction(()=>typeof window.releaseCommentDelete==='function')
+ await thumbs.nth(1).click()
+ await expect(author('Second slide review')).toHaveText('Editorial Team')
+ await page.evaluate(async()=>{
+  window.releaseCommentDelete()
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+ })
+ await expect(page.locator('.comment-text')).toHaveText(['Second slide review'])
+ await thumbs.first().click()
+ await expect(page.locator('.comment-text')).toHaveText(['Team review'])
+ const reviewedRevision=await head()
+ await page.keyboard.press('Control+s')
+ await expect.poll(head,{timeout:20000}).not.toBe(reviewedRevision)
+ await page.reload()
+ await openComments()
+ await expect(page.locator('.comment-text')).toHaveText(['Team review'])
+ await thumbs.nth(1).click()
+ await expect(page.locator('.comment-text')).toHaveText(['Second slide review'])
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })

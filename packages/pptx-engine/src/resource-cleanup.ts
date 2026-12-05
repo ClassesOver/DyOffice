@@ -130,7 +130,7 @@ function removeContentTypeOverrides(
   if (next !== xml) archive.entries.set(path, Buffer.from(next, 'utf8'))
 }
 
-function packageRelationshipGraph(archive: PackageArchive): {
+export function packageRelationshipGraph(archive: PackageArchive): {
   outgoing: Map<string, Set<string>>
   incoming: Map<string, Set<string>>
 } {

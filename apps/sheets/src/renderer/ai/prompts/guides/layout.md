@@ -44,7 +44,7 @@
 - `scale`: print scaling 10–400(%); **mutually exclusive** with fitToWidth/fitToHeight (fit means "fit to N pages wide/tall", 0=automatic)
 - `margins`: "normal" | "wide" | "narrow"
 - `printGridlines` / `printHeadings`: print gridlines / row-column headings
-- `printArea`: "A1:H40" sets the print area, null clears it
+- `printArea`: accepts cells, whole rows, or whole columns in print order (for example `"A1:H40,5:6,J:J"`), or null to clear it
 - `printTitles`: "1:1" repeats those rows at the top of every printed page, null clears
 - `header` / `footer`: `{left?, center?, right?}` printed text; Excel codes work (&P page, &N pages, &D date, &F file name, &A sheet name); null clears
 - `rowBreaks` / `colBreaks`: 1-based row/column numbers after which a new page starts; the list replaces the manual breaks, [] clears them

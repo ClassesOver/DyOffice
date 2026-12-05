@@ -133,7 +133,11 @@ export function sharedStringAt<T>(entries: readonly T[], indexText: string): T |
 /// Mirrors the sidecar: raw CRLF folds first so `_x000D_` + LF (Excel's CR LF)
 /// ends up as one line break.
 export function decodeCellText(input: string, preserveSpace = true): string {
-  let text = elementText(input).replace(/\r\n?/g, '\n')
+  return normalizeCellText(elementText(input), preserveSpace)
+}
+
+export function normalizeCellText(value: string, preserveSpace = true): string {
+  let text = value.replace(/\r\n?/g, '\n')
   // The XML whitespace policy applies before escaped spreadsheet characters.
   if (!preserveSpace) text = text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '')
   return decodeXlsxEscapes(text).replace(/\r\n?/g, '\n')

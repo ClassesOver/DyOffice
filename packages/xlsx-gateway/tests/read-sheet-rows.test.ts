@@ -68,6 +68,19 @@ describe('readSheetRows', () => {
     expect(rows[2]).toEqual(['0x10', '', '1e999', '12:00:00'])
   })
 
+  it.each([
+    ["<s:workbookPr xmlns:s='http://schemas.openxmlformats.org/spreadsheetml/2006/main' date1904='true'/>", '2029-10-01'],
+    ['<!-- <workbookPr date1904="1"/> --><workbookPr date1904="0"/>', '2025-09-30'],
+    ['<extLst><ext><workbookPr date1904="1"/></ext></extLst>', '2025-09-30'],
+    ['<workbookPr xmlns="urn:extension" date1904="1"/>', '2025-09-30'],
+  ])('uses only the workbook date system when reading dates: %s', async (properties, day) => {
+    const zip = await JSZip.loadAsync(await datedWorkbook())
+    const path = 'xl/workbook.xml'
+    zip.file(path, (await zip.file(path)!.async('string')).replace('<sheets>', properties + '<sheets>'))
+    const rows = await readSheetRows(await zip.generateAsync({ type: 'nodebuffer' }))
+    expect(rows[1]).toEqual([day, day + ' 12:00:00', '45930', '12:00:00'])
+  })
+
   it('reads the first sheet as rows of text', async () => {
     const buffer = await csvToXlsxBuffer('Name,Age\nAda,36\nGrace,45\n')
     expect(await readSheetRows(buffer)).toEqual([
@@ -82,6 +95,18 @@ describe('readSheetRows', () => {
       ['Name'],
       ['Ada', '', '', '', 'Name'],
     ])
+  })
+
+  it.each(['', 's:'])('reads inline recipient names without phonetics or extension text (prefix %j)', async prefix => {
+    const zip = await JSZip.loadAsync(await sharedStringWorkbook())
+    const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    const xml = `<worksheet xmlns="${ns}" xmlns:s="${ns}" xmlns:e="urn:extension"><sheetData>
+      <row r="1"><c t="s"><v>0</v></c></row><row r="2"/>
+      <row r="3"><c t="inlineStr"><is><r><t> 李 </t></r><r><t xml:space="preserve"> 明</t></r>
+        <rPh sb="0" eb="1"><t>lǐ</t></rPh><e:extra><t>ignored</t></e:extra></is></c></row>
+    </sheetData></worksheet>`
+    zip.file('xl/worksheets/sheet1.xml', xml.replace(/<(\/?)(worksheet|sheetData|row|c|is|r|rPh|t|v)(?=[\s/>])/g, `<$1${prefix}$2`))
+    expect(await readSheetRows(await zip.generateAsync({type:'nodebuffer'}))).toEqual([['Name'], [], ['李 明']])
   })
 
   it('charges each occurrence of a shared string toward the worksheet text limit', async () => {

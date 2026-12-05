@@ -44,6 +44,80 @@ test('slides open is revision-pinned, ownership-checked and returns the full ren
  await assert.rejects(()=>f.service.open(f.alice.token,doc.file.fileId,{...f.authority,revision:doc.file.revision,generation:0}),{statusCode:415})
 })
 
+test('a refresh during native startup reopens the pinned session without starting another worker',{timeout:60_000},async t=>{
+ const entered=Promise.withResolvers(),gate=Promise.withResolvers()
+ let starts=0
+ const f=await fixture(t,{host:{async openSession(input,signal){
+   starts++;entered.resolve();await gate.promise
+   return host.openSession(input,signal)
+ }}})
+ const id=f.file.file.fileId,input={...f.authority,revision:f.file.file.revision,generation:0}
+ const first=f.service.open(f.alice.token,id,input)
+ await entered.promise
+ const controller=new AbortController(),waiting=Promise.withResolvers()
+ const listen=controller.signal.addEventListener.bind(controller.signal)
+ t.mock.method(controller.signal,'addEventListener',(...args)=>{
+   listen(...args)
+   if(args[0]==='abort')waiting.resolve()
+ })
+ try{
+   const cancelled=f.service.open(f.alice.token,id,input,controller.signal)
+   await waiting.promise
+   await assert.rejects(()=>f.service.open(f.alice.token,id,input),{statusCode:409})
+   await assert.rejects(()=>f.service.undo(f.alice.token,id,input),{statusCode:409})
+   controller.abort()
+   await assert.rejects(cancelled,{name:'AbortError'})
+ }catch(error){gate.resolve();await first;throw error}
+ const refreshed=f.service.open(f.alice.token,id,input)
+ gate.resolve()
+ const [original,reopened]=await Promise.all([first,refreshed])
+ assert.deepEqual(reopened,original)
+ assert.equal(starts,1)
+ await assert.rejects(()=>f.service.open(f.alice.token,id,{...input,generation:1}),{statusCode:409})
+})
+
+test('cancelling a notes read preserves the current editor’s unsaved slide text',async t=>{
+ const controller=new AbortController()
+ const f=await fixture(t,{host:{async openSession(input,signal){
+   const handle=await host.openSession(input,signal)
+   return {...handle,async notes(...args){
+     const notes=await handle.notes(...args)
+     controller.abort()
+     return notes
+   }}
+ }}})
+ const {fileId,revision}=f.file.file,token=f.alice.token
+ const initial={...f.authority,revision,generation:0}
+ await f.service.open(token,fileId,initial)
+ const {generation}=await f.service.apply(token,fileId,{...initial,ops:ops('e_904989a1','Keep this edit')})
+ const draft={...initial,generation}
+ await assert.rejects(()=>f.service.notes(token,fileId,{...draft,index:0},controller.signal),{name:'AbortError'})
+ const exported=await f.service.exportForSave(token,fileId,draft)
+ const upload=await f.revisions.stageUpload(token,fileId,{...f.authority,baseRevision:revision,size:exported.bytes.length})
+ await f.files.receiveUpload(token,upload.uploadId,exported.bytes)
+ await f.service.bindPreparedUpload(token,fileId,{...draft,uploadId:upload.uploadId})
+ const saved=await f.revisions.commitRevision(token,{fileId,uploadId:upload.uploadId,baseRevision:revision,leaseEpoch:initial.leaseEpoch,idempotencyKey:randomUUID()})
+ f.service.closeAll()
+ const reopened=await f.service.open(token,fileId,{...initial,revision:saved.revision})
+ const title=reopened.slides[0].nodes.find(node=>node.durableId==='e_904989a1')
+ assert.equal(title.text.lines.flatMap(line=>line.runs.map(run=>run.text)).join(''),'Keep this edit')
+})
+
+test('a copy removed in the same transaction does not identify a surviving original as newly created',async t=>{
+ const f=await fixture(t),id=f.file.file.fileId,auth={...f.authority,revision:f.file.file.revision,generation:0}
+ await f.service.open(f.alice.token,id,auth)
+ const result=await f.service.apply(f.alice.token,id,{...auth,ops:[
+  {op:'duplicateSlide',target:{slide:0}},
+  {op:'deleteSlide',target:{slide:1}},
+ ]})
+ assert.equal(result.transaction.applied,true)
+ assert.deepEqual(result.order,['ppt/slides/slide1.xml','ppt/slides/slide2.xml'])
+ assert.deepEqual(result.created,[])
+ assert.deepEqual(result.changed,[])
+ assert.equal(result.index,undefined)
+ assert.deepEqual(result.transaction.records[0].created,['s_3'])
+})
+
 test('apply fences generations and reports changed indices, order and history',async t=>{
  const f=await fixture(t)
  await f.service.open(f.alice.token,f.file.file.fileId,{...f.authority,revision:f.file.file.revision,generation:0})

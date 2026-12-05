@@ -1,6 +1,6 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { ExportPdfLink, ExportPdfPage } from '../shared/ipc'
 import { printPageSizeIn } from '../shared/print-html'
 import { buildPdfExportHtml } from '../shared/pdf-export-html'
@@ -91,7 +91,8 @@ export async function exportSlidesPdf({
   try {
     tempDir = await mkdtemp(join(tmpdir(), 'genoffice-slides-pdf-'))
     const htmlPath = join(tempDir, 'slides.html')
-    await writeFile(htmlPath, buildPdfExportHtml(pages, widthIn, heightIn, links, fontCss), 'utf8')
+    const title = basename(filePath).replace(/\.pdf$/i, '')
+    await writeFile(htmlPath, buildPdfExportHtml(pages, widthIn, heightIn, links, fontCss, title), 'utf8')
     const result = await Promise.race([
       (async (): Promise<ExportSlidesPdfResult> => {
         await win.loadFile(htmlPath)

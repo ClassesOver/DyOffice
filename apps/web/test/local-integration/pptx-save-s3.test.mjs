@@ -22,7 +22,7 @@ let createPptxSession,dir
 before(async()=>{
  dir=await mkdtemp(join(tmpdir(),'dyoffice-real-pptx-'))
  const outfile=join(dir,'session.cjs')
- await build({entryPoints:[fileURLToPath(new URL('../../worker/src/native/pptx-session.ts',import.meta.url))],outfile,bundle:true,platform:'node',format:'cjs',loader:{'.md':'text'},logLevel:'silent'})
+ await build({entryPoints:[fileURLToPath(new URL('../../worker/src/native/pptx-session.ts',import.meta.url))],outfile,bundle:true,platform:'node',format:'cjs',loader:{'.md':'text','.ttf':'binary'},logLevel:'silent'})
  ;({createPptxSession}=await import(pathToFileURL(outfile).href))
 })
 after(async()=>{if(dir)await rm(dir,{recursive:true,force:true})})

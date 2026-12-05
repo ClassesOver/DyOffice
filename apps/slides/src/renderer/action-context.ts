@@ -150,10 +150,12 @@ export interface ActionCtx {
   /** slides[current] */
   slide: RenderSlide | undefined
   path: string | null
+  getDocumentName?: () => string
   setPath: Set<string | null>
   setDirty: Set<boolean>
   setStatus: Set<string>
   images: Map<string, HTMLImageElement>
+  loadExportImages: (slides: RenderSlide[], signal?: AbortSignal) => Promise<Map<string, HTMLImageElement>>
 
   // Selection / editing
   selectedIds: string[]
@@ -240,7 +242,7 @@ export interface ActionCtx {
   setChartDataDialogInit: Set<ChartDataDialogInit | null>
   setChartDataDialogOpen: Set<boolean>
   setFindOpen: Set<boolean>
-  setPrintDlgOpen: Set<boolean>
+  openPrint: () => Promise<void>
   /** Open the AI annotation popover on the current selection (no-op when nothing is selected) */
   openAskPopover: () => void
   zoom: number

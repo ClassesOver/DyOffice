@@ -11,14 +11,17 @@ export interface InkStroke {
   points: number[]
 }
 
+export interface ShowInkState {
+  strokes: InkStroke[]
+  laser: { x: number; y: number } | null
+}
+
 export function InkLayer({
   strokes,
   laser,
   width,
   height,
-}: {
-  strokes: InkStroke[]
-  laser: { x: number; y: number } | null
+}: ShowInkState & {
   width: number
   height: number
 }) {
@@ -38,6 +41,13 @@ export function InkLayer({
     ctx.lineJoin = 'round'
     ctx.lineWidth = Math.max(2, width * 0.003)
     for (const s of strokes) {
+      if (s.points.length === 2) {
+        ctx.beginPath()
+        ctx.arc(s.points[0]! * width, s.points[1]! * height, ctx.lineWidth / 2, 0, 2 * Math.PI)
+        ctx.fillStyle = s.color
+        ctx.fill()
+        continue
+      }
       if (s.points.length < 4) continue
       ctx.strokeStyle = s.color
       ctx.beginPath()

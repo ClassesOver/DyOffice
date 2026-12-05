@@ -1,4 +1,8 @@
-import { FORMULA_REFERENCE_PATTERN } from '@genoffice/xlsx-gateway/gateway/xlsx-structure'
+import {
+  FORMULA_REFERENCE_PATTERN,
+  formulaCodeSegments,
+  isCellLikeDefinedName,
+} from '@genoffice/xlsx-gateway/gateway/xlsx-structure'
 
 interface ParsedToken {
   readonly startRow: number | null
@@ -59,10 +63,11 @@ interface FormulaReference {
 
 export function parseFormulaReferences(formula: string): FormulaReference[] {
   const references: FormulaReference[] = []
-  const segments = formula.split('"')
-  for (let index = 0; index < segments.length; index += 2) {
-    for (const match of (segments[index] ?? '').matchAll(FORMULA_REFERENCE_PATTERN)) {
-      const token = parseReferenceToken(match[3] ?? '')
+  for (const { code } of formulaCodeSegments(formula)) {
+    for (const match of code.matchAll(FORMULA_REFERENCE_PATTERN)) {
+      const address = match[3] ?? ''
+      if (isCellLikeDefinedName(address)) continue
+      const token = parseReferenceToken(address.toUpperCase())
       if (token) references.push({ qualifier: match[2], token })
     }
   }
@@ -80,17 +85,18 @@ const ERROR_LITERAL_PATTERN =
 /// True when the formula uses an identifier that is not a function call —
 /// a defined name or an external reference the closure cannot resolve.
 export function containsUnresolvedNames(formula: string, resolvedName?: (name: string) => boolean): boolean {
-  const segments = formula.split('"')
-  for (let index = 0; index < segments.length; index += 2) {
+  for (const { code, literal } of formulaCodeSegments(formula)) {
     // [n]Sheet!ref / '[n]Sheet name'!ref / 'C:\dir\[Book.xlsx]Sheet'!ref is
     // an external-workbook reference: the reference pattern would swallow it
     // as an ordinary sheet reference, but the closure can never resolve
     // another workbook.
-    if (EXTERNAL_WORKBOOK_PATTERN.test(segments[index] ?? '')) return true
+    if (literal.startsWith('[') || EXTERNAL_WORKBOOK_PATTERN.test(code)) return true
     // Strip references (and their qualifiers) so ref letters don't register.
-    const stripped = (segments[index] ?? '')
+    const stripped = code
       .replace(ERROR_LITERAL_PATTERN, ' ')
-      .replace(FORMULA_REFERENCE_PATTERN, (_full, lead: string) => `${lead} `)
+      .replace(FORMULA_REFERENCE_PATTERN, (full, lead: string, _qualifier, token: string) =>
+        isCellLikeDefinedName(token) ? full : `${lead} `,
+      )
     for (const match of stripped.matchAll(/[\p{L}_][\p{L}\p{N}_.]*/gu)) {
       const before = match.index === 0 ? '' : (stripped[match.index - 1] ?? '')
       if (/[\p{L}\p{N}_.$'!]/u.test(before)) continue

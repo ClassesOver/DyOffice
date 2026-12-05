@@ -650,6 +650,11 @@ export interface SetAdvanceTimesOp {
 
 /** What the show needs to play a slide by itself: its saved advance time and its narration. */
 export interface ShowTiming {
+  /** The presentation explicitly requests manual slide advances. */
+  useTimings?: false
+  showAnimation?: false
+  showNarration?: true
+  loop?: true
   advanceMs: number | null
   /** Element ids of the slide's recorded narration pictures, hidden during the show */
   narrationIds: string[]
@@ -1316,6 +1321,8 @@ export interface PrintSlidesOp {
 
 /** Show sync state from presenter view -> audience window (absolute state mirror; audience seek is idempotent) */
 export interface ShowSyncState {
+  /** Changes when the presenter enters a slide again, including single-slide loops. */
+  entry?: number
   /** Original index of the current page */
   idx: number
   /** Number of in-page animation steps already played */

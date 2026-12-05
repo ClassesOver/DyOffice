@@ -1,11 +1,13 @@
+import { decodeTextBytes } from '../../../../packages/file-parse/src/decode-text'
+import { TEXT_ATTACHMENT_EXTENSIONS } from '../../../../packages/file-parse/src/text-extensions'
 import { SPREADSHEET_ATTACHMENT_EXTS } from '../../../sheets/src/shared/attachment-formats'
 
 const MAX_BYTES=50*1024*1024
 const MAX_IMAGE_BYTES=5*1024*1024
 const IMAGE_MIME:Record<string,string>={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'}
-const SUPPORTED=new Set(['txt','md','markdown','csv','tsv','json','yaml','yml','xml','html','htm','log','js','ts','tsx','jsx','py','java','c','h','cpp','go','rs','rb','sh','sql','css','doc','docx','pdf','pptx','ppt','xlsx','xlsm','xls',...Object.keys(IMAGE_MIME)])
+const SUPPORTED=new Set([...TEXT_ATTACHMENT_EXTENSIONS,'doc','docx','pdf','pptx','ppt','xlsx','xlsm','xls',...Object.keys(IMAGE_MIME)])
 type Metadata={path:string;name:string;ext:string;sizeBytes:number}
-type Parsed={ok:boolean;kind:'text'|'image'|'unsupported';text?:string;error?:string;truncated?:boolean}
+type Parsed={ok:boolean;kind:'text'|'image'|'unsupported';text?:string;error?:string;truncated?:boolean;totalChars?:number}
 type WebAttachment={file:File;metadata:Metadata;text?:string;truncated?:boolean}
 type AddResult={accepted:Metadata[];rejected:string[]}
 type Request=<T=unknown>(path:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<T>
@@ -22,12 +24,20 @@ export function createWebAttachments(request:Request,format?:string){
   const metadata={path,name:file.name,ext,sizeBytes:file.size}
   const result=(async()=>{
    if(!SUPPORTED.has(ext))throw new Error(`${file.name}: unsupported file type`)
-   if(file.size<1||file.size>MAX_BYTES)throw new Error(`${file.name}: file exceeds the 50 MiB limit`)
+   if(file.size===0&&!TEXT_ATTACHMENT_EXTENSIONS.has(ext))throw new Error(`${file.name}: empty file`)
+   if(file.size>MAX_BYTES)throw new Error(`${file.name}: file exceeds the 50 MiB limit`)
    if(IMAGE_MIME[ext]&&file.size>MAX_IMAGE_BYTES)throw new Error(`${file.name}: image exceeds the 5 MiB limit`)
    const attachment:WebAttachment={file,metadata}
    if(!IMAGE_MIME[ext]){
     const parsed=await request<Parsed>(`/api/v1/ai/attachments/parse?name=${encodeURIComponent(file.name)}`,'POST',file,lifetime.signal)
     if(!parsed.ok||parsed.kind!=='text'||typeof parsed.text!=='string')throw new Error(parsed.error??`${file.name}: text extraction failed`)
+    if(parsed.truncated && TEXT_ATTACHMENT_EXTENSIONS.has(ext) && typeof parsed.totalChars==='number' && parsed.totalChars>parsed.text.length){
+     const fullText=decodeTextBytes(new Uint8Array(await file.arrayBuffer()))
+     if(fullText?.length===parsed.totalChars && fullText.startsWith(parsed.text)){
+      attachment.text=fullText
+      return attachment
+     }
+    }
     // Excel merges the original file, independently of the extracted preview.
     if(parsed.truncated&&ext!=='xlsx'&&!(format==='xlsx'&&SPREADSHEET_ATTACHMENT_EXTS.has(ext)))
      throw new Error(`${file.name}: extracted text exceeds the Web attachment limit.`)
@@ -70,7 +80,9 @@ export function createWebAttachments(request:Request,format?:string){
   try{const attachment=await pending.get(path);if(!attachment)throw new Error('Attachment is no longer available.')
    if(attachment.truncated)return {ok:false,truncated:true,error:`${attachment.metadata.name}: only partial extracted text is available; the original spreadsheet remains available for merge. Reading the full attachment text is unavailable.`}
    if(IMAGE_MIME[attachment.metadata.ext])throw new Error('Image attachments are sent with the message.')
-   const text=attachment.text??'',start=Math.max(0,Math.min(text.length,Math.trunc(offset)||0)),length=Math.max(1,Math.min(24_000,Math.trunc(maxChars)||24_000))
+   const text=attachment.text??''
+   const start=Math.max(0,Math.floor(offset)||0)
+   const length=Math.min(48_000,Math.max(1,Math.floor(maxChars)||1))
    return {ok:true,name:attachment.metadata.name,totalChars:text.length,offset:start,text:text.slice(start,start+length)}
   }catch(error){return {ok:false,error:error instanceof Error?error.message:String(error)}}
  }

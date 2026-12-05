@@ -521,6 +521,9 @@ pub struct RangeResult {
     /// The autoFilter's live per-column criteria (filterColumn children);
     /// sheet-wide, complete-only, empty when the filter has no criteria.
     pub auto_filter_columns: Vec<FilterColumnCriteria>,
+    /// Keep the file's hidden rows when a date-group predicate cannot be evaluated.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub preserve_date_auto_filter: bool,
     pub data_validations: Vec<DataValidationRule>,
     pub sheet_protection: Option<SheetProtectionInfo>,
     /// Manual page breaks (0-based index of the row/column after the break);

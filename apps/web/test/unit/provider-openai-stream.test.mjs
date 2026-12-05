@@ -7,8 +7,8 @@ async function* chunks(text,step=7){const b=new TextEncoder().encode(text);for(l
 const collect=async(source,options)=>{const events=[];for await(const event of parseOpenAiChatStream(source,options))events.push(event);return events}
 const done=frame('[DONE]')
 test('incremental UTF8 delta, reasoning, complete tools and usage normalize without metadata',async()=>{
- const text=frame(choice({content:'你好',reasoning_content:'reason'}))+frame(choice({tool_calls:[{index:0,id:'candidate',function:{name:'read',arguments:'{"a":'}}]}))+frame(choice({tool_calls:[{index:0,function:{arguments:'1}'}}]}))+frame({choices:[{delta:{},finish_reason:'tool_calls'}]})+frame({choices:[],usage:{prompt_tokens:3,completion_tokens:2,total_tokens:5,secret:'never'}})+done
- assert.deepEqual(await collect(chunks(text,1)),[{type:'delta',text:'你好'},{type:'reasoning',text:'reason'},{type:'tool_call',id:'candidate',name:'read',input:{a:1}},{type:'usage',inputTokens:3,outputTokens:2}])
+ const text=frame(choice({content:'你好',reasoning_content:'reason'}))+frame(choice({tool_calls:[{index:0,id:'candidate',function:{name:'read',arguments:'{"a":'}}]}))+frame(choice({tool_calls:[{index:0,function:{arguments:'1}'}}]}))+frame({choices:[{delta:{},finish_reason:'tool_calls'}]})+frame({choices:[],usage:{prompt_tokens:3,completion_tokens:2,total_tokens:5,prompt_tokens_details:{cached_tokens:0},secret:'never'}})+done
+ assert.deepEqual(await collect(chunks(text,1)),[{type:'delta',text:'你好'},{type:'reasoning',text:'reason'},{type:'tool_call',id:'candidate',name:'read',input:{a:1}},{type:'usage',inputTokens:3,outputTokens:2,cacheReadTokens:0}])
 })
 test('absent usage stays absent, never billed zero',async()=>{
  assert.deepEqual(await collect(chunks(frame(choice({content:'ok'}))+done)),[{type:'delta',text:'ok'}])
@@ -50,7 +50,7 @@ test('length truncation preserves partial text and usage without emitting any to
  }
 })
 test('bad JSON, error payload, malformed usage and unsupported choice shape are redacted',async()=>{
- for(const text of ['data: {secret\n\n'+done,frame({error:{message:'secret-key'}})+done,frame({choices:[],usage:{prompt_tokens:-1}})+done,frame({choices:[{index:1,delta:{content:'wrong'}}]})+done])
+ for(const text of ['data: {secret\n\n'+done,frame({error:{message:'secret-key'}})+done,frame({choices:[],usage:{prompt_tokens:-1}})+done,frame({choices:[],usage:{prompt_tokens_details:{cached_tokens:"1"}}})+done,frame({choices:[{index:1,delta:{content:'wrong'}}]})+done])
   await assert.rejects(()=>collect(chunks(text)),/^Error: Invalid provider stream$/)
 })
 test('total/frame/tool count budgets reject excess without unbounded accumulation',async()=>{

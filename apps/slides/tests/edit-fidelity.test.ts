@@ -214,6 +214,19 @@ describe('run fragmentation: layout fragments merge back into original runs by s
   })
 })
 
+it('keeps HTML list restarts, continuation paragraphs and following plain text distinct', () => {
+  const root = document.createElement('div')
+  root.innerHTML = '<ol reversed><li><p>One</p><p>More</p></li><li value="0">Zero</li><li>Last</li></ol><p>After</p>'
+  const paragraphs = extractParagraphs(root, 1)
+  expect(paragraphs.map(p => [p.runs.map(run => run.text).join(''), p.bullet, p.startAt])).toEqual([
+    ['One', 'number', 3],
+    ['More', 'none', undefined],
+    ['0. Zero', 'none', undefined],
+    ['-1. Last', 'none', undefined],
+    ['After', undefined, undefined],
+  ])
+})
+
 describe('applyEditParagraphs: srcPara/srcRun tracing + unedited fields preserved', () => {
   it('splitting a paragraph: both halves inherit source paragraph props (bullet/line spacing), later paragraphs stay aligned', () => {
     const oldParas: Paragraph[] = [

@@ -35,8 +35,8 @@ export interface SlidesGeneratePageInput extends SlidesReadInput {specJson:strin
 export interface SlidesLandPagesInput extends SlidesReadInput {markers:string[];mode:'replace'|'append'|'replace_at'|'insert_at';atIndex?:number}
 type SlidesImageData = {bytesBase64:string;ext:string}
 export type SlidesImageInput = SlidesReadInput & {slide:number} & (
-  | ({mode:'insert';placement:'natural';xPx?:never;yPx?:never;wPx?:never;hPx?:never;fitWidthPx?:never} & SlidesImageData)
-  | ({mode:'insert';placement?:never;xPx:number;yPx:number;wPx:number;hPx:number;fitWidthPx:number} & SlidesImageData)
+  | ({mode:'insert';name?:string;placement:'natural';xPx?:never;yPx?:never;wPx?:never;hPx?:never;fitWidthPx?:never} & SlidesImageData)
+  | ({mode:'insert';name?:string;placement?:never;xPx:number;yPx:number;wPx:number;hPx:number;fitWidthPx:number} & SlidesImageData)
   | ({mode:'ink';inkPayload:string;placement?:never;xPx:number;yPx:number;wPx:number;hPx:number;fitWidthPx:number} & SlidesImageData)
   | ({mode:'replace';sourceId:string;keepSrcRect?:boolean;placement?:never} & SlidesImageData)
   | ({mode:'background';tile:boolean} & ((SlidesImageData & {sourceSlide?:never}) | {sourceSlide:number;bytesBase64?:never;ext?:never}))
@@ -61,11 +61,11 @@ type SlidesRecordingInput = SlidesReadInput & {
 export interface SlidesSaveExportInput extends SlidesAuthority { revision: string; generation: number }
 type Sections = SlidesApplyView['sections']
 export interface SlidesOpenView { generation: number; dirty: boolean; size: { cx: number; cy: number }; defaultFont: string; slides: SlidesRenderSlideLike[]; sections: Sections; history: { canUndo: boolean; canRedo: boolean }; writeProtected?: true }
-export interface SlidesSlidesView { generation: number; slides: SlidesRenderSlideLike[] }
-export interface SlidesStepResponse { generation: number; dirty: boolean; size: {cx:number;cy:number}; slides: SlidesRenderSlideLike[] | null; sections: Sections; history: { canUndo: boolean; canRedo: boolean } }
+export interface SlidesSlidesView { generation: number; order?:string[]; slides: SlidesRenderSlideLike[] }
+export interface SlidesStepResponse { defaultFont?: string; generation: number; dirty: boolean; size: {cx:number;cy:number}; slides: SlidesRenderSlideLike[] | null; sections: Sections; history: { canUndo: boolean; canRedo: boolean } }
 type SlidesTransaction = SlidesApplyView['transaction']
 type SlidesTransactionRecord = NonNullable<SlidesTransaction['records']>[number] & {slidePath?: string}
-export interface SlidesApplyResponse { generation: number; dirty: boolean; changed: number[]; created: SlidesCreatedEntryView[]; size: {cx:number;cy:number}; order?: string[]; index?: number; sections: Sections; history: { canUndo: boolean; canRedo: boolean }; transaction: Omit<SlidesTransaction, 'records'> & {records?: SlidesTransactionRecord[]} }
+export interface SlidesApplyResponse { defaultFont?: string; generation: number; dirty: boolean; changed: number[]; replacementCount?: number; created: SlidesCreatedEntryView[]; size: {cx:number;cy:number}; order?: string[]; index?: number; sections: Sections; history: { canUndo: boolean; canRedo: boolean }; transaction: Omit<SlidesTransaction, 'records'> & {records?: SlidesTransactionRecord[]} }
 
 const OP_REJECTED = new Set(['GENERATION_CONFLICT','OP_REJECTED','SESSION_CLOSED','INVALID_SLIDE','HISTORY_BATCH_ACTIVE'])
 const OP_INVALID = new Set(['OPS_LIMIT','PAYLOAD_LIMIT','INVALID_OPS','INVALID_MEDIA','INVALID_ELEMENT','INVALID_GENERATED_PAGE','UNSUPPORTED_OP','UNSUPPORTED_FIELD','INVALID_TARGET','INVALID_PARAGRAPHS','INVALID_RUN','INVALID_FILL','INVALID_STROKE','INVALID_TABLE','INVALID_GEOMETRY','INVALID_KIND','INVALID_ROTATION','INVALID_LAYOUT','INVALID_TEXT','INVALID_FIT_WIDTH','RENDER_LIMIT','INVALID_MASTER_PART','MASTER_EDIT_REJECTED'])
@@ -76,19 +76,22 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const MAX_IMAGE_BASE64 = Math.ceil(MAX_IMAGE_BYTES/3)*4
 const EMU_MAX=2147483647
 const IMAGE_MIME_BY_EXT:Record<string,string>={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif'}
+function decodeImageBytes(encoded: string | undefined) {
+  if (typeof encoded !== 'string' || encoded.length < 4 || encoded.length > MAX_IMAGE_BASE64) throw authError(400)
+  const bytes = Buffer.from(encoded, 'base64')
+  if (bytes.length < 10 || bytes.length > MAX_IMAGE_BYTES || bytes.toString('base64') !== encoded) throw authError(400)
+  return bytes
+}
 function decodeImage(input:{bytesBase64?:string;ext?:string}){
-  if(typeof input.bytesBase64!=='string'||input.bytesBase64.length<4||input.bytesBase64.length>MAX_IMAGE_BASE64||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(input.bytesBase64))throw authError(400)
-  const bytes=Buffer.from(input.bytesBase64,'base64')
-  if(bytes.length<10||bytes.length>MAX_IMAGE_BYTES||bytes.toString('base64')!==input.bytesBase64)throw authError(400)
+  const bytes=decodeImageBytes(input.bytesBase64)
   const mime=sniffImageMime(bytes)
   const ext=input.ext?.toLowerCase().replace(/^jpeg$/,'jpg').replace(/^tiff$/,'tif')??''
   if(!mime||({bmp:'image/bmp',tif:'image/tiff',...IMAGE_MIME_BY_EXT} as Record<string,string>)[ext]!==mime)throw authError(400)
   return {bytes,ext}
 }
 function decodeGeneratedImage(input:SlidesGeneratedImageInput){
-  if(typeof input.url!=='string'||input.url.length<1||input.url.length>4096||!/^https?:\/\//i.test(input.url)||typeof input.bytesBase64!=='string'||input.bytesBase64.length<4||input.bytesBase64.length>MAX_IMAGE_BASE64||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(input.bytesBase64))throw authError(400)
-  const bytes=Buffer.from(input.bytesBase64,'base64')
-  if(bytes.length<10||bytes.length>MAX_IMAGE_BYTES||bytes.toString('base64')!==input.bytesBase64)throw authError(400)
+  if(typeof input.url!=='string'||input.url.length<1||input.url.length>4096||!/^https?:\/\//i.test(input.url))throw authError(400)
+  const bytes=decodeImageBytes(input.bytesBase64)
   const mime=bytes[0]===0x89&&bytes[1]===0x50&&bytes[2]===0x4e&&bytes[3]===0x47?'image/png':bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff?'image/jpeg':bytes[0]===0x47&&bytes[1]===0x49&&bytes[2]===0x46&&bytes[3]===0x38?'image/gif':null
   const ext=input.ext.toLowerCase().replace(/^jpeg$/,'jpg')
   if(!mime||IMAGE_MIME_BY_EXT[ext]!==mime)throw authError(400)
@@ -238,10 +241,17 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
     entry.generation = view.generation
     entry.stateGeneration = view.stateGeneration
     entry.count = view.count
+    if (view.defaultFont) entry.defaultFont = view.defaultFont
     entry.size = view.size
     entry.sections = view.sections ?? entry.sections
     entry.history = { canUndo: view.canUndo, canRedo: view.canRedo }
-    const changed: number[] = []
+    // A standalone Find and Replace reports match count and affected pages in its
+    // native result. Unlike an element edit, its record has no single slideId.
+    const onlyRecord = view.records.length === 1 ? view.records[0] : undefined
+    const replacement = onlyRecord?.op.op === 'findReplace' && view.transaction.applied
+      ? onlyRecord.after as {count: number; changedSlides: number[]}
+      : undefined
+    const changed: number[] = view.themeChanged ? view.paths.map((_, index) => index) : replacement ? [...replacement.changedSlides] : [...(view.renumbered ?? [])]
     let orderChanged = false, index: number | undefined
     for (const rec of view.records) {
       const name = typeof rec.op === 'string' ? rec.op : String(rec.op?.op ?? '')
@@ -249,9 +259,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
         orderChanged = true
         if (ADDING.has(name)) {
           const created = rec.created?.[0]
-          let at = created ? view.slideIds.indexOf(created) : -1
-          const after = rec.after as { index?: unknown } | undefined
-          if (at < 0 && typeof after?.index === 'number') at = after.index
+          const at = created ? view.slideIds.indexOf(created) : -1
           if (at >= 0) { index = at; if (!changed.includes(at)) changed.push(at) }
         }
         continue
@@ -267,7 +275,8 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
       return slidePath ? {...record, slidePath} : record
     })}
     return {
-      generation: view.generation, dirty: dirty(entry), changed, created: view.created ?? [], size: view.size, sections: entry.sections, history: entry.history, transaction,
+      generation: view.generation, dirty: dirty(entry), defaultFont:entry.defaultFont, changed, created: view.created ?? [], size: view.size, sections: entry.sections, history: entry.history, transaction,
+      ...(replacement ? { replacementCount: replacement.count } : {}),
       ...(orderChanged ? { order: view.paths } : {}),
       ...(index !== undefined ? { index } : {}),
     }
@@ -276,10 +285,11 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
     if(completeDeck)entry.count=view.slides.length
     entry.generation = view.generation
     entry.stateGeneration = view.stateGeneration
+    if (view.defaultFont) entry.defaultFont = view.defaultFont
     entry.size = view.size
     entry.sections = view.sections ?? entry.sections
     entry.history = { canUndo: view.canUndo, canRedo: view.canRedo }
-    return { generation: view.generation, dirty: dirty(entry), size: view.size, slides: view.slides, sections: entry.sections, history: entry.history }
+    return { generation: view.generation, dirty: dirty(entry), defaultFont:entry.defaultFont, size: view.size, slides: view.slides, sections: entry.sections, history: entry.history }
   }
   const service = {
     async openOutline(token: string, fileId: string, input: SlidesReadInput, signal?: AbortSignal) {
@@ -383,12 +393,16 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
       fence(entry, input.generation)
       return entry.handle.customShows(input.generation, signal).catch(mapSessionError)
     },
-    async slides(token: string, fileId: string, input: SlidesReadInput, signal?: AbortSignal): Promise<SlidesSlidesView> {
+    async slides(token: string, fileId: string, input: SlidesReadInput & {indexes?:number[]}, signal?: AbortSignal): Promise<SlidesSlidesView> {
       const { entry } = await pinned(token, fileId, input.revision, signal)
       if (!entry) throw authError(409)
       fence(entry, input.generation)
-      const slides = await entry.handle.renderAll(input.generation).catch(mapSessionError)
-      return { generation: entry.generation, slides }
+      if (input.indexes) {
+        const update = await entry.handle.renderUpdate(input.generation,input.indexes,signal).catch(mapSessionError)
+        return {generation:input.generation,...update}
+      }
+      const slides = await entry.handle.renderAll(input.generation,undefined,signal).catch(mapSessionError)
+      return {generation:input.generation,slides}
     },
     async copyClipboard(token:string,fileId:string,input:ClipboardCopyInput,signal?:AbortSignal){
       const {entry}=await pinned(token,fileId,input.revision,signal)
@@ -447,7 +461,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
       const { entry } = await pinned(token, fileId, input.revision, signal)
       if (!entry) throw authError(409)
       fence(entry, input.generation)
-      const view = await entry.handle.apply(input.generation, input.ops, signal, {isolation:input.isolation,dryRun:input.dryRun}).catch(mapSessionError)
+      const view = await entry.handle.apply(input.generation, input.ops, signal, {isolation:input.isolation,dryRun:input.dryRun,requireRenderableDeck:true}).catch(mapSessionError)
       return applyResponse(entry, view)
     },
     async editChart(token:string,fileId:string,input:SlidesChartEditInput,signal?:AbortSignal){
@@ -493,6 +507,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
       fence(entry,input.generation)
       if(!Number.isSafeInteger(input.slide)||input.slide<(input.mode==='background'?-1:0)||input.slide>=entry.count)throw authError(400)
       if(input.mode!=='ink'&&'inkPayload' in input)throw authError(400)
+      if(input.mode!=='insert'&&'name' in input)throw authError(400)
       let command:SlidesImageCommand
       if(input.mode==='background'){
         if(typeof input.tile!=='boolean')throw authError(400)
@@ -510,7 +525,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
         if(input.mode==='ink'&&(media.ext!=='png'||typeof input.inkPayload!=='string'))throw authError(400)
         if(input.placement==='natural'){
           if([input.xPx,input.yPx,input.wPx,input.hPx,input.fitWidthPx].some(value=>value!==undefined))throw authError(400)
-          command={mode:'insert',slide:input.slide,placement:'natural',...media}
+          command={mode:'insert',slide:input.slide,name:input.name,placement:'natural',...media}
         }else{
           if(input.placement!==undefined||![input.xPx,input.yPx,input.wPx,input.hPx,input.fitWidthPx].every(Number.isFinite)||input.wPx<=0||input.hPx<=0||input.fitWidthPx<320||input.fitWidthPx>4096)throw authError(400)
           const scale=entry.size.cx/input.fitWidthPx
@@ -518,7 +533,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
           if([offset.x,offset.y,offset.cx,offset.cy].some(value=>!Number.isSafeInteger(value)||Math.abs(value)>EMU_MAX)||offset.cx<1||offset.cy<1)throw authError(400)
           command=input.mode==='ink'
             ? {mode:'ink',slide:input.slide,offset,inkPayload:input.inkPayload,...media}
-            : {mode:'insert',slide:input.slide,offset,...media}
+            : {mode:'insert',slide:input.slide,name:input.name,offset,...media}
         }
       }else{
         if(input.mode!=='replace'||input.placement!==undefined||typeof input.sourceId!=='string'||!input.sourceId||input.sourceId.length>256||input.keepSrcRect!==undefined&&typeof input.keepSrcRect!=='boolean')throw authError(400)
@@ -688,7 +703,28 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
   // No browser-local check can grant mutation authority. Bind every live draft to
   // the authenticated token digest + exact editor/lease epoch. A new lease opens
   // a fresh persisted document, never inherits another editor's dirty child.
-  const bindings=new Map<string,string>(),busy=new Map<string,{method:Method;count:number}>()
+  type BusyOperation = {method:Method; count:number; wakeOpen?:()=>void}
+  const bindings=new Map<string,string>(),busy=new Map<string,BusyOperation>()
+  function releaseOperation(fileId:string){
+    const current=busy.get(fileId)
+    if(current && --current.count===0){
+      busy.delete(fileId)
+      current.wakeOpen?.()
+    }
+  }
+  function waitForOpenSlot(active:BusyOperation,signal?:AbortSignal){
+    signal?.throwIfAborted()
+    if(active.wakeOpen)throw authError(409)
+    return new Promise<void>((resolve,reject)=>{
+      function cleanup(){
+        signal?.removeEventListener('abort',abort)
+        delete active.wakeOpen
+      }
+      function abort(){cleanup();reject(signal?.reason)}
+      active.wakeOpen=()=>{cleanup();resolve()}
+      signal?.addEventListener('abort',abort,{once:true})
+    })
+  }
   type Method='open'|'unlockEditing'|'openOutline'|'slideInfo'|'mediaData'|'fontFaces'|'fontData'|'model3dData'|'editModel3d'|'applyRecording'|'insertMedia'|'slide'|'notes'|'comments'|'animations'|'links'|'runLinks'|'chartData'|'chartColorSchemes'|'layouts'|'masterParts'|'applyMaster'|'customShows'|'slides'|'apply'|'editChart'|'generatePage'|'landGeneratedPages'|'applyImage'|'copyClipboard'|'pasteClipboard'|'duplicateClipboard'|'undo'|'redo'|'beginHistoryBatch'|'endHistoryBatch'|'restoreSnapshot'|'exportDraft'|'exportForSave'|'bindPreparedUpload'
   const signedReads=new Set<Method>(['open','slide','slideInfo','mediaData','fontFaces','fontData','model3dData','slides','notes','comments','animations','links','runLinks','chartData','chartColorSchemes','layouts','masterParts','customShows','copyClipboard'])
   function guarded<K extends Method>(method:K):typeof service[K]{
@@ -704,13 +740,32 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
         if(head.file.revision!==input.revision)throw authError(409)
         if(!head.officeSignatureProtected)throw authError(400)
       }
+      // A reload can arrive while the previous renderer is finishing native work.
+      // Admit one authorized opener, then repeat the lease and head checks below.
+      if(opensSession&&busy.has(fileId)){
+        await authorize()
+        const previous=busy.get(fileId)
+        if(previous)await waitForOpenSlot(previous,signal)
+      }
       const active=busy.get(fileId)
       if(active&&!(method==='generatePage'&&active.method==='generatePage'))throw authError(409)
       if(active)active.count++
       else busy.set(fileId,{method,count:1})
       const binding=signedRead?'signed:'+input.revision:editorBinding(token,input)
       let entered=false,completed=false
-      const discard=()=>{if(bindings.get(fileId)===binding){registry.get(fileId)?.handle.close();registry.delete(fileId);bindings.delete(fileId)}}
+      async function discard(reason:unknown){
+        if(bindings.get(fileId)!==binding)return
+        const entry=registry.get(fileId)
+        // A read does not change the editor's acknowledged generation. Keep
+        // its recovery copy when takeover races the final authority check.
+        if(entry && signedReads.has(method) && reason instanceof Error &&
+          'statusCode' in reason && reason.statusCode===409){
+          await retainDraft(entry,binding).catch(()=>{})
+        }
+        entry?.handle.close()
+        registry.delete(fileId)
+        bindings.delete(fileId)
+      }
       try{
         signal?.throwIfAborted()
         await authorize()
@@ -739,12 +794,16 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
         return value
       }catch(error){
         if(entered){
-          if(completed)discard()
-          else try{signal?.throwIfAborted();await authorize()}catch{discard()}
+          if(signal?.aborted && signedReads.has(method)){
+            // A disconnected reader cannot publish a result. The shared draft
+            // can still serve its editor if both the lease and revision match.
+            try{await authorize();await pinned(token,fileId,input.revision)}catch(reason){await discard(reason)}
+          }else if(completed)await discard(error)
+          else try{signal?.throwIfAborted();await authorize()}catch(reason){await discard(reason)}
         }
         throw error
       }
-      finally{const current=busy.get(fileId);if(current&&--current.count===0)busy.delete(fileId)}
+      finally{releaseOperation(fileId)}
     }) as typeof service[K]
   }
   async function recoverDraft(token:string,fileId:string,input:SlidesReadInput,signal?:AbortSignal){
@@ -760,7 +819,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
       await files.openFile(token,fileId)
       if(result.generation!==input.generation||registry.get(fileId)!==entry||!result.bytes.length||result.bytes.length>MAX_DOWNLOAD)throw authError(409)
       return {generation:result.generation,bytes:Buffer.from(result.bytes)}
-    }finally{busy.delete(fileId)}
+    }finally{releaseOperation(fileId)}
   }
   const authorizedCopy=guarded('copyClipboard')
   const authorizedPaste=guarded('pasteClipboard')

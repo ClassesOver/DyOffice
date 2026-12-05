@@ -1,3 +1,4 @@
+import { fitFileStem } from '../../../../../../packages/web-contracts/src/generated-file-name.ts'
 import { syncFileAssistantChat } from './assistant-chat.ts'
 import { purgeFile } from './purge.ts'
 import { UNSUPPORTED_CAPABILITIES, type CapabilityCatalog } from '../../../../../../packages/web-contracts/src/host.ts'
@@ -8,7 +9,7 @@ import type { BusinessPrincipal, McpPrincipalTransactions, PrincipalTransactions
 import type { ObjectStore } from '../../storage/object-store.ts'
 import { MAX_OBJECT_BYTES } from '../../storage/object-store.ts'
 import { createFileValidator, validateFileName, validateUpload } from './validation.ts'
-import { assertDshUpload, uuid, scope, objectKey, openResult as unsupportedOpenResult, fileDto, lockAccount, lockUpload, loadFile, releaseReservation, runFileTransaction, type FileRow, type Upload } from './queries.ts'
+import { availableGeneratedName, fileFolderId, assertDshUpload, uuid, scope, objectKey, openResult as unsupportedOpenResult, fileDto, lockAccount, lockUpload, loadFile, releaseReservation, runFileTransaction, type FileRow, type Upload } from './queries.ts'
 import { assertLiveLease } from '../leases/queries.ts'
 import { authError, tokenHash } from '../auth/sessions.ts'
 import { reclaimAbandonedUploads } from './reclamation.ts'
@@ -33,16 +34,6 @@ async function lockImportFolder(connection: PoolClient, principal: BusinessPrinc
 }
 
 export interface FilePolicy { quotaBytes?: number; maxUploads?: number; uploadTtlMs?: number }
-
-export function fitFileStem(stem: string, ending: string) {
-  let fitted = '', size = Buffer.byteLength(ending)
-  for (const character of stem) {
-    size += Buffer.byteLength(character)
-    if (size > 255) break
-    fitted += character
-  }
-  return fitted
-}
 
 export function createFileService({ transactions, objects, quotaBytes = 1024 ** 3, maxUploads = 16, uploadTtlMs = 15 * 60_000, capabilities = UNSUPPORTED_CAPABILITIES }: { capabilities?: CapabilityCatalog; transactions: PrincipalTransactions & Partial<Pick<McpPrincipalTransactions, 'withMcpReadTransaction'>>; objects: ObjectStore } & FilePolicy) {
   if (![quotaBytes,maxUploads,uploadTtlMs].every(value => Number.isSafeInteger(value) && value > 0) || quotaBytes > Number.MAX_SAFE_INTEGER / 2 || maxUploads > 1000 || uploadTtlMs > 24 * 3600_000) throw new Error('Invalid file policy')
@@ -116,6 +107,11 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
     )).rows[0]
     if (!reference) throw authError(404)
     return { file, reference }
+  }
+  function readRevisionBytes(reference: Pick<FileRow,'object_key'|'size'|'sha256'>, maxBytes?: number, signal?: AbortSignal) {
+    if (maxBytes !== undefined && reference.size > maxBytes) throw authError(413)
+    signal?.throwIfAborted()
+    return objects.readVerified({ key: reference.object_key, size: reference.size, sha256: reference.sha256 }, signal)
   }
   const legacySignatureResults = new Map<string, boolean>()
   const legacyInspections = new Map<string, Promise<boolean>>()
@@ -357,10 +353,7 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
           const {id:sourceId,revision,suffix} = options.copy
           const source = await loadFile(connection,principal,sourceId)
           if (source.current_revision !== revision || source.sha256 !== row.sha256 || source.format !== row.format || source.size !== row.expected_size) throw authError(409)
-          folderId = (await connection.query<{folder_id:string|null}>(
-            'SELECT folder_id FROM workspace_file_state WHERE deployment_id=$1 AND owner_id=$2 AND file_id=$3 FOR SHARE',
-            [...scope(principal),sourceId],
-          )).rows[0]?.folder_id ?? null
+          folderId = await fileFolderId(connection,principal,sourceId)
           const dot = source.name.lastIndexOf('.'), stem = source.name.slice(0,dot), extension = source.name.slice(dot)
           const prefix = fitFileStem(stem,` ${suffix} ${Number.MAX_SAFE_INTEGER}${extension}`)
           const names = (await connection.query<{name:string}>(`SELECT f.name FROM files f
@@ -376,19 +369,7 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
             if (!occupied.has(name)) break
           }
         } else if (options.uniqueGeneratedName) {
-          const dot = name.lastIndexOf('.'), stem = name.slice(0,dot), extension = name.slice(dot)
-          const prefix = fitFileStem(stem,`-${Number.MAX_SAFE_INTEGER}${extension}`)
-          const names = (await connection.query<{name:string}>(`SELECT lower(f.name) AS name FROM files f
-            LEFT JOIN workspace_file_state s ON s.deployment_id=f.deployment_id AND s.owner_id=f.owner_id AND s.file_id=f.id
-            WHERE f.deployment_id=$1 AND f.owner_id=$2 AND f.deleted_at IS NULL AND f.purge_started_at IS NULL
-              AND s.folder_id IS NULL AND starts_with(lower(f.name),lower($3))`,
-            [...scope(principal),prefix],
-          )).rows
-          const occupied = new Set(names.map(item=>item.name))
-          for (let index = 2; occupied.has(name.toLowerCase());index++) {
-            const ending = `-${index}${extension}`
-            name = fitFileStem(stem,ending)+ending
-          }
+          name = await availableGeneratedName(connection,principal,folderId,name)
         }
         await objects.verifyObject({ key: objectKey(principal,row.revision_id), size: row.expected_size, sha256: row.sha256 })
         await connection.query('INSERT INTO files(id,deployment_id,owner_id,workspace_id,name,format,current_revision,pdf_auto_name_pending,auto_name_pending) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)', [row.file_id,...scope(principal),row.workspace_id,name,row.format,row.revision_id,options.blankPdf===true,row.auto_name_pending])
@@ -492,11 +473,11 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
       const grant=await authorize()
       const copyPassword=password??grant?.password
       const sealed=copyPassword?await workbookPasswords.seal(bytes,copyPassword,signal,'docx'):undefined
-      const {uploadId}=await service.stageUpload(token,{name:input.name,size:sealed?.bytes.length??bytes.length,folderId:input.folderId})
+      const {uploadId,fileId:copyId}=await service.stageUpload(token,{name:input.name,size:sealed?.bytes.length??bytes.length,folderId:input.folderId})
       try{
-        await service.receiveUpload(token,uploadId,sealed?.bytes??bytes,sealed?{[verifiedOfficeCopy]:sealed.file}:undefined)
+        const {sha256,size}=await service.receiveUpload(token,uploadId,sealed?.bytes??bytes,sealed?{[verifiedOfficeCopy]:sealed.file}:undefined)
         if(await authorize()!==grant)throw authError(423)
-        return {uploadId}
+        return {uploadId,fileId:copyId,sha256,size}
       }catch(error){
         await service.cancelUpload(token,uploadId).catch(()=>{})
         throw error
@@ -514,11 +495,18 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
     download: (token: OfficeReadCredential, fileId: string, revision: string, maxBytes?: number, signal?: AbortSignal) => readRevision(token, fileId, revision, async (connection, principal) => {
       signal?.throwIfAborted()
       const { file, reference } = await requireReadableRevision(connection, principal, fileId, revision)
-      if (maxBytes !== undefined && reference.size > maxBytes) throw authError(413)
-      signal?.throwIfAborted()
-      const bytes = await objects.readVerified({ key: reference.object_key, size: reference.size, sha256: reference.sha256 }, signal)
+      const bytes = await readRevisionBytes(reference, maxBytes, signal)
       return { bytes, name: file.name, format: file.format, ...(reference.office_password_protected && isSpreadsheetArchive(file.format) ? {workbookPasswordProtected:true as const} : {}) }
     }),
+    readWorkbookLinkSource: (token: string, fileId: string, revision: string, maxBytes: number, signal?: AbortSignal) =>
+      readRevision(token, fileId, revision, async (connection, principal) => {
+        signal?.throwIfAborted()
+        const { file, reference } = await requireReadableRevision(connection, principal, fileId, revision)
+        if (!isSpreadsheetArchive(file.format)) throw authError(415)
+        // The target workbook's unlock grant never applies to a linked source.
+        if (reference.office_password_protected) return null
+        return readRevisionBytes(reference, maxBytes, signal)
+      }),
     async readFile(token: FileCredential, fileId: string, revision: string, signal?: AbortSignal): Promise<Buffer> { return (await service.download(token,fileId,revision,undefined,signal)).bytes },
     listFiles: async (token: FileCredential, { trash = false, cursor, limit = 50 }: { trash?: boolean; cursor?: string; limit?: number } = {}) => {
       if (typeof trash !== 'boolean' || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw authError(400)
@@ -539,7 +527,7 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
     async nameBlankFile(token:FileCredential,fileId:string,revision:string,candidate:string){
       const id=uuid(fileId),rev=uuid(revision)
       // eslint-disable-next-line no-control-regex -- generated filenames must not contain control characters
-      const stem=candidate.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().replace(/^\.+|\.+$/g,'').trim()
+      const stem=candidate.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu,' ').replace(/\s+/g,' ').trim().replace(/^\.+|\.+$/g,'').trim()
       if(!stem)return {renamed:false as const}
       return personal(token,'files:write',async(connection,principal)=>{
         await lockAccount(connection,principal)
@@ -547,12 +535,12 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
         if(!row.auto_name_pending||row.current_revision!==rev||row.name!=='未命名.'+row.format)return {renamed:false as const}
         const original=await connection.query("SELECT 1 FROM file_revisions WHERE deployment_id=$1 AND owner_id=$2 AND file_id=$3 AND id=$4 AND source='save'",[...scope(principal),id,rev])
         if(!original.rowCount)return {renamed:false as const}
-        const names=new Set((await connection.query<{name:string}>('SELECT name FROM files WHERE deployment_id=$1 AND owner_id=$2 AND deleted_at IS NULL AND id<>$3',[...scope(principal),id])).rows.map(file=>file.name.toLowerCase()))
         const base=Array.from(stem.replace(new RegExp('\\.'+row.format+'$','i'),'')).slice(0,40).join('').trim().replace(/\.+$/g,'').trim()
         if(!base)return {renamed:false as const}
-        let name=base+'.'+row.format
-        if(name===row.name)return {renamed:false as const}
-        for(let i=2;names.has(name.toLowerCase());i++)name=base+'-'+i+'.'+row.format
+        const candidateName=base+'.'+row.format
+        if(candidateName===row.name)return {renamed:false as const}
+        const folderId=await fileFolderId(connection,principal,id)
+        const name=await availableGeneratedName(connection,principal,folderId,candidateName)
         try{validateFileName(name)}catch{return {renamed:false as const}}
         await connection.query('UPDATE files SET name=$4,auto_name_pending=false,updated_at=clock_timestamp() WHERE deployment_id=$1 AND owner_id=$2 AND id=$3',[...scope(principal),id,name])
         return {renamed:true as const,name}

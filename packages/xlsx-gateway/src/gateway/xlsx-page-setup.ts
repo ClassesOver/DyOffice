@@ -3,8 +3,7 @@
 /// attributes), and maintains the sheet-scoped `_xlnm.Print_Area` defined
 /// name in workbook.xml. Untouched attributes and elements stay verbatim.
 
-import { columnIndex, columnLabel, parseRange } from '../domain/cell-address.ts'
-import { MAX_GRID_COLUMNS, MAX_GRID_ROWS } from '../shared/grid-bounds.ts'
+import { columnLabel, parseRange, parseWholeAxisRange, type WholeAxisRange as PrintTitleSpan } from '../domain/cell-address.ts'
 import { workbookDefinedNameElements, workbookNameParts } from './xlsx-defined-names.ts'
 import { parseSheetElements, parseWorkbookTabIndex } from './xlsx-sheets.ts'
 import {
@@ -577,26 +576,8 @@ function titleReference(
   return spans.length > 0 ? spans.join(',') : null
 }
 
-export interface PrintTitleSpan {
-  readonly axis: 'row' | 'column'
-  readonly start: number
-  readonly end: number
-}
-
-export function parsePrintTitleSpan(reference: string): PrintTitleSpan | null {
-  const text = reference.trim()
-  const rows = /^\$?(\d{1,7}):\$?(\d{1,7})$/.exec(text)
-  if (rows) {
-    const start = Number(rows[1]) - 1
-    const end = Number(rows[2]) - 1
-    return start >= 0 && start <= end && end < MAX_GRID_ROWS ? { axis: 'row', start, end } : null
-  }
-  const columns = /^\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})$/.exec(text)
-  if (!columns?.[1] || !columns[2]) return null
-  const start = columnIndex(columns[1])
-  const end = columnIndex(columns[2])
-  return start <= end && end < MAX_GRID_COLUMNS ? { axis: 'column', start, end } : null
-}
+export { parseWholeAxisRange as parsePrintTitleSpan } from '../domain/cell-address.ts'
+export type { WholeAxisRange as PrintTitleSpan } from '../domain/cell-address.ts'
 
 export function formatPrintTitleSpan({ axis, start, end }: PrintTitleSpan, absolute = false): string {
   const anchor = absolute ? '$' : ''
@@ -610,7 +591,7 @@ export function readPrintTitleSpans(formula: string | undefined): PrintTitleSpan
   const spans: PrintTitleSpan[] = []
   for (const part of splitPrintRangeUnion(formula)) {
     if (/#REF!/i.test(part.replace(/'(?:[^']|'')*'/g, ''))) continue
-    const span = parsePrintTitleSpan(part.slice(part.lastIndexOf('!') + 1))
+    const span = parseWholeAxisRange(part.slice(part.lastIndexOf('!') + 1))
     if (span) spans.push(span)
   }
   return spans
@@ -619,7 +600,7 @@ export function readPrintTitleSpans(formula: string | undefined): PrintTitleSpan
 function parseTitleSpans(titles: string): { rows?: string; cols?: string } {
   const out: { rows?: string; cols?: string } = {}
   for (const raw of titles.split(',')) {
-    const span = parsePrintTitleSpan(raw)
+    const span = parseWholeAxisRange(raw)
     if (!span) throw new PageSetupError(`Invalid print titles "${titles}".`)
     const key = span.axis === 'row' ? 'rows' : 'cols'
     if (out[key] !== undefined) {
@@ -646,6 +627,8 @@ function existingTitleSpans(
 
 /// "A1:C10" → "$A$1:$C$10" (already-absolute refs pass through).
 function toAbsoluteRange(range: string): string {
+  const span = parseWholeAxisRange(range)
+  if (span) return formatPrintTitleSpan(span, true)
   if (!/^[$A-Za-z0-9:]+$/.test(range) || !hasCellRowEnds(range)) {
     throw new PageSetupError(`Invalid print area "${range}".`)
   }
@@ -655,9 +638,6 @@ function toAbsoluteRange(range: string): string {
     .join(':')
 }
 
-/// parseRange needs a row on every endpoint, so whole-column ("A:A") and
-/// half-open ("A1:B") refs — which Excel rejects inside _xlnm.Print_Area —
-/// are refused before the refs are absolutised.
 function hasCellRowEnds(range: string): boolean {
   try {
     parseRange(range)

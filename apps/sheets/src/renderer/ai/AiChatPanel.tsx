@@ -29,6 +29,7 @@ import {
 } from '@genoffice/ui'
 import { useI18n, type TFunc } from '../i18n/locale'
 import { AiSkillChips, AiSkillsMenu, createFileNav, Markdown } from '@genoffice/ui'
+import type { FrozenSelection } from './tools'
 import { SHEET_NAV_SCHEME } from './sheet-nav'
 
 export function scopeLabel(range: string, columns: readonly string[] | null, t: TFunc): string {
@@ -66,6 +67,12 @@ export interface AiToolChip {
   readonly output?: string
 }
 
+export interface QueuedSheetDraft {
+  readonly attachments: readonly AttachmentMeta[]
+  readonly skills: readonly string[]
+  readonly selection: FrozenSelection | null
+}
+
 export interface AiChatMessage {
   sender?: 'dsh'
   readonly role: 'user' | 'assistant'
@@ -87,6 +94,7 @@ export interface AiChatMessage {
   /** skills the user attached to this message from the composer menu */
   readonly skills?: readonly string[] | undefined
   /** the range this user message targeted, frozen at send */
+  readonly selection?: FrozenSelection | null
   readonly scope?: AiScopeQuoteData | undefined
   /** tokens the provider billed for this reply, summed across its turns (absent when unreported) */
   readonly usage?: AiTokenUsageView | undefined
@@ -118,6 +126,7 @@ export function AiChatPanel({
   onAddAttachmentPaths,
   onAddPastedImage,
   onRemoveAttachment,
+  takeQueuedDraft,
   onSendQueued,
   prompt,
   preview,
@@ -175,7 +184,8 @@ export function AiChatPanel({
     retryIndex?: number,
   ) => void
   /** a queued message is ready to run: return false to keep it queued (panel busy some other way) */
-  readonly onSendQueued?: (instruction: string, attachments: readonly AttachmentMeta[]) => boolean
+  readonly takeQueuedDraft: () => QueuedSheetDraft
+  readonly onSendQueued: (instruction: string, draft: QueuedSheetDraft) => boolean
   readonly onStop: () => void
   readonly onNewChat: () => void
   readonly onUndo: (steps: number) => void
@@ -198,9 +208,9 @@ export function AiChatPanel({
   const { t, lang } = useI18n()
   const hasFileHistory = useAssistantFileHistory(assistantWorkspace)
   /** messages queued while a reply runs; the pump re-sends them through onSend on settle */
-  const msgQueue = useChatRunQueue<readonly AttachmentMeta[]>({
+  const msgQueue = useChatRunQueue<QueuedSheetDraft>({
     busy: aiBusy,
-    submit: (text, atts) => onSendQueued?.(text, atts) ?? false,
+    submit: onSendQueued,
   })
   // Panel chrome follows the UI language; message text follows its own content (dir=auto below)
   const isRtl = lang === 'ar' || lang === 'he'
@@ -346,10 +356,7 @@ export function AiChatPanel({
     if (assistantWorkspace && !assistantWorkspace.isOffice()) { void send(); return }
     const text = prompt.trim()
     if (!text) return
-    // the queued message owns the composer attachments; the pump hands them to onSend
-    const atts = attachments
-    for (const a of atts) onRemoveAttachment(a.path)
-    msgQueue.enqueue(text, atts)
+    msgQueue.enqueue(text, takeQueuedDraft())
     onPromptChange('')
   }
 

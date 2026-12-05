@@ -10,6 +10,7 @@ const MAX_QUEUE = 8
 
 export interface Mp4WriterOptions {
   path: string
+  openedFileId?: number
   width: number
   height: number
   fps: number
@@ -75,7 +76,7 @@ export class Mp4Writer {
       if (!r?.supported) audioConfig = null
     }
     if (opts.audio && !audioConfig && opts.audioRequiredMessage) throw Error(opts.audioRequiredMessage)
-    w.fileId = await window.slidesApi.videoFileOpen(opts.path)
+    w.fileId = opts.openedFileId ?? await window.slidesApi.videoFileOpen(opts.path)
     try {
       w.openPipeline(videoConfig, audioConfig)
     } catch (e) {
@@ -138,6 +139,8 @@ export class Mp4Writer {
 
   /** Append one frame; `canvas` must be the output size. */
   async addFrame(canvas: HTMLCanvasElement): Promise<void> {
+    // A slow destination must not accumulate a copy of every muxed chunk in the write queue.
+    if (this.opts.openedFileId !== undefined) await this.writes
     this.throwIfFailed()
     if (this.video.encodeQueueSize > MAX_QUEUE) {
       await new Promise<void>((r) =>

@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp,readFile,rm} from 'node:fs/promises'
+import {mkdtemp,readdir,readFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {execFileSync} from 'node:child_process'
 import {createServer} from 'node:https'
+import {createRequire} from 'node:module'
 import {fileURLToPath} from 'node:url'
 import {chromium,expect} from '@playwright/test'
 import JSZip from 'jszip'
@@ -52,46 +53,259 @@ async function openDeck({page,origin}, fileId, theme, count=2) {
 
 const deckFixture = new URL('../fixtures/slides/acceptance.pptx',import.meta.url)
 
-test('Web lays out and draws PPTX text with its embedded font',{timeout:120000},async t=>{
+test('Web wraps unembedded Calibri using the bundled desktop faces in the editor and downloaded PDF',{timeout:120000},async t=>{
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light'})
-  const font=await readFile(new URL('../../../docs/src/renderer/fonts/LiberationMono-Regular.ttf',import.meta.url))
-  const family='宋体',marker='iiiiiiiiiiii'
+  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+  const deck=new PptxGenJS()
+  deck.defineLayout({name:'Test',width:10,height:7.5})
+  deck.layout='Test'
+  const narrow='iiiiiiii iiii',wide='WWWWWW WWWWWW'
+  for (const [bold,italic] of [[false,false],[true,false],[false,true],[true,true]]) {
+    const slide=deck.addSlide()
+    const style={fontFace:'Calibri',fontSize:18,bold,italic,x:1,h:1,margin:0}
+    slide.addText(narrow,{...style,y:1,w:82/96})
+    slide.addText(wide,{...style,y:3,w:254/96})
+  }
+  const source=await deck.write({outputType:'nodebuffer'})
+  const {file}=await importFile(f,f.alice.token,source,'Calibri wrapping.pptx')
+  await openDeck(f,file.fileId,'light',4)
+  const layouts=await page.evaluate(async()=>{
+    const slides=await window.slidesApi.getRenderSlides()
+    const ctx=document.createElement('canvas').getContext('2d')
+    return Promise.all(slides.map(async slide=>{
+      const shapeLines=slide.nodes.filter(node=>node.text && !node.decoration)
+        .map(node=>node.text.lines.map(line=>line.runs.map(run=>run.text).join('').trim()))
+      const run=slide.nodes.flatMap(node=>node.text?.lines.flatMap(line=>line.runs)??[]).find(run=>run.text.includes('WW'))
+      const cssFont=`${run.italic?'italic':'normal'} ${run.bold?'700':'400'} ${run.fontSizePx*100}px "Carlito GO"`
+      await document.fonts.load(cssFont)
+      ctx.font=cssFont
+      return {shapeLines,width:run.widthPx,drawn:ctx.measureText(run.text).width/100,
+        ascent:run.ascentPx,size:run.fontSizePx}
+    }))
+  })
+  for (const row of layouts) {
+    assert.deepEqual(row.shapeLines,[[narrow],wide.split(' ')])
+    assert.ok(Math.abs(row.width-row.drawn)<1,`worker width ${row.width}, drawn ${row.drawn}`)
+    assert.ok(Math.abs(row.ascent-row.size*1950/2048)<0.01,'Carlito OS/2 ascent')
+  }
+  await page.locator('.ribbon-tab-file').click()
+  const [download]=await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const bytes=await readFile(await download.path())
+  const {PDFDocument,PDFDict,PDFName}=await import('pdf-lib')
+  const structure=await PDFDocument.load(bytes)
+  const pdfFonts=['CarlitoGO','CarlitoGO-Bold','CarlitoGO-Italic','CarlitoGO-BoldItalic']
+  const task=getDocument({data:new Uint8Array(bytes)})
+  try {
+    const pdf=await task.promise
+    assert.equal(pdf.numPages,4)
+    for (let i=1;i<=pdf.numPages;i++) {
+      const fonts=structure.getPage(i-1).node.Resources().lookup(PDFName.of('Font'),PDFDict)
+      const names=fonts.values().map(ref=>structure.context.lookup(ref,PDFDict).get(PDFName.of('BaseFont'))?.toString())
+      assert.ok(names.some(name=>name?.endsWith('+'+pdfFonts[i-1])),names.join(', '))
+      const items=(await (await pdf.getPage(i)).getTextContent()).items
+      for (const [letter,count] of [['i',1],['W',2]]) {
+        const words=items.filter(item=>item.str?.includes(letter))
+        assert.equal(new Set(words.map(item=>Math.round(item.transform[5]))).size,count)
+        assert.equal(words.map(item=>item.str).join('').replaceAll(' ',''),letter.repeat(12))
+      }
+    }
+  } finally { await task.destroy() }
+  const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  assert.equal(await revision(),file.revision)
+  const stage=await page.locator('.stage-rel').boundingBox()
+  await page.mouse.dblclick(stage.x+stage.width*1.4/10,stage.y+stage.height*1.5/7.5)
+  const editor=page.locator('.slide-text-editor')
+  await expect(editor).toBeFocused()
+  await editor.press('End')
+  await page.keyboard.insertText('!')
+  await page.locator('.notes-pane textarea').click()
+  await page.keyboard.press('Control+s')
+  await expect.poll(revision,{timeout:20000}).not.toBe(file.revision)
+  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+  const xml=await saved.file('ppt/slides/slide1.xml').async('string')
+  const editedRun=xml.match(/<a:r>[^]*?<\/a:r>/g)?.find(run=>run.includes('iiii!'))
+  assert.match(editedRun??'',/<a:latin typeface="Calibri"/)
+  assert.doesNotMatch(xml,/Carlito/)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
+async function embedTypeface(deck,family,style,font,id='rId900',part='fonts/acceptance.fntdata') {
+  const presPath='ppt/presentation.xml',relsPath='ppt/_rels/presentation.xml.rels'
+  const pres=await deck.file(presPath).async('string')
+  const face=`<p:embeddedFont><p:font typeface="${family}"/><p:${style} r:id="${id}"/></p:embeddedFont>`
+  deck.file(presPath,pres.includes('</p:embeddedFontLst>')?pres.replace('</p:embeddedFontLst>',face+'</p:embeddedFontLst>'):
+    pres.replace('</p:presentation>',`<p:embeddedFontLst>${face}</p:embeddedFontLst></p:presentation>`))
+  deck.file(relsPath,(await deck.file(relsPath).async('string')).replace('</Relationships>',
+    `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="${part}"/></Relationships>`))
+  const ct=await deck.file('[Content_Types].xml').async('string')
+  if(!ct.includes('Extension="fntdata"'))deck.file('[Content_Types].xml',ct.replace('</Types>',
+    '<Default Extension="fntdata" ContentType="application/x-fontdata"/></Types>'))
+  deck.file('ppt/'+part,font)
+}
+
+test('PPTX embedded font kerning preserves desktop line breaks in the editor and PDF',{timeout:120000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+  const deck=new PptxGenJS(), family='Deck Sans', marker='AVATAR To Wa'
+  for(let i=0;i<2;i++)deck.addSlide().addText(marker,{
+    x:1,y:1,w:167/96,h:1,margin:0,fontFace:family,fontSize:18,
+  })
+  const zip=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer'}))
+  // At 18 pt the first slide enables pair kerning, the second disables it.
+  for(const [slide,threshold] of [[1,1200],[2,4000]]){
+    const path='ppt/slides/slide'+slide+'.xml'
+    const xml=await zip.file(path).async('string')
+    zip.file(path,xml.replace(/<a:rPr\b([^>]*)>/g,(_,attrs)=>
+      '<a:rPr'+attrs.replace(/ kern="[^"]*"/g,'')+' kern="'+threshold+'">'))
+  }
+  const font=await readFile(new URL('../../../docs/src/renderer/fonts/LiberationSans-Regular.ttf',import.meta.url))
+  await embedTypeface(zip,family,'regular',font)
+  const source=await zip.generateAsync({type:'nodebuffer'})
+  const {file}=await importFile(f,f.alice.token,source,'Embedded kerning.pptx')
+  await openDeck(f,file.fileId,'light',2)
+  const expected=[[marker],['AVATAR To','Wa']]
+  const readLines=()=>page.evaluate(async()=>(await window.slidesApi.getRenderSlides()).map(slide=>
+    slide.nodes.find(node=>node.text&&!node.decoration).text.lines.map(line=>line.runs.map(run=>run.text).join('').trim())))
+  assert.deepEqual(await readLines(),expected)
+  await page.locator('.ribbon-tab-file').click()
+  const [download]=await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const pdfTask=getDocument({data:new Uint8Array(await readFile(await download.path()))})
+  try {
+    const pdf=await pdfTask.promise
+    assert.equal(pdf.numPages,2)
+    for(const [i,wanted] of expected.entries()){
+      const {items}=await (await pdf.getPage(i+1)).getTextContent()
+      const rows=new Map()
+      for(const item of items.filter(item=>item.str?.trim())){
+        const baseline=Math.round(item.transform[5])
+        rows.set(baseline,(rows.get(baseline)??'')+item.str)
+      }
+      assert.deepEqual([...rows.values()].map(row=>row.replaceAll(' ','')),wanted.map(row=>row.replaceAll(' ','')))
+    }
+  } finally { await pdfTask.destroy() }
+  await page.locator('.notes-pane textarea').fill('Keep the text kerning')
+  await page.keyboard.press('Control+s')
+  const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  await expect.poll(revision,{timeout:20000}).not.toBe(file.revision)
+  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+  assert.deepEqual(await saved.file('ppt/fonts/acceptance.fntdata').async('nodebuffer'),font)
+  await openDeck(f,file.fileId,'light',2)
+  assert.deepEqual(await readLines(),expected)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
+for (const [style,family] of [['regular','宋体'],['bold','宋体'],['regular','Calibri']]) {
+  test(`Web lays out and draws PPTX text with its embedded font (${style} only, ${family})`,{timeout:120000},
+    t=>checkEmbeddedFont(t,style,family))
+}
+
+test('PPTX resolves a full-width Japanese run name to its embedded face through save, PDF and presentation mode',{timeout:120000},
+  t=>checkEmbeddedFont(t,'regular','MS Pゴシック','ＭＳ Ｐゴシック'))
+
+test('PPTX renders and exports distinct embedded faces with equivalent full-width names',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const zip=await JSZip.loadAsync(await readFile(deckFixture)), marker='iiiiiiiiiiii'
+  const families=['MS Pゴシック','ＭＳ Ｐゴシック'], fonts=['LiberationSerif','LiberationMono']
+  for(const [i,family] of families.entries()){
+    const path=`ppt/slides/slide${i+1}.xml`
+    zip.file(path,(await zip.file(path).async('string')).replace('<a:rPr/><a:t>Acceptance title</a:t>',
+      `<a:rPr><a:latin typeface="${family}"/></a:rPr><a:t>${marker}</a:t>`))
+    const font=await readFile(new URL(`../../../docs/src/renderer/fonts/${fonts[i]}-Regular.ttf`,import.meta.url))
+    await embedTypeface(zip,family,'regular',font,'rId'+(900+i),`fonts/face${i}.fntdata`)
+  }
+  const source=await zip.generateAsync({type:'nodebuffer'})
+  const {file}=await importFile(f,f.alice.token,source,'Two embedded faces.pptx')
+  await openDeck(f,file.fileId,'light')
+  const runs=await page.evaluate(async marker=>(await window.slidesApi.getRenderSlides()).map(slide=>
+    slide.nodes.flatMap(node=>node.text?.lines.flatMap(line=>line.runs)??[]).find(run=>run.text===marker)),marker)
+  assert.deepEqual(runs.map(run=>run.fontFamily),families)
+  assert.ok(runs[1].widthPx>runs[0].widthPx*1.7)
+  await page.locator('.ribbon-tab-file').click()
+  const [download]=await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const task=getDocument({data:new Uint8Array(await readFile(await download.path())),fontExtraProperties:true})
+  try{
+    const pdf=await task.promise
+    for(const [i,font] of fonts.entries()){
+      const slide=await pdf.getPage(i+1)
+      await slide.getOperatorList()
+      const item=(await slide.getTextContent()).items.find(item=>item.str===marker)
+      assert.ok(item)
+      assert.ok(slide.commonObjs.get(item.fontName).name.includes(font),`page ${i+1} should use ${font}`)
+    }
+  }finally{await task.destroy()}
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
+async function checkEmbeddedFont(t,style,family,runFamily=family) {
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const fontName=style==='regular'?'LiberationMono-Regular':'LiberationMono-Bold'
+  const font=await readFile(new URL(`../../../docs/src/renderer/fonts/${fontName}.ttf`,import.meta.url))
+  const marker='iiiiiiiiiiii'
   const deck=await JSZip.loadAsync(await readFile(deckFixture))
   const slidePath='ppt/slides/slide1.xml'
   const slideXml=await deck.file(slidePath).async('string')
   deck.file(slidePath,slideXml.replace(
     '<a:r><a:rPr/><a:t>Acceptance title</a:t></a:r>',
-    `<a:r><a:rPr><a:latin typeface="${family}"/></a:rPr><a:t>${marker}</a:t></a:r>`,
+    `<a:r><a:rPr><a:latin typeface="${runFamily}"/></a:rPr><a:t>${marker}</a:t></a:r>`,
   ))
   const fallback=await deck.generateAsync({type:'nodebuffer'})
-  const presPath='ppt/presentation.xml',relsPath='ppt/_rels/presentation.xml.rels'
-  deck.file(presPath,(await deck.file(presPath).async('string')).replace('</p:presentation>',
-    `<p:embeddedFontLst><p:embeddedFont><p:font typeface="${family}"/><p:regular r:id="rId900"/></p:embeddedFont></p:embeddedFontLst></p:presentation>`))
-  deck.file(relsPath,(await deck.file(relsPath).async('string')).replace('</Relationships>',
-    '<Relationship Id="rId900" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/acceptance.fntdata"/></Relationships>'))
-  deck.file('[Content_Types].xml',(await deck.file('[Content_Types].xml').async('string')).replace('</Types>',
-    '<Default Extension="fntdata" ContentType="application/x-fontdata"/></Types>'))
-  deck.file('ppt/fonts/acceptance.fntdata',font)
+  await embedTypeface(deck,family,style,font)
   const source=await deck.generateAsync({type:'nodebuffer'})
   const {file}=await importFile(f,f.alice.token,source,'With embedded font.pptx')
   const plain=await importFile(f,f.alice.token,fallback,'Without embedded font.pptx')
-  const width=()=>page.evaluate(async marker=>{
+  const measureTitle=()=>page.evaluate(async({family,marker})=>{
     const [slide]=await window.slidesApi.getRenderSlides()
-    return slide.nodes.flatMap(node=>node.text?.lines.flatMap(line=>line.runs)??[])
-      .find(run=>run.text===marker)?.widthPx??0
-  },marker)
+    const run=slide.nodes.flatMap(node=>node.text?.lines.flatMap(line=>line.runs)??[])
+      .find(run=>run.text===marker)
+    const ctx=document.createElement('canvas').getContext('2d')
+    // Measure at a larger size so pixel rounding does not dominate the comparison.
+    ctx.font=`${run.fontSizePx*100}px "${family}"`
+    return {layoutWidth:run.widthPx,drawnAdvance:ctx.measureText(marker).width/100,displayFamily:run.fontFamily}
+  },{family,marker})
   const browsersHasFont=(target=page)=>target.evaluate(family=>Array.from(document.fonts).some(
     face=>face.family===family&&face.status==='loaded',
   ),family)
   await openDeck(f,plain.file.fileId,'light')
-  const fallbackWidth=await width()
+  const {layoutWidth:fallbackWidth}=await measureTitle()
   assert.ok(fallbackWidth>0)
   assert.equal(await browsersHasFont(),false)
   await openDeck(f,file.fileId,'light')
   await expect.poll(browsersHasFont,{timeout:15000}).toBe(true)
-  assert.ok(await width()>fallbackWidth*1.7)
-  assert.match(await page.evaluate(name=>window.__genofficeDisplayFontFamily(name),family),/^"宋体",/)
+  const {layoutWidth,drawnAdvance,displayFamily}=await measureTitle()
+  assert.ok(Math.abs(layoutWidth-drawnAdvance)<1,`${style}: worker width ${layoutWidth}, embedded glyph advance ${drawnAdvance}`)
+  assert.ok(layoutWidth>fallbackWidth*1.7)
+  assert.equal(displayFamily,family)
+  const display=await page.evaluate(name=>window.__genofficeDisplayFontFamily(name),displayFamily)
+  assert.ok(display.startsWith(`"${family}",`),display)
+  await page.locator('.ribbon-tab-file').click()
+  const [pdfFile]=await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button',{name:'Export as PDF…',exact:true}).click(),
+  ])
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const pdfTask=getDocument({data:new Uint8Array(await readFile(await pdfFile.path()))})
+  try {
+    const exported=await pdfTask.promise
+    const first=await exported.getPage(1)
+    const text=await first.getTextContent()
+    const run=text.items.find(item=>item.str===marker)
+    assert.ok(run,'embedded-font title must be selectable in the directly downloaded PDF')
+    const {PDFDocument,PDFDict,PDFName}=await import('pdf-lib')
+    const pdf=await PDFDocument.load(await readFile(await pdfFile.path()))
+    const resources=pdf.getPage(0).node.Resources().lookup(PDFName.of('Font'),PDFDict)
+    const names=resources.values().map(ref=>pdf.context.lookup(ref,PDFDict).get(PDFName.of('BaseFont'))?.toString())
+    assert.ok(names.some(name=>name?.includes(style==='regular'?'LiberationMono':'LiberationMono-Bold')),names.join(', '))
+  } finally { await pdfTask.destroy() }
   await page.getByText('Slide Show',{exact:true}).first().click()
   await page.getByRole('button',{name:'Presenter View',exact:true}).click()
   const popup=page.waitForEvent('popup')
@@ -107,6 +321,7 @@ test('Web lays out and draws PPTX text with its embedded font',{timeout:120000},
   await expect.poll(revision,{timeout:15000}).not.toBe(file.revision)
   const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
   assert.deepEqual(await saved.file('ppt/fonts/acceptance.fntdata').async('nodebuffer'),font)
+  assert.ok((await saved.file(slidePath).async('string')).includes(`<a:latin typeface="${runFamily}"/>`))
   await openDeck(f,file.fileId,'light')
   await expect.poll(browsersHasFont,{timeout:15000}).toBe(true)
   const stripped=await page.evaluate(async({family,marker})=>{
@@ -114,11 +329,95 @@ test('Web lays out and draws PPTX text with its embedded font',{timeout:120000},
     const node=slide.nodes.find(node=>node.text?.lines.some(line=>line.runs.some(run=>run.text===marker)))
     await window.slidesApi.editText({slideIndex:0,sourceId:node.sourceId,paragraphs:[{runs:[{text:'🦔',fontFamily:family}]}]})
     return window.slidesApi.save()
-  },{family,marker})
+  },{family:runFamily,marker})
   assert.equal(stripped.ok,true)
   await expect.poll(browsersHasFont,{timeout:15000}).toBe(false)
   const edited=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
   assert.equal(edited.file('ppt/fonts/acceptance.fntdata'),null)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+}
+
+test('PPTX save keeps shared embedded font data for the unedited slide and exported PDF',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const zip=await JSZip.loadAsync(await readFile(deckFixture))
+  const font=await readFile(new URL('../../../docs/src/renderer/fonts/LiberationMono-Regular.ttf',import.meta.url))
+  const families=['Title Face','Body Face'], marker='iiiiiiiiiiii'
+  const boldPart='ppt/fonts/body-bold.fntdata'
+  const boldFont=await readFile(new URL('../../../docs/src/renderer/fonts/LiberationSerif-Bold.ttf',import.meta.url))
+  for(const [i,family] of families.entries()){
+    const slide='ppt/slides/slide'+(i+1)+'.xml'
+    zip.file(slide,(await zip.file(slide).async('string')).replace('<a:rPr/><a:t>Acceptance title</a:t>',
+      `<a:rPr><a:latin typeface="${family}"/></a:rPr><a:t>${marker}</a:t>`))
+  }
+  await embedTypeface(zip,families[0],'regular',font)
+  const pres='ppt/presentation.xml',rels='ppt/_rels/presentation.xml.rels',part='ppt/fonts/acceptance.fntdata'
+  zip.file(pres,(await zip.file(pres).async('string')).replace('</p:embeddedFontLst>',
+    '<p:embeddedFont><p:font typeface="Body Face"/><p:regular r:id="rId901"/><p:bold r:id="rId902"/></p:embeddedFont></p:embeddedFontLst>'))
+  zip.file(rels,(await zip.file(rels).async('string')).replace('</Relationships>',
+    '<Relationship Id="rId901" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/acceptance.fntdata"/>'+
+    '<Relationship Id="rId902" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/body-bold.fntdata"/></Relationships>'))
+  zip.file(boldPart,boldFont)
+  const source=await zip.generateAsync({type:'nodebuffer'})
+  const {file}=await importFile(f,f.alice.token,source,'Shared font data.pptx')
+  await openDeck(f,file.fileId,'light')
+  const bodyWidth=()=>page.evaluate(async marker=>{
+    const [,slide]=await window.slidesApi.getRenderSlides()
+    return slide.nodes.flatMap(n=>n.text?.lines.flatMap(l=>l.runs)??[]).find(r=>r.text===marker)?.widthPx
+  },marker)
+  const width=await bodyWidth()
+  assert.ok(width>0)
+  const result=await page.evaluate(async marker=>{
+    const [slide]=await window.slidesApi.getRenderSlides()
+    const node=slide.nodes.find(n=>n.text?.lines.some(l=>l.runs.some(r=>r.text===marker)))
+    await window.slidesApi.editText({slideIndex:0,sourceId:node.sourceId,paragraphs:[{runs:[{text:'🦔',fontFamily:'Title Face'}]}]})
+    return window.slidesApi.save()
+  },marker)
+  assert.equal(result.ok,true)
+  const {revision}=(await f.files.openFile(f.alice.token,file.fileId)).file
+  assert.notEqual(revision,file.revision)
+  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,revision))
+  assert.doesNotMatch(await saved.file(pres).async('string'),/typeface="Title Face"/)
+  assert.match(await saved.file(pres).async('string'),/typeface="Body Face"/)
+  assert.doesNotMatch(await saved.file(rels).async('string'),/Id="rId900"/)
+  assert.match(await saved.file(rels).async('string'),/Id="rId901"/)
+  assert.ok(saved.file(part),'the second slide still needs the shared font part')
+  assert.deepEqual(await saved.file(part).async('nodebuffer'),font)
+  await openDeck(f,file.fileId,'light')
+  assert.equal(await bodyWidth(),width)
+  // U+2016 is covered by the bold part only. The absent bold-italic part falls back to it.
+  const secondSave=await page.evaluate(async marker=>{
+    const [,slide]=await window.slidesApi.getRenderSlides()
+    const node=slide.nodes.find(n=>n.text?.lines.some(l=>l.runs.some(r=>r.text===marker)))
+    await window.slidesApi.editText({slideIndex:1,sourceId:node.sourceId,paragraphs:[
+      {runs:[{text:marker,fontFamily:'Body Face'}]},
+      {runs:[{text:'‖',fontFamily:'Body Face',bold:true,italic:true}]},
+    ]})
+    return window.slidesApi.save()
+  },marker)
+  assert.equal(secondSave.ok,true)
+  const secondRevision=(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  assert.notEqual(secondRevision,revision)
+  const edited=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,secondRevision))
+  assert.deepEqual(await edited.file(boldPart).async('nodebuffer'),boldFont)
+  assert.deepEqual(await edited.file(part).async('nodebuffer'),font)
+  await openDeck(f,file.fileId,'light')
+  await page.locator('.ribbon-tab-file').click()
+  const [download]=await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const task=getDocument({data:new Uint8Array(await readFile(await download.path())),fontExtraProperties:true})
+  try{
+    const second=await (await task.promise).getPage(2)
+    await second.getOperatorList()
+    const {items}=await second.getTextContent()
+    const item=items.find(item=>item.str===marker),symbol=items.find(item=>item.str==='‖')
+    assert.ok(item)
+    assert.match(second.commonObjs.get(item.fontName).name,/LiberationMono/)
+    assert.ok(symbol)
+    assert.match(second.commonObjs.get(symbol.fontName).name,/LiberationSerif-Bold/)
+  }finally{await task.destroy()}
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
 })
 
 test('Web speaker notes warn on reload and save with Ctrl+S while focused',{timeout:90000},async t=>{
@@ -323,7 +622,7 @@ test('PPTX exports the same visible-slide PNG and JPEG images in both UI themes 
   const f = await fixture(t), {page} = f
   const zip = await JSZip.loadAsync(await readFile(deckFixture))
   const second = 'ppt/slides/slide2.xml'
-  zip.file(second,(await zip.file(second).async('string')).replace(/<p:sld(?=\s)/,'<p:sld show="0"'))
+  zip.file(second,(await zip.file(second).async('string')).replace(/<p:sld(?=\s)/,"<p:sld show = 'false'"))
   const original = await zip.generateAsync({type:'nodebuffer'})
   const initial = (await importFile(f,f.alice.token,original,'Quarterly deck.pptx')).file
   const lightImages = new Map()
@@ -335,6 +634,11 @@ test('PPTX exports the same visible-slide PNG and JPEG images in both UI themes 
       return slides.filter(slide=>!slide.hidden).map(({widthPx,heightPx})=>({widthPx,heightPx}))
     })
     assert.equal(visible.length,1,'fixture must have one visible and one hidden slide')
+
+    await page.getByText('Slide Show',{exact:true}).first().click()
+    await page.getByRole('button',{name:'From Beginning',exact:true}).click()
+    await expect(page.locator('.ss-counter')).toHaveText('1 / 1')
+    await page.keyboard.press('Escape')
 
     for (const format of ['png','jpg']) {
       await page.locator('.ribbon-tab-file').click()
@@ -357,6 +661,283 @@ test('PPTX exports the same visible-slide PNG and JPEG images in both UI themes 
   }
   assert.equal((await f.files.openFile(f.alice.token,initial.fileId)).file.revision,initial.revision)
   assert.deepEqual(await f.files.readFile(f.alice.token,initial.fileId,initial.revision),original)
+})
+
+test('PPTX writes visible slide images into the chosen folder and retries a failed page',{timeout:120000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+  const deck=new PptxGenJS()
+  for(const color of ['FF0000','00FF00','0000FF'])deck.addSlide().background={color}
+  const zip=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer'}))
+  const hidden='ppt/slides/slide2.xml'
+  zip.file(hidden,(await zip.file(hidden).async('string')).replace(/<p:sld(?=\s)/,'<p:sld show="0"'))
+  const original=await zip.generateAsync({type:'nodebuffer'})
+  const {file}=await importFile(f,f.alice.token,original,'CON.Portfolio.pptx')
+  await page.addInitScript(()=>{
+    window.showDirectoryPicker=async options=>{
+      window.pickDetails=[options.mode,navigator.userActivation.isActive]
+      if(window.cancelFolder)throw new DOMException('Cancelled','AbortError')
+      const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures',{create:true})
+      if(!window.failSecond)return dir
+      return {name:dir.name,async getFileHandle(name,options){
+        const file=await dir.getFileHandle(name,options)
+        if(name!=='_CON.Portfolio-02.png')return file
+        return {async createWritable(){
+          const writer=await file.createWritable()
+          return {async write(bytes){await writer.write(bytes);throw Error('Disk full')},abort:()=>writer.abort(),close:()=>writer.close()}
+        }}
+      }}
+    }
+  })
+  await openDeck(f,file.fileId,'light',3)
+  const sizes=await page.evaluate(async()=>(await window.slidesApi.getRenderSlides())
+    .filter(slide=>!slide.hidden).map(slide=>[Math.round(slide.widthPx*2),Math.round(slide.heightPx*2)]))
+  const save=async format=>{
+    await page.locator('.ribbon-tab-file').click()
+    await page.getByRole('button',{name:'Save '+format+' images to folder…',exact:true}).click({timeout:5000})
+  }
+  const downloads=[]
+  page.on('download',value=>downloads.push(value.suggestedFilename()))
+  await page.evaluate(async()=>{
+    const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures',{create:true})
+    for(const name of ['Keep.txt','_CON.Portfolio-02.png']){
+      const writer=await (await dir.getFileHandle(name,{create:true})).createWritable()
+      await writer.write('Keep me');await writer.close()
+    }
+    window.cancelFolder=true
+  })
+  const entries=()=>page.evaluate(async()=>{
+    const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
+    const names=[]
+    for await(const name of dir.keys())names.push(name)
+    return names.sort()
+  })
+  await save('PNG')
+  assert.deepEqual(await entries(),['Keep.txt','_CON.Portfolio-02.png'])
+  await page.evaluate(()=>{window.cancelFolder=false;window.failSecond=true})
+  await save('PNG')
+  await expect(page.locator('.status-msg')).toContainText('1 / 2')
+  await expect(page.locator('.status-msg')).toContainText('Disk full')
+  assert.equal(await page.evaluate(async()=>{
+    const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
+    return (await (await dir.getFileHandle('_CON.Portfolio-02.png')).getFile()).text()
+  }),'Keep me')
+  await page.evaluate(()=>{window.failSecond=false})
+  for(const format of ['PNG','JPEG']){
+    const ext=format==='PNG'?'png':'jpg'
+    await save(format)
+    await expect(page.locator('.status-msg')).toContainText('Exported 2 images to Pictures')
+    await expect.poll(entries).toContain('_CON.Portfolio-02.'+ext)
+    for(const [index,expected] of [[1,[255,0,0]],[2,[0,0,255]]]){
+      const result=await page.evaluate(async name=>{
+        const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
+        const file=await (await dir.getFileHandle(name)).getFile()
+        const bitmap=await createImageBitmap(file)
+        const canvas=document.createElement('canvas')
+        canvas.width=canvas.height=1
+        const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0,1,1,0,0,1,1)
+        const result={size:[bitmap.width,bitmap.height],rgb:[...ctx.getImageData(0,0,1,1).data].slice(0,3),signature:[...new Uint8Array(await file.slice(0,2).arrayBuffer())]}
+        bitmap.close();return result
+      },'_CON.Portfolio-0'+index+'.'+ext)
+      assert.deepEqual(result.size,sizes[index-1])
+      assert.deepEqual(result.signature,ext==='png'?[137,80]:[255,216])
+      assert.ok(result.rgb.every((channel,i)=>Math.abs(channel-expected[i])<=2))
+    }
+  }
+  assert.deepEqual(await page.evaluate(()=>window.pickDetails),['readwrite',true])
+  assert.deepEqual(await entries(),['Keep.txt','_CON.Portfolio-01.jpg','_CON.Portfolio-01.png','_CON.Portfolio-02.jpg','_CON.Portfolio-02.png'])
+  assert.equal(await page.evaluate(async()=>{
+    const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
+    return (await (await dir.getFileHandle('Keep.txt')).getFile()).text()
+  }),'Keep me')
+  assert.deepEqual(downloads,[])
+  for(const ext of ['png','jpg']){
+    await page.locator('.ribbon-tab-file').click()
+    const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:new RegExp('^Export as '+ext.toUpperCase())}).click()])
+    assert.equal(download.suggestedFilename(),'_CON.Portfolio-'+ext+'.zip')
+    const archive=await JSZip.loadAsync(await readFile(await download.path()))
+    const names=['01','02'].map(n=>'_CON.Portfolio-'+n+'.'+ext)
+    assert.deepEqual(Object.keys(archive.files),names)
+    for(const name of names){
+      const bytes=await page.evaluate(async name=>{
+        const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
+        return Array.from(new Uint8Array(await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer()))
+      },name)
+      assert.deepEqual(await archive.file(name).async('nodebuffer'),Buffer.from(bytes))
+    }
+  }
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+})
+
+test('PPTX image ZIPs from a 255-byte presentation name extract to disk', {timeout:90000}, async t => {
+  const f = await fixture(t), {page} = f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const stem = '报'.repeat(81)+'🧾'
+  const sourceName = stem+'表.pptx'
+  assert.equal(Buffer.byteLength(sourceName),255)
+  const {file} = await importFile(f,f.alice.token,await readFile(deckFixture),sourceName)
+  await openDeck(f,file.fileId,'light')
+  for (const format of ['png','jpg']) {
+    const directory = await mkdtemp(join(tmpdir(),'dyoffice-extracted-slides-'))
+    t.after(()=>rm(directory,{recursive:true,force:true}))
+    await page.locator('.ribbon-tab-file').click()
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button',{name:new RegExp('^Export as '+format.toUpperCase())}).click(),
+    ])
+    execFileSync('python3',['-m','zipfile','-e',await download.path(),directory])
+    const names = await readdir(directory)
+    assert.deepEqual(names.sort(),[stem+'-01.'+format,stem+'-02.'+format])
+    for (const name of names) {
+      const image = await readFile(join(directory,name))
+      assert.equal(image[0],format==='png'?0x89:0xff)
+    }
+    assert.equal(download.suggestedFilename(),stem+'-'+format+'.zip')
+  }
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+})
+
+test('PPTX export waits for visible pictures, reports a decode failure and retries the unchanged deck', {timeout:90000}, async t => {
+  const f = await fixture(t), {page} = f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const zip = await JSZip.loadAsync(await readFile(deckFixture))
+  const colors = [[24,172,86,255],[192,81,28,255]]
+  const urls = []
+  for (const [i,color] of colors.entries()) {
+    const png = new PNG({width:1,height:1})
+    png.data.set(color)
+    const ext = i===0?'gif':'png'
+    const bytes = i===0 ? Buffer.from('R0lGODdhCAAIAIEAABisVgAAAAAAAAAAACwAAAAACAAIAAAIDwABCBxIsKDBgwgTKkwYEAA7','base64') : PNG.sync.write(png)
+    if (ext==='gif') bytes.set(color.slice(0,3),13)
+    urls.push('data:image/'+ext+';base64,'+bytes.toString('base64'))
+    const name = 'bg'+i+'.'+ext
+    zip.file('ppt/media/'+name,bytes)
+    const slide = 'ppt/slides/slide'+(i+1)+'.xml'
+    const rels = 'ppt/slides/_rels/slide'+(i+1)+'.xml.rels'
+    const background = '<p:bg><p:bgPr><a:blipFill><a:blip r:embed="bg"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:bgPr></p:bg>'
+    let xml = (await zip.file(slide).async('string')).replace('<p:spTree>',background+'<p:spTree>')
+    if (i===1) xml=xml.replace('<p:sld ','<p:sld show="0" ')
+    zip.file(slide,xml)
+    zip.file(rels,(await zip.file(rels).async('string')).replace('</Relationships>',
+      '<Relationship Id="bg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/'+name+'"/></Relationships>'))
+  }
+  zip.file('[Content_Types].xml',(await zip.file('[Content_Types].xml').async('string')).replace('</Types>','<Default Extension="png" ContentType="image/png"/><Default Extension="gif" ContentType="image/gif"/></Types>'))
+  const original = await zip.generateAsync({type:'nodebuffer'})
+  const {file} = await importFile(f,f.alice.token,original,'Pictures.pptx')
+  await page.addInitScript(urls=>{
+    if(window!==window.top)return
+    const proto=HTMLImageElement.prototype
+    const source=Object.getOwnPropertyDescriptor(proto,'src')
+    const held = new Map()
+    window.heldPictures = held
+    Object.defineProperty(proto,'src',{...source,set(value){
+      if (urls.includes(value)) held.set(value,ok=>source.set.call(this,ok?value:'data:image/png;base64,AA=='))
+      else source.set.call(this,value)
+    }})
+  },urls)
+  await openDeck(f,file.fileId,'light')
+  await expect.poll(()=>page.evaluate(()=>window.heldPictures.size)).toBe(2)
+  const downloads=[]
+  page.on('download',item=>downloads.push(item))
+  const fileAction=async name=>{
+    await page.locator('.ribbon-tab-file').click()
+    await page.getByRole('button',{name}).click()
+  }
+  const failVisible=async()=>{
+    await expect.poll(()=>page.evaluate(()=>window.heldPictures.size)).toBe(2)
+    await page.evaluate(url=>{
+      window.heldPictures.get(url)(false)
+      window.heldPictures.delete(url)
+    },urls[0])
+  }
+  for (const [action,failure] of [
+    [/^Export as PNG/,/Image export failed/],
+    ['Export as PDF…',/PDF export failed/],
+    ['Save as searchable PDF…',/Print failed/],
+  ]) {
+    await fileAction(action)
+    await failVisible()
+    await expect(page.locator('.status-msg')).toContainText(failure)
+    assert.equal(downloads.length,0)
+  }
+  await fileAction('Export as Video (MP4)…')
+  const video=page.locator('.export-video-dialog')
+  await video.getByRole('button',{name:'Create Video',exact:true}).click()
+  await expect.poll(()=>page.evaluate(()=>window.heldPictures.size)).toBe(2)
+  await video.getByRole('button',{name:'Cancel',exact:true}).click()
+  await expect(video).toBeHidden()
+  assert.equal(downloads.length,0)
+  await fileAction(/^Export as PNG/)
+  const [download] = await Promise.all([
+    page.waitForEvent('download',{timeout:12000}),
+    page.evaluate(url=>window.heldPictures.get(url)(true),urls[0]),
+  ])
+  const archive = await JSZip.loadAsync(await readFile(await download.path()))
+  assert.deepEqual(Object.keys(archive.files),['Pictures-01.png'])
+  const rendered=PNG.sync.read(await archive.file('Pictures-01.png').async('nodebuffer'))
+  const offset=(Math.floor(rendered.height*0.75)*rendered.width+Math.floor(rendered.width*0.75))*4
+  assert.deepEqual([...rendered.data.subarray(offset,offset+4)],colors[0])
+  const [pdfDownload]=await Promise.all([
+    page.waitForEvent('download'),
+    fileAction('Export as PDF…'),
+  ])
+  const pdfBytes=await readFile(await pdfDownload.path())
+  const {renderPdfPages}=await import('../../server/src/pdf/raster.mjs')
+  assert.match((await renderPdfPages(pdfBytes)).pages[0].text,/Acceptance title/)
+  const {renderPagePreviewPng}=await import('../../../pdf/src/main/image-edit.ts')
+  const {PDFDocument}=await import('pdf-lib')
+  async function checkBackground(bytes){
+    const pdf=await PDFDocument.load(bytes)
+    const {width,height}=pdf.getPage(0).getSize()
+    let pixel
+    await renderPagePreviewPng(bytes,{pageIndex:0,clip:{x:width*0.75,y:height*0.75,width:4,height:4},pxWidth:4,rotate:0,excludeRects:[]},bgra=>{
+      pixel=[bgra[2],bgra[1],bgra[0],bgra[3]]
+      return Buffer.alloc(0)
+    })
+    assert.deepEqual(pixel,colors[0])
+  }
+
+  await captureSlidePrint(page,{damageFirstImage:true})
+  await fileAction('Save as searchable PDF…')
+  await expect(page.locator('.status-msg')).toContainText(/Print failed:.*decod/i,{timeout:15000})
+  assert.equal(await page.evaluate(()=>window.printedSlides),undefined)
+  await fileAction('Save as searchable PDF…')
+  await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title),{timeout:25000}).toBe('Pictures')
+  const printed=await page.context().newPage()
+  try{
+    await printed.setContent(await page.evaluate(()=>window.printedSlides.html))
+    const bytes=await printed.pdf({printBackground:true,preferCSSPageSize:true})
+    await checkBackground(bytes)
+  }finally{await printed.close()}
+  await checkBackground(pdfBytes)
+
+  await page.locator('.ribbon-tab-file').click()
+  await page.getByRole('button',{name:/^Print…/}).click()
+  const dialog=page.getByRole('dialog',{name:'Print',exact:true})
+  const print=dialog.getByRole('button',{name:'Print',exact:true})
+  const hidden=dialog.getByRole('checkbox',{name:'Print hidden slides',exact:true})
+  await expect(print).toBeEnabled()
+  await hidden.check()
+  await expect(print).toBeDisabled()
+  await hidden.uncheck()
+  await expect(print).toBeEnabled()
+  await hidden.check()
+  await page.evaluate(url=>window.heldPictures.get(url)(true),urls[1])
+  await expect(print).toBeEnabled()
+  const preview=dialog.frameLocator('iframe').locator('.page img')
+  await expect(preview).toHaveCount(2)
+  const pixel=await preview.nth(1).evaluate(async img=>{
+    await img.decode()
+    const canvas=document.createElement('canvas')
+    const ctx=canvas.getContext('2d')
+    ctx.drawImage(img,0,0)
+    return [...ctx.getImageData(0,0,1,1).data]
+  })
+  assert.deepEqual(pixel,colors[1])
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
 test('PPTX saves authored shape colors and reopens editable objects in both UI themes', {timeout:120000}, async t => {
@@ -662,6 +1243,31 @@ test('Web PowerPoint pastes a native clipboard picture when async clipboard read
   await page.locator('.thumb').first().click()
   await page.keyboard.press('ControlOrMeta+v')
   await expect.poll(async()=> (await nodes()).slice(count).map(node=>node.type),{timeout:12000}).toEqual(['picture'])
+  // Browsers can also supply the original file in the paste event.
+  await page.evaluate(async()=>{
+    const canvas=document.createElement('canvas')
+    canvas.width=8;canvas.height=6
+    const ctx=canvas.getContext('2d')
+    ctx.fillStyle='#ff0000';ctx.fillRect(0,0,8,6)
+    const webp=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',1))
+    const transfer=new DataTransfer()
+    transfer.setData('text/plain','Image caption')
+    transfer.items.add(new File([webp],'clipboard-file',{type:'application/octet-stream'}))
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}))
+  })
+  const pasted=async()=> (await nodes()).slice(count).map(node=>node.type)
+  await expect.poll(pasted).toEqual(['picture','picture'])
+  await page.getByRole('button',{name:'Insert',exact:true}).click()
+  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Pictures',exact:true}).click()])
+  await picker.setFiles({name:'small.png',mimeType:'image/png',buffer:PNG.sync.write(picture)})
+  await expect.poll(pasted).toEqual(['picture','picture','picture'])
+  const frames=()=>page.evaluate(async count=>{
+    const slide=(await window.slidesApi.getRenderSlides())[0]
+    const factor=1280/slide.widthPx
+    return slide.nodes.slice(count).map(({box})=>[box.w,box.h,box.x+box.w/2,box.y+box.h/2].map(value=>Math.round(value*factor*100)/100))
+  },count)
+  const expectedFrames=[[32,24,640,360],[32,24,640,360],[4,3,640,360]]
+  assert.deepEqual(await frames(),expectedFrames,'PowerPoint paste and Insert Pictures use their respective sizes')
   await page.keyboard.press('ControlOrMeta+s')
   const revision=async()=> (await f.files.openFile(f.alice.token,file.fileId)).file.revision
   await expect.poll(revision).not.toBe(file.revision)
@@ -671,8 +1277,89 @@ test('Web PowerPoint pastes a native clipboard picture when async clipboard read
     const image=PNG.sync.read(bytes)
     return image.width===picture.width&&image.height===picture.height&&image.data.equals(picture.data)
   }))
+  assert.ok(media.some(bytes=>{
+    const image=PNG.sync.read(bytes)
+    return image.width===8&&image.height===6&&image.data[0]>245&&image.data[1]<10&&image.data[2]<10
+  }))
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
   await openDeck(f,file.fileId,'light')
-  await expect.poll(async()=> (await nodes()).slice(count).map(node=>node.type)).toEqual(['picture'])
+  await expect.poll(frames).toEqual(expectedFrames)
+})
+
+test('PowerPoint menu pastes current text with only the readText clipboard API',{timeout:90000},async t=>{
+  const f=await fixture(t),{page,origin}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const {file}=await importFile(f,f.alice.token,await readFile(deckFixture),'Plain text clipboard.pptx')
+  await openDeck(f,file.fileId,'light')
+  await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin})
+  await page.bringToFront()
+  await page.locator('.thumb').first().click({button:'right'})
+  await page.getByText('Copy Slide',{exact:true}).click()
+  await expect.poll(()=>page.evaluate(async()=> (await window.slidesApi.clipboardExternal()).kind)).toBe('slide')
+  const text='Quarterly update 季度报告'
+  const blank=await page.evaluate(async()=>{
+    await navigator.clipboard.writeText('   ')
+    Object.defineProperty(navigator.clipboard,'read',{value:undefined})
+    return window.slidesApi.clipboardExternal()
+  })
+  assert.deepEqual(blank,{kind:'none'})
+  await page.evaluate(text=>navigator.clipboard.writeText(text),text)
+  await page.locator('.thumb').first().click({button:'right'})
+  await expect(page.getByText('Paste Slide',{exact:true})).toBeDisabled()
+  assert.equal(await page.evaluate(()=>window.slidesApi.pasteSlide({afterIndex:0,fitWidthPx:960})),null)
+  await page.keyboard.press('Escape')
+  const paste=page.getByRole('button',{name:'Paste',exact:true})
+  if(!await paste.isVisible())await page.getByRole('button',{name:'Home',exact:true}).click()
+  await paste.click()
+  const texts=()=>page.evaluate(async()=> (await window.slidesApi.getRenderSlides())[0].nodes
+    .map(node=>node.text?.lines.flatMap(line=>line.runs.map(run=>run.text)).join('')))
+  await expect.poll(texts).toContain(text)
+  await expect(page.locator('.thumb')).toHaveCount(2)
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect.poll(async()=> (await f.files.openFile(f.alice.token,file.fileId)).file.revision).not.toBe(file.revision)
+  await openDeck(f,file.fileId,'light')
+  await expect.poll(texts).toContain(text)
+})
+
+test('PowerPoint menu pastes and saves a bitmap near the 5 MiB limit',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const {file}=await importFile(f,f.alice.token,await readFile(deckFixture),'Large clipboard bitmap.pptx')
+  await openDeck(f,file.fileId,'light')
+  const countPictures=()=>page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0].nodes.filter(node=>node.type==='picture').length)
+  const before=await countPictures()
+  const width=1344,height=1296
+  const bmp=Buffer.alloc(54+width*height*3,192)
+  bmp.fill(0,0,54)
+  bmp.write('BM')
+  bmp.writeUInt32LE(bmp.length,2)
+  bmp.writeUInt32LE(54,10)
+  bmp.writeUInt32LE(40,14)
+  bmp.writeInt32LE(width,18)
+  bmp.writeInt32LE(height,22)
+  bmp.writeUInt16LE(1,26)
+  bmp.writeUInt16LE(24,28)
+  await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:f.origin})
+  await page.bringToFront()
+  await page.evaluate(async base64=>{
+    const image=new Blob([Uint8Array.fromBase64(base64)],{type:'application/octet-stream'})
+    await navigator.clipboard.write([new ClipboardItem({
+      'web application/octet-stream':image,
+      'text/plain':new Blob(['Bitmap caption'],{type:'text/plain'}),
+    })])
+  },bmp.toString('base64'))
+  const paste=page.getByRole('button',{name:'Paste',exact:true})
+  if (!await paste.isVisible()) await page.getByRole('button',{name:'Home',exact:true}).click()
+  await paste.click()
+  await expect.poll(countPictures,{timeout:12000}).toBe(before+1)
+  await page.keyboard.press('ControlOrMeta+s')
+  const revision=async()=> (await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  await expect.poll(revision).not.toBe(file.revision)
+  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+  const media=await Promise.all(saved.file(/^ppt\/media\/.*\.bmp$/).map(entry=>entry.async('nodebuffer')))
+  assert.ok(media.some(bytes=>bytes.equals(bmp)))
+  await openDeck(f,file.fileId,'light')
+  await expect.poll(countPictures).toBe(before+1)
 })
 
 test('Web PowerPoint saves a website picture pasted from HTML without a bitmap',{timeout:120000},async t=>{
@@ -733,6 +1420,94 @@ test('Web PowerPoint saves a website picture pasted from HTML without a bitmap',
   await expect.poll(pastes).toEqual(['picture','picture','text'])
 })
 
+test('full slide and handout printing work independently of failed notes reads',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light',autoSave:false})
+  const original=await readFile(deckFixture)
+  const {file}=await importFile(f,f.alice.token,original,'Print layouts.pdf.pptx')
+  await openDeck(f,file.fileId,'light')
+  await page.evaluate(()=>window.slidesApi.setNotes({slideIndex:1,text:'Second slide notes'}))
+  let offline=true, holdNext=false, release, reads=0
+  const pending=new Promise(resolve=>{release=resolve})
+  await page.route('**/slides/notes',async route=>{
+    if(route.request().postDataJSON().index===1){
+      reads++
+      if(offline)return route.fulfill({status:503,body:''})
+      if(holdNext){holdNext=false;await pending}
+    }
+    return route.continue()
+  })
+  await page.locator('.ribbon-tab-file').click()
+  await page.getByRole('button',{name:/^Print…/}).click()
+  const dialog=page.getByRole('dialog',{name:'Print',exact:true}),preview=dialog.frameLocator('iframe')
+  await expect(preview.locator('.page img')).toHaveCount(2)
+  await expect(dialog.getByRole('textbox',{name:'File name'})).toHaveValue('Print layouts.pdf.pdf')
+  assert.equal(reads,0)
+  const notes=dialog.getByRole('radio',{name:'Notes Pages',exact:true})
+  const handouts=dialog.getByRole('radio',{name:'Handouts (2 per page)',exact:true})
+  const print=dialog.getByRole('button',{name:'Print',exact:true})
+  await notes.check()
+  await expect(dialog.locator('.print-preview-empty')).toContainText('Print failed')
+  await expect(print).toBeDisabled()
+  const failedReads=reads
+  await handouts.check()
+  await expect(preview.locator('.page')).toHaveCount(1)
+  await expect(preview.locator('.page img')).toHaveCount(2)
+  await expect(print).toBeEnabled()
+  assert.equal(reads,failedReads)
+  offline=false
+  holdNext=true
+  try{
+    await notes.check()
+    await expect.poll(()=>holdNext).toBe(false)
+    await expect(print).toBeDisabled()
+    await handouts.check()
+    await expect(print).toBeEnabled()
+  }finally{release()}
+  await notes.check()
+  await expect(preview.locator('.note').nth(1)).toHaveText('Second slide notes')
+  await captureSlidePrint(page)
+  await handouts.check()
+  await print.click()
+  await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title)).toBe('Print layouts.pdf')
+  assert.doesNotMatch(await page.evaluate(()=>window.printedSlides.html),/Second slide notes/)
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+})
+
+test('printing from the notes editor includes its draft while the write is pending',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light',autoSave:false})
+  const original=await readFile(deckFixture)
+  const {file}=await importFile(f,f.alice.token,original,'Print draft.pptx')
+  await openDeck(f,file.fileId,'light')
+  await captureSlidePrint(page)
+  let release,started=false
+  const hold=new Promise(resolve=>{release=resolve})
+  await page.route('**/slides/apply',async route=>{
+    if(route.request().postDataJSON().ops.some(op=>op.op==='setNotes')){started=true;await hold}
+    await route.continue()
+  })
+  const field=page.locator('.notes-pane textarea'),draft='Current draft <&> for print'
+  try{
+    await field.fill(draft)
+    await field.press('ControlOrMeta+p')
+    const dialog=page.getByRole('dialog',{name:'Print',exact:true})
+    await expect(dialog).toBeVisible()
+    await expect.poll(()=>started).toBe(true)
+    await dialog.getByRole('radio',{name:'Current slide',exact:true}).check()
+    await dialog.getByRole('radio',{name:'Notes Pages',exact:true}).check()
+    await expect(dialog.frameLocator('iframe').locator('.note')).toHaveText(draft)
+    await dialog.getByRole('button',{name:'Print',exact:true}).click()
+    await expect.poll(()=>page.evaluate(()=>{
+      const html=window.printedSlides?.html
+      return html&&new DOMParser().parseFromString(html,'text/html').querySelector('.note')?.textContent
+    })).toBe(draft)
+  }finally{release()}
+  await expect.poll(()=>page.evaluate(()=>window.slidesApi.getNotes(0))).toBe(draft)
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+})
+
 test('PPTX prints named PDF notes for a selected hidden slide',{timeout:120000},async t=>{
   const f=await fixture(t),{page}=f
   const archive=await JSZip.loadAsync(await readFile(deckFixture))
@@ -751,7 +1526,7 @@ test('PPTX prints named PDF notes for a selected hidden slide',{timeout:120000},
         if(!(frame instanceof HTMLIFrameElement)||!frame.sandbox.contains('allow-modals'))continue
         frame.addEventListener('load',()=>{
           const target=frame.contentWindow
-          target.print=()=>{window.printedNotes={title:target.document.title,html:frame.srcdoc}}
+          target.print=()=>{window.printedNotes={title:target.document.title,html:target.document.documentElement.outerHTML}}
         },{capture:true,once:true})
       }
       return append.apply(this,children)
@@ -766,7 +1541,7 @@ test('PPTX prints named PDF notes for a selected hidden slide',{timeout:120000},
   await dialog.getByPlaceholder('e.g. 1,3,5-8').fill('2')
   const exportPdf=dialog.getByRole('button',{name:'Export as PDF…',exact:true})
   const name=dialog.getByRole('textbox',{name:'File name',exact:true})
-  await expect(name).toHaveValue('Review deck')
+  await expect(name).toHaveValue('Review deck.pdf')
   await expect(exportPdf).toBeDisabled()
   await dialog.getByRole('checkbox',{name:'Print hidden slides',exact:true}).check()
   await name.fill('   ')
@@ -787,6 +1562,7 @@ test('PPTX prints named PDF notes for a selected hidden slide',{timeout:120000},
       assert.equal(pdf.numPages,1)
       const first=await pdf.getPage(1)
       assert.ok(Math.abs(first.view[2]-842)<2)
+      assert.equal((await pdf.getMetadata()).info.Title,'Board review notes')
       assert.ok(Math.abs(first.view[3]-595)<2)
       const text=(await first.getTextContent()).items.map(item=>item.str??'').join(' ')
       assert.match(text,/Review comments for the hidden slide/)
@@ -804,13 +1580,150 @@ test('PPTX prints named PDF notes for a selected hidden slide',{timeout:120000},
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
 })
 
+async function captureSlidePrint(page,{damageFirstImage=false}={}){
+  await page.evaluate(damageFirstImage=>{
+    const append=document.body.append
+    document.body.append=function(...children){
+      for(const frame of children){
+        if(!(frame instanceof HTMLIFrameElement)||!frame.sandbox.contains('allow-modals'))continue
+        if(damageFirstImage){
+          const doc=new DOMParser().parseFromString(frame.srcdoc,'text/html')
+          const image=doc.querySelector('svg image, img')
+          if(!image)throw Error('Expected an embedded image in the print document')
+          image.setAttribute(image.localName==='image'?'href':'src','data:image/png;base64,AA==')
+          frame.srcdoc='<!doctype html>'+doc.documentElement.outerHTML
+          damageFirstImage=false
+        }
+        frame.addEventListener('load',()=>{
+          const target=frame.contentWindow
+          const print=target.print.bind(target)
+          target.print=()=>{
+            window.printedSlides={title:target.document.title,html:frame.srcdoc,sandbox:frame.getAttribute('sandbox')}
+            print()
+          }
+        },{capture:true,once:true})
+      }
+      return append.apply(this,children)
+    }
+  },damageFirstImage)
+}
+
+test('PowerPoint PDF links follow a rotated shape and its text to the visible destination page',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const deck=await JSZip.loadAsync(await readFile(deckFixture))
+  const first='ppt/slides/slide1.xml', second='ppt/slides/slide2.xml'
+  const rels='ppt/slides/_rels/slide1.xml.rels'
+  const relType='http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+  const url='https://example.com/review', label='Open appendix'
+  const replace=async(path,from,to)=>deck.file(path,(await deck.file(path).async('string')).replace(from,to))
+  deck.file('ppt/slides/slide3.xml',(await deck.file(second).async('string')).replace('Acceptance title','Visible appendix'))
+  deck.file('ppt/slides/_rels/slide3.xml.rels',await deck.file(rels).async('string'))
+  await replace(second,/<p:sld(?=\s)/,'<p:sld show="0"')
+  await replace('ppt/presentation.xml','</p:sldIdLst>','<p:sldId id="258" r:id="rId4"/></p:sldIdLst>')
+  await replace('ppt/_rels/presentation.xml.rels','</Relationships>',`<Relationship Id="rId4" Type="${relType}slide" Target="slides/slide3.xml"/></Relationships>`)
+  await replace('[Content_Types].xml','</Types>','<Override PartName="/ppt/slides/slide3.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>')
+  await replace(first,'<p:cNvPr id="3" name="Shape 3">','<p:cNvPr id="3" name="Shape 3"><a:hlinkClick r:id="rId20"/>')
+  await replace(first,'<a:xfrm><a:off x="838200" y="2286000"/>','<a:xfrm rot="5400000" flipH="1"><a:off x="838200" y="2286000"/>')
+  await replace(first,'<a:rPr/><a:t></a:t>',`<a:rPr><a:hlinkClick r:id="rId21" action="ppaction://hlinksldjump"/></a:rPr><a:t>${label}</a:t>`)
+  await replace(rels,'</Relationships>',`<Relationship Id="rId20" Type="${relType}hyperlink" Target="${url}" TargetMode="External"/><Relationship Id="rId21" Type="${relType}slide" Target="slide3.xml"/></Relationships>`)
+  const original=await deck.generateAsync({type:'nodebuffer'})
+  const title='a'.repeat(182)+' & 附录📈.pdf'
+  const {file}=await importFile(f,f.alice.token,original,title+'.pptx')
+  await openDeck(f,file.fileId,'light',3)
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  async function verify(bytes){
+    const task=getDocument({data:Uint8Array.from(bytes)})
+    try{
+      const pdf=await task.promise
+      assert.equal(pdf.numPages,2)
+      const first=await pdf.getPage(1)
+      const items=(await first.getTextContent()).items
+      assert.equal((await pdf.getMetadata()).info.Title,title)
+      const text=items.find(item=>item.str===label)
+      assert.ok(text,'linked text must be selectable')
+      const links=await first.getAnnotations()
+      const shape=links.find(link=>link.url===url), runs=links.filter(link=>link.dest)
+      assert.ok(shape&&runs.length,'both shape and text links must survive')
+      // Authored 3 x 2 inch rectangle, rotated clockwise 90 degrees about its center.
+      const expected=[102,180,246,396]
+      assert.ok(shape.rect.every((v,i)=>Math.abs(v-expected[i])<2),'shape annotation: '+shape.rect)
+      for(const run of runs){
+        const dest=typeof run.dest==='string'?await pdf.getDestination(run.dest):run.dest
+        assert.equal(await pdf.getPageIndex(dest[0]),1)
+      }
+      // The layout can split one hyperlink into word rectangles. Test ink in both words.
+      const [,b,c,,x,y]=text.transform
+      for(const fraction of [0.15,0.75]){
+        const inkX=x+c/3, inkY=y+Math.sign(b)*text.width*fraction
+        assert.ok(runs.some(({rect:[x0,y0,x1,y1]})=>inkX>=x0-1&&inkX<=x1+1&&inkY>=y0-1&&inkY<=y1+1),
+          'linked text at '+[inkX,inkY]+' outside '+JSON.stringify(runs.map(item=>item.rect)))
+      }
+      assert.ok((await (await pdf.getPage(2)).getTextContent()).items.some(item=>item.str==='Visible appendix'))
+    }finally{await task.destroy()}
+  }
+  // A temporary outage on one hyperlink read must preserve annotations on every page.
+  let temporaryFailures=0
+  const unavailable=route=>{temporaryFailures++;return route.fulfill({status:503,body:''})}
+  await page.route('**/slides/links',unavailable,{times:1})
+  await page.locator('.ribbon-tab-file').click()
+  const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
+  assert.equal(download.suggestedFilename(),title+'.pdf')
+  await verify(await readFile(await download.path()))
+  assert.equal(temporaryFailures,1)
+  await captureSlidePrint(page)
+  const failedDownloads=[]
+  const trackDownload=file=>failedDownloads.push(file)
+  page.on('download',trackDownload)
+  const blocked=route=>route.fulfill({status:503,body:''})
+  await page.route('**/slides/run-links',blocked)
+  for(const [menu,message] of [['Export as PDF…','PDF export failed'],['Save as searchable PDF…','Print failed']]){
+    await page.locator('.ribbon-tab-file').click()
+    await page.getByRole('button',{name:menu,exact:true}).click()
+    await expect(page.locator('.status-msg')).toContainText(message)
+    await expect(page.locator('.status-msg')).toContainText('Could not read slide hyperlinks')
+  }
+  assert.deepEqual(failedDownloads,[])
+  assert.equal(await page.evaluate(()=>window.printedSlides),undefined)
+  await page.unroute('**/slides/run-links',blocked)
+  page.off('download',trackDownload)
+  let interruptedRead
+  await page.route('**/slides/run-links',route=>{
+    if(interruptedRead!==undefined)return route.continue()
+    interruptedRead=route.request().postData()
+    return unavailable(route)
+  })
+  await page.locator('.ribbon-tab-file').click()
+  const [retry]=await Promise.all([
+    page.waitForResponse(response=>response.url().endsWith('/slides/run-links')&&response.status()===200&&response.request().postData()===interruptedRead),
+    page.getByRole('button',{name:'Save as searchable PDF…',exact:true}).click(),
+  ])
+  assert.equal(await retry.finished(),null)
+  await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title),{timeout:25000}).toBe(title)
+  const preview=await page.context().newPage()
+  try{
+    await preview.setContent(await page.evaluate(()=>window.printedSlides.html))
+    await verify(await preview.pdf({preferCSSPageSize:true,printBackground:true}))
+  }finally{await preview.close()}
+  assert.equal(temporaryFailures,2)
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+})
+
 test('PPTX downloads a PDF and pastes system clipboard text in the Web editor',{timeout:120000},async t=>{
   const f=await fixture(t),{page,origin}=f
   const archive=await JSZip.loadAsync(await readFile(deckFixture))
   const link='https://例子.example/报价?q=季度#页'
   const first='ppt/slides/slide1.xml',rels='ppt/slides/_rels/slide1.xml.rels'
+  const styles=[
+    {text:'SerifProof',family:'Times New Roman',attrs:'b="1" i="1"',face:'LiberationSerif-BoldItalic'},
+    {text:'CodeWidth',family:'Courier New',attrs:'i="1"',face:'LiberationMono-Italic'},
+    {text:'SansWeight',family:'Arial',attrs:'b="1"',face:'LiberationSans-Bold'},
+  ]
+  const paragraphs=styles.map(({text,family,attrs})=>
+    `<a:p><a:r><a:rPr sz="1400" ${attrs}><a:latin typeface="${family}"/></a:rPr><a:t>${text}</a:t></a:r></a:p>`).join('')
   archive.file(first,(await archive.file(first).async('string')).replace('<p:cNvPr id="3" name="Shape 3">',
-    '<p:cNvPr id="3" name="Shape 3"><a:hlinkClick r:id="rId99"/>'))
+    '<p:cNvPr id="3" name="Shape 3"><a:hlinkClick r:id="rId99"/>').replace('<a:p><a:r><a:rPr/><a:t></a:t></a:r></a:p>',paragraphs))
   archive.file(rels,(await archive.file(rels).async('string')).replace('</Relationships>',
     `<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${link}" TargetMode="External"/></Relationships>`))
   const second='ppt/slides/slide2.xml'
@@ -825,7 +1738,27 @@ test('PPTX downloads a PDF and pastes system clipboard text in the Web editor',{
   ])
   assert.equal(file.suggestedFilename(),'Web export.pdf')
   const {PDFDict,PDFDocument,PDFHexString,PDFName}=await import('pdf-lib')
-  const pdf=await PDFDocument.load(await readFile(await file.path()))
+  const downloaded=await readFile(await file.path())
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  async function styledRuns(pdfPage){
+    await pdfPage.getOperatorList()
+    const {items}=await pdfPage.getTextContent()
+    return styles.map(({text})=>{
+      const item=items.find(item=>item.str===text)
+      assert.ok(item,text+' should be selectable')
+      return {name:pdfPage.commonObjs.get(item.fontName).name,width:item.width,origin:item.transform.slice(4)}
+    })
+  }
+  const direct=getDocument({data:new Uint8Array(downloaded),fontExtraProperties:true})
+  let directStyles
+  let directTitle
+  try {
+    const page=await (await direct.promise).getPage(1)
+    directStyles=await styledRuns(page)
+    directTitle=(await page.getTextContent()).items.find(item=>item.str==='Acceptance title')
+    assert.ok(directTitle,'direct PDF must contain selectable title text')
+  } finally { await direct.destroy() }
+  const pdf=await PDFDocument.load(downloaded)
   assert.equal(pdf.getPageCount(),1)
   assert.deepEqual(pdf.getPage(0).getSize(),{width:13.333*72,height:7.5*72})
   const links=pdf.getPage(0).node.Annots()
@@ -833,23 +1766,7 @@ test('PPTX downloads a PDF and pastes system clipboard text in the Web editor',{
   const action=links.lookup(0,PDFDict).lookup(PDFName.of('A'),PDFDict)
   assert.equal(action.lookup(PDFName.of('URI'),PDFHexString).decodeText(),new URL(link).href)
   assert.equal((await f.files.openFile(f.alice.token,initial.fileId)).file.revision,initial.revision)
-  await page.evaluate(()=>{
-    const append=document.body.append
-    document.body.append=function(...children){
-      for(const frame of children){
-        if(!(frame instanceof HTMLIFrameElement)||!frame.sandbox.contains('allow-modals'))continue
-        frame.addEventListener('load',()=>{
-          const target=frame.contentWindow
-          const print=target.print.bind(target)
-          target.print=()=>{
-            window.printedSlides={title:target.document.title,html:frame.srcdoc,sandbox:frame.getAttribute('sandbox')}
-            print()
-          }
-        },{capture:true,once:true})
-      }
-      return append.apply(this,children)
-    }
-  })
+  await captureSlidePrint(page)
   await page.locator('.ribbon-tab-file').click()
   const searchablePdf=page.getByRole('button',{name:'Save as searchable PDF…',exact:true})
   await expect(searchablePdf).toBeEnabled()
@@ -861,15 +1778,25 @@ test('PPTX downloads a PDF and pastes system clipboard text in the Web editor',{
   try{
     await pdfPage.setContent(printed.html)
     const bytes=await pdfPage.pdf({preferCSSPageSize:true,printBackground:true})
-    const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
-    const task=getDocument({data:Uint8Array.from(bytes)})
+    const task=getDocument({data:Uint8Array.from(bytes),fontExtraProperties:true})
     try{
       const vector=await task.promise
       assert.equal(vector.numPages,1)
       const first=await vector.getPage(1)
       assert.ok(Math.abs(first.view[2]-13.333*72)<2)
       assert.ok(Math.abs(first.view[3]-7.5*72)<2)
-      assert.match((await first.getTextContent()).items.map(item=>item.str??'').join(' '),/Acceptance title/)
+      const printedStyles=await styledRuns(first)
+      for(const [i,{text,face}] of styles.entries()){
+        const actual=directStyles[i],reference=printedStyles[i]
+        assert.ok(actual.name.endsWith(face),text+' embedded as '+actual.name+' (print: '+reference.name+')')
+        assert.ok(Math.abs(actual.width-reference.width)<2,text+' widths: '+[actual.width,reference.width])
+        assert.ok(actual.origin.every((n,axis)=>Math.abs(n-reference.origin[axis])<2),text+' origins: '+[actual.origin,reference.origin])
+      }
+      const printedTitle=(await first.getTextContent()).items.find(item=>item.str==='Acceptance title')
+      assert.ok(printedTitle)
+      assert.ok(Math.abs(directTitle.width-printedTitle.width)<2,'title widths: '+[directTitle.width,printedTitle.width])
+      for(const axis of [4,5]) assert.ok(Math.abs(directTitle.transform[axis]-printedTitle.transform[axis])<2,
+        'title origins: '+[directTitle.transform,printedTitle.transform])
       assert.ok((await first.getAnnotations()).some(item=>item.url===new URL(link).href))
     }finally{await task.destroy()}
   }finally{await pdfPage.close()}
@@ -887,8 +1814,132 @@ test('PPTX downloads a PDF and pastes system clipboard text in the Web editor',{
     const [first]=await window.slidesApi.getRenderSlides()
     return first.nodes.some(node=>node.text?.lines.flatMap(line=>line.runs.map(run=>run.text)).join('')===text)
   },marker)).toBe(true)
+  await page.locator('.ribbon-tab-file').click()
+  const [draftFile]=await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button',{name:'Export as PDF…',exact:true}).click(),
+  ])
+  const draftPdf=getDocument({data:new Uint8Array(await readFile(await draftFile.path()))})
+  try {
+    const first=await (await draftPdf.promise).getPage(1)
+    assert.ok((await first.getTextContent()).items.map(item=>item.str).join('').includes(marker))
+  } finally { await draftPdf.destroy() }
+  assert.equal((await f.files.openFile(f.alice.token,initial.fileId)).file.revision,initial.revision)
   await page.getByRole('button',{name:'Insert',exact:true}).click()
   await expect(page.getByRole('button',{name:'Audio',exact:true})).toBeEnabled()
+})
+
+test('PowerPoint direct PDF preserves rotated Chinese text and vector shapes when fonts are missing', {timeout:90000}, async t=>{
+  const f=await fixture(t), {page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const zip=await JSZip.loadAsync(await readFile(deckFixture))
+  const part='ppt/slides/slide1.xml'
+  const marker='季度报告'
+  zip.file(part,(await zip.file(part).async('string'))
+    .replace('Acceptance title',marker)
+    .replace('<a:t></a:t>','<a:t>Same-page label</a:t>')
+    .replace('<a:xfrm><a:off x="838200" y="914400"/>','<a:xfrm rot="1800000"><a:off x="5200000" y="3657600"/>'))
+  const secondPart='ppt/slides/slide2.xml'
+  const secondXml=(await zip.file(secondPart).async('string')).replace('<a:t></a:t></a:r>',
+    '<a:t>Shadow label 👩‍⚕️</a:t></a:r></a:p><a:p><a:pPr rtl="1"/><a:r><a:rPr lang="he-IL"/><a:t>שלום</a:t></a:r>')
+  const shapeStart=secondXml.indexOf('name="Shape 3"')
+  assert.ok(shapeStart>0)
+  const shadow='<a:effectLst><a:outerShdw blurRad="50800" dist="63500" dir="2700000"><a:srgbClr val="000000"/></a:outerShdw><a:reflection blurRad="6350" stA="52000" endA="300" endPos="35000" dist="50800" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/></a:effectLst>'
+  zip.file(secondPart,secondXml.slice(0,shapeStart)+secondXml.slice(shapeStart).replace('</p:spPr>',shadow+'</p:spPr>'))
+  const original=await zip.generateAsync({type:'nodebuffer'})
+  const {file}=await importFile(f,f.alice.token,original,'报告.pptx')
+  await openDeck(f,file.fileId,'light')
+  await page.locator('.ribbon-tab-file').click()
+  const [download]=await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button',{name:'Export as PDF…',exact:true}).click(),
+  ])
+  assert.equal(download.suggestedFilename(),'报告.pdf')
+  const {getDocument,OPS}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const task=getDocument({data:new Uint8Array(await readFile(await download.path()))})
+  let nativeTitle
+  try {
+    const pdf=await task.promise
+    assert.equal(pdf.numPages,2)
+    const first=await pdf.getPage(1)
+    const content=await first.getTextContent()
+    const run=content.items.find(item=>item.str.includes(marker[0]))
+    assert.ok(run,JSON.stringify(content.items.map(item=>item.str)))
+    nativeTitle=run
+    assert.match(content.items.map(item=>item.str).join(''),new RegExp(marker))
+    const angle=Math.atan2(run.transform[1],run.transform[0])*180/Math.PI
+    assert.ok(Math.abs(angle+30)<0.1,'text rotation in degrees: '+angle)
+    const operators=await first.getOperatorList()
+    assert.ok(operators.fnArray.includes(OPS.constructPath))
+    assert.ok(!operators.fnArray.includes(OPS.paintImageXObject),'text and rectangle should both stay vector')
+    const second=await pdf.getPage(2)
+    assert.match((await second.getTextContent()).items.map(item=>item.str).join(''),/Acceptance title/)
+    assert.ok((await second.getOperatorList()).fnArray.includes(OPS.paintImageXObject),'shadowed shape must retain its canvas appearance')
+  } finally { await task.destroy() }
+  let blockedFonts=0
+  await page.route('**/*NotoSansCJKsc-Regular-subset*',route=>{blockedFonts++;return route.abort()})
+  await page.locator('.ribbon-tab-file').click()
+  const [fallback]=await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button',{name:'Export as PDF…',exact:true}).click(),
+  ])
+  assert.ok(blockedFonts>0)
+  const fallbackBytes=await readFile(await fallback.path())
+  const retry=getDocument({data:new Uint8Array(fallbackBytes)})
+  try {
+    const pdf=await retry.promise
+    assert.equal(pdf.numPages,2)
+    const first=await pdf.getPage(1)
+    const fallbackContent=await first.getTextContent()
+    const logicalText=fallbackContent.items.map(item=>item.str).join('')
+    assert.match(logicalText,/Same-page label/,'other objects must retain their original text')
+    assert.ok(logicalText.includes(marker),'the rasterized object must retain its searchable Chinese text')
+    const fallbackRun=fallbackContent.items.find(item=>item.str.includes(marker[0]))
+    assert.equal(fallbackRun.str,nativeTitle.str)
+    for (const axis of [4,5]) assert.ok(Math.abs(fallbackRun.transform[axis]-nativeTitle.transform[axis])<1)
+    assert.ok(Math.abs(fallbackRun.width-nativeTitle.width)<1)
+    const angle=Math.atan2(fallbackRun.transform[1],fallbackRun.transform[0])*180/Math.PI
+    assert.ok(Math.abs(angle+30)<0.1,'fallback text rotation in degrees: '+angle)
+    const operators=await first.getOperatorList()
+    assert.ok(operators.fnArray.includes(OPS.paintImageXObject))
+    assert.ok(operators.fnArray.includes(OPS.constructPath))
+    const second=await pdf.getPage(2)
+    const lines=(await second.getTextContent()).items
+    const text=lines.map(item=>item.str).join('')
+    assert.match(text,/Acceptance title/)
+    assert.equal(text.split('Shadow label 👩‍⚕️').length,2,'caption must preserve the complete joined emoji: '+text)
+    assert.ok(lines.some(item=>item.str==='שלום'&&item.dir==='rtl'),JSON.stringify(lines.map(item=>item.str)))
+  } finally { await retry.destroy() }
+  await page.locator('.ribbon-tab-file').click()
+  const [pngDownload]=await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button',{name:/^Export as PNG/}).click(),
+  ])
+  const archive=await JSZip.loadAsync(await readFile(await pngDownload.path()))
+  const reference=PNG.sync.read(await archive.file('报告-01.png').async('nodebuffer'))
+  const {PDFDocument}=await import('pdf-lib')
+  const {width,height}=(await PDFDocument.load(fallbackBytes)).getPage(0).getSize()
+  const {renderPagePreviewPng}=await import('../../../pdf/src/main/image-edit.ts')
+  let verified=false
+  await renderPagePreviewPng(fallbackBytes,{pageIndex:0,clip:{x:0,y:0,width,height},pxWidth:reference.width,rotate:0,excludeRects:[]},(bgra,w,h)=>{
+    assert.equal(w,reference.width)
+    assert.equal(h,reference.height)
+    // The rotated title is to the right of the blue rectangle. Compare its ink to the editor's PNG.
+    let originalInk=0, pdfInk=0, overlap=0
+    for(let y=0;y<h;y++)for(let x=Math.ceil(0.35*w);x<w;x++){
+      const i=4*(y*w+x)
+      const original=reference.data[i]<160, printed=bgra[i+2]<160
+      if(original)originalInk++
+      if(printed)pdfInk++
+      if(original&&printed)overlap++
+    }
+    assert.ok(originalInk>100)
+    assert.ok(overlap/Math.max(originalInk,pdfInk)>0.9,JSON.stringify({originalInk,pdfInk,overlap}))
+    verified=true
+    return Buffer.alloc(0)
+  })
+  assert.ok(verified)
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
 })
 
 test('Web shape hyperlinks echo their target and are clickable in the slide show',{timeout:90000},async t=>{
@@ -1001,6 +2052,78 @@ test('PPTX slideshow links follow the rotated shape bounds',{timeout:90000},asyn
   await expect(page.locator('.ss-counter')).toHaveText('2 / 2')
 })
 
+test('Web presenter plays the current slide while later notes and animations load',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const {file}=await importFile(f,f.alice.token,await readFile(deckFixture),'Presenter animation.pptx')
+  await openDeck(f,file.fileId,'light')
+  await page.evaluate(async()=>{
+    await window.slidesApi.setNotes({slideIndex:0,text:'Opening remarks'})
+    await window.slidesApi.setNotes({slideIndex:1,text:'Closing remarks'})
+    const shape=await window.slidesApi.addElement({slideIndex:0,kind:'rect',xPx:150,yPx:140,wPx:200,hPx:90,fitWidthPx:960})
+    await window.slidesApi.applyTxn({ops:[{op:'setFill',target:{slide:0,el:shape.sourceId},fill:'#FF0000'}]})
+    const painted=(await window.slidesApi.getRenderSlides())[0].nodes.find(node=>node.fill?.color==='#FF0000')
+    await window.slidesApi.setAnimations({slideIndex:0,items:[{sourceId:painted.sourceId,effect:'appear',trigger:'onClick',durationMs:0,delayMs:0}]})
+    await window.slidesApi.save()
+  })
+  await openDeck(f,file.fileId,'light')
+  await page.getByText('Slide Show',{exact:true}).first().click()
+  const gates=[Promise.withResolvers(),Promise.withResolvers()]
+  const started=[Promise.withResolvers(),Promise.withResolvers()]
+  await page.route('**/slides/animations',async route=>{
+    const index=route.request().postDataJSON().index
+    started[index].resolve()
+    await gates[index].promise
+    await route.continue()
+  })
+  const label=page.locator('.pv-nav-label')
+  const color=canvas=>canvas.first().evaluate(canvas=>{
+    const x=Math.floor(250*canvas.width/960),y=Math.floor(185*canvas.height/540)
+    return Array.from(canvas.getContext('2d').getImageData(x,y,1,1).data)
+  })
+  const presenterCanvas=page.locator('.pv-stagebox canvas')
+  let audience
+  try {
+    await page.getByRole('button',{name:'Presenter View',exact:true}).click()
+    await started[0].promise
+    await page.keyboard.press('ArrowRight')
+    await expect(label).toHaveText('Slide 1 of 2')
+    assert.equal(await page.evaluate(()=>window.slidesApi.audienceReady()),null)
+    gates[0].resolve()
+    await started[1].promise
+    await expect(page.locator('.pv-notes')).toHaveText('Opening remarks')
+    const popup=page.waitForEvent('popup')
+    await page.getByRole('button',{name:'Open Audience Window',exact:true}).click()
+    audience=await popup
+    const audienceCanvas=audience.locator('.ss-frame canvas')
+    await expect(audienceCanvas.first()).toBeVisible()
+    await expect(audience.locator('body')).not.toContainText('Opening remarks')
+    await expect.poll(()=>color(audienceCanvas)).not.toEqual([255,0,0,255])
+    await expect.poll(()=>color(presenterCanvas)).not.toEqual([255,0,0,255])
+    await page.keyboard.press('ArrowRight')
+    await expect.poll(()=>color(presenterCanvas)).toEqual([255,0,0,255])
+    await expect.poll(()=>color(audienceCanvas)).toEqual([255,0,0,255])
+    await expect(label).toHaveText('Slide 1 of 2')
+    await page.keyboard.press('ArrowRight')
+    await expect(label).toHaveText('Slide 2 of 2')
+    await expect.poll(()=>page.evaluate(async()=>(await window.slidesApi.audienceReady())?.idx)).toBe(0)
+    await page.keyboard.press('ArrowRight')
+    await expect(page.locator('.pv-end')).toHaveCount(0)
+    await expect.poll(()=>color(audienceCanvas)).toEqual([255,0,0,255])
+    await page.keyboard.press('b')
+    await expect(audience.locator('.ss-black')).toBeVisible()
+    await expect.poll(()=>page.evaluate(async()=>(await window.slidesApi.audienceReady())?.black)).toBe(true)
+    await page.keyboard.press('b')
+  } finally { for(const gate of gates)gate.resolve() }
+  await expect(page.locator('.pv-notes')).toHaveText('Closing remarks')
+  await expect.poll(()=>page.evaluate(async()=>(await window.slidesApi.audienceReady())?.idx)).toBe(1)
+  await expect.poll(()=>color(audience.locator('.ss-frame canvas'))).not.toEqual([255,0,0,255])
+  await audience.keyboard.press('ArrowLeft')
+  await expect(page.locator('.pv-notes')).toHaveText('Opening remarks')
+  await expect.poll(()=>color(presenterCanvas)).toEqual([255,0,0,255])
+  await expect.poll(()=>color(audience.locator('.ss-frame canvas'))).toEqual([255,0,0,255])
+})
+
 test('Web presenter opens and exits without a second display or an unhandled error',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
   const {file}=await importFile(f,f.alice.token,await readFile(deckFixture),'presenter.pptx')
@@ -1020,7 +2143,12 @@ test('Web presenter opens and exits without a second display or an unhandled err
 
 test('Web Save as Picture downloads a transparent PNG from the selection context menu',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
-  const {file}=await importFile(f,f.alice.token,await readFile(deckFixture),'picture.pptx')
+  const archive=await JSZip.loadAsync(await readFile(deckFixture))
+  const slidePath='ppt/slides/slide1.xml'
+  const slide=await archive.file(slidePath).async('string')
+  assert.ok(slide.includes('name="TextBox 2"'))
+  archive.file(slidePath,slide.replace('name="TextBox 2"',`name="CON.${'图'.repeat(100)}"`))
+  const {file}=await importFile(f,f.alice.token,await archive.generateAsync({type:'nodebuffer'}),'picture.pptx')
   await f.preferences.update(f.alice.token,{theme:'light'})
   await openDeck(f,file.fileId,'light')
   const point=await page.evaluate(async()=>{
@@ -1037,8 +2165,12 @@ test('Web Save as Picture downloads a transparent PNG from the selection context
     page.waitForEvent('download',{timeout:8000}),
     page.getByText('Save as Picture…',{exact:true}).click({timeout:6000}),
   ])
-  assert.match(download.suggestedFilename(),/\.png$/i)
-  const png=await readFile(await download.path())
+  assert.equal(download.suggestedFilename(),'_CON.'+'图'.repeat(82)+'.png')
+  const directory=await mkdtemp(join(tmpdir(),'slides-picture-'))
+  t.after(()=>rm(directory,{recursive:true,force:true}))
+  const path=join(directory,download.suggestedFilename())
+  await download.saveAs(path)
+  const png=await readFile(path)
   assert.deepEqual([...png.subarray(0,8)],[137,80,78,71,13,10,26,10])
   assert.ok(imageSizeFromBytes(png)?.w>0)
   const alpha=PNG.sync.read(png).data.filter((_,index)=>index%4===3)
@@ -1156,6 +2288,155 @@ test('Web reads existing footer and timed transitions without changing the deck'
  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
 })
 
+test('Web skips disabled shape animations in both presentation modes',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const {openPptx,savePptx,setShowNarration,setSlideAnimations,elementSpid}=await import('@genoffice/pptx-engine')
+  const deck=await openPptx(await readFile(deckFixture))
+  const spid=elementSpid(deck.deck.slides[0].elements[0])
+  assert.ok(spid!=null)
+  setSlideAnimations(deck.deck.slides[0],[{spid,effect:'appear',trigger:'onClick',durationMs:0,delayMs:0}])
+  setShowNarration(deck)
+  const zip=await JSZip.loadAsync(await savePptx(deck))
+  const props=await zip.file('ppt/presProps.xml').async('string')
+  zip.file('ppt/presProps.xml',props.replace('<p:showPr ', '<p:showPr showAnimation="0" '))
+  const {file}=await importFile(f,f.alice.token,await zip.generateAsync({type:'nodebuffer'}),'Static show.pptx')
+  await openDeck(f,file.fileId,'light')
+  assert.equal(await page.evaluate(async()=>(await window.slidesApi.getAnimations(0))[0].effect),'appear')
+  await page.getByText('Slide Show',{exact:true}).first().click()
+  await page.getByRole('button',{name:'From Beginning',exact:true}).click()
+  await expect(page.locator('.ss-frame canvas').first()).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.locator('.ss-counter')).toHaveText('2 / 2')
+  await page.keyboard.press('Escape')
+  await page.locator('.thumb').first().click()
+  await page.getByRole('button',{name:'Presenter View',exact:true}).click()
+  const [audience]=await Promise.all([page.waitForEvent('popup'),page.getByRole('button',{name:'Open Audience Window',exact:true}).click()])
+  await expect(audience.locator('.ss-frame canvas').first()).toBeVisible()
+  await expect(page.locator('.pv-nav-label')).toHaveText('Slide 1 of 2')
+  await audience.keyboard.press('ArrowRight')
+  await expect(page.locator('.pv-nav-label')).toHaveText('Slide 2 of 2')
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+})
+
+test('Web loops a timed slide show and replays animations when only one slide is visible',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const {openPptx,savePptx,setShowNarration,setSlideHidden,setSlideAdvanceTime,setSlideAnimations,elementSpid}=await import('@genoffice/pptx-engine')
+  const deck=await openPptx(await readFile(deckFixture))
+  setShowNarration(deck)
+  for(const single of [false,true]){
+    setSlideHidden(deck.deck.slides[1],single)
+    setSlideAdvanceTime(deck.deck.slides[1],700)
+    if(single){
+      const spid=elementSpid(deck.deck.slides[0].elements[0])
+      assert.ok(spid!=null)
+      setSlideAnimations(deck.deck.slides[0],[{spid,effect:'appear',trigger:'onClick',durationMs:0,delayMs:0}])
+    }
+    const zip=await JSZip.loadAsync(await savePptx(deck))
+    const props=await zip.file('ppt/presProps.xml').async('string')
+    zip.file('ppt/presProps.xml',props.replace('<p:showPr ','<p:showPr loop="1" '))
+    const {file}=await importFile(f,f.alice.token,await zip.generateAsync({type:'nodebuffer'}),'Loop.pptx')
+    await openDeck(f,file.fileId,'light')
+    await page.getByText('Slide Show',{exact:true}).first().click()
+    if(!single){
+      await page.getByRole('button',{name:'From Beginning',exact:true}).click()
+      await expect(page.locator('.ss-counter')).toHaveText('1 / 2')
+      await page.keyboard.press('ArrowRight')
+      await expect(page.locator('.ss-counter')).toHaveText('2 / 2')
+      await expect(page.locator('.ss-counter')).toHaveText('1 / 2')
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.slideshow')).toHaveCount(0)
+    }else{
+      await page.getByRole('button',{name:'Presenter View',exact:true}).click()
+      const [audience]=await Promise.all([page.waitForEvent('popup'),page.getByRole('button',{name:'Open Audience Window',exact:true}).click()])
+      await expect(audience.locator('.ss-frame canvas').first()).toBeVisible()
+      const cursor=()=>page.evaluate(async()=>{const s=await window.slidesApi.audienceReady();return [s.idx,s.played,s.ended]})
+      for(let pass=0;pass<2;pass++){
+        await audience.keyboard.press('ArrowRight')
+        await expect.poll(cursor).toEqual([0,1,false])
+        await audience.keyboard.press('ArrowRight')
+        await expect.poll(cursor).toEqual([0,0,false])
+        await expect(audience.locator('.ss-frame canvas').first()).toBeVisible()
+      }
+      await page.getByRole('button',{name:/End Show/}).click()
+    }
+    assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  }
+})
+
+test('Web respects saved slide timings in presenter and audience windows',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const {openPptx,savePptx,setShowNarration,setSlideAdvanceTime,insertBlankSlide,elementSpid,setSlideAnimations}=await import('@genoffice/pptx-engine')
+  const deck=await openPptx(await readFile(deckFixture))
+  assert.ok(insertBlankSlide(deck,1))
+  setSlideAdvanceTime(deck.deck.slides[1],1000)
+  setSlideAdvanceTime(deck.deck.slides[2],1000)
+  const spid=elementSpid(deck.deck.slides[1].elements[0])
+  assert.ok(spid!=null)
+  setSlideAnimations(deck.deck.slides[1],[{spid,effect:'appear',trigger:'onClick',durationMs:0,delayMs:0}])
+  setShowNarration(deck)
+  const zip=await JSZip.loadAsync(await savePptx(deck))
+  const props=await zip.file('ppt/presProps.xml').async('string')
+  assert.match(props,/useTimings="1"/)
+  for(const enabled of [true,false]){
+    zip.file('ppt/presProps.xml',props.replace('useTimings="1"',enabled?'useTimings="1"':'useTimings="false"'))
+    const {file}=await importFile(f,f.alice.token,await zip.generateAsync({type:'nodebuffer'}),enabled?'Timed.pptx':'Manual.pptx')
+    await openDeck(f,file.fileId,'light',3)
+    assert.equal(await page.evaluate(async()=>(await window.slidesApi.getShowTiming(1)).advanceMs),1000)
+    await page.getByText('Slide Show',{exact:true}).first().click()
+    await page.getByRole('button',{name:'Presenter View',exact:true}).click()
+    const [audience]=await Promise.all([
+      page.waitForEvent('popup'),page.getByRole('button',{name:'Open Audience Window',exact:true}).click(),
+    ])
+    await expect(audience.locator('.ss-frame canvas').first()).toBeVisible()
+    await audience.keyboard.press('ArrowRight')
+    await expect(page.locator('.pv-nav-label')).toHaveText('Slide 2 of 3')
+    const syncedIndex=()=>page.evaluate(async()=>(await window.slidesApi.audienceReady())?.idx)
+    if(enabled){
+      await expect.poll(syncedIndex).toBe(2)
+      await expect(page.locator('.pv-end')).toBeVisible()
+      await expect(audience.locator('.ss-end')).toBeVisible()
+      await audience.keyboard.press('ArrowLeft')
+      await expect(page.locator('.pv-end')).toHaveCount(0)
+      await audience.keyboard.press('ArrowLeft')
+      await expect.poll(syncedIndex).toBe(1)
+      await audience.keyboard.press('ArrowLeft')
+      await expect.poll(syncedIndex).toBe(0)
+      // An expired timer from either abandoned slide must not advance this untimed page.
+      await page.waitForTimeout(1300)
+      await expect(page.locator('.pv-nav-label')).toHaveText('Slide 1 of 3')
+      await expect(page.locator('.pv-end')).toHaveCount(0)
+    }else{
+      await expect.poll(syncedIndex).toBe(1)
+      await page.waitForTimeout(1300)
+      await expect(page.locator('.pv-nav-label')).toHaveText('Slide 2 of 3')
+      await expect(page.locator('.pv-end')).toHaveCount(0)
+      await expect(audience.locator('.ss-frame canvas').first()).toBeVisible()
+      await audience.keyboard.press('ArrowRight')
+      await expect.poll(()=>page.evaluate(async()=>(await window.slidesApi.audienceReady())?.played)).toBe(1)
+      await expect(page.locator('.pv-nav-label')).toHaveText('Slide 2 of 3')
+      await audience.keyboard.press('ArrowRight')
+      await expect.poll(syncedIndex).toBe(2)
+      await audience.keyboard.press('ArrowRight')
+      await expect(audience.locator('.ss-end')).toBeVisible()
+    }
+    await page.getByRole('button',{name:/End Show/}).click()
+    await expect(page.locator('.presenter')).toHaveCount(0)
+    if(!enabled){
+      await page.getByRole('button',{name:'From Beginning',exact:true}).click()
+      await expect(page.locator('.ss-counter')).toHaveText('1 / 3')
+      await page.keyboard.press('ArrowRight')
+      await expect(page.locator('.ss-counter')).toHaveText('2 / 3')
+      await page.waitForTimeout(1300)
+      await expect(page.locator('.ss-counter')).toHaveText('2 / 3')
+      await page.keyboard.press('Escape')
+    }
+    assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  }
+})
+
 test('Web preserves the fixed slide date and reads Morph pairing keys for each rendered page',{timeout:90000},async t=>{
  const f=await fixture(t),{page}=f
  const {openPptx,applyHeaderFooter,setSlideTransition,savePptx}=await import('@genoffice/pptx-engine')
@@ -1233,6 +2514,70 @@ test('Web saves a pointer-drawn PPTX stroke with its original vector data',{time
  assert.notEqual((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
 })
 
+
+test('Web presenter and audience hide a narration poster while playing its audio',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const {file}=await importFile(f,f.alice.token,await readFile(deckFixture),'Narrated show.pptx')
+  await openDeck(f,file.fileId,'light')
+  const {encodeWav}=await import('../../../slides/src/renderer/narration/wav.ts')
+  const wav=Buffer.from(encodeWav(new Float32Array(48000).fill(0.25),24000)).toString('base64')
+  assert.equal(await page.evaluate(async base64=>{
+    const recorded=await window.slidesApi.saveRecording({slides:[{slideIndex:1,wavBase64:base64,durationMs:2000,advanceMs:60000}]})
+    const ordinary=await window.slidesApi.addMediaBytes({slideIndex:1,kind:'audio',ext:'wav',name:'Narration',base64,fitWidthPx:960})
+    return !!recorded&&!!ordinary&&(await window.slidesApi.save()).ok
+  },wav),true)
+  await openDeck(f,file.fileId,'light')
+  await page.getByText('Slide Show',{exact:true}).first().click()
+  await page.getByRole('button',{name:'Presenter View',exact:true}).click()
+  const [audience]=await Promise.all([
+    page.waitForEvent('popup'),
+    page.getByRole('button',{name:'Open Audience Window',exact:true}).click(),
+  ])
+  await expect(audience.locator('.ss-frame canvas').first()).toBeVisible()
+  await audience.keyboard.press('ArrowRight')
+  await expect(page.locator('.pv-nav-label')).toHaveText('Slide 2 of 2')
+  const preview=page.locator('.pv-stagebox'),screen=audience.locator('.ss-frame')
+  for(const stage of [preview,screen]) {
+    await expect(stage.locator('audio')).toHaveCount(2)
+    await expect(stage.locator('audio + span')).toHaveCount(1)
+  }
+  const narration='audio:not(:has(+ span))'
+  assert.equal(await preview.locator(narration).evaluate(audio=>audio.muted),true)
+  assert.equal(await screen.locator(narration).evaluate(audio=>audio.muted),false)
+  await expect.poll(()=>screen.locator(narration).evaluate(audio=>audio.currentTime)).toBeGreaterThan(0)
+  await audience.keyboard.press('ArrowLeft')
+  await expect(screen.locator('audio')).toHaveCount(0)
+  await page.getByRole('button',{name:/End Show/}).click()
+  const saved=await f.files.openFile(f.alice.token,file.fileId)
+  const zip=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,saved.file.revision))
+  const props=await zip.file('ppt/presProps.xml').async('string')
+  assert.match(props,/showNarration="1"/)
+  zip.file('ppt/presProps.xml',props.replace('showNarration="1"','showNarration="0"'))
+  const silent=(await importFile(f,f.alice.token,await zip.generateAsync({type:'nodebuffer'}),'Silent narration.pptx')).file
+  await openDeck(f,silent.fileId,'light')
+  await page.getByText('Slide Show',{exact:true}).first().click()
+  await page.getByRole('button',{name:'Presenter View',exact:true}).click()
+  const [silentAudience]=await Promise.all([page.waitForEvent('popup'),page.getByRole('button',{name:'Open Audience Window',exact:true}).click()])
+  await expect(silentAudience.locator('.ss-frame canvas').first()).toBeVisible()
+  await silentAudience.keyboard.press('ArrowRight')
+  await expect(page.locator('.pv-nav-label')).toHaveText('Slide 2 of 2')
+  for(const stage of [preview,silentAudience.locator('.ss-frame')]){
+    await expect(stage.locator('audio + span')).toHaveCount(1)
+    await expect(stage.locator('audio')).toHaveCount(1)
+  }
+  await page.getByRole('button',{name:/End Show/}).click()
+  await page.getByRole('button',{name:'From Beginning',exact:true}).click()
+  await expect(page.locator('.ss-counter')).toHaveText('1 / 2')
+  await page.keyboard.press('ArrowRight')
+  const ordinary=page.locator('.slideshow audio')
+  await expect(page.locator('.slideshow audio + span')).toHaveCount(1)
+  await expect(ordinary).toHaveCount(1)
+  await page.locator('.slideshow audio + span').click()
+  await expect.poll(()=>ordinary.evaluate(el=>el.currentTime)).toBeGreaterThan(0)
+  assert.equal((await page.evaluate(()=>window.slidesApi.getShowTiming(1))).narrationIds.length,1)
+  assert.equal((await f.files.openFile(f.alice.token,silent.fileId)).file.revision,silent.revision)
+})
 
 test('Web records microphone narration, saves it, and plays and clears it after reopening',{timeout:90000},async t=>{
   const f=await fixture(t,['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'])
@@ -1322,6 +2667,17 @@ test('Web drops a mixed batch of pictures and audio on one slide and preserves t
     stage.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer,clientX:rect.left+rect.width/3,clientY:rect.top+rect.height/3}))
   },files.map(({name,type,bytes})=>({name,type,base64:bytes.toString('base64')})))
   await expect.poll(mediaKinds,{timeout:15000}).toEqual(['picture','audio','picture','picture'])
+  const checkDroppedFrames=async()=>{
+    const slide=await page.evaluate(async()=>(await window.slidesApi.getRenderSlides())[0])
+    const dropped=slide.nodes.slice(initialNodeCount)
+    const pictures=dropped.filter(node=>node.type==='picture'&&!node.media)
+    assert.deepEqual(pictures.map(({box})=>[box.w,box.h].map(size=>Math.round(size*1280/slide.widthPx))),[[32,24],[40,24],[48,24]])
+    for(const {box} of dropped){
+      assert.ok(Math.abs(box.centerX-slide.widthPx/3)<2,'centered on the horizontal drop position')
+      assert.ok(Math.abs(box.centerY-slide.heightPx/3)<2,'centered on the vertical drop position')
+    }
+  }
+  await checkDroppedFrames()
   await page.keyboard.press('ControlOrMeta+s')
   const revision=async()=> (await f.files.openFile(f.alice.token,file.fileId)).file.revision
   await expect.poll(revision).not.toBe(file.revision)
@@ -1331,6 +2687,7 @@ test('Web drops a mixed batch of pictures and audio on one slide and preserves t
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
   await openDeck(f,file.fileId,'light')
   await expect.poll(mediaKinds).toEqual(['picture','audio','picture','picture'])
+  await checkDroppedFrames()
 })
 
 test('Web inserts embedded video and audio, then reopens and plays the saved deck',{timeout:90000},async t=>{
@@ -1771,13 +3128,129 @@ test('Web screen recording embeds the chosen capture and handles a cancelled pic
   await page.keyboard.press('Escape')
 })
 
+test('PPTX Save As streams a playable MP4 to a chosen file and discards cancelled replacements',{timeout:120000},async t=>{
+  const f=await fixture(t),{page}=f
+  const source=await readFile(deckFixture)
+  const {file}=await importFile(f,f.alice.token,source,'Disk export.pptx')
+  // Headless Chromium cannot operate the OS picker. Return a real browser file handle.
+  await page.addInitScript(()=>{
+    window.showSaveFilePicker=async options=>{
+      window.pickerOptions=options
+      window.pickerActivated=navigator.userActivation.isActive
+      const root=await navigator.storage.getDirectory()
+      const handle=await root.getFileHandle('My presentation.mp4',{create:true})
+      if(!window.holdWritable)return handle
+      return {name:handle.name,async createWritable(){
+        const stream=await handle.createWritable()
+        await new Promise(resolve=>{window.continueOpen=resolve})
+        return stream
+      }}
+    }
+  })
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  await openDeck(f,file.fileId,'light')
+  const dialog=page.locator('.export-video-dialog')
+  const saveAs=async()=>{
+    await page.locator('.ribbon-tab-file').click()
+    await page.getByRole('button',{name:'Export as Video (MP4)…',exact:true}).click()
+    await dialog.getByLabel('Resolution').selectOption('720')
+    await dialog.getByLabel('Seconds spent on each slide').fill('1')
+    await dialog.getByRole('button',{name:'Save As…',exact:true}).click()
+  }
+  const downloads=[]
+  page.on('download',value=>downloads.push(value.suggestedFilename()))
+  await saveAs()
+  await expect(dialog).toHaveCount(0,{timeout:45000})
+  await expect(page.locator('.status-msg')).toContainText('My presentation.mp4')
+  const result=await page.evaluate(async()=>{
+    const root=await navigator.storage.getDirectory()
+    const handle=await root.getFileHandle('My presentation.mp4')
+    const file=await handle.getFile()
+    const video=document.createElement('video')
+    const url=URL.createObjectURL(file)
+    try{
+      const loaded=new Promise((resolve,reject)=>{video.onloadeddata=resolve;video.onerror=()=>reject(Error('MP4 playback failed'))})
+      video.src=url
+      await loaded
+      return {width:video.videoWidth,height:video.videoHeight,duration:video.duration,
+        signature:await file.slice(4,8).text(),digest:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))),
+        suggested:window.pickerOptions.suggestedName,activated:window.pickerActivated}
+    }finally{URL.revokeObjectURL(url)}
+  })
+  assert.equal(result.suggested,'Disk export.mp4')
+  assert.equal(result.activated,true)
+  assert.equal(result.signature,'ftyp')
+  assert.equal(result.height,720)
+  assert.ok(result.width>0 && result.duration>0)
+  await page.evaluate(()=>{window.holdWritable=true})
+  await saveAs()
+  await expect.poll(()=>page.evaluate(()=>typeof window.continueOpen)).toBe('function')
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
+  await page.evaluate(()=>window.continueOpen())
+  await expect(dialog).toHaveCount(0)
+  const digest=await page.evaluate(async()=>{
+    const root=await navigator.storage.getDirectory()
+    const file=await (await root.getFileHandle('My presentation.mp4')).getFile()
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())))
+  })
+  assert.deepEqual(digest,result.digest)
+
+  // Append an MP4 free-space box before the encoder commits, then patch its size.
+  await page.evaluate(()=>{
+    window.holdWritable=false
+    const api=window.slidesApi,write=api.videoFileWrite,close=api.videoFileClose
+    let size=0
+    api.videoFileWrite=async op=>{
+      await write(op)
+      size=Math.max(size,op.position+op.data.length)
+    }
+    api.videoFileClose=async(id,discard)=>{
+      if(!discard){
+        const box=Uint8Array.of(0,0,0,0,102,114,101,101) // free
+        await write({id,position:size,data:box})
+        const end=129*1024*1024,block=new Uint8Array(1024*1024)
+        for(let position=size+box.length;position<end;position+=block.length){
+          await write({id,position,data:block.subarray(0,Math.min(block.length,end-position))})
+        }
+        new DataView(box.buffer).setUint32(0,end-size)
+        await write({id,position:size,data:box})
+        window.freeBoxOffset=size
+      }
+      return close(id,discard)
+    }
+  })
+  await saveAs()
+  await expect(dialog).toHaveCount(0,{timeout:45000})
+  const large=await page.evaluate(async()=>{
+    const root=await navigator.storage.getDirectory()
+    const file=await (await root.getFileHandle('My presentation.mp4')).getFile()
+    const offset=window.freeBoxOffset
+    const header=new DataView(await file.slice(offset,offset+4).arrayBuffer())
+    const url=URL.createObjectURL(file),video=document.createElement('video')
+    try{
+      const loaded=new Promise((resolve,reject)=>{video.onloadeddata=resolve;video.onerror=()=>reject(Error('Large MP4 playback failed'))})
+      video.src=url
+      await loaded
+      return {size:file.size,paddedEnd:offset+header.getUint32(0),duration:video.duration}
+    }finally{URL.revokeObjectURL(url)}
+  })
+  assert.equal(large.size,129*1024*1024)
+  assert.equal(large.paddedEnd,large.size)
+  assert.equal(large.duration,result.duration)
+  assert.deepEqual(downloads,[])
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
 test('PPTX exports a playable MP4 from the visible slides of the current Web draft',{timeout:120000},async t=>{
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light',autoSave:false})
   const archive=await JSZip.loadAsync(await readFile(deckFixture))
   const hidden='ppt/slides/slide2.xml'
   archive.file(hidden,(await archive.file(hidden).async('string')).replace(/<p:sld(?=\s)/,'<p:sld show="0"'))
-  const {file}=await importFile(f,f.alice.token,await archive.generateAsync({type:'nodebuffer'}),'Quarterly review.pptx')
+  const original=await archive.generateAsync({type:'nodebuffer'})
+  const videoStem='CON.'+'Q'.repeat(200)
+  const {file}=await importFile(f,f.alice.token,original,videoStem+'.pptx')
   await openDeck(f,file.fileId,'light')
   await page.getByRole('button',{name:'Design',exact:true}).click()
   await page.getByRole('button',{name:'Slide Size',exact:true}).click()
@@ -1794,10 +3267,10 @@ test('PPTX exports a playable MP4 from the visible slides of the current Web dra
     page.waitForEvent('download',{timeout:45000}),
     dialog.getByRole('button',{name:'Create Video',exact:true}).click(),
   ])
-  assert.equal(download.suggestedFilename(),'Quarterly review.mp4')
+  assert.equal(download.suggestedFilename(),'_'+videoStem+'.mp4')
   const encoded=await readFile(await download.path())
   assert.equal(encoded.toString('ascii',4,8),'ftyp')
-  const metadata=await page.evaluate(base64=>new Promise((resolve,reject)=>{
+  const readVideo=bytes=>page.evaluate(base64=>new Promise((resolve,reject)=>{
     const video=document.createElement('video')
     const data=Uint8Array.from(atob(base64),c=>c.charCodeAt(0))
     const url=URL.createObjectURL(new Blob([data],{type:'video/mp4'}))
@@ -1808,12 +3281,54 @@ test('PPTX exports a playable MP4 from the visible slides of the current Web dra
     video.onerror=()=>{URL.revokeObjectURL(url);reject(Error(video.error?.message||'MP4 playback failed'))}
     video.preload='auto'
     video.src=url
-  }),encoded.toString('base64'))
+  }),bytes.toString('base64'))
+  const metadata=await readVideo(encoded)
   assert.equal(metadata.width,960)
   assert.equal(metadata.height,720)
   assert.ok(metadata.duration>=0.95&&metadata.duration<1.2,JSON.stringify(metadata))
   assert.equal(await page.evaluate(()=>window.slidesApi.isDirty()),true)
   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+
+  // The options dialog and the encoder both read the current rehearsal settings.
+  assert.ok(await page.evaluate(()=>window.slidesApi.setAdvanceTimes({times:[{slideIndex:0,ms:1800},{slideIndex:1,ms:9000}]})))
+  let rejectedTimingReads=0
+  await page.route('**/slides/slide-info',route=>{
+    rejectedTimingReads++
+    return route.fulfill({status:503,body:''})
+  },{times:1})
+  await page.locator('.ribbon-tab-file').click()
+  await exportVideo.click()
+  await dialog.getByLabel('Resolution').selectOption('720')
+  await dialog.getByLabel('Seconds spent on each slide').fill('1')
+  const [timed]=await Promise.all([
+    page.waitForEvent('download',{timeout:45000}),
+    dialog.getByRole('button',{name:'Create Video',exact:true}).click(),
+  ])
+  assert.equal(rejectedTimingReads,1)
+  const timedVideo=await readVideo(await readFile(await timed.path()))
+  assert.ok(Math.abs(timedVideo.duration-1.8)<0.08,'recorded 1.8 s, exported '+timedVideo.duration+' s')
+
+  assert.ok(await page.evaluate(()=>window.slidesApi.setAdvanceTimes({times:[{slideIndex:0,ms:null}]})))
+  const failedDownloads=[]
+  const onDownload=file=>failedDownloads.push(file)
+  page.on('download',onDownload)
+  let unavailableReads=0
+  const failTiming=route=>{unavailableReads++;return route.fulfill({status:503,body:''})}
+  await page.route('**/slides/slide-info',failTiming)
+  await page.locator('.ribbon-tab-file').click()
+  await exportVideo.click()
+  await dialog.getByRole('button',{name:'Create Video',exact:true}).click()
+  await expect(page.locator('.status-msg')).toContainText('Video export failed')
+  assert.ok(unavailableReads>=2,'export must recheck the unavailable timing')
+  assert.deepEqual(failedDownloads,[])
+  page.off('download',onDownload)
+  await page.unroute('**/slides/slide-info',failTiming)
+
+  await page.locator('.ribbon-tab-file').click()
+  await exportVideo.click()
+  await expect(dialog.getByRole('button',{name:'Create Video',exact:true})).toBeEnabled()
+  await expect(dialog.getByRole('checkbox',{name:/Use recorded timings/})).toBeDisabled()
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
 
   const wav=Buffer.alloc(44+1600)
   wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8)
@@ -1839,6 +3354,8 @@ test('PPTX exports a playable MP4 from the visible slides of the current Web dra
     await expect(dialog).toHaveCount(0)
     assert.equal(stray.length,0)
   }
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
 test('Web inserts and turns a real GLB model and preserves it after saving',{timeout:90000},async t=>{

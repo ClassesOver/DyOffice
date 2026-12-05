@@ -1053,7 +1053,7 @@ async function executeAsyncTool(
       }
       const r = await window.desktop.createDocument({ type, title, content })
       if (!r.ok) return fail(t('aiSumCreateDocument'), r.error ?? 'creating the document failed')
-      const name = `${title}.${type}`
+      const name = r.name ?? `${title}.${type}`
       return {
         output: r.path
           ? `Created the new document at ${r.path} and opened it in a new tab.`

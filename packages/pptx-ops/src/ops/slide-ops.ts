@@ -3,9 +3,7 @@
  * move/layout), backgrounds, transitions/animations/hidden, sections,
  * header-footer, notes/comments, find-replace, and the deck page size.
  * File dialogs, OS clipboard state, and RenderSlide rebuilding stay in the
- * IPC shims. applyTheme's document change (entry surgery) is an op; the
- * whole-deck reparse that refreshes resolved colors afterwards is a derived
- * view rebuild, not an edit, and stays in the shim.
+ * IPC shims. Theme edits refresh the in-memory slides from the edited parts.
  */
 import {
   addPicture,
@@ -13,6 +11,8 @@ import {
   addSlideComment,
   applyHeaderFooter,
   applyThemeToArchive,
+  builtinLayoutKey,
+  ensureBuiltinLayout,
   commitSaved,
   materializeSlide,
   remapDeckColors,
@@ -101,7 +101,7 @@ register({
     const slide = duplicateSlide(ctx.opened, index, { clearText: op.clearText === true })
     if (!slide)
       throw new GuidedError(`op "duplicateSlide": slide ${index} could not be duplicated.`)
-    return { op, after: { index: index + 1 } }
+    return { op, created: [slideDurableId(slide)], after: { index: index + 1 } }
   },
 })
 
@@ -112,12 +112,13 @@ register({
   },
   apply(op, ctx): OpRecord {
     const { index } = resolveSlide(ctx, op)
-    if (!insertBlankSlide(ctx.opened, index)) {
+    const slide = insertBlankSlide(ctx.opened, index)
+    if (!slide) {
       throw new GuidedError(
         `op "addBlankSlide": a blank slide could not be inserted after ${index}.`,
       )
     }
-    return { op, after: { index: index + 1 } }
+    return { op, created: [slideDurableId(slide)], after: { index: index + 1 } }
   },
 })
 
@@ -140,6 +141,7 @@ function resolveLayoutPath(op: Op, ctx: OpContext): string {
       `op "${op.op}" needs "layout": a layout name or 0-based index. Layouts: [${available()}].`,
     )
   }
+  if (builtinLayoutKey(ref)) return ref
   const byPath = layouts.find((l) => l.path === ref)
   if (byPath) return byPath.path
   const norm = ref.trim().toLowerCase()
@@ -151,6 +153,17 @@ function resolveLayoutPath(op: Op, ctx: OpContext): string {
     )
   }
   throw new GuidedError(`op "${op.op}": no layout "${ref}". Layouts: [${available()}].`)
+}
+
+// The gallery advertises built-ins before their parts exist. Install only during apply
+// so validation, dry runs, and transaction rollback preserve the original package.
+function materializeLayoutPath(op: Op, ctx: OpContext): string {
+  const path = resolveLayoutPath(op, ctx)
+  const key = builtinLayoutKey(path)
+  if (!key) return path
+  const stored = ensureBuiltinLayout(ctx.opened.archive, ctx.opened.deck.size, key)
+  if (!stored) throw new GuidedError(`op "${op.op}": could not install layout "${path}".`)
+  return stored
 }
 
 // The new slide goes after target.slide (default: the last slide).
@@ -165,7 +178,7 @@ register({
       op.target?.slide !== undefined
         ? resolveSlide(ctx, op).index
         : ctx.opened.deck.slides.length - 1
-    const layoutPath = resolveLayoutPath(op, ctx)
+    const layoutPath = materializeLayoutPath(op, ctx)
     const slide = insertSlideWithLayout(ctx.opened, index, layoutPath)
     if (!slide) {
       throw new GuidedError(`op "addSlideWithLayout": layout "${layoutPath}" could not be applied.`)
@@ -309,7 +322,7 @@ register({
   apply(op, ctx): OpRecord {
     const { index } = resolveSlide(ctx, op)
     const layoutPath =
-      op.layout != null || op.layoutPath != null ? resolveLayoutPath(op, ctx) : null
+      op.layout != null || op.layoutPath != null ? materializeLayoutPath(op, ctx) : null
     const ok = layoutPath
       ? setSlideLayout(ctx.opened, index, layoutPath)
       : resetSlideLayout(ctx.opened, index)
@@ -776,8 +789,7 @@ register({
 // Theme swap as entry surgery: bake unsaved edits first (dirty slices saved
 // later would overwrite the surgery), patch theme parts + remap explicit
 // colors, then give background-less slides the theme base color so dark
-// themes don't leave white pages. The whole-deck reparse that refreshes
-// resolved colors afterwards is a derived view rebuild and stays in the shim.
+// themes don't leave white pages. Refresh resolved colors from the edited archive.
 register({
   name: 'applyTheme',
   validate(op) {
@@ -808,11 +820,12 @@ register({
     const remapped = remapDeckColors(ctx.opened, spec)
     let backgrounds = 0
     const lt1 = spec.colors.lt1
-    if ((patched > 0 || remapped > 0) && lt1) {
-      // The remap is entry surgery only — refresh the in-memory model from the
-      // remapped bytes first, or materializing a background below would rewrite
-      // exactly those slides from the stale model and undo the remap
-      ctx.opened.deck.slides = reparseDeck(ctx.opened).deck.slides
+    if (!patched && !remapped) return { op, after: { patched, remapped, backgrounds } }
+    // The remap is entry surgery only — refresh the in-memory model from the
+    // remapped bytes first, or materializing a background below would rewrite
+    // exactly those slides from the stale model and undo the remap
+    ctx.opened.deck.slides = reparseDeck(ctx.opened).deck.slides
+    if (lt1) {
       const slides = ctx.opened.deck.slides
       for (let i = 0; i < slides.length; i++) {
         const s = slides[i]!

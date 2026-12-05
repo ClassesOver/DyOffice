@@ -5,9 +5,15 @@ import { assistantHoldsKeyboard } from '@genoffice/ui'
  * ribbon font group (execCommand on the selection). On exit, walk the DOM to extract the
  * paragraph/run structure (each run's format preserved independently) and go through IPC editText.
  */
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useImperativeHandle, useRef } from 'react'
 import type { EditCaret } from './action-context'
-import { formatAutoNum, DEFAULT_INSETS_EMU, emuToPx, isWideChar } from '@genoffice/pptx-render'
+import {
+  formatAutoNum,
+  DEFAULT_INSETS_EMU,
+  emuToPx,
+  imageAspect,
+  isWideChar,
+} from '@genoffice/pptx-render'
 import type { GlyphRun, ShapeRenderNode, TextLine } from '@genoffice/pptx-render'
 import type { EditParagraph, EditRun, LinkTargetOp } from '../shared/ipc'
 import { decodeLinkTarget, encodeLinkTarget } from '../shared/run-link'
@@ -20,12 +26,16 @@ import {
 } from '@genoffice/pptx-ops/font-size'
 import { bulletRunText } from './bullet-presets'
 
+type CommitResult = void | boolean | Promise<void | boolean>
+export type FlushCanvasEdit = () => CommitResult
+
 interface Props {
   node: ShapeRenderNode
   /** Viewport scale (RenderSlide.scale) — editing renders in viewport px; divided back out when committing to pt */
   scale: number
-  onCommit: (paragraphs: EditParagraph[]) => void
-  onCancel: () => void
+  onCommit: (paragraphs: EditParagraph[]) => CommitResult
+  onCancel: () => CommitResult
+  flushRef?: { current: FlushCanvasEdit | null }
   /** Tab/Shift+Tab (for table cell editing): commit current content and jump to the next/previous cell.
    * paragraphs=null means content unchanged (the host may skip committing and only jump). */
   onTabNav?: (paragraphs: EditParagraph[] | null, dir: 1 | -1) => void
@@ -258,12 +268,13 @@ function refreshEditorBullet(b: HTMLElement, root: HTMLElement): void {
   const cs = window.getComputedStyle(sample)
   const sizePx = parseFloat(b.style.getPropertyValue('--bullet-size')) || parseFloat(cs.fontSize)
   let widthPx = parseFloat(b.style.getPropertyValue('--bullet-w'))
-  if (!widthPx) {
+  if (!Number.isFinite(widthPx)) {
     // Fresh bullet: the engine will write PowerPoint's 0.3125" hanging indent
     widthPx = 22.5 * (parseFloat(root.dataset.norm ?? '') || 1)
     b.style.marginLeft = `${widthPx}px`
   }
-  const hangPx = parseFloat(b.style.getPropertyValue('--bullet-hang')) || widthPx
+  const hang = b.style.getPropertyValue('--bullet-hang')
+  const hangPx = hang ? parseFloat(hang) : widthPx
   let text = '•'
   let font = cs.fontFamily
   if (kind === 'number') {
@@ -287,17 +298,18 @@ function refreshEditorBullet(b: HTMLElement, root: HTMLElement): void {
     const start = parseInt(first.dataset.startAt ?? first.dataset.hadStartAt ?? '', 10) || 1
     text = formatAutoNum(start + n, scheme)
   } else if (kind === 'blip' && b.dataset.bulletImgSrc) {
-    // Fresh picture bullet: a cap-height square until the canvas lays it out on commit
+    // Use the canvas's cap height and aspect ratio while the picker selection is live.
     const h = sizePx * 0.75
+    const w = h * imageAspect(b.dataset.bulletImgSrc)
     setEditorBullet(b, {
       text: '',
       image: b.dataset.bulletImgSrc,
       font,
       sizePx,
       color: cs.color,
-      widthPx,
+      widthPx: hangPx,
       hangPx,
-      imageBox: { x: -hangPx, y: sizePx * 0.3, w: h, h },
+      imageBox: { x: -hangPx, y: sizePx * 0.3, w, h },
     })
     return
   } else if (b.dataset.bulletChar) {
@@ -521,6 +533,10 @@ export function populateEditorDom(
             if (run.srcFontFamily) span.dataset.font = run.srcFontFamily
           }
           span.style.color = normalizeCss(run.color)
+          if (run.outline) {
+            span.style.webkitTextStroke = `${Math.max(run.outline.widthPx, 0.5)}px ${normalizeCss(run.outline.color)}`
+            span.style.paintOrder = 'stroke fill'
+          }
           // Text highlight: display-only (extraction never reads it back; the patch path keeps <a:highlight>)
           if (run.highlight) span.style.backgroundColor = normalizeCss(run.highlight)
           p.appendChild(span)
@@ -643,6 +659,7 @@ export function TextEditOverlay({
   scale,
   onCommit,
   onCancel,
+  flushRef,
   onTabNav,
   onNextPlaceholder,
   caretPoint,
@@ -772,13 +789,24 @@ export function TextEditOverlay({
     }
   }, [node, norm, caretPoint, replaceWith, selectAll])
 
-  const commit = () => {
+  const pendingCommit = useRef<{ id: string; snapshot: string; receipt: Promise<void | boolean> } | null>(null)
+  const commit = (): CommitResult => {
     savedSel = null
     const div = ref.current
     if (!div) return onCancel()
     const paras = extractParagraphs(div, norm)
-    if (JSON.stringify(paras) === initialRef.current) return onCancel()
-    onCommit(paras)
+    const snapshot = JSON.stringify(paras)
+    const pending = pendingCommit.current
+    if (pending && pending.id === node.id && pending.snapshot === snapshot) return pending.receipt
+    const receipt = snapshot === initialRef.current ? onCancel() : onCommit(paras)
+    if (receipt instanceof Promise) {
+      pendingCommit.current = { id: node.id, snapshot, receipt }
+      const clear = () => {
+        if (pendingCommit.current?.receipt === receipt) pendingCommit.current = null
+      }
+      void receipt.then(clear, clear)
+    }
+    return receipt
   }
 
   /** Current content for a navigate-away hand-off; null when unchanged so the host can skip the commit */
@@ -811,6 +839,12 @@ export function TextEditOverlay({
   // onBlur can't fire again — a press anywhere else must still commit instead of silently dropping the edit
   const commitRef = useRef(commit)
   commitRef.current = commit
+  useImperativeHandle(flushRef, () => () => {
+    // Blur and the print command can reach the same draft during one gesture.
+    const receipt = commitRef.current()
+    if (receipt instanceof Promise && ref.current === document.activeElement) ref.current?.blur()
+    return receipt
+  }, [])
   useEffect(() => {
     const onDown = (ev: MouseEvent) => {
       const div = ref.current
@@ -1079,6 +1113,35 @@ function splitSoftBreaks(runs: EditRun[]): EditRun[] {
   return out
 }
 
+const htmlNumberSchemes = new Map([
+  ['upper-alpha', 'alphaUcPeriod'],
+  ['upper-latin', 'alphaUcPeriod'],
+  ['lower-alpha', 'alphaLcPeriod'],
+  ['lower-latin', 'alphaLcPeriod'],
+  ['upper-roman', 'romanUcPeriod'],
+  ['lower-roman', 'romanLcPeriod'],
+])
+const htmlBulletChars = new Map([['disc', '•'], ['circle', '○'], ['square', '▪']])
+
+type PastedListMarker = Pick<EditParagraph, 'bullet' | 'bulletChar' | 'numType' | 'startAt'>
+
+function pastedListMarker(style: string, ordered: boolean, ordinal: number, startAt: number):
+  {format: PastedListMarker; prefix?: string} {
+  if (style === 'none') return {format: {bullet: 'none'}}
+  const bulletChar = htmlBulletChars.get(style)
+  const numType = htmlNumberSchemes.get(style)
+  if (bulletChar || (!ordered && !numType && style !== 'decimal')) {
+    return {format: {bullet: 'char', bulletChar: bulletChar ?? '•'}}
+  }
+  const scheme = numType ?? 'arabicPeriod'
+  // HTML permits ordinals outside DrawingML's 1..32767 startAt range.
+  if (ordinal < 1 || ordinal > 32767) {
+    const label = ordinal < 1 ? ordinal + '.' : formatAutoNum(ordinal, scheme)
+    return {format: {bullet: 'none'}, prefix: label + ' '}
+  }
+  return {format: {bullet: 'number', numType: scheme, startAt}}
+}
+
 /** Walk the contentEditable DOM → paragraph/run structure. <br>/<div> split paragraphs, span styles → run format,
  * div/root text-align → paragraph alignment (product of execCommand justify*).
  * data-src-para/data-src-run carry back source indexes (browser Enter splits divs copying data attributes,
@@ -1094,7 +1157,11 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
   let curSrcPara: number | undefined
   let curLevel = 0
   let curFmt: Partial<EditParagraph> = {}
+  let listItem: {level: number; format: PastedListMarker; prefix?: string; paragraphs: number} | undefined
   const pushPara = () => {
+    if (listItem?.prefix && !listItem.paragraphs && cur.length) {
+      cur[0] = { ...cur[0]!, text: listItem.prefix + cur[0]!.text }
+    }
     paragraphs.push({
       runs: cur.length
         ? splitSoftBreaks(mergeAdjacentRuns(cur))
@@ -1103,13 +1170,19 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
       level: curLevel,
       ...(curSrcPara != null ? { srcPara: curSrcPara } : {}),
       ...curFmt,
+      ...(listItem && {
+        level: listItem.level,
+        ...(listItem.paragraphs ? {bullet: 'none' as const} : listItem.format),
+      }),
     })
+    if (listItem) listItem.paragraphs++
     cur = []
   }
 
   const walk = (node: Node, inherited: Partial<EditRun>) => {
     if (node.nodeType === Node.TEXT_NODE) {
       const text = node.textContent ?? ''
+      if (listItem && !cur.length && /^[\t\n\r ]+$/.test(text)) return
       if (text) {
         cur.push({
           text,
@@ -1137,7 +1210,8 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
       pushPara()
       return
     }
-    const isBlock = el.tagName === 'DIV' || el.tagName === 'P'
+    const isList = el.tagName === 'OL' || el.tagName === 'UL'
+    const isBlock = el.tagName === 'DIV' || el.tagName === 'P' || el.tagName === 'LI' || isList
     if (isBlock && cur.length) {
       // Some browsers use <div> for line breaks
       pushPara()
@@ -1218,13 +1292,16 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
     // Super/subscript: <sub>/<sup> (execCommand product) or vertical-align (for initial DOM restoration)
     if (el.tagName === 'SUP' || style.verticalAlign === 'super') next.baseline = 30
     else if (el.tagName === 'SUB' || style.verticalAlign === 'sub') next.baseline = -25
-    if (style.color) next.color = rgbToHex(style.color)
-    if (style.fontSize) {
-      const px = parseFloat(style.fontSize)
+    // Pasted HTML can use <font> attributes, which apply to the rendered
+    // text without appearing in the element's inline style.
+    const fontTag = el.tagName === 'FONT'
+    if (style.color || (fontTag && el.hasAttribute('color'))) next.color = rgbToHex(cs.color)
+    if (style.fontSize || (fontTag && el.hasAttribute('size'))) {
+      const px = parseFloat(cs.fontSize)
       if (!Number.isNaN(px)) next.fontSize = pxToPt(px, norm)
     }
-    if (style.fontFamily) {
-      const fam = firstFontFamily(style.fontFamily)
+    if (style.fontFamily || (fontTag && el.hasAttribute('face'))) {
+      const fam = firstFontFamily(cs.fontFamily)
       if (fam) {
         const orig = el.dataset?.font
         const baked = el.dataset?.displayFont
@@ -1242,7 +1319,39 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
         }
       }
     }
-    for (const child of Array.from(el.childNodes)) walk(child, next)
+    if (isList) {
+      const parentItem = listItem
+      const ordered = el instanceof HTMLOListElement
+      const step = ordered && el.reversed ? -1 : 1
+      let ordinal = ordered && el.hasAttribute('start') ? el.start : 1
+      if (step < 0 && !el.hasAttribute('start')) ordinal = el.querySelectorAll(':scope > li').length
+      let startAt = ordinal
+      let previousStyle: string | undefined
+      for (const item of Array.from(el.childNodes)) {
+        if (!(item instanceof HTMLLIElement)) {
+          if (item.nodeType !== Node.TEXT_NODE || item.textContent?.trim()) walk(item, next)
+          continue
+        }
+        if (cur.length) pushPara()
+        const marker = getComputedStyle(item).listStyleType || cs.listStyleType
+        if (item.hasAttribute('value')) ordinal = item.value
+        if (item.hasAttribute('value') || step < 0 || marker !== previousStyle) startAt = ordinal
+        previousStyle = marker
+        if (startAt < 1 || startAt > 32767) startAt = ordinal
+        listItem = {
+          level: Math.min(8, (parentItem?.level ?? -1) + 1),
+          ...pastedListMarker(marker, ordered, ordinal, startAt),
+          paragraphs: 0,
+        }
+        walk(item, next)
+        if (!listItem.paragraphs) pushPara()
+        ordinal += step
+        if (listItem.paragraphs > 1) startAt = ordinal
+        listItem = parentItem
+      }
+    } else {
+      for (const child of Array.from(el.childNodes)) walk(child, next)
+    }
     if (isBlock) {
       // Block end = paragraph end (alignment/source paragraph doesn't leak into following siblings)
       if (cur.length) pushPara()

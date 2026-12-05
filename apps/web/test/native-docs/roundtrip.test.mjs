@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -8,6 +8,7 @@ import { createServer } from 'node:https'
 import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '@playwright/test'
 import JSZip from 'jszip'
+import { PNG } from 'pngjs'
 import officeCrypto from 'officecrypto-tool'
 import { PDFDocument } from 'pdf-lib'
 import { fileFixture, docxBytes, importFile } from '../helpers/files.mjs'
@@ -101,6 +102,16 @@ test('native Word Save As creates a workspace copy of the unsaved draft without 
   await confirmation.getByRole('button',{name:'Cancel',exact:true}).click()
   await expect(confirmation).toHaveCount(0)
   assert.equal((await f.files.listFiles(f.alice.token)).files.length,1)
+  await page.route('**/api/v1/uploads/*/content',async route=>{
+    const response=await route.fetch()
+    assert.ok(response.ok())
+    await route.fulfill({response,json:{...await response.json(),sha256:'0'.repeat(64)}})
+  },{times:1})
+  await page.keyboard.press('ControlOrMeta+Shift+s')
+  await input.fill('Unverified copy')
+  await confirmation.getByRole('button',{name:'Save copy',exact:true}).click()
+  await expect(page.getByText('Could not save the copy. The source document and its unsaved changes are still intact.',{exact:true})).toBeVisible()
+  assert.deepEqual((await f.files.listFiles(f.alice.token)).files.map(item=>item.id),[file.fileId])
   await workspace.moveFile(f.alice.token,file.fileId,{folderId:folder.id})
   await page.keyboard.press('ControlOrMeta+Shift+s')
   await expect(location).toHaveValue(folder.id)
@@ -118,6 +129,55 @@ test('native Word Save As creates a workspace copy of the unsaved draft without 
   await expect(persistence).toHaveAttribute('data-dirty','true')
 })
 
+test('Word Save As refreshes the workspace list and the copy reopens with the unsaved text',{timeout:90000},async t=>{
+ const {page,origin,opened,files,alice}=await fixture(t,{localShellDirectory:process.env.DYOFFICE_TEST_LOCAL_SHELL_DIRECTORY??fileURLToPath(new URL('../../dist-local-shell/',import.meta.url))})
+ await page.goto(origin)
+ await page.getByRole('treeitem',{name:/My files|个人文件/i}).first().click()
+ const source='native-roundtrip.docx',name='Board report.docx',marker='Draft for the board'
+ await page.locator('.recent-row').getByText(source,{exact:true}).click()
+ const frame=page.frameLocator('iframe[data-document-id="'+opened.file.fileId+'"]')
+ const editor=frame.locator('.tiptap.doc-page[contenteditable="true"]').first()
+ await expect(editor).toBeVisible({timeout:30000})
+ const renamed='Revised minutes.docx'
+ await page.getByRole('tab',{name:source,exact:true}).dblclick()
+ const rename=page.locator('.tab-rename-input')
+ await rename.fill('Revised minutes')
+ await rename.press('Enter')
+ await expect(page.getByRole('tab',{name:renamed,exact:true})).toBeVisible()
+ await editor.click({timeout:30000})
+ await page.keyboard.press('ControlOrMeta+Home')
+ await page.keyboard.insertText(marker)
+ async function openSaveAs(){
+  await frame.getByRole('button',{name:'File',exact:true}).click()
+  await frame.locator('.file-menu').getByRole('button',{name:/^Save As/}).click()
+ }
+ await openSaveAs()
+ const dialog=frame.getByRole('dialog',{name:/^(Save a copy to your workspace|Download a copy)$/})
+ const filename=dialog.getByRole('textbox',{name:'File name'})
+ await expect(filename).toHaveValue(renamed)
+ const format=dialog.getByRole('combobox',{name:'File format',exact:true})
+ await format.selectOption('html')
+ await expect(filename).toHaveValue('Revised minutes.html')
+ const [html]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Download copy',exact:true}).click()])
+ assert.equal(html.suggestedFilename(),'Revised minutes.html')
+ assert.ok((await readFile(await html.path(),'utf8')).includes(marker))
+ await openSaveAs()
+ await expect(filename).toHaveValue(renamed)
+ await filename.fill(name)
+ await dialog.getByRole('button',{name:'Save copy',exact:true}).click()
+ await expect(frame.getByText('Saved copy: '+name,{exact:true})).toBeVisible()
+ await expect(page.getByRole('tab',{name:renamed,exact:true})).toHaveAttribute('aria-selected','true')
+ const row=page.locator('.recent-row').getByText(name,{exact:true})
+ await expect(row).toBeAttached()
+ await page.getByRole('tab',{name:'首页',exact:true}).click()
+ await row.click()
+ const copy=(await files.listFiles(alice.token)).files.find(item=>item.name===name)
+ const saved=await JSZip.loadAsync(await files.readFile(alice.token,copy.id,copy.revision))
+ assert.ok((await saved.file('word/document.xml').async('string')).includes(marker))
+ await expect(page.frameLocator('iframe[data-document-id="'+copy.id+'"]').locator('.tiptap.doc-page').first()).toContainText(marker,{timeout:30000})
+ assert.equal((await files.openFile(alice.token,opened.file.fileId)).file.revision,opened.file.revision)
+})
+
 test('native Word Save As downloads named HTML and Markdown from the unsaved draft',{timeout:90000},async t=>{
  const f=await fixture(t),{page}=f,file=f.opened.file,marker='Text only present in the unsaved draft'
  await page.goto(f.origin+'/native-docx/?fileId='+file.fileId)
@@ -128,7 +188,9 @@ test('native Word Save As downloads named HTML and Markdown from the unsaved dra
  await page.keyboard.insertText(marker)
  await page.keyboard.press('Enter')
  const dialog=page.getByRole('dialog',{name:/^(Save a copy to your workspace|Download a copy)$/})
- for(const [format,name] of [['html','Web preview'],['md','Editorial notes']]){
+ const htmlName='a'.repeat(179)+'📈季度草稿'
+ const markdownName='季'.repeat(82)+'📈ab'
+ for(const [format,name] of [['html',htmlName],['md',markdownName]]){
   await page.keyboard.press('ControlOrMeta+Shift+s')
   await dialog.getByRole('combobox',{name:'File format',exact:true}).selectOption(format,{timeout:5000})
   await expect(dialog.getByRole('combobox',{name:'Folder',exact:true})).toBeHidden()
@@ -150,15 +212,16 @@ test('native Word Save As downloads named HTML and Markdown from the unsaved dra
  await dialog.getByRole('combobox',{name:'File format',exact:true}).selectOption('pdf')
  const savePdf=page.getByRole('dialog',{name:'Save as PDF',exact:true})
  await expect(savePdf.getByRole('combobox',{name:'Folder',exact:true})).toBeHidden()
- await savePdf.getByRole('textbox',{name:'File name'}).fill('Quarterly draft')
+ await savePdf.getByRole('textbox',{name:'File name'}).fill(htmlName)
  await savePdf.getByRole('button',{name:'Open print dialog',exact:true}).click()
- await expect(page.locator('html')).toHaveAttribute('data-print-title','Quarterly draft',{timeout:25000})
+ await expect(page.locator('html')).toHaveAttribute('data-print-title',htmlName,{timeout:25000})
  try{
   const bytes=await page.pdf({preferCSSPageSize:true,printBackground:true})
   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
   const task=getDocument({data:Uint8Array.from(bytes)})
   try{
    const pdf=await task.promise
+   assert.equal((await pdf.getMetadata()).info.Title,htmlName)
    assert.match((await (await pdf.getPage(1)).getTextContent()).items.map(item=>item.str??'').join(' '),new RegExp(marker))
   }finally{await task.destroy()}
  }finally{await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')))}
@@ -204,6 +267,11 @@ test('native Word Save As keeps the original password on a protected draft copy'
  const finishes=[]
  await page.route('**/uploads/*/finish',async route=>{
   finishes.push(route.request().url())
+  if(finishes.length===2){
+   const response=await route.fetch()
+   const body=await response.json()
+   return route.fulfill({response,json:{...body,file:{...body.file,sha256:'0'.repeat(64)}}})
+  }
   if(finishes.length!==1)return route.continue()
   const result=await route.fetch()
   assert.equal(result.status(),200)
@@ -212,13 +280,26 @@ test('native Word Save As keeps the original password on a protected draft copy'
  await confirm.getByRole('button',{name:'Save copy',exact:true}).click()
  const retry=page.getByRole('button',{name:'Confirm copy save',exact:true})
  await expect(retry).toBeVisible({timeout:20000})
+ const tryClosing=async()=>{
+  const response=page.waitForEvent('dialog',{timeout:5000}).then(async prompt=>{await prompt.dismiss();return [prompt.type(),prompt.message()]})
+  const [dialog,canClose]=await Promise.all([response,page.evaluate(()=>window.dyofficeEditorCanClose())])
+  assert.equal(canClose,false)
+  return dialog
+ }
+ assert.deepEqual(await tryClosing(),['alert','An operation in “locked-source.docx” is in progress or awaiting confirmation. Check its status before closing.'])
+ assert.equal(await page.evaluate(()=>window.dyofficeEditorCanSleep()),false)
  await page.getByRole('button',{name:'File',exact:true}).click()
  await expect(saveAs).toBeDisabled()
  await page.keyboard.press('Escape')
  await retry.click()
+ await expect.poll(()=>finishes.length).toBe(2)
+ await expect(retry).toBeEnabled()
+ await retry.click()
  await expect(page.getByText('Saved copy: Protected draft copy.docx',{exact:true})).toBeVisible()
- assert.equal(finishes.length,2)
- assert.equal(finishes[0],finishes[1])
+ assert.equal(await page.evaluate(()=>window.dyofficeEditorCanSleep()),true)
+ assert.deepEqual(await tryClosing(),['confirm','Save changes to “locked-source.docx” before closing? Cancel to keep this tab open.'])
+ assert.equal(finishes.length,3)
+ assert.equal(new Set(finishes).size,1)
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,3)
  const copy=(await f.files.listFiles(f.alice.token)).files.find(item=>item.name==='Protected draft copy.docx')
  assert.ok(copy)
@@ -456,7 +537,8 @@ test('Word Protect Document saves and rotates the open password, then removes it
 test('workspace imports encrypted DOCX with one password, saves encrypted edits and reopens',{timeout:150000},async t=>{
  const shellDirectory=process.env.DYOFFICE_TEST_WORKSPACE_DIRECTORY??fileURLToPath(new URL('../../dist-local-shell/',import.meta.url))
  const f=await fixture(t,{localShellDirectory:shellDirectory}),{page}=f
- const name='protected-browser.docx',secret='  文档 🔑 ',encrypted=Buffer.from(officeCrypto.encrypt(f.original,{password:secret}))
+ const recoveryStem='CON.'+'报'.repeat(75)+'📈'
+ const name=recoveryStem+'季度末.docx',secret='  文档 🔑 ',encrypted=Buffer.from(officeCrypto.encrypt(f.original,{password:secret}))
  const opens=[]
  page.on('request',request=>{
   const route=new URL(request.url()).pathname
@@ -530,8 +612,11 @@ test('workspace imports encrypted DOCX with one password, saves encrypted edits 
   await expect(confirm).toHaveCount(0)
  }finally{releaseRecovery()}
  const recovery=await downloaded
- assert.match(recovery.suggestedFilename(),/-unsaved-draft\.docx$/)
- const recoveryBytes=await readFile(await recovery.path())
+ assert.equal(recovery.suggestedFilename(),'_'+recoveryStem+'-unsaved-draft.docx')
+ assert.ok(Buffer.byteLength(recovery.suggestedFilename(),'utf8')<=255)
+ const recoveryPath=join(f.directory,recovery.suggestedFilename())
+ await recovery.saveAs(recoveryPath)
+ const recoveryBytes=await readFile(recoveryPath)
  const archive=await JSZip.loadAsync(await officeCrypto.decrypt(recoveryBytes,{password:secret}))
  assert.match(await archive.file('word/document.xml').async('string'),new RegExp(lateMarker))
  assert.equal(commits.length,2)
@@ -639,6 +724,7 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   const csv='Name,Code\nAda,0007\nGrace,0100'
   await pick('recipients.csv','text/csv',Buffer.from(csv))
   await panel.getByRole('button',{name:'Name',exact:true}).click()
+  await panel.getByRole('button',{name:'Code',exact:true}).click()
   await expect(panel.locator('.mailmerge-preview')).toContainText('Ada')
   await panel.getByRole('radio',{name:'One document for all records'}).check()
   const single=await merge()
@@ -649,7 +735,20 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   assert.doesNotMatch(all,/MERGEFIELD/)
 
   const {csvToXlsxBuffer}=await import('@genoffice/xlsx-gateway/gateway/csv-import-xlsx')
-  const xlsx=await csvToXlsxBuffer('Name,Code\nLee,0007\nLee,0100','Recipients')
+  const recipients=await JSZip.loadAsync(await csvToXlsxBuffer('Name,Code,Start date\nLee,West-007,43889\nLee,East-100,43890','Recipients'))
+  const sheetPath='xl/worksheets/sheet1.xml'
+  const sheet=await recipients.file(sheetPath).async('string')
+  const richName='<is><r><t>L</t></r><r><t>ee</t></r><rPh sb="0" eb="3"><t>リー</t></rPh></is>'
+  const recipientXml=sheet.replaceAll('<is><t xml:space="preserve">Lee</t></is>',richName)
+  assert.equal(recipientXml.split(richName).length-1,2)
+  recipients.file(sheetPath,recipientXml.replace(/<c r="(C[23])"[^>]*>/g,'<c r="$1" s="1">'))
+  const workbook='xl/workbook.xml',styles='xl/styles.xml'
+  recipients.file(workbook,(await recipients.file(workbook).async('string')).replace('<sheets>',"<s:workbookPr xmlns:s='http://schemas.openxmlformats.org/spreadsheetml/2006/main' date1904='true'/><sheets>"))
+  const dateStyles=(await recipients.file(styles).async('string'))
+    .replace('<cellXfs count="1">','<s:cellXfs xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="2">')
+    .replace('</cellXfs>',"<s:xf numFmtId='14' xfId='0' applyNumberFormat='1'/></s:cellXfs>")
+  recipients.file(styles,dateStyles)
+  const xlsx=await recipients.generateAsync({type:'nodebuffer'})
   const workspace=createWorkspaceService(f.transactions)
   const folder=await workspace.createFolder(f.alice.token,{name:'Campaigns',parentId:null})
   const savedCsv=Buffer.from('Name,Code\nRiley,0007')
@@ -680,13 +779,17 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   assert.ok(response.ok())
   assert.equal(new URL(response.url()).searchParams.get('revision'),recipient.revision)
   await expect(panel.locator('.mailmerge-source-name')).toHaveText('recipients.xlsx')
+  await panel.getByRole('button',{name:'Start date',exact:true}).click()
   await panel.getByRole('radio',{name:'One document per record'}).check()
   const batch=await merge()
   const zip=await JSZip.loadAsync(await readFile(await batch.path()))
   assert.deepEqual(Object.keys(zip.files),['Lee.docx','Lee-2.docx'])
-  for(const entry of Object.values(zip.files)){
-    const xml=await documentXml(await entry.async('nodebuffer'))
+  for(const [name,code,date] of [['Lee.docx','West-007','2024-02-29'],['Lee-2.docx','East-100','2024-03-01']]){
+    const xml=await documentXml(await zip.file(name).async('nodebuffer'))
     assert.match(xml,/<w:t[^>]*>[^<]*Lee/)
+    assert.ok(xml.includes(code))
+    assert.ok(xml.includes(date))
+    assert.doesNotMatch(xml,/リー/)
     assert.doesNotMatch(xml,/MERGEFIELD/)
   }
 
@@ -711,6 +814,9 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   await expect(outputFolder).toHaveValue(folder.id)
   await output.getByRole('button',{name:'Cancel',exact:true}).click()
   assert.equal((await f.files.listFiles(f.alice.token)).files.length,3)
+  const existing=(await importFile(f,f.alice.token,f.original,'lEe.docx')).file
+  await workspace.moveFile(f.alice.token,existing.fileId,{folderId:archive.id})
+  await importFile(f,f.alice.token,f.original,'Lee-3.docx')
   const listCopies=async()=>(await workspace.listFiles(f.alice.token,{folderId:archive.id})).files
   const verifyCopy=async name=>{
     const item=(await listCopies()).find(candidate=>candidate.name===name)
@@ -719,7 +825,14 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
     return documentXml(await f.files.readFile(f.alice.token,copy.fileId,copy.revision))
   }
   const finishes=[]
-  await page.route('**/api/v1/uploads/*/finish',async route=>{
+  async function rejectSecondUpload(){
+    let uploads=0
+    await page.route('**/api/v1/uploads/*/content',route=>++uploads===2
+      ?route.fulfill({status:503,body:'Upload interrupted'})
+      :route.continue(),{times:2})
+  }
+  await rejectSecondUpload()
+  await page.route(url=>/^\/api\/v1\/uploads\/[^/]+\/finish$/.test(url.pathname),async route=>{
     finishes.push(route.request().url())
     if(finishes.length===1){
       const response=await route.fetch()
@@ -734,17 +847,50 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   await expect(panel.getByText(/Confirm the original mail merge save/)).toBeVisible({timeout:20000})
   await panel.getByRole('button',{name:'Close',exact:true}).click()
   const confirm=page.getByRole('button',{name:'Confirm mail merge save',exact:true})
+  const resume=page.getByRole('button',{name:'Resume mail merge',exact:true})
+  const stopRemaining=page.getByRole('button',{name:'Stop remaining documents',exact:true})
+  await expect(stopRemaining).toHaveCount(0)
   await confirm.click()
-  await expect(confirm).toHaveCount(0,{timeout:20000})
-  assert.deepEqual((await listCopies()).map(item=>item.name).sort(),['Lee-2.docx','Lee.docx'])
+  await expect(resume).toBeVisible()
+  await expect(page.getByText('Saved 1 of 2 merged documents.',{exact:true})).toBeVisible()
+  assert.deepEqual((await listCopies()).map(item=>item.name).sort(),['Lee-2.docx','lEe.docx'])
+  const laterEdit='Template edited after the interrupted upload'
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText(laterEdit)
+  await expect(editor).toContainText(laterEdit)
+  await resume.click()
+  await expect(page.getByText('Saved 2 merged documents.',{exact:true})).toBeVisible({timeout:20000})
+  await expect(confirm).toHaveCount(0)
+  assert.deepEqual((await listCopies()).map(item=>item.name).sort(),['Lee-2.docx','Lee-3.docx','lEe.docx'])
+  assert.equal((await f.files.openFile(f.alice.token,existing.fileId)).file.revision,existing.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,existing.fileId,existing.revision),f.original)
   assert.equal(finishes.length,3)
   assert.equal(finishes[0],finishes[1])
   assert.notEqual(finishes[2],finishes[0])
-  for(const name of ['Lee.docx','Lee-2.docx']){
+  for(const [name,code,date] of [['Lee-2.docx','West-007','2024-02-29'],['Lee-3.docx','East-100','2024-03-01']]){
     const xml=await verifyCopy(name)
     assert.match(xml,/<w:t[^>]*>[^<]*Lee/)
+    assert.ok(xml.includes(code))
+    assert.ok(xml.includes(date))
+    assert.ok(!xml.includes(laterEdit))
     expectPaper(xml,13680,5940)
   }
+  await page.getByRole('button',{name:'Start Mail Merge',exact:true}).click()
+  await panel.getByRole('radio',{name:'One document per record'}).check()
+  await rejectSecondUpload()
+  await chooseOutput()
+  await outputFolder.selectOption(archive.id)
+  await output.getByRole('button',{name:'Save copies',exact:true}).click()
+  await expect(panel.getByText(/Saved 1 of 2 merged documents/)).toBeVisible()
+  await panel.getByRole('button',{name:'Close',exact:true}).click()
+  await stopRemaining.click()
+  await expect(resume).toHaveCount(0)
+  assert.deepEqual((await listCopies()).map(item=>item.name).sort(),['Lee-2.docx','Lee-3.docx','Lee-4.docx','lEe.docx'])
+  const kept=await verifyCopy('Lee-4.docx')
+  assert.ok(kept.includes('West-007'))
+  assert.ok(kept.includes(laterEdit))
   await page.getByRole('button',{name:'Start Mail Merge',exact:true}).click()
   await panel.getByRole('radio',{name:'Label sheet',exact:true}).check()
   await chooseOutput()
@@ -762,7 +908,38 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   assert.deepEqual(await f.files.readFile(f.alice.token,recipient.fileId,recipient.revision),xlsx)
   assert.equal((await f.files.openFile(f.alice.token,csvSource.fileId)).file.revision,csvSource.revision)
   assert.deepEqual(await f.files.readFile(f.alice.token,csvSource.fileId,csvSource.revision),savedCsv)
-  assert.equal((await f.files.listFiles(f.alice.token)).files.length,6)
+  assert.equal((await f.files.listFiles(f.alice.token)).files.length,9)
+})
+
+test('Word mail merge downloads a portable ZIP with distinct letters for duplicate recipient names',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f,id=f.opened.file.fileId
+  const stem='CON.'+'报'.repeat(78)+'📈'
+  await f.files.renameFile(f.alice.token,id,stem+'季度.docx')
+  await page.goto(f.origin+'/native-docx/?fileId='+id)
+  const editor=page.locator('.tiptap.doc-page[contenteditable="true"]').first()
+  await expect(editor).toBeVisible({timeout:30000})
+  await editor.click()
+  await page.getByRole('button',{name:'Mailings',exact:true}).click()
+  await page.getByRole('button',{name:'Start Mail Merge',exact:true}).click()
+  const panel=page.locator('.modal-mailmerge')
+  await panel.getByRole('button',{name:/Select Recipient List/}).click()
+  const picker=page.getByRole('dialog',{name:'Select a recipient list',exact:true})
+  const [chooser]=await Promise.all([page.waitForEvent('filechooser'),picker.getByRole('button',{name:'Choose local file…',exact:true}).click()])
+  await chooser.setFiles({name:'recipients.csv',mimeType:'text/csv',buffer:Buffer.from('Name,Code\nNUL.team,West\nNUL.team,East')})
+  await panel.getByRole('button',{name:'Code',exact:true}).click()
+  await panel.getByRole('radio',{name:'One document per record'}).check()
+  await panel.getByRole('button',{name:'Finish & Merge',exact:true}).click()
+  const output=page.getByRole('dialog',{name:'Save a copy to your workspace',exact:true})
+  const [download]=await Promise.all([page.waitForEvent('download'),output.getByRole('button',{name:'Download merge output',exact:true}).click()])
+  assert.equal(download.suggestedFilename(),'_'+stem+'-merged.zip')
+  const path=join(f.directory,download.suggestedFilename())
+  await download.saveAs(path)
+  const zip=await JSZip.loadAsync(await readFile(path))
+  assert.deepEqual(Object.keys(zip.files),['_NUL.team.docx','_NUL.team-2.docx'])
+  for(const [name,code] of [['_NUL.team.docx','West'],['_NUL.team-2.docx','East']]){
+    const letter=await JSZip.loadAsync(await zip.file(name).async('nodebuffer'))
+    assert.ok((await letter.file('word/document.xml').async('string')).includes(code))
+  }
 })
 
 test('Web Word compares an unsaved draft with a local DOCX without changing either file',{timeout:120000},async t=>{
@@ -961,6 +1138,240 @@ test('native Word exports a named PDF with mixed paper and bookmark links inside
     assert.deepEqual(printed.getPages().map(p=>[Math.round(p.getWidth()),Math.round(p.getHeight())]),[[612,792],[612,792],[792,612]])
   }finally{await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')))}
   await expect(page.locator('style[data-docs-print-paper]')).toHaveCount(0)
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+})
+
+test('native Word downloads a long-named Markdown archive with editable draft text and working image links', {timeout:90000}, async t => {
+  const f=await fixture(t),{page}=f
+  const gif=Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')
+  const doc=await parseDocx(f.original)
+  const retained=doc.blocks.filter(block=>!block.hidden&&block.docxIndex!==null)
+    .map(block=>({kind:'original',docxIndex:block.docxIndex}))
+  const original=Buffer.from(await saveDocx(doc,[...retained,{
+    kind:'image',image:{base64:gif.toString('base64'),mime:'image/gif',widthPx:36,heightPx:18},
+  }]))
+  const {file}=await importFile(f,f.alice.token,original,'Report with picture.docx')
+  await page.goto(f.origin+'/native-docx/?fileId='+file.fileId)
+  const editor=page.locator('.tiptap.doc-page[contenteditable="true"]').first()
+  await expect(editor.locator('img').first()).toBeVisible({timeout:30000})
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.insertText('Unsaved report title')
+  await page.keyboard.press('ControlOrMeta+Shift+s')
+  const dialog=page.getByRole('dialog',{name:/^(Save a copy to your workspace|Download a copy)$/})
+  await dialog.getByRole('combobox',{name:'File format',exact:true}).selectOption('md')
+  const prefix='季'.repeat(81)+' (A)',name=prefix+'📈期'
+  await dialog.getByRole('textbox',{name:'File name'}).fill(name)
+  const [download]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Download copy',exact:true}).click()])
+  const dir=await mkdtemp(join(tmpdir(),'dyoffice-word-md-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  assert.equal(download.suggestedFilename(),prefix+'📈.zip')
+  execFileSync('python3',['-m','zipfile','-e',await download.path(),dir])
+  const markdown=await readFile(join(dir,prefix+'📈.md'),'utf8')
+  assert.match(markdown,/Unsaved report title/)
+  const image=/!\[[^\]]*\]\(([^)]+)\)/.exec(markdown)
+  assert.ok(image)
+  const path=decodeURIComponent(image[1])
+  assert.equal(path,prefix+'_files/image1.gif')
+  assert.deepEqual(await readFile(join(dir,path)),gif)
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+})
+
+test('native Word exports a 255-byte document name to an extractable PNG archive', {timeout:90000}, async t => {
+  const f = await fixture(t), {page} = f
+  const stem = '报'.repeat(81) + '🧾'
+  const name = stem + '表.docx'
+  assert.equal(Buffer.byteLength(name),255)
+  const zip = await JSZip.loadAsync(f.original)
+  zip.file('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Quarterly report</w:t></w:r></w:p></w:body></w:document>')
+  const original = await zip.generateAsync({type:'nodebuffer'})
+  const {file} = await importFile(f,f.alice.token,original,name)
+  await page.goto(f.origin+'/native-docx/?fileId='+file.fileId)
+  await expect(page.locator('.tiptap.doc-page').first()).toContainText('Quarterly report')
+  await page.getByRole('button',{name:'File',exact:true}).click()
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button',{name:'Export as Images…',exact:true}).click(),
+  ])
+  const dir = await mkdtemp(join(tmpdir(),'dyoffice-docx-png-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  execFileSync('python3',['-m','zipfile','-e',await download.path(),dir])
+  const pageName = stem+'-01.png'
+  assert.deepEqual(await readdir(dir),[pageName])
+  const png = PNG.sync.read(await readFile(join(dir,pageName)))
+  assert.ok(png.width > 0 && png.height > 0)
+  assert.equal(download.suggestedFilename(),stem+'-png.zip')
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+})
+
+test('native Word exports unsaved mixed-paper pages as numbered PNGs', {timeout:150000}, async t => {
+  const f = await fixture(t), {page} = f
+  const zip = await JSZip.loadAsync(f.original)
+  zip.file('word/document.xml', `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+    <w:p/><w:p><w:pPr><w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:pPr></w:p>
+    <w:p><w:r><w:rPr><w:rFonts w:ascii="Export proof mono" w:hAnsi="Export proof mono"/><w:color w:val="D02040"/><w:sz w:val="60"/></w:rPr><w:t>Landscape second sheet</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/></w:sectPr>
+    </w:body></w:document>`)
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  zip.file('word/fontTable.xml',`<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="${rel}"><w:font w:name="Export proof mono"><w:embedRegular r:id="proof"/></w:font></w:fonts>`)
+  zip.file('word/_rels/fontTable.xml.rels',`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="proof" Type="${rel}/font" Target="fonts/proof.ttf"/></Relationships>`)
+  const rels = await zip.file('word/_rels/document.xml.rels').async('string')
+  zip.file('word/_rels/document.xml.rels',rels.replace('</Relationships>',`<Relationship Id="fontTable" Type="${rel}/fontTable" Target="fontTable.xml"/></Relationships>`))
+  const contentTypes = await zip.file('[Content_Types].xml').async('string')
+  zip.file('[Content_Types].xml',contentTypes.replace('</Types>','<Default Extension="ttf" ContentType="application/x-font-ttf"/><Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/></Types>'))
+  zip.file('word/fonts/proof.ttf',await readFile(new URL('../../../docs/src/renderer/fonts/LiberationMono-Regular.ttf',import.meta.url)))
+  const mixed = await parseDocx(await zip.generateAsync({type:'nodebuffer'}))
+  assert.equal(mixed.embeddedFonts?.[0]?.family,'Export proof mono')
+  const tile = new PNG({width:3,height:2})
+  for (let i=0;i<tile.data.length;i+=4) tile.data.set([32,190,64,255],i)
+  const image = {base64:PNG.sync.write(tile).toString('base64'),mime:'image/png',widthPx:48,heightPx:24}
+  const retained = mixed.blocks.filter(b => !b.hidden && b.docxIndex !== null)
+    .map(b => ({kind:'original',docxIndex:b.docxIndex}))
+  const original = Buffer.from(await saveDocx(mixed,[...retained,{kind:'image',image}]))
+  const {file} = await importFile(f,f.alice.token,original,'Mixed sheets.docx')
+  await page.addInitScript(() => {
+    window.showDirectoryPicker = async options => {
+      window.folderPick = [options.mode, navigator.userActivation.isActive]
+      if (window.folderMode === 'cancel') throw new DOMException('Cancelled', 'AbortError')
+      const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures', {create:true})
+      if (window.folderMode !== 'fail') return directory
+      return {name:directory.name, async getFileHandle(name, options) {
+        const file = await directory.getFileHandle(name, options)
+        if (name !== 'Mixed sheets-02.png') return file
+        return {async createWritable() {
+          const stream = await file.createWritable()
+          return {
+            async write(data) { await stream.write(data); throw Error('Disk full') },
+            abort: () => stream.abort(), close: () => stream.close(),
+          }
+        }}
+      }}
+    }
+  })
+  await page.goto(f.origin+'/native-docx/?fileId='+file.fileId)
+  const editor = page.locator('.tiptap.doc-page[contenteditable="true"]').first()
+  await expect(editor).toContainText('Landscape second sheet')
+  const textWidth = await page.evaluate(async () => {
+    await document.fonts.ready
+    if (![...document.fonts].some(face => face.family==='Export proof mono' && face.status==='loaded')) throw Error('Missing embedded font')
+    const ctx = document.createElement('canvas').getContext('2d')
+    ctx.font = '80px "Export proof mono"'
+    const ink = ctx.measureText('Landscape second sheet')
+    return ink.actualBoundingBoxLeft + ink.actualBoundingBoxRight
+  })
+  await editor.focus()
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.insertText('Only in the unsaved portrait draft')
+  async function downloadImages(tab,menu) {
+    await tab.getByRole('button',{name:menu,exact:true}).click()
+    const images = tab.getByRole('button',{name:'Export as Images…',exact:true})
+    await expect(images).toBeEnabled()
+    const [download] = await Promise.all([tab.waitForEvent('download',{timeout:45000}),images.click()])
+    assert.equal(download.suggestedFilename(),'Mixed sheets-png.zip')
+    const archive = await JSZip.loadAsync(await readFile(await download.path()))
+    assert.deepEqual(Object.keys(archive.files),['Mixed sheets-01.png','Mixed sheets-02.png'])
+    return archive
+  }
+  const archive = await downloadImages(page,'Convert')
+  for (const [i,part] of Object.values(archive.files).entries()) {
+    const png = PNG.sync.read(await part.async('nodebuffer'))
+    assert.deepEqual([png.width,png.height],i === 0 ? [1632,2112] : [2112,1632])
+    let black = 0, red = 0, green = 0, footerInk = 0, left = png.width, right = 0
+    for (let offset=0;offset<png.data.length;offset+=4) {
+      const r = png.data[offset], g = png.data[offset+1], b = png.data[offset+2]
+      if (Math.max(r,g,b)<110) black++
+      if (g>160 && r<55 && b<90) green++
+      if (r>140 && g<90 && b<120) {
+        const x = (offset/4)%png.width
+        left = Math.min(left,x)
+        right = Math.max(right,x)
+        red++
+      }
+      if (offset >= (png.height-48)*png.width*4 && Math.min(r,g,b)<235) footerInk++
+    }
+    if (i===0) { assert.ok(black>500,'unsaved paragraph is visible'); assert.equal(red,0) }
+    else {
+      assert.ok(red>1000,'second section retains its red text')
+      assert.ok(Math.abs(right-left+1-textWidth)<8,`embedded font ink width: ${right-left+1}, expected ${textWidth}`)
+      assert.ok(green>=90*44 && green<=96*48,'embedded image retains its color and display size')
+    }
+    assert.equal(footerInk,0,'preview page-number badge is excluded')
+  }
+  await expect(page.locator('.pagination-preview')).toHaveCount(0)
+  await expect(editor).toContainText('Only in the unsaved portrait draft')
+  async function saveFolder(menu, mode) {
+    await page.evaluate(mode => { window.folderMode = mode }, mode)
+    await page.getByRole('button',{name:menu,exact:true}).click()
+    await page.getByRole('button',{name:'Save page images to folder…',exact:true}).click({timeout:5000})
+  }
+  const folderDownloads = []
+  page.on('download', download => folderDownloads.push(download.suggestedFilename()))
+  await saveFolder('File','cancel')
+  assert.deepEqual(await page.evaluate(() => window.folderPick), ['readwrite',true])
+  await expect(page.locator('.pagination-preview')).toHaveCount(0)
+  await page.evaluate(async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures',{create:true})
+    for (const name of ['Mixed sheets-02.png','Keep.txt']) {
+      const stream = await (await dir.getFileHandle(name,{create:true})).createWritable()
+      await stream.write('original')
+      await stream.close()
+    }
+  })
+  const folderBytes = async name => Buffer.from(await page.evaluate(async name => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
+    const file = await (await dir.getFileHandle(name)).getFile()
+    return Array.from(new Uint8Array(await file.arrayBuffer()))
+  }, name))
+  await saveFolder('Convert','fail')
+  await expect(page.locator('.status-msg')).toContainText('1 / 2 images to Pictures. Mixed sheets-02.png: Disk full',{timeout:45000})
+  assert.deepEqual(await folderBytes('Mixed sheets-01.png'),await archive.file('Mixed sheets-01.png').async('nodebuffer'))
+  assert.equal((await folderBytes('Mixed sheets-02.png')).toString(),'original')
+  await saveFolder('File','save')
+  await expect(page.locator('.status-msg')).toContainText('Exported 2 images to Pictures',{timeout:45000})
+  await expect(page.locator('.pagination-preview')).toHaveCount(0)
+  for (const name of Object.keys(archive.files)) assert.deepEqual(await folderBytes(name),await archive.file(name).async('nodebuffer'))
+  assert.equal((await folderBytes('Keep.txt')).toString(),'original')
+  assert.deepEqual(folderDownloads,[])
+  await f.preferences.update(f.alice.token,{theme:'dark',documentTheme:'dark'})
+  const reader = await f.context.newPage()
+  await reader.addInitScript(() => { window.showDirectoryPicker = undefined })
+  await reader.goto(f.origin+'/native-docx/?fileId='+file.fileId+'&sourceRevision='+file.revision)
+  await expect(reader.locator('.tiptap.doc-page').first()).toHaveAttribute('contenteditable','false')
+  await expect(reader.locator('html')).toHaveAttribute('data-theme','dark')
+  // Fail the landscape canvas after the portrait page has been encoded.
+  // An export retry must build the archive afresh.
+  await reader.evaluate(() => {
+    const canvas = HTMLCanvasElement.prototype
+    const toBlob = canvas.toBlob, toDataURL = canvas.toDataURL
+    canvas.toBlob = function(...args) {
+      if (this.width===2112 && this.height===1632) throw Error('Landscape encoding failed')
+      return toBlob.apply(this,args)
+    }
+    canvas.toDataURL = function(...args) {
+      if (this.width===2112 && this.height===1632) {
+        canvas.toBlob = toBlob
+        canvas.toDataURL = toDataURL
+        throw Error('Landscape encoding failed')
+      }
+      return toDataURL.apply(this,args)
+    }
+  })
+  const downloads = []
+  reader.on('download',file => downloads.push(file.suggestedFilename()))
+  await reader.getByRole('button',{name:'File',exact:true}).click()
+  await expect(reader.getByRole('button',{name:'Save page images to folder…'})).toHaveCount(0)
+  await reader.getByRole('button',{name:'Export as Images…',exact:true}).click()
+  await expect(reader.locator('.status-msg')).toContainText('Image export failed',{timeout:30000})
+  await expect(reader.locator('.pagination-preview')).toHaveCount(0)
+  assert.deepEqual(downloads,[])
+  const saved = await downloadImages(reader,'File')
+  assert.deepEqual(downloads,['Mixed sheets-png.zip'])
+  const imageBytes = (zip,index) => Object.values(zip.files)[index].async('nodebuffer')
+  assert.deepEqual(await imageBytes(saved,1),await imageBytes(archive,1),'unchanged landscape page in both themes')
+  const savedPage = PNG.sync.read(await imageBytes(saved,0))
+  assert.ok(savedPage.data.every(value => value===255),'saved portrait page is blank')
   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
@@ -1345,6 +1756,78 @@ test('native DyOffice DOCX renders, edits, commits, refreshes and preserves unre
   assert.deepEqual(errors,[])
 })
 
+test('native Word copies picture layout and original GIF across documents', {timeout:90000}, async t => {
+  const f = await fixture(t), {page} = f, destination = f.opened.file
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')
+  const layout = {imageWidthPx:144,imageHeightPx:72,imageAlign:'center',imageWrap:'square-right'}
+  const sourceBytes = Buffer.from(await saveDocx(await parseDocx(f.original), [{
+    kind:'image',image:{base64:gif.toString('base64'),mime:'image/gif',widthPx:144,heightPx:72,align:'center',wrap:'square-right'},
+  }]))
+  const {file:source} = await importFile(f,f.alice.token,sourceBytes,'picture-source.docx')
+  await f.context.grantPermissions(['clipboard-read','clipboard-write'],{origin:f.origin})
+  await page.goto(f.origin+'/native-docx/?fileId='+source.fileId)
+  const sourceImage = page.locator('.tiptap.doc-page img.doc-protected-img').first()
+  await sourceImage.click({timeout:30000})
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard,'write',{configurable:true,value:async () => {
+      delete navigator.clipboard.write
+      throw new DOMException('Clipboard write denied','NotAllowedError')
+    }})
+  })
+  await page.keyboard.press('ControlOrMeta+x')
+  await expect.poll(() => page.evaluate(() => Object.hasOwn(navigator.clipboard,'write'))).toBe(false)
+  await expect(sourceImage).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+c')
+  const types = () => page.evaluate(async () => (await navigator.clipboard.read())[0]?.types ?? [])
+  await expect.poll(types).toContain('image/png')
+  assert.ok((await types()).includes('text/html'),'formatted image available for paste')
+  const read = await page.evaluate(async () => {
+    const item = (await navigator.clipboard.read())[0]
+    const doc = new DOMParser().parseFromString(await (await item.getType('text/html')).text(),'text/html')
+    const img = doc.querySelector('img')
+    const bitmap = await createImageBitmap(await item.getType('image/png'))
+    try {
+      return {src:img?.getAttribute('src'),layout:JSON.parse(img?.getAttribute('data-image-meta') ?? 'null'),
+        width:img?.width,height:img?.height,pixels:[bitmap.width,bitmap.height]}
+    } finally { bitmap.close() }
+  })
+  assert.deepEqual(read,{src:'data:image/gif;base64,'+gif.toString('base64'),layout,width:144,height:72,pixels:[1,1]})
+  await page.goto(f.origin+'/native-docx/?fileId='+destination.fileId)
+  const editor = page.locator('.tiptap.doc-page[contenteditable="true"]').first()
+  await editor.focus({timeout:30000})
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ControlOrMeta+v')
+  const picture = editor.locator('[data-image-meta]').filter({has:page.locator('img.doc-protected-img')})
+  await expect(picture).toHaveCount(1)
+  assert.deepEqual(JSON.parse(await picture.getAttribute('data-image-meta')),layout)
+  const saved = page.waitForResponse(r => r.url().endsWith('/commits') && r.ok())
+  await page.keyboard.press('ControlOrMeta+s')
+  await saved
+  const {file} = await f.files.openFile(f.alice.token,destination.fileId)
+  assert.notEqual(file.revision,destination.revision)
+  const bytes = await f.files.readFile(f.alice.token,file.fileId,file.revision)
+  const zip = await JSZip.loadAsync(bytes)
+  const media = zip.file(/^word\/media\/.*\.gif$/i)
+  assert.equal(media.length,1)
+  assert.deepEqual(await media[0].async('nodebuffer'),gif)
+  const block = (await parseDocx(bytes)).blocks.find(b => b.type === 'image')
+  for (const [field,value] of Object.entries(layout)) assert.equal(block?.[field],value,field)
+  await page.reload()
+  await expect(picture).toBeVisible({timeout:30000})
+  assert.deepEqual(JSON.parse(await picture.getAttribute('data-image-meta')),layout)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,destination.revision),f.original)
+
+  await page.goto(f.origin+'/native-docx/?fileId='+source.fileId)
+  await sourceImage.click({timeout:30000})
+  await page.evaluate(() => navigator.clipboard.writeText('before cut'))
+  await page.keyboard.press('ControlOrMeta+x')
+  await expect(sourceImage).toHaveCount(0)
+  assert.ok((await types()).includes('text/html'))
+  assert.equal((await f.files.openFile(f.alice.token,source.fileId)).file.revision,source.revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,source.fileId,source.revision),sourceBytes)
+})
+
 test('native Word saves a styled paragraph and an anchored review comment', {timeout:120_000}, async t => {
   const f = await fixture(t), {page} = f
   const original = await readFile(new URL('../../../shell/build/shell-new/blank.docx',import.meta.url))
@@ -1387,6 +1870,7 @@ test('native Word saves a styled paragraph and an anchored review comment', {tim
   const archive = await JSZip.loadAsync(bytes)
   const commentsXml = await archive.file('word/comments.xml').async('string')
   assert.ok(commentsXml.includes(comment))
+  assert.match(commentsXml,/w:author="alice"/)
   const commentId = commentsXml.match(/<w:comment\b[^>]*\bw:id="(\d+)"/)?.[1]
   assert.ok(commentId)
   const documentXml = await archive.file('word/document.xml').async('string')
@@ -1814,11 +2298,11 @@ test('Ctrl+S names an untitled Word document from its first paragraph', {timeout
  const {file}=await f.files.finishUpload(f.alice.token,upload.uploadId)
  await page.goto(f.origin+'/native-docx/?fileId='+file.fileId)
  const editor=page.locator('.tiptap.doc-page[contenteditable="true"]').first()
- await editor.click({timeout:45000});await page.keyboard.insertText('Quarterly review')
+ await editor.click({timeout:45000});await page.keyboard.insertText('文'.repeat(37)+'\u2066季📊末')
  const dialogs=[]
  page.on('dialog',async dialog=>{dialogs.push(dialog.message());await dialog.dismiss()})
  assert.equal(await page.evaluate(()=>window.dyofficeEditorCanClose()),false)
- assert.match(dialogs.pop(),/未保存/)
+ assert.equal(dialogs.pop(),'Save changes to “未命名.docx” before closing? Cancel to keep this tab open.')
  const rename=page.waitForRequest(r=>r.url().endsWith('/auto-name'))
  let resumeName
  const nameGate=new Promise(resolve=>{resumeName=resolve})
@@ -1833,7 +2317,10 @@ test('Ctrl+S names an untitled Word document from its first paragraph', {timeout
  } finally {resumeName()}
  assert.equal(await page.evaluate(()=>window.closeAfterSave),true)
  assert.deepEqual(dialogs,[])
- await expect.poll(async()=>(await f.files.openFile(f.alice.token,file.fileId)).name,{timeout:10000}).toBe('Quarterly review.docx')
+ await expect.poll(async()=>(await f.files.openFile(f.alice.token,file.fileId)).name,{timeout:10000}).toBe('文'.repeat(37)+' 季📊.docx')
+ const saved=await f.files.openFile(f.alice.token,file.fileId)
+ const archive=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,saved.file.revision))
+ assert.match(await archive.file('word/document.xml').async('string'),/季📊末/)
  await expect(page.locator('.qa-btn.qa-name-with-ai')).toHaveCount(0)
  assert.equal(await page.evaluate(()=>window.dyofficeEditorDispose()),true)
 })

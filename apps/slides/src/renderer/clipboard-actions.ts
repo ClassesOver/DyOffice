@@ -113,6 +113,7 @@ export async function copySlides(ctx: ActionCtx, indexes: number[]): Promise<voi
     pngs = undefined
   }
   const ok = await window.slidesApi.copySlides({ slideIndexes: sel, ...(pngs ? { pngs } : {}) })
+  if (ok) ctx.setHasClipboard(true)
   ctx.setCanPasteSlide(ok)
   ctx.setStatus(ok ? t('appStatusSlideCopied') : t('appStatusSlideCopyFailed'))
 }

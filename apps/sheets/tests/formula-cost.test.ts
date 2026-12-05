@@ -41,7 +41,7 @@ describe('estimateQuadraticCost', () => {
 
   it('flags SUMIFS with a range-valued criteria argument', () => {
     const cost = estimateQuadraticCost(
-      '=SUMIFS(明细!E2:E88588,明细!D2:D88588,明细!D2:D88588)',
+      '=SUMIFS(明细!e2:e88588,明细!D2:D88588,明细!d2:d88588)',
       'Summary',
       SHEETS,
     )

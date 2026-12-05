@@ -20,7 +20,7 @@ const nativePaste = new Function(
   'text',
   'imageOnlyHtml',
   'insertImageFromDataUrl',
-  'insertBlobImage',
+  'insertBlobImages',
   app.slice(start, end),
 )
 let editor: Editor
@@ -52,7 +52,7 @@ const paste = (text = '', imageOnly = false) =>
     text,
     imageOnly,
     insertImageFromDataUrl,
-    pasteActions.insertBlobImage,
+    pasteActions.insertBlobImages,
   )
 const tick = async () => {
   for (let i = 0; i < 10; i++) await Promise.resolve()

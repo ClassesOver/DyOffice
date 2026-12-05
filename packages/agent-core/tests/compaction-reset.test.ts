@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   AgentLoop,
+  bindFileChat,
   type AgentSkill,
   type AgentStreamCallbacks,
   type AgentStreamRequest,
@@ -26,7 +27,7 @@ function controlledTransport() {
   return { transport, calls }
 }
 
-async function startCompaction(advance: () => Promise<unknown> = flush) {
+async function readyForCompaction(advance: () => Promise<unknown> = flush) {
   const { transport, calls } = controlledTransport()
   const skill: AgentSkill = {
     id: 'test',
@@ -54,6 +55,11 @@ async function startCompaction(advance: () => Promise<unknown> = flush) {
   calls[1]!.callbacks.onDone()
 
   onDone.mockClear()
+  return { loop, calls, onDone, transport }
+}
+
+async function startCompaction(advance: () => Promise<unknown> = flush) {
+  const { loop, calls, onDone } = await readyForCompaction(advance)
   loop.run('Continue the old conversation')
   await advance()
   expect(calls).toHaveLength(3)
@@ -67,6 +73,50 @@ async function startCompaction(advance: () => Promise<unknown> = flush) {
 }
 
 describe('AgentLoop reset during compaction', () => {
+  it('does not request a summary after Stop while file history is loading', async () => {
+    const { loop, calls, onDone, transport } = await readyForCompaction()
+    let finishHistory!: (messages: []) => void
+    const history = new Promise<[]>(resolve => { finishHistory = resolve })
+    const stop = vi.fn()
+    const unbind = bindFileChat(transport, () => ({
+      history: () => history, stop, text() {}, finish() {},
+    }))
+    try {
+      loop.run('Pending question', [], undefined, { text: 'Pending question' })
+      loop.cancel()
+      await flush()
+      expect(calls).toHaveLength(2)
+      expect(calls[1]!.cancel).not.toHaveBeenCalled()
+      expect(loop.busy).toBe(false)
+      expect(stop).toHaveBeenCalledOnce()
+      expect(onDone).toHaveBeenCalledExactlyOnceWith({ text: '', cancelled: true, turnLimit: false })
+      finishHistory([])
+      await flush()
+      expect(calls).toHaveLength(2)
+    } finally {
+      unbind()
+      loop.reset()
+    }
+  })
+
+  it('keeps the existing conversation when Stop interrupts a partial summary', async () => {
+    const { loop, calls, onDone, summary } = await startCompaction()
+    const previous = [...loop.messages]
+    // Some transports acknowledge cancellation after the next turn is already ready.
+    summary.cancel.mockImplementationOnce(() => {})
+    summary.callbacks.onDelta('Incomplete summary')
+    loop.cancel()
+    await flush()
+    expect(summary.cancel).toHaveBeenCalledOnce()
+    expect(calls).toHaveLength(3)
+    expect(loop.busy).toBe(false)
+    expect(loop.messages).toEqual(previous)
+    summary.callbacks.onDone()
+    await flush()
+    expect(loop.messages).toEqual(previous)
+    expect(onDone).toHaveBeenCalledExactlyOnceWith({ text: '', cancelled: true, turnLimit: false })
+  })
+
   it('keeps history empty when reset cancels a pending summary', async () => {
     const { loop, calls, onDone, summary } = await startCompaction()
 

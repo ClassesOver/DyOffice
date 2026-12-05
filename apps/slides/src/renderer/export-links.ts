@@ -1,14 +1,11 @@
 /**
- * PDF-export link overlays: slides are rasterized to page PNGs, so element and
- * run hyperlinks must be re-emitted as clickable rectangles for the print
- * window to turn into PDF link annotations (transparent <a> boxes over each
- * page image; Chromium's printToPDF converts them to /URI actions and
- * in-document destinations).
- *
- * The PDF overlay uses unrotated node boxes, group children clipped to the
- * group box, and run rectangles from the laid-out glyph geometry.
+ * PDF link annotations for slide elements and text runs. The print window and
+ * direct PDF writer use the same page rectangles and destinations for both
+ * vector and raster slide content.
  */
-import type { RenderNode, RenderSlide, ShapeRenderNode } from '@genoffice/pptx-render'
+import { Transform } from 'konva/lib/Util'
+import { boxPivotProps } from './konva-adapter'
+import type { RenderNode, RenderSlide } from '@genoffice/pptx-render'
 import type { ExportPdfLink, LinkTargetOp } from '../shared/ipc'
 import { safeExternalUrl } from '@genoffice/electron-utils/safe-external-url'
 import { DECK_LINK_PROTOCOLS } from '../shared/run-link'
@@ -50,50 +47,58 @@ export function collectSlideLinkRects(
   runLinks: ReadonlyMap<string, LinkTargetOp>,
 ): TargetRect[] {
   const out: TargetRect[] = []
-  // Clip to the innermost group box and to the page.
-  const walk = (nodes: readonly RenderNode[], dx: number, dy: number, clip: Bounds): void => {
-    for (const n of nodes) {
-      const { box } = n
-      const push = (r: Bounds, target: LinkTargetOp): void => {
-        const c = clipRect(r, clip)
-        if (c) out.push({ ...c, target })
+  const page = { x: 0, y: 0, w: slide.widthPx, h: slide.heightPx }
+  function walk(nodes: readonly RenderNode[], parent: Transform, flipH: boolean, flipV: boolean) {
+    for (const node of nodes) {
+      const { box } = node
+      const pivot = boxPivotProps(box)
+      const transform = parent.copy().translate(pivot.x, pivot.y)
+      if (pivot.rotation) transform.rotate((pivot.rotation * Math.PI) / 180)
+      transform.scale(pivot.scaleX, pivot.scaleY).translate(-pivot.offsetX, -pivot.offsetY)
+      const mirroredX = flipH !== !!box.flipH
+      const mirroredY = flipV !== !!box.flipV
+      const local = { x: 0, y: 0, w: box.w, h: box.h }
+      function push(rect: Bounds, target: LinkTargetOp) {
+        // Project the rectangle's two axes onto the page axes, as PDF /Rect requires.
+        const [a, b, c, d] = transform.getMatrix()
+        const center = transform.point({ x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 })
+        const w = Math.abs(a!) * rect.w + Math.abs(c!) * rect.h
+        const h = Math.abs(b!) * rect.w + Math.abs(d!) * rect.h
+        const bounds = clipRect({ x: center.x - w / 2, y: center.y - h / 2, w, h }, page)
+        if (bounds) out.push({ ...bounds, target })
       }
-      const target = links.get(n.sourceId)
-      if (target) push({ x: dx + box.x, y: dy + box.y, w: box.w, h: box.h }, target)
-      const text = (n as ShapeRenderNode).text
-      // Clip run rectangles to the node box to exclude overflowing glyphs.
-      const nodeClip =
-        text && runLinks.size
-          ? clipRect({ x: dx + box.x, y: dy + box.y, w: box.w, h: box.h }, clip)
-          : null
-      if (text && nodeClip) {
-        let para = -1
-        for (const ln of text.lines) {
-          if (ln.paraStart !== false) para++
-          for (const r of ln.runs) {
-            if (r.srcRunIdx == null) continue
-            const runTarget = runLinks.get(`${n.sourceId}:${para}:${r.srcRunIdx}`)
-            if (!runTarget) continue
-            const c = clipRect(
-              {
-                x: dx + box.x + text.insets.l + r.x,
-                y: dy + box.y + text.insets.t + ln.top,
-                w: r.widthPx,
-                h: ln.height,
-              },
-              nodeClip,
-            )
-            if (c) out.push({ ...c, target: runTarget })
-          }
+      const target = links.get(node.sourceId)
+      if (target) push(local, target)
+      // StaticNode paints group children beyond the group box.
+      if (node.type === 'group') walk(node.children, transform, mirroredX, mirroredY)
+      const text = node.type === 'text' || node.type === 'shape' ? node.text : undefined
+      if (!text || !runLinks.size) continue
+      let para = -1
+      for (const line of text.lines) {
+        if (line.paraStart !== false) para++
+        for (const run of line.runs) {
+          if (run.srcRunIdx == null) continue
+          const link = runLinks.get(`${node.sourceId}:${para}:${run.srcRunIdx}`)
+          if (!link) continue
+          const rect = clipRect(
+            {
+              x: text.insets.l + run.x,
+              y: text.insets.t + line.top,
+              w: run.widthPx,
+              h: line.height,
+            },
+            local,
+          )
+          if (!rect) continue
+          // The renderer counter-flips text so it remains readable in mirrored shapes/groups.
+          if (mirroredX) rect.x = box.w - rect.x - rect.w
+          if (mirroredY) rect.y = box.h - rect.y - rect.h
+          push(rect, link)
         }
-      }
-      if (n.type === 'group') {
-        const inner = clipRect({ x: dx + box.x, y: dy + box.y, w: box.w, h: box.h }, clip)
-        if (inner) walk(n.children, dx + box.x, dy + box.y, inner)
       }
     }
   }
-  walk(slide.nodes, 0, 0, { x: 0, y: 0, w: slide.widthPx, h: slide.heightPx })
+  walk(slide.nodes, new Transform(), false, false)
   return out
 }
 

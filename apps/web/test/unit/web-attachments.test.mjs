@@ -19,6 +19,22 @@ test('Web attachments parse text through GenOffice and provide the same paged re
  assert.equal((await client.readAttachment(path)).ok,false)
 })
 
+test('Web attachment pages honor desktop read sizes and preserve the requested offset at EOF',async t=>{
+ const text='a'.repeat(48_000)+'尾页'
+ const client=createWebAttachments(async()=>({ok:true,kind:'text',text}))
+ t.after(()=>client.dispose())
+ const {accepted}=await client.addFiles([new File([text],'notes.txt')])
+ const path=accepted[0].path
+ assert.equal((await client.readAttachment(path)).text.length,24_000)
+ const first=await client.readAttachment(path,0,60_000)
+ assert.equal(first.text.length,48_000)
+ const last=await client.readAttachment(path,first.offset+first.text.length,48_000)
+ assert.equal(last.text,'尾页')
+ const beyond=await client.readAttachment(path,50_000,48_000)
+ assert.deepEqual(beyond,{ok:true,name:'notes.txt',totalChars:text.length,offset:50_000,text:''})
+ assert.equal((await client.readAttachment(path,-1,0)).text,'a')
+})
+
 test('Web image attachments remain local and return the native multimodal image shape',async()=>{
  const client=createWebAttachments(async()=>{throw new Error('image bytes must not upload for parsing')})
  const path=client.getPathForFile(new File([Uint8Array.from([0x89,0x50,0x4e,0x47])],'chart.png',{type:'image/png'}))
@@ -28,11 +44,13 @@ test('Web image attachments remain local and return the native multimodal image 
  client.dispose()
 })
 
-test('Web attachments reject text truncated by the server parser',async()=>{
+test('Web attachments reject a partial preview without a verified full text length',async()=>{
  const client=createWebAttachments(async()=>({ok:true,kind:'text',text:'partial',truncated:true}))
  const path=client.getPathForFile(new File(['full source'],'large.txt'))
  const result=await client.addAttachmentPaths([path])
  assert.deepEqual(result,{accepted:[],rejected:['large.txt: extracted text exceeds the Web attachment limit.']})
+ const mismatch=createWebAttachments(async()=>({ok:true,kind:'text',text:'wrong',totalChars:11,truncated:true}))
+ assert.deepEqual(await mismatch.addFiles([new File(['full source'],'large.txt')]),result)
 })
 
 

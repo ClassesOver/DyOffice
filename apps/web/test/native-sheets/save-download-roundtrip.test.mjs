@@ -178,14 +178,43 @@ async function verifyAssistant(t, replay, live) {
   const openAssistant = page.getByRole('button', {name: 'Open AI assistant', exact: true})
   if (await openAssistant.isVisible()) await openAssistant.click()
   await expect(page.getByRole('button', {name: 'Model: ' + (live?.model ?? 'synthetic'), exact: true})).toBeVisible()
-  await page.locator('.ai-plus-btn').click()
-  const skills = page.getByRole('menuitem', {name: 'Skills', exact: true})
-  if (await skills.isVisible()) await skills.click()
-  await page.getByRole('menuitemcheckbox', {name: /alice-workbook/}).click()
-  await expect(page.getByText('bob-workbook', {exact: true})).toHaveCount(0)
+  async function selectWorkbookSkill() {
+    await page.locator('.ai-plus-btn').click()
+    const skills = page.getByRole('menuitem', {name: 'Skills', exact: true})
+    if (await skills.isVisible()) await skills.click()
+    await page.getByRole('menuitemcheckbox', {name: /alice-workbook/}).click()
+    await expect(page.getByText('bob-workbook', {exact: true})).toHaveCount(0)
+  }
+  await selectWorkbookSkill()
   const composer = page.getByRole('textbox', {name: 'AI instruction', exact: true})
-  await composer.fill(live ? 'What is the value of cell A2 on the Acceptance sheet? Return only the number.' : 'Summarize this workbook')
-  await composer.press('Enter')
+  if (net) {
+    const skillUrl = '**/api/v1/skills/alice-workbook'
+    const draft = '  Summarize this workbook  '
+    for (const nextDraft of ['A new question', '']) {
+      const reached = Promise.withResolvers(), release = Promise.withResolvers()
+      await page.route(skillUrl, async route => {
+        reached.resolve()
+        await release.promise
+        await route.continue()
+      }, {times: 1})
+      try {
+        await composer.fill(draft)
+        await composer.press('Enter')
+        await reached.promise
+        if (nextDraft) await composer.fill(nextDraft)
+        await page.locator('.copilot .ai-stop-btn').click()
+        await expect(composer).toHaveValue(nextDraft || draft)
+        assert.equal(net.writes, 0)
+        if (!nextDraft) await composer.press('Enter')
+      } finally {
+        release.resolve()
+      }
+      if (nextDraft) await selectWorkbookSkill()
+    }
+  } else {
+    await composer.fill('What is the value of cell A2 on the Acceptance sheet? Return only the number.')
+    await composer.press('Enter')
+  }
   await expect(page.locator('.copilot').getByText(live ? '12.5' : 'Verified workbook reply', {exact: true})).toBeVisible({timeout: 65_000})
   if (net) {
     const request = JSON.parse(net.wire)
@@ -204,6 +233,111 @@ async function verifyAssistant(t, replay, live) {
 test('native XLSX assistant streams with the selected personal Skill and leaves the workbook unchanged', {timeout: 120_000}, t => verifyAssistant(t))
 
 const readReplay = async () => JSON.parse(await readFile(new URL('../fixtures/sheets/assistant-replay.json', import.meta.url), 'utf8'))
+test('XLSX CSV export includes the active cell edit and its dependent formula without saving', {timeout:120000}, async t=>{
+ const f=await fixture(t,false,false,await readReplay()), {page}=f
+ const cellValues=()=>page.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A2:B2').getValues()[0])
+ const opened=await page.evaluate(()=>{
+  const workbook=window.__genofficeDebug.univerAPI.getActiveWorkbook()
+  workbook.setActiveRange(workbook.getActiveSheet().getRange('A2'))
+  return workbook.startEditing()
+ })
+ assert.equal(opened,true)
+ await expect.poll(()=>page.evaluate(()=>document.activeElement?.isContentEditable)).toBe(true)
+ await page.keyboard.press('ControlOrMeta+a')
+ await page.keyboard.insertText('21.25')
+ assert.deepEqual(await cellValues(),[12.5,25])
+ const exportButton=page.getByRole('button',{name:'Export active sheet as CSV',exact:true})
+ const dialog=page.getByRole('dialog',{name:'Export current sheet as CSV'})
+ // Decline the first commit while leaving the real cell editor open for retry.
+ await page.evaluate(()=>{
+  const prototype=Object.getPrototypeOf(window.__genofficeDebug.univerAPI.getActiveWorkbook())
+  const endEditing=prototype.endEditingAsync
+  prototype.endEditingAsync=async function(){
+   prototype.endEditingAsync=endEditing
+   return false
+  }
+ })
+ let downloads=0
+ page.on('download',()=>downloads++)
+ await exportButton.click()
+ await expect(page.locator('.status-msg')).toHaveText('Unable to export the CSV.')
+ await expect(dialog).toHaveCount(0)
+ assert.equal(downloads,0)
+ assert.deepEqual(await cellValues(),[12.5,25])
+ await exportButton.click()
+ await expect(dialog).toContainText('Formulas will be exported as values')
+ const [download]=await Promise.all([
+  page.waitForEvent('download'),
+  dialog.getByRole('button',{name:'Download CSV',exact:true}).click(),
+ ])
+ const csv=await readFile(await download.path(),'utf8')
+ assert.deepEqual(csv.split('\r\n')[1].split(',').slice(0,2),['21.25','42.5'])
+ assert.deepEqual(await cellValues(),[21.25,42.5])
+ const {file}=f.opened
+ assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),f.original)
+})
+
+test('XLSX saves the active sheet to a selected CSV file and retries a failed overwrite', {timeout:120000}, async t=>{
+ const f=await fixture(t,false,false,await readReplay()),{page}=f
+ const destination='实际导出.csv'
+ await page.evaluate(async name=>{
+  const directory=await navigator.storage.getDirectory()
+  const file=await directory.getFileHandle(name,{create:true})
+  const stream=await file.createWritable()
+  await stream.write('existing CSV')
+  await stream.close()
+  window.showSaveFilePicker=async options=>{
+   window.csvPick={options,activated:navigator.userActivation.isActive,canSleep:window.dyofficeEditorCanSleep()}
+   if(window.csvMode==='cancel')throw new DOMException('Cancelled','AbortError')
+   if(window.csvMode!=='fail')return file
+   return {name:file.name,async createWritable(){
+    const writer=await file.createWritable()
+    return {async write(bytes){await writer.write(bytes);throw Error('Disk full')},abort:()=>writer.abort(),close:()=>writer.close()}
+   }}
+  }
+  window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A2').setValue(21.25)
+ },destination)
+ const fileBytes=async()=>Buffer.from(await page.evaluate(async name=>{
+  const file=await (await navigator.storage.getDirectory()).getFileHandle(name)
+  return Array.from(new Uint8Array(await (await file.getFile()).arrayBuffer()))
+ },destination))
+ const dialog=page.getByRole('dialog',{name:'Export current sheet as CSV'})
+ const ask=async()=>{
+  await page.getByRole('button',{name:'Export active sheet as CSV',exact:true}).click()
+  await expect(dialog).toContainText('Formulas will be exported as values')
+ }
+ async function save(mode){
+  await page.evaluate(mode=>{window.csvMode=mode},mode)
+  await ask()
+  await dialog.getByLabel('File name',{exact:true}).fill('销售/汇总')
+  await dialog.getByRole('button',{name:'Save CSV as…',exact:true}).click({timeout:5000})
+ }
+ const downloads=[]
+ page.on('download',file=>downloads.push(file.suggestedFilename()))
+ await save('cancel')
+ await expect(page.locator('.status-msg')).toContainText(/cancel/i)
+ assert.equal((await fileBytes()).toString(),'existing CSV')
+ assert.deepEqual(await page.evaluate(()=>[window.csvPick.activated,window.csvPick.canSleep,window.csvPick.options.suggestedName,window.csvPick.options.types[0].accept]),[true,false,'销售_汇总.csv',{'text/csv':['.csv']}])
+ await save('fail')
+ await expect(page.locator('.status-msg')).toHaveText('Disk full')
+ assert.equal((await fileBytes()).toString(),'existing CSV')
+ await save('success')
+ await expect(page.locator('.status-msg')).toContainText(destination)
+ const bytes=await fileBytes()
+ assert.deepEqual([...bytes.subarray(0,3)],[239,187,191])
+ assert.deepEqual(bytes.toString('utf8').split('\r\n')[1].split(',').slice(0,2),['21.25','42.5'])
+ assert.deepEqual(downloads,[])
+ await page.evaluate(()=>{window.showSaveFilePicker=undefined})
+ await ask()
+ await expect(dialog.getByRole('button',{name:'Save CSV as…'})).toHaveCount(0)
+ const [download]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Download CSV'}).click()])
+ assert.deepEqual(await readFile(await download.path()),bytes)
+ const {file}=f.opened
+ assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),f.original)
+})
+
 test('XLSX browser CSV bridge confirms loss and downloads current values without committing the workbook', {timeout:120_000}, async t=>{
  const f=await fixture(t,false,false,await readReplay())
  await f.page.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A2').setValue(21.25))
@@ -222,11 +356,30 @@ test('XLSX browser CSV bridge confirms loss and downloads current values without
  const [download,result]=await Promise.all([
   f.page.waitForEvent('download',{timeout:30_000}),
   exportCsv(),
-  dialog.getByRole('button',{name:'Continue as CSV',exact:true}).click(),
+  dialog.getByRole('button',{name:'Download CSV',exact:true}).click(),
  ])
  assert.deepEqual(result,{canceled:false,path:'工作表.csv'})
  assert.equal(download.suggestedFilename(),'工作表.csv')
  assert.deepEqual(await readFile(await download.path()),Buffer.from('\uFEFF项目,金额\r\n21.25,42.5\r\n'))
+ const valuesOnly={...request,hasFormulas:false,content:'42\r\n'}
+ const [renamed,renamedResult]=await Promise.all([
+  f.page.waitForEvent('download'),
+  f.page.evaluate(request=>window.desktopApi.exportCsv(request),valuesOnly),
+  (async()=>{
+   const name=dialog.getByRole('textbox',{name:'File name',exact:true})
+   await expect(name).toHaveValue('工作表.csv')
+   await expect(dialog.getByRole('button',{name:'Save as .xlsx',exact:true})).toHaveCount(0)
+   await name.fill('.csv')
+   await name.press('Enter')
+   await expect(dialog).toBeVisible()
+   assert.equal(await name.evaluate(input=>input.validity.valid),false)
+   await name.fill('Values only')
+   await name.press('Enter')
+  })(),
+ ])
+ assert.deepEqual(renamedResult,{canceled:false,path:'Values only.csv'})
+ assert.equal(renamed.suggestedFilename(),'Values only.csv')
+ assert.deepEqual(await readFile(await renamed.path()),Buffer.from('\uFEFF42\r\n'))
  const head=(await f.files.openFile(f.alice.token,f.opened.file.fileId)).file
  assert.equal(head.revision,f.opened.file.revision)
  assert.deepEqual(await f.files.readFile(f.alice.token,head.fileId,head.revision),f.original)

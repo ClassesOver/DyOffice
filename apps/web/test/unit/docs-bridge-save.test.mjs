@@ -39,7 +39,7 @@ test('Web docs bridge advertises DOCX and PDF, rejecting Markdown and HTML', asy
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => font.buffer.slice(font.byteOffset,font.byteOffset+font.byteLength) })
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
-    value: { parent: { dyofficeCreateAiDoc: async request => created.push(request) } },
+    value: { parent: { dyofficeCreateAiDoc: async request => {created.push(request);return {name:`Report-2.${request.type}`}} } },
   })
   const bridge = createDocsBridge(
     { getState: () => ({ name: 'blank.docx', status: 'idle' }) },
@@ -49,8 +49,8 @@ test('Web docs bridge advertises DOCX and PDF, rejecting Markdown and HTML', asy
   )
   try {
     assert.deepEqual(bridge.supportedCreateDocumentTypes, ['docx', 'pdf'])
-    assert.deepEqual(await bridge.api.createDocument({ type: 'docx', title: 'Report', content: '<p>Body</p>' }), { ok: true, destination: 'workspace' })
-    assert.deepEqual(await bridge.api.createDocument({ type: 'pdf', title: 'Report', content: '<p>Body</p>' }), { ok: true, destination: 'workspace' })
+    assert.deepEqual(await bridge.api.createDocument({ type: 'docx', title: 'Report', content: '<p>Body</p>' }), { ok: true, destination: 'workspace', name: 'Report-2.docx' })
+    assert.deepEqual(await bridge.api.createDocument({ type: 'pdf', title: 'Report', content: '<p>Body</p>' }), { ok: true, destination: 'workspace', name: 'Report-2.pdf' })
     for (const type of ['md', 'html']) {
       assert.deepEqual(await bridge.api.createDocument({ type, title: 'Report', content: 'Body' }), { ok: false, error: 'This feature is currently unavailable.' })
     }

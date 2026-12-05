@@ -67,7 +67,14 @@ export async function openGeneratedPptxCandidateFixture({directory,contentDigest
    let result=raw.result
    switch(current.method){
     case 'open':result=openReply(result);break
-    case 'outline':result=validatePptxOutline(result);break
+    case 'outline':{
+     // The native editor also returns section data. These generated fixtures
+     // have no sections and exercise the narrower document-control outline.
+     const {sections,...outline}=result
+     if(!Array.isArray(sections)||sections.length!==0)throw invalid()
+     result=validatePptxOutline(outline)
+     break
+    }
     case 'apply':
      if(!result||typeof result.transaction?.applied!=='boolean'||
        result.generation!==current.expected+Number(result.transaction.applied))throw invalid()

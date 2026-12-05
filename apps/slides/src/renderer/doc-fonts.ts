@@ -3,6 +3,7 @@ const registered = new Map<string, FontFace>()
 const pending = new Map<string, Promise<FontFace | null>>()
 let embeddedFamilies = new Set<string>()
 let syncAttempt = 0
+let latestSync: Promise<void> = Promise.resolve()
 
 export function hasEmbeddedFontFamily(family: string): boolean {
   return embeddedFamilies.has(family.normalize('NFKC').toLowerCase())
@@ -37,7 +38,22 @@ function loadFace(face: PrivateFace): Promise<FontFace | null> {
 }
 
 /** Reconcile the deck's font faces. Desktop keeps the process-wide registrations. */
-export async function syncPrivateFonts(replace = false): Promise<void> {
+export function syncPrivateFonts(replace = false): Promise<void> {
+  latestSync = reconcilePrivateFonts(replace)
+  return latestSync
+}
+
+/** Exports use the same face selection and baselines as the settled editor. */
+export async function waitForSlideFonts(): Promise<void> {
+  let current: Promise<void>
+  do {
+    current = latestSync
+    await current
+    await document.fonts.ready
+  } while (current !== latestSync)
+}
+
+async function reconcilePrivateFonts(replace: boolean): Promise<void> {
   const attempt = ++syncAttempt
   window.__genofficeDocFontsSynced = false
   try {

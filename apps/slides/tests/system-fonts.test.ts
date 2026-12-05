@@ -1,7 +1,9 @@
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createBlankPptx, openPptx } from '@genoffice/pptx-engine'
+import { readPresentationFonts } from '../../web/worker/src/native/pptx-fonts'
 import type { RunStyle } from '@genoffice/pptx-render'
 
 // Vitest turns ?asset imports into /@fs URLs, while font metrics reads the files from disk.
@@ -30,6 +32,7 @@ vi.mock('../src/main/shaped-metrics', () => ({
 import {
   createSystemFontMetrics,
   familyAvailable,
+  registerEmbeddedFonts,
   resetFontRegistry,
   setUserFontDir,
 } from '../src/main/fonts'
@@ -223,6 +226,53 @@ describe.runIf(mac)(
     })
   },
 )
+
+it('the Web worker uses the desktop bundled Calibri advances, kerning and line metrics', async () => {
+  const deck = await openPptx(await createBlankPptx())
+  const desktop = createSystemFontMetrics()
+  const { metrics, faces } = readPresentationFonts(deck)
+  expect(faces).toEqual([])
+  for (const family of ['Calibri', 'Calibri Light', 'Carlito', 'Carlito GO', 'Ｃａｌｉｂｒｉ', 'Calibri-Light']) {
+    for (const bold of [false, true]) {
+      for (const italic of [false, true]) {
+        const requested = style(family, { bold, italic })
+        const bundled = style('Carlito', { bold, italic })
+        expect(metrics.metrics(requested)).toEqual(desktop.metrics(bundled))
+        for (const kerning of [true, false]) {
+          expect(metrics.measure('AV Wi 2026', { ...requested, kerning })).toBeCloseTo(
+            desktop.measure('AV Wi 2026', { ...bundled, kerning }), 5,
+          )
+        }
+      }
+    }
+  }
+})
+
+it('kerned and unkerned runs with an embedded Liberation Sans face match desktop widths', async () => {
+  const family = 'Embedded kerning fixture'
+  const sfnt = readFileSync(resolve(__dirname, '../../docs/src/renderer/fonts/LiberationSans-Regular.ttf'))
+  const deck = await openPptx(await createBlankPptx())
+  const pres = 'ppt/presentation.xml', rels = 'ppt/_rels/presentation.xml.rels'
+  deck.archive.entries.set(pres, Buffer.from(deck.archive.readText(pres)!.replace('</p:presentation>',
+    `<p:embeddedFontLst><p:embeddedFont><p:font typeface="${family}"/><p:regular r:id="rId900"/></p:embeddedFont></p:embeddedFontLst></p:presentation>`)))
+  deck.archive.entries.set(rels, Buffer.from(deck.archive.readText(rels)!.replace('</Relationships>',
+    '<Relationship Id="rId900" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/sans.fntdata"/></Relationships>')))
+  deck.archive.entries.set('ppt/fonts/sans.fntdata', sfnt)
+  registerEmbeddedFonts([{ typeface: family, style: 'regular', sfnt }])
+  const desktop = createSystemFontMetrics()
+  const { metrics, faces } = readPresentationFonts(deck)
+  expect(faces.map(face => face.family)).toEqual([family])
+  const alias = style('Ｅｍｂｅｄｄｅｄ-kerning_fixture')
+  expect(metrics.displayFamily(alias)).toBe(family)
+  expect(metrics.measure('AVATAR', alias)).toBeCloseTo(desktop.measure('AVATAR', alias), 5)
+  const text = 'AVATAR To Wa'
+  for (const [kerning, width] of [[true, 162.2578125], [false, 173.3671875]] as const) {
+    const run = style(family, { kerning, fontSizePx: 24 })
+    expect(desktop.measure(text, run)).toBeCloseTo(width, 5)
+    expect(metrics.measure(text, run)).toBeCloseTo(desktop.measure(text, run), 5)
+    expect(metrics.metrics(run)).toEqual(desktop.metrics(run))
+  }
+})
 
 describe('variable-font family names alias to the static family and back', () => {
   // Static "Zqvstat-*" weights and a lone "ZqvvarVariable" file, all Carlito copies: the

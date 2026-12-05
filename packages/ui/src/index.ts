@@ -25,13 +25,13 @@ export {
 } from './ai-panel-prefs'
 export {
   applyAiPanelPrefs,
-  setAiPanelOpenStorage,
   aiPanelInitiallyOpen,
   rememberAiPanelOpen,
   useAiPanelPrefs,
   useAiSidebarEnabled,
   aiPanelWidthAtPointer,
 } from './ai-panel-prefs-store'
+export { setAiPanelStorage } from './ai-panel-storage'
 export {
   ColorPicker,
   THEME_COLORS,
@@ -180,3 +180,4 @@ export type { AssistantWorkspace } from './assistant-workspace'
 
 export { AssistantConversation, useAssistantFileHistory, useAssistantThreadChange } from './assistant-workspace'
 export { assistantHoldsKeyboard, registerAssistantFocusRoot, useAssistantFocusRoot } from './assistant-focus'
+export { exportImageArchiveName, exportImageNames } from './export-image-names'

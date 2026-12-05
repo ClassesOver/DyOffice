@@ -133,6 +133,8 @@ jobs:
         run: node --experimental-strip-types --test apps/web/test/unit/http-files.test.mjs
       - name: Test save generation guard
         run: node --experimental-strip-types --test apps/web/test/unit/save-generation.test.mjs
+      - name: Verify image exports reject missing or extra pages
+        run: node --import tsx --test apps/web/test/unit/page-image-count.test.mjs
       - name: Test revision commits and leases
         run: node --experimental-strip-types --test apps/web/test/integration/revision-commit.test.mjs
       - name: Test editor host inventory scanner
@@ -166,6 +168,15 @@ jobs:
           node --import tsx --test apps/web/test/unit/pdf-ocr.test.mjs
       - name: Build the four native Web editors and local workspace
         run: npm run build:saas
+      - name: Verify PDF edits with the compiled worker
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import {pdfWorkerLaunch} from './apps/web/server/src/pdf/worker-launch.mjs'
+          const expected = new URL('./apps/web/dist-pdf-worker/pdf-edit-worker.mjs', import.meta.url)
+          assert.equal(pdfWorkerLaunch().url.href, expected.href)
+          NODE
+          node --import tsx --test apps/web/test/pdf-apply-ops-isolated.test.mjs apps/web/test/pdf-form-fields-isolated.test.mjs
       - name: Build the XLSX engine for browser file verification
         run: npm run build:web:native
       - name: Install pinned DBHub for Chromium source tests

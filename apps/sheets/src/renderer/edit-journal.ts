@@ -27,7 +27,7 @@ import {
 } from '@genoffice/xlsx-gateway/domain/cell-address'
 import { fillDisplayColor, resolveStyleColor } from '@genoffice/xlsx-gateway/domain/style-color'
 import { renameRefSheet, splitSheetRef } from '@genoffice/xlsx-gateway/domain/chart-visual'
-import type { PrintTitleSpan } from '@genoffice/xlsx-gateway/gateway/xlsx-page-setup'
+import { formatPrintTitleSpan, parsePrintTitleSpan, type PrintTitleSpan } from '@genoffice/xlsx-gateway/gateway/xlsx-page-setup'
 import { CHART_CATEGORY_WIRE_MAX, CHART_TEXT_WIRE_MAX } from '../shared/desktop-api'
 import { MAX_GRID_COLUMNS, MAX_GRID_ROWS } from '@genoffice/xlsx-gateway/shared/grid-bounds'
 import { ADDABLE_SHAPE_TYPES } from '@genoffice/xlsx-gateway/shared/shape-types'
@@ -1663,6 +1663,11 @@ export function shiftPrintTitleSpan(
 }
 
 export function shiftPrintArea(ref: string, ops: readonly StructuralJournalOp[]): string | null {
+  const span = parsePrintTitleSpan(ref)
+  if (span) {
+    const shifted = shiftPrintTitleSpan(span, ops)
+    return shifted ? formatPrintTitleSpan(shifted) : null
+  }
   let area
   try {
     area = parseRange(ref)

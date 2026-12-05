@@ -2,7 +2,7 @@ import type {TabSummary} from '../../../shell/src/shared/tabs-api'
 import {pickTabsToSleep,type SleepPolicy} from '../../../shell/src/main/tab-hibernation'
 
 export type DocumentFormat = 'docx' | 'xlsx' | 'pptx' | 'pdf'
-export interface DocumentTab {id: string; format: DocumentFormat; name: string; src: string; sourceRevision?: string}
+export interface DocumentTab {id: string; format: DocumentFormat; sourceFormat?: 'csv' | 'xlsm'; name: string; src: string; sourceRevision?: string}
 export type DocumentCloseGuard = (canDispose?:()=>boolean) => boolean | Promise<boolean>
 export type TabBulkClose = 'closeOthers' | 'closeRight' | 'closeAll'
 export const splitWidths={minimum:25,maximum:75,default:50} as const

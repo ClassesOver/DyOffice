@@ -31,7 +31,7 @@ describe('removing the cell that anchors a shared formula', () => {
     const filledRow =
       '<worksheet><sheetData><row r="1">' +
       '<c r="A1"><f t="shared" ref="A1:C1" si="0">A2+A3</f></c>' +
-      '<c r="B1"><f t="shared" si="0"/></c>' +
+      '<c r="B1"><f t="shared" si="+00"/></c>' +
       '<c r="C1"><f t="shared" si="0"/></c>' +
       '</row></sheetData></worksheet>'
     const xml = applyStructuralOps(filledRow, [{ kind: 'remove-cols', index: 0, count: 1 }], SHEET)

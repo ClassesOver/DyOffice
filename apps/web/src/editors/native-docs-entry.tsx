@@ -13,7 +13,7 @@ async function bootstrap() {
   try {
     const draftAuthority=await createDraftCopyAuthority(()=>draftCopyParentActive(window))
     const mounted = await mountDocsEditor(host,document.getElementById('root')!,fileId,draftAuthority,params.has('sourceRevision'),guest)
-    installEditorCloseLifecycle(window,{canClose:mounted.canClose,dispose:async()=>{const closed=await mounted.dispose();if(closed)host.dispose();return closed}})
+    installEditorCloseLifecycle(window,{canClose:mounted.canClose,canSleep:mounted.canSleep,dispose:async()=>{const closed=await mounted.dispose();if(closed)host.dispose();return closed}})
     window.addEventListener('pagehide',()=>{mounted.unload();host.dispose()},{once:true})
   } catch (error) { await host.releaseLease(fileId).catch(()=>{});host.dispose();installEditorCloseLifecycle(window,{canClose:async()=>true,dispose:async()=>true});throw error }
 }

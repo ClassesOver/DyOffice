@@ -2,8 +2,9 @@ import type {AgentSkill} from '@genoffice/agent-core'
 import {isRevisionRef,type RevisionRef} from '../../../../packages/web-contracts/src/api'
 
 export type PdfCreatedDocumentInput={type:'pdf'|'docx';title:string;content:string}
-export type PreparedAiDocumentCreator={docxEditable:boolean;save:(input:PdfCreatedDocumentInput&{file?:Blob},signal?:AbortSignal)=>Promise<RevisionRef>}
-export type PdfDocumentCreator=(input:PdfCreatedDocumentInput,signal?:AbortSignal)=>Promise<RevisionRef>
+export type CreatedDocumentReceipt=RevisionRef&{name?:string}
+export type PreparedAiDocumentCreator={docxEditable:boolean;save:(input:PdfCreatedDocumentInput&{file?:Blob},signal?:AbortSignal)=>Promise<CreatedDocumentReceipt>}
+export type PdfDocumentCreator=(input:PdfCreatedDocumentInput,signal?:AbortSignal)=>Promise<CreatedDocumentReceipt>
 
 /** Bind identity before font loading/rendering; an uncertain write must never regenerate a file. */
 export function createPdfDocumentCreator(options:{
@@ -24,7 +25,7 @@ export function createPdfDocumentCreator(options:{
    let file:Blob|undefined
    if(input.type==='pdf'){
     const font=await (options.loadFont??(async()=>{
-     const response=await fetch(new URL('../../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2',import.meta.url),{signal})
+     const response=await fetch(new URL('../../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2',import.meta.url),{signal:signal??null})
      if(!response.ok)throw Error('PDF font unavailable.')
      return new Uint8Array(await response.arrayBuffer())
     }))()
@@ -58,7 +59,7 @@ export function createPdfCreateDocumentSkill(options:{docxEditable:boolean;creat
    try{
     const receipt=await options.createDocument({type:type as 'pdf'|'docx',title:input.title.trim(),content:input.content},signal)
     if(!isRevisionRef(receipt)||receipt.size<1)throw Error('Missing saved revision')
-    return {output:`Created ${type.toUpperCase()} document "${input.title.trim()}" in the workspace. Saved file ID: ${receipt.fileId}; saved revision: ${receipt.revision}.`,summary:'Create document',mutated:true}
+    return {output:`Created ${type.toUpperCase()} document "${receipt.name??input.title.trim()}" in the workspace. Saved file ID: ${receipt.fileId}; saved revision: ${receipt.revision}.`,summary:'Create document',mutated:true}
    }catch{return {output:'Document creation is not confirmed. Check existing workspace files before trying again; do not repeat creation automatically.',summary:'Create document not confirmed',isError:true,mutated:false}}
   },
  }

@@ -3,6 +3,7 @@ import { splitSheetRef } from '@genoffice/xlsx-gateway/domain/chart-visual'
 import { parseRelationships, parseSheetElements } from '@genoffice/xlsx-gateway/gateway/xlsx-sheets'
 import {
   FORMULA_REFERENCE_PATTERN,
+  formulaCodeSegments,
   qualifierMatches,
 } from '@genoffice/xlsx-gateway/gateway/xlsx-structure'
 import JSZip from 'jszip'
@@ -178,12 +179,11 @@ function parseCells(xml: string): Cell[] {
 /** Sheet qualifiers of every A1 reference in a formula, string literals skipped. */
 function sheetQualifiers(formula: string): string[] {
   const out: string[] = []
-  formula.split('"').forEach((segment, index) => {
-    if (index % 2 === 1) return
-    for (const m of segment.matchAll(FORMULA_REFERENCE_PATTERN)) {
+  for (const { code } of formulaCodeSegments(formula)) {
+    for (const m of code.matchAll(FORMULA_REFERENCE_PATTERN)) {
       if (m[2] !== undefined) out.push(m[2])
     }
-  })
+  }
   return out
 }
 

@@ -435,21 +435,21 @@ export function AiPanel({
   const msgQueue = useChatRunQueue<{
     attachments: AttachmentMeta[]
     scope: AiScopeQuoteData | null
-    preserveComposer?: boolean
+    skills: string[]
     continuationToken?: string | undefined
   }>({
     busy,
     submit: (text, meta) => {
       const loop = loopRef.current
       if (!loop || loop.busy || pendingSendRef.current || recovering.current) return false
-      runWith(text, text, meta.attachments, meta.scope, false, meta.preserveComposer, meta.continuationToken)
+      runWith(text, text, meta.attachments, meta.scope, meta.skills, true, meta.continuationToken)
       return true
     },
   })
   /** Wall-clock start of the current run, drives the elapsed badge */
   const runStartedAtRef = useRef(0)
   /** a send waiting on a phased open's tail; Stop / New chat abort it before it runs */
-  const pendingSendRef = useRef<{ aborted: boolean } | null>(null)
+  const pendingSendRef = useRef<{ stop(): void } | null>(null)
   // snapshot of the starred files feeding the knowledge-base skill; refreshed
   // on mount and before each send so a freshly starred file is answerable
   const kbFilesRef = useRef<KbFileInfo[]>([])
@@ -603,11 +603,7 @@ export function AiPanel({
   attachmentsRef.current = attachments
   const attachedSkillsRef = useRef(attachedSkills)
   attachedSkillsRef.current = attachedSkills
-  /** attachments consumed by the most recent send — retry resends the same set */
-  const lastAttachmentsRef = useRef<AttachmentMeta[]>([])
   const runImagesRef = useRef<RunAttachmentImages>(new Map())
-  /** the scope quote of the last send, so a retry reuses it instead of re-reading the live selection */
-  const lastScopeRef = useRef<AiScopeQuoteData | undefined>(undefined)
   /** composer attachments plus everything already sent this session (deduped by path) */
   const availableAttachments = (): AttachmentMeta[] => {
     const seen = new Set<string>()
@@ -633,8 +629,13 @@ export function AiPanel({
   /** document state before the run's first edit — attached to the turn's final
       segment at run end (mid-turn segments never show the action toolbar) */
   const runSnapshotRef = useRef<PmNode | null>(null)
-  /** last sent instruction, for one-click retry */
-  const lastInstructionRef = useRef('')
+  const lastMessageRef = useRef<{
+    instruction: string
+    displayInstruction: string
+    attachments: AttachmentMeta[]
+    skills: string[]
+    scope: AiScopeQuoteData | undefined
+  } | undefined>(undefined)
   /** Tool activity of the whole run (with args/output, accumulated across turns) — for full
       transcript persistence, and so persisting needn't do side effects inside a setState updater */
   const runToolsRef = useRef<
@@ -1020,13 +1021,7 @@ export function AiPanel({
             setBusy(false)
             return
           }
-          const draft = recoverableDraftRef.current
-          recoverableDraftRef.current = undefined
-          if (draft && !composerTextRef.current && !attachmentsRef.current.length && !attachedSkillsRef.current.length) {
-            setInput(draft.text)
-            setAttachments(draft.attachments)
-            setAttachedSkills(draft.skills)
-          }
+          restoreRecoverableDraft()
           runImagesRef.current = new Map()
           const runToken = assistantRunTokenRef.current
           assistantRunTokenRef.current = undefined
@@ -1242,7 +1237,7 @@ export function AiPanel({
       if (result === 'sent') setInput(current => current === draft ? '' : current)
       return
     }
-    runWith(input.trim(), input.trim(), undefined, undefined, true, false, undefined, undefined, input)
+    runWith(input.trim(), input.trim(), undefined, undefined, attachedSkillsRef.current, false, undefined, undefined, input)
   }
 
   /** Image attachments are read as base64 and go multimodal with this user message (≤5MB per image, max 20) */
@@ -1276,7 +1271,7 @@ export function AiPanel({
       cancelRun(token) { if (assistantRunTokenRef.current === token) loopRef.current?.cancel() },
       requestYield(taskIds) { loopRef.current?.requestYield(taskIds) },
       continue(instruction, continuationToken) {
-        msgQueue.enqueue(instruction, { attachments: [], scope: null, preserveComposer: true, continuationToken })
+        msgQueue.enqueue(instruction, { attachments: [], scope: null, skills: [], continuationToken })
         return true
       },
       async execute(instruction, signal) {
@@ -1292,14 +1287,23 @@ export function AiPanel({
     })
   }, [assistantControl])
 
+  const restoreRecoverableDraft = () => {
+    const draft = recoverableDraftRef.current
+    recoverableDraftRef.current = undefined
+    if (draft && !composerTextRef.current && !attachmentsRef.current.length && !attachedSkillsRef.current.length) {
+      setInput(draft.text)
+      setAttachments(draft.attachments)
+      setAttachedSkills(draft.skills)
+    }
+  }
+
   const runWith = (
     instruction: string,
     displayInstruction = instruction,
     attachmentsOverride?: AttachmentMeta[],
     /** null = a retry that had no scope; undefined = capture the live selection */
     retryScope?: AiScopeQuoteData | null,
-    /** only the composer's own send takes the attached skills along */
-    attachSkills = false,
+    sentSkills: string[] = [],
     preserveComposer = false,
     continuationToken?: string,
     handoff?: import('@genoffice/agent-core').DocumentHandoffOptions,
@@ -1321,10 +1325,8 @@ export function AiPanel({
       ]
       setAttachments([])
     }
-    lastAttachmentsRef.current = sentAtts
     // skills ride with this one message only: the chips clear like attachments do
-    const sentSkills = attachSkills ? attachedSkillsRef.current : []
-    if (sentSkills.length > 0) setAttachedSkills([])
+    if (!preserveComposer && sentSkills.length > 0) setAttachedSkills([])
     // the queue batch and the continue action carry their own display text: no selection quote
     const scope =
       retryScope !== undefined
@@ -1332,11 +1334,10 @@ export function AiPanel({
         : displayInstruction === instruction
           ? selectionScopeQuote()
           : undefined
-    lastScopeRef.current = scope
+    lastMessageRef.current = {instruction, displayInstruction, attachments: sentAtts, skills: sentSkills, scope}
     // the popover input / composer own the DOM selection now: keep the targeted range visible until the run ends
     if (scope) setInactiveSelectionShown(editor, true)
     instructionRef.current = instruction
-    lastInstructionRef.current = instruction
     runToolsRef.current = []
     runSnapshotRef.current = null
     runUsageRef.current = undefined
@@ -1359,7 +1360,17 @@ export function AiPanel({
     setBusy(true)
     // claimed before the async image read so Stop / New chat can flag this send at any point
     const generation = currentDocGeneration()
-    const pending = { aborted: false }
+    recoverableDraftRef.current = transport && composerDraft !== undefined
+      ? { text: composerDraft, attachments: sentAtts, skills: sentSkills }
+      : undefined
+    const pending = {
+      stop() {
+        pendingSendRef.current = null
+        restoreRecoverableDraft()
+        patchLastAssistant({ streaming: false, text: t('aiStopped') })
+        setBusy(false)
+      },
+    }
     pendingSendRef.current = pending
     persistMessage('user', instruction, undefined, sentAtts, scope)
     // a rejected image read must not strand the run (busy would stay true forever): degrade to a no-image send
@@ -1371,16 +1382,14 @@ export function AiPanel({
       })
       // a phased open still streaming its tail: the context must describe the whole document
       .then(async (images) => {
+        if (pendingSendRef.current !== pending) return
         await Promise.all([waitForFullContent(), refreshKbFiles()])
-        const modelInstruction = !pending.aborted && pendingSendRef.current === pending
-          ? await withSkillBodies(instruction, sentSkills)
-          : instruction
-        // a newer send (after New chat) owns the panel now: leave its state alone
+        if (pendingSendRef.current !== pending) return
+        const modelInstruction = await withSkillBodies(instruction, sentSkills)
         if (pendingSendRef.current !== pending) return
         pendingSendRef.current = null
-        // the wait ended because another document replaced this one, or the
-        // user stopped / reset the chat meanwhile: nothing to run
-        if (pending.aborted || currentDocGeneration() !== generation) {
+        if (currentDocGeneration() !== generation) {
+          recoverableDraftRef.current = undefined
           setChat((prev) =>
             prev.filter(
               (m, i) => !(i === prev.length - 1 && m.role === 'assistant' && m.streaming),
@@ -1391,21 +1400,18 @@ export function AiPanel({
         }
         const runToken = assistantControl?.beginRun?.(instruction, continuationToken)
         if (assistantControl?.beginRun && !runToken) {
+          restoreRecoverableDraft()
           patchLastAssistant({streaming: false})
           setBusy(false)
           return
         }
         assistantRunTokenRef.current = runToken
-        const draft = composerDraft
-        recoverableDraftRef.current = transport && draft !== undefined
-          ? { text: draft, attachments: sentAtts, skills: sentSkills }
-          : undefined
         if (transport) runImagesRef.current = images
         if(handoff)return loop.runDocumentHandoff(modelInstruction,handoff)
         const attached = [...images.values()]
         const imageContext = setImageAttachments?.(attached)
         const prompt = imageContext ? modelInstruction + '\n\n' + imageContext : modelInstruction
-        loop.run(prompt, attached.map(({image}) => image), prompt !== instruction && transport ? instruction : undefined,continuationToken?undefined:{text:displayInstruction,attachments:sentAtts})
+        loop.run(prompt, attached.map(({image}) => image), prompt !== instruction && transport ? instruction : undefined,continuationToken?undefined:{text:displayInstruction,attachments:sentAtts,...(scope&&{scope})})
       })
   }
 
@@ -1421,7 +1427,7 @@ export function AiPanel({
       const task={instruction:input.instruction,skill:input.skill,signal,abort:()=>change.abort(),failure:undefined as OfficeHandoffFailure|undefined}
       handoffDraft.current=task
       try{
-      const result=await runWith(input.instruction,input.instruction,[],null,false,true,undefined,{
+      const result=await runWith(input.instruction,input.instruction,[],null,[],true,undefined,{
         ...(input.skill&&{skill:input.skill}),signal,check:()=>!editorRef.current.isDestroyed&&editorRef.current.isEditable&&!signal.aborted,
         tools:['get_document_context','read_blocks','write_document','insert_content','replace_blocks','replace_selection','apply_ops'],
         onText:text=>input.onText?.(text),
@@ -1468,7 +1474,7 @@ export function AiPanel({
 
   const cancel = () => {
     msgQueue.hold()
-    if (pendingSendRef.current) pendingSendRef.current.aborted = true
+    pendingSendRef.current?.stop()
     recovering.current?.abort()
     loopRef.current?.cancel()
   }
@@ -1490,13 +1496,10 @@ export function AiPanel({
     runWith(instruction, display)
   }
 
-  const retry = () =>
-    runWith(
-      lastInstructionRef.current,
-      lastInstructionRef.current,
-      lastAttachmentsRef.current,
-      lastScopeRef.current ?? null,
-    )
+  const retry = () => {
+    const message = lastMessageRef.current
+    if (message) runWith(message.instruction, message.displayInstruction, message.attachments, message.scope ?? null, message.skills, true)
+  }
 
   const continueRun = () => runWith(DOCS_CONTINUE_INSTRUCTION, t('aiContinue'))
 
@@ -1516,7 +1519,8 @@ export function AiPanel({
       ]
       setAttachments([])
     }
-    msgQueue.enqueue(text, { attachments, scope: selectionScopeQuote() ?? null })
+    msgQueue.enqueue(text, { attachments, skills: attachedSkillsRef.current, scope: selectionScopeQuote() ?? null })
+    setAttachedSkills([])
     setInput('')
   }
 
@@ -1532,13 +1536,12 @@ export function AiPanel({
     assistantControl?.resetConversation?.()
     assistantRunTokenRef.current = undefined
     msgQueue.clear()
-    if (pendingSendRef.current) {
-      pendingSendRef.current.aborted = true
-      pendingSendRef.current = null
-    }
+    pendingSendRef.current = null
+    recoverableDraftRef.current = undefined
     abandonWriter()
     loopRef.current?.reset()
     setBusy(false)
+    lastMessageRef.current = undefined
     setChat([])
     // Restored history is painted above the live turn: without this the
     // previous conversation survives "New chat" on screen (#195).
@@ -1866,7 +1869,7 @@ export function AiPanel({
                       )}
                     </button>
                   )}
-                  {isLast && !busy && lastInstructionRef.current && (
+                  {isLast && !busy && lastMessageRef.current && (
                     <button
                       className="ai-msg-tool-btn"
                       onClick={retry}

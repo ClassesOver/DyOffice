@@ -96,6 +96,20 @@ describe('parseCellValue', () => {
     expect(parseCellValue(' 42 ')).toEqual(num(42))
   })
 
+  it('preserves the printed decimal places for grouped numbers and currencies', () => {
+    expect(parseCellValue('1,234.5670')).toEqual(num(1234.567, '#,##0.0000'))
+    expect(parseCellValue('$0.005')).toEqual(num(0.005, '"$"#,##0.000'))
+    expect(parseCellValue('-1,234.5 元')).toEqual(num(-1234.5, '#,##0.0" 元"'))
+  })
+
+  it('recognizes Arabic and Persian numerals while retaining source identifiers', () => {
+    expect(parseCellValue('١٬٢٣٤٫٥٠')).toEqual(num(1234.5, '#,##0.00'))
+    expect(parseCellValue('۴۵٫۳٪')).toEqual(num(0.453, '0.0%'))
+    for (const text of ['٠٠٧', '۱۲٬۳۴', 'سنة ٢٠٢٦', '١٢٣٤٥٦٧٨٩٠١٢٣٤٥٦']) {
+      expect(parseCellValue(text)).toEqual({ kind: 'text', text })
+    }
+  })
+
   it('parses percentages as fractions with percent formats', () => {
     expect(parseCellValue('45%')).toEqual(num(0.45, '0%'))
     expect(parseCellValue('45.3%')).toEqual(num(0.453, '0.0%'))
@@ -121,7 +135,13 @@ describe('parseCellValue', () => {
     expect(parseCellValue('€99.99')).toEqual(num(99.99, '"€"#,##0.00'))
     expect(parseCellValue('£10')).toEqual(num(10, '"£"#,##0'))
     expect(parseCellValue('1,200元')).toEqual(num(1200, '#,##0"元"'))
-    expect(parseCellValue('3.50 元')).toEqual(num(3.5, '#,##0.00"元"'))
+    expect(parseCellValue('3.50 元')).toEqual(num(3.5, '#,##0.00" 元"'))
+  })
+
+  it('keeps the currency symbol on its printed side with the printed spacing', () => {
+    expect(parseCellValue('12.50 €')).toEqual(num(12.5, '#,##0.00" €"'))
+    expect(parseCellValue('17$')).toEqual(num(17, '#,##0"$"'))
+    expect(parseCellValue('€\u202f9.50')).toEqual(num(9.5, '"€\u202f"#,##0.00'))
   })
 
   it('keeps leading zeros, phone-like and date-like strings as text', () => {
@@ -321,6 +341,23 @@ describe('rebuildXlsx', () => {
     expect(styles).toContain('numFmtId="9"')
     expect(styles).toContain('numFmtId="4"')
     expect(warnings).toEqual([])
+  })
+
+  it('keeps reading direction separate from alignment, wrapping, and numeric formats', async () => {
+    const table = sampleTable()
+    const anchor = table.rows[0]![0]!
+    anchor.blocks = [textBlock('المجموع', anchor.box, { dir: 'rtl', align: 'center' }), textBlock('25', anchor.box)]
+    const { xlsx } = await rebuildXlsx([page({ blocks: [table] })])
+    const parts = await unzip(xlsx)
+    const sheet = parts.get('xl/worksheets/sheet1.xml')!
+    const cellXfs = parts.get('xl/styles.xml')!.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)![1]!
+    const styles = cellXfs.match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g)!
+    const styleFor = (cell: string) => styles[Number(sheet.match(new RegExp('<c r="' + cell + '" s="(\\d+)"'))![1])]!
+    expect(styleFor('A1')).toContain('readingOrder="2"')
+    expect(styleFor('A1')).toContain('horizontal="center"')
+    expect(styleFor('A1')).toContain('wrapText="1"')
+    expect(styleFor('B1')).not.toContain('readingOrder')
+    expect(sheet).toContain('<v>1234.56</v>')
   })
 
   it('keeps stream tables borderless and leading zeros as text', async () => {

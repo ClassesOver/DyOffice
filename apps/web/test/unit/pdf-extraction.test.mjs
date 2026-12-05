@@ -37,7 +37,10 @@ for(const [format,delivery] of [['pdf','open'],['pdf','save'],['docx','open']])t
  const f=fixture({onCreated:async value=>opened.push(value),onSaved:async value=>saved.push(value),request:async(path,method,body)=>{
   calls.push([path,method,body])
   if(path==='/api/v1/files/uploads')return {uploadId:'upload',fileId:output.fileId}
-  if(path==='/api/v1/uploads/upload/content')assert.deepEqual(new Uint8Array(await body.arrayBuffer()),bytes)
+  if(path==='/api/v1/uploads/upload/content'){
+   assert.deepEqual(new Uint8Array(await body.arrayBuffer()),bytes)
+   return {uploadId:'upload',size:output.size,sha256:output.sha256}
+  }
   if(path==='/api/v1/uploads/upload/finish'){
    if(++finishAttempts===1)throw Error('response lost')
    return {format,file:output}
@@ -55,6 +58,23 @@ for(const [format,delivery] of [['pdf','open'],['pdf','save'],['docx','open']])t
  assert.equal(calls.filter(([path])=>path==='/api/v1/files/uploads').length,1)
  assert.equal(calls.filter(([path])=>path.endsWith('/content')).length,1)
  assert.equal(finishAttempts,2)
+})
+for(const [field,value] of [['uploadId','other'],['size',0],['sha256','a'.repeat(64)]])test(`a mismatched ${field} in the content receipt cancels the upload before publication`,async()=>{
+ const bytes=new TextEncoder().encode('presentation copy')
+ const upload={uploadId:'upload',size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}
+ const calls=[]
+ const f=fixture({request:async(path,method)=>{
+  calls.push([path,method])
+  if(path==='/api/v1/files/uploads')return {uploadId:'upload',fileId:'created'}
+  if(path.endsWith('/content'))return {...upload,[field]:value}
+ }})
+ await assert.rejects(f.client.publish(bytes,{name:'Draft.pptx',format:'pptx'},()=>true),/回执/)
+ assert.deepEqual(calls,[
+  ['/api/v1/files/uploads','POST'],
+  ['/api/v1/uploads/upload/content','PUT'],
+  ['/api/v1/uploads/upload','DELETE'],
+ ])
+ assert.equal(f.client.hasPending(),false)
 })
 test('a source change during upload cancels the unpublished merged PDF',async()=>{
  const bytes=new TextEncoder().encode('merged PDF fixture')

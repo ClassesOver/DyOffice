@@ -18,7 +18,8 @@ import {isHomeHeroRequest,stubHomeHero} from '../helpers/home-hero.mjs'
 import {buildLocalApp} from '../../server/src/app.ts'
 import {createAssistantChannelService} from '../../server/src/modules/assistant-channel/service.ts'
 import {fileURLToPath} from 'node:url'
-import {readFile} from 'node:fs/promises'
+import {mkdtemp,readFile,writeFile} from 'node:fs/promises'
+import {join} from 'node:path'
 import {Readable} from 'node:stream'
 import {createGlobalConfigService} from '../../server/src/modules/admin/service.ts'
 import {mockProviderNetwork} from '../helpers/provider-network.mjs'
@@ -47,6 +48,64 @@ async function expectPdfMockReply(t,assistant,label,mockTurns){
   throw error
  }
 }
+test('workspace PDF replies retain their authors across a settings rename and save', {skip:!directory,timeout:90000},async t=>{
+ const port=4467,origin='http://localhost:'+port
+ const f=await fileFixture(t,{origin,buildApp:false})
+ await f.preferences.update(f.alice.token,{language:'en',authorName:'First Reviewer',autoSave:false,showAssistant:false})
+ const doc=await PDFDocument.create(),sheet=doc.addPage([400,500])
+ sheet.node.addAnnot(doc.context.register(doc.context.obj({Type:'Annot',Subtype:'Text',Rect:[80,300,100,320],P:sheet.ref,Contents:PDFString.of('Original'),T:PDFString.of('Source Author'),F:4})))
+ const {file}=await importFile(f,f.alice.token,Buffer.from(await doc.save()),'review.pdf')
+ const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory,
+  localShellDirectory:process.env.DYOFFICE_TEST_LOCAL_SHELL_DIRECTORY??fileURLToPath(new URL('../../dist-local-shell',import.meta.url))})
+ f.cleanup.unshift(()=>app.close())
+ await app.listen({port,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage({viewport:{width:1440,height:960}})
+ await stubHomeHero(page)
+ await page.goto(origin)
+ await page.getByLabel('用户名',{exact:true}).fill('alice')
+ await page.getByLabel('密码',{exact:true}).fill(password)
+ await page.getByRole('button',{name:'登录',exact:true}).click()
+ await expect(page.locator('.home')).toBeVisible()
+ await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
+ const editor=page.frameLocator('iframe[data-document-id="'+file.fileId+'"]'),html=editor.locator('html')
+ await expect(html).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ assert.equal(await html.evaluate(()=>window.pdfApi.getUsername()),'First Reviewer')
+ await editor.locator('.pdf-note-pin').click()
+ const reply=async text=>{
+  await editor.locator('.pdf-note-reply-box textarea').fill(text)
+  await editor.locator('.pdf-note-reply-send').click()
+  await expect(editor.locator('.pdf-note-comment-body').filter({hasText:text})).toBeVisible()
+ }
+ const rename=async name=>{
+  await page.getByRole('tab',{name:'首页',exact:true}).click()
+  await accountAction(page,'个人设置')
+  const settings=page.getByRole('dialog',{name:'个人设置'})
+  await settingsTab(settings,'通用偏好')
+  await settings.getByLabel('文档作者',{exact:true}).fill(name)
+  await settings.getByRole('button',{name:'保存个人偏好'}).click()
+  await expect(settings).toContainText('个人偏好已保存')
+  await settings.getByRole('button',{name:'关闭个人设置'}).click()
+  await page.getByRole('tab',{name:'review.pdf',exact:true}).click()
+ }
+ await reply('First reply')
+ await rename('Second  Reviewer')
+ await reply('Second reply')
+ await rename('')
+ const fallback=await html.evaluate(()=>window.pdfApi.getUsername())
+ assert.equal(fallback,'alice')
+ await reply('Account reply')
+ await editor.getByRole('button',{name:'Save',exact:true}).click()
+ const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await expect.poll(head,{timeout:25000}).not.toBe(file.revision)
+ const saved=await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,await head()))
+ const authors=Object.fromEntries(saved.getPage(0).node.Annots().asArray().map(ref=>{
+  const dict=saved.context.lookup(ref)
+  return [dict.lookup(PDFName.of('Contents')).decodeText(),dict.lookup(PDFName.of('T')).decodeText()]
+ }))
+ assert.deepEqual(authors,{'Original':'Source Author','First reply':'First Reviewer','Second reply':'Second Reviewer','Account reply':fallback})
+})
+
 test('workspace PDF zoom follows personal settings and keeps the last zoom within the account',{skip:!directory,timeout:90000},async t=>{
  let app
  const server=createServer((request,response)=>app.routing(request,response))
@@ -57,6 +116,7 @@ test('workspace PDF zoom follows personal settings and keeps the last zoom withi
  for(const account of [f.alice,f.bob])await f.preferences.update(account.token,{language:'en',restoreSession:false,showAssistant:false})
  const doc=await PDFDocument.create()
  doc.addPage([400,1200]).drawText('PDF zoom fixture',{x:50,y:1100})
+ doc.addPage([400,1200])
  const bytes=Buffer.from(await doc.save())
  const files=[]
  for(const [index,account] of [f.alice,f.alice,f.alice,f.bob].entries()){
@@ -96,6 +156,12 @@ test('workspace PDF zoom follows personal settings and keeps the last zoom withi
  await page.locator('.status-bar').getByRole('button',{name:'Zoom in',exact:true}).click()
  await expect.poll(zoom).toBeGreaterThan(pageZoom)
  const custom=await zoom()
+ const scroll=page.locator('.pdf-scroll')
+ await scroll.evaluate(el=>{el.scrollTop=420})
+ await expect.poll(()=>page.evaluate(id=>{
+  const key=Object.keys(localStorage).find(key=>key.startsWith('genoffice-pdf-view-state:'))
+  return key?JSON.parse(localStorage.getItem(key))[id]?.frac:0
+ },files[0].fileId)).toBeGreaterThan(0.1)
  await setDefault('last')
  await open(1)
  await expect.poll(zoom).toBe(custom)
@@ -103,13 +169,34 @@ test('workspace PDF zoom follows personal settings and keeps the last zoom withi
  await open(2)
  await expect.poll(zoom).toBeGreaterThan(100)
  const widthZoom=await zoom()
+ const thumbs=page.locator('.pdf-thumbs')
+ const sidebarWidth=()=>thumbs.evaluate(el=>el.getBoundingClientRect().width)
+ const initialWidth=await sidebarWidth()
+ const divider=await page.locator('.pdf-side-resizer').boundingBox()
+ assert.ok(divider)
+ const x=divider.x+divider.width/2,y=divider.y+divider.height/2
+ await page.mouse.move(x,y)
+ await page.mouse.down()
+ await page.mouse.move(x+60,y)
+ await page.mouse.up()
+ await expect.poll(sidebarWidth).toBe(initialWidth+60)
+ await f.files.renameFile(f.alice.token,files[0].fileId,'Renamed.pdf')
  await open(0)
+ await expect.poll(sidebarWidth).toBe(initialWidth+60)
  await expect.poll(zoom).toBe(custom)
+ await expect.poll(()=>scroll.evaluate(el=>Math.abs(el.scrollTop-420))).toBeLessThan(4)
  await page.goto('about:blank')
  await page.context().clearCookies()
  await login('bob')
  await setDefault('last')
+ // Older web versions kept every account's reading positions in one browser-wide map.
+ await page.evaluate(id=>{
+  localStorage.setItem('genoffice-pdf-view-state',JSON.stringify({
+   ['/web-pdf/'+id+'/zoom-3.pdf']:{page:2,frac:0.5,scale:0.4,fitMode:null,at:Date.now()},
+  }))
+ },files[3].fileId)
  await open(3)
+ await expect.poll(sidebarWidth).toBe(initialWidth)
  await expect.poll(zoom).toBe(widthZoom)
  assert.equal((await f.preferences.get(f.alice.token)).pdfDefaultZoom,'width')
 })
@@ -171,7 +258,7 @@ test('native Web PDF saves a reduced PDF to the selected folder without leaving 
   await route.abort()
  })
  await destination.getByRole('button',{name:'Save copy',exact:true}).click()
- const confirm=source.getByRole('button',{name:'确认副本保存结果',exact:true})
+ const confirm=source.getByRole('button',{name:'Confirm save outcome',exact:true})
  await expect(confirm).toBeVisible({timeout:20000})
  await confirm.click()
  await expect(confirm).toHaveCount(0)
@@ -839,7 +926,7 @@ test('native Web PDF autosaves after a manual save and follows live workspace pr
  assert.equal(await rotation(await head()),270)
 })
 
-test('native Web PDF Save As creates a workspace copy of unsaved page changes',{skip:!directory,timeout:60000},async t=>{
+for(const embedded of [false,true])test('native Web PDF Save As recovers the same copy of unsaved page changes in '+(embedded?'the workspace':'a standalone editor'),{skip:!directory,timeout:60000},async t=>{
  let app
  const server=createServer((req,res)=>app.routing(req,res))
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
@@ -853,33 +940,45 @@ test('native Web PDF Save As creates a workspace copy of unsaved page changes',{
  const {file}=await importFile(f,f.alice.token,original,'manual-save-as.pdf')
  const workspace=createWorkspaceService(f.transactions)
  const pdfFolder=await workspace.createFolder(f.alice.token,{name:'Review',parentId:null})
- app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
+ app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory,
+  localShellDirectory:process.env.DYOFFICE_TEST_LOCAL_SHELL_DIRECTORY??fileURLToPath(new URL('../../dist-local-shell',import.meta.url))})
  f.cleanup.unshift(()=>app.close())
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const page=await browser.newPage({viewport:{width:1280,height:720}})
  const csrf=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
  assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrf.csrfToken},data:{username:'alice',password}})).status(),200)
- await page.goto(origin+'/native-pdf/?fileId='+file.fileId)
- await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
- const dialog=page.getByRole('dialog',{name:'Save a copy to your workspace'})
+ if(embedded)await stubHomeHero(page)
+ await page.goto(embedded?origin+'/#/file/'+file.fileId:origin+'/native-pdf/?fileId='+file.fileId)
+ const editor=embedded?page.frameLocator(`iframe[data-document-id="${file.fileId}"]`):page
+ await expect(editor.locator('html')).toHaveAttribute('data-document-loading','ready')
+ const dialog=editor.getByRole('dialog',{name:'Save a copy to your workspace'})
  const name=dialog.getByRole('textbox',{name:'File name'})
+ const sourceName=embedded?'Revised report.pdf':'manual-save-as.pdf'
+ if(embedded){
+  await page.getByRole('tab',{name:'manual-save-as.pdf',exact:true}).dblclick()
+  const rename=page.locator('.tab-rename-input')
+  await rename.fill('Revised report')
+  await rename.press('Enter')
+  await expect(page.getByRole('tab',{name:sourceName,exact:true})).toBeVisible()
+ }
  const openSaveAs=async()=>{
-  await page.getByRole('button',{name:'File',exact:true}).click()
-  const saveAs=page.locator('#pdf-web-file-menu').getByRole('button',{name:/^Save As/})
+  await editor.getByRole('button',{name:'File',exact:true}).click()
+  const saveAs=editor.locator('#pdf-web-file-menu').getByRole('button',{name:/^Save As/})
   await expect(saveAs).toBeEnabled()
   await saveAs.click()
-  await expect(name).toHaveValue('manual-save-as.pdf')
+  await expect(name).toHaveValue(sourceName)
  }
  await openSaveAs()
- await name.fill('Unedited copy')
+ const uneditedName='Report-'+'x'.repeat(240)+'📈.pdf'
+ await name.fill(uneditedName)
  await dialog.getByRole('button',{name:'Save copy',exact:true}).click()
- await expect(page.getByText('Saved copy: Unedited copy.pdf',{exact:true})).toBeVisible({timeout:15000})
- const unedited=(await f.files.listFiles(f.alice.token)).files.find(item=>item.name==='Unedited copy.pdf')
+ await expect(editor.getByText('Saved copy: '+uneditedName,{exact:true})).toBeVisible({timeout:15000})
+ const unedited=(await f.files.listFiles(f.alice.token)).files.find(item=>item.name===uneditedName)
  assert.ok(unedited)
  assert.deepEqual(await f.files.readFile(f.alice.token,unedited.id,unedited.revision),original)
- await page.getByRole('button',{name:'Pages',exact:true}).click()
- await page.getByRole('button',{name:'Rotate right',exact:true}).click()
- const persistence=page.locator('.dyoffice-pdf-persistence-state')
+ await editor.getByRole('button',{name:'Pages',exact:true}).click()
+ await editor.getByRole('button',{name:'Rotate right',exact:true}).click()
+ const persistence=editor.locator('.dyoffice-pdf-persistence-state')
  await expect(persistence).toHaveAttribute('data-dirty','true')
  await openSaveAs()
  await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
@@ -887,19 +986,164 @@ test('native Web PDF Save As creates a workspace copy of unsaved page changes',{
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,2)
  await workspace.moveFile(f.alice.token,file.fileId,{folderId:pdfFolder.id})
  await page.keyboard.press('ControlOrMeta+Shift+s')
- await name.fill('Rotated copy')
+ const rotatedStem='图'.repeat(82)+'📈'
+ const rotatedName=rotatedStem+'.pdf'
+ await name.fill(rotatedStem+'📈中文.PDF')
+ let published
+ const finishes=[],posts=[]
+ page.on('request',request=>{if(request.method()==='POST')posts.push(new URL(request.url()).pathname)})
+ await page.route('**/api/v1/uploads/*/finish',async route=>{
+  finishes.push(route.request().url())
+  if(finishes.length!==1)return route.continue()
+  const result=await route.fetch()
+  assert.equal(result.status(),200)
+  published=(await result.json()).file
+  await route.abort()
+ })
  await expect(dialog.getByRole('combobox',{name:'Folder',exact:true})).toHaveValue(pdfFolder.id)
  await dialog.getByRole('button',{name:'Save copy',exact:true}).click()
- await expect(page.getByText('Saved copy: Rotated copy.pdf',{exact:true})).toBeVisible({timeout:15000})
+ const confirm=editor.getByRole('button',{name:'Confirm save outcome',exact:true})
+ await expect(confirm).toBeVisible({timeout:10000})
+ await confirm.focus()
+ await page.keyboard.press('ControlOrMeta+Shift+s')
+ await expect(dialog).toHaveCount(0)
+ assert.ok(published)
+ if(embedded){
+  const revisionUrl=origin+'/api/v1/files/'+published.fileId+'/revisions/'+published.revision
+  await page.route(revisionUrl,route=>route.fulfill({status:503,json:{message:'Revision verification interrupted'}}),{times:1})
+  await confirm.click()
+  await expect(editor.getByRole('alert').filter({hasText:'Revision verification interrupted'})).toBeVisible()
+ }
+ await confirm.click()
+ await expect(editor.getByText('Copy saved.',{exact:true})).toBeVisible()
+ await expect(confirm).toHaveCount(0)
+ assert.deepEqual(finishes,[finishes[0],finishes[0]])
+ assert.equal(posts.filter(path=>path.endsWith('/files/uploads')).length,1)
+ assert.equal(posts.filter(path=>path.endsWith('/pdf/apply-ops/query')).length,1)
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,3)
- const copy=(await f.files.listFiles(f.alice.token)).files.find(item=>item.name==='Rotated copy.pdf')
- assert.ok(copy)
+ const copy=(await f.files.listFiles(f.alice.token)).files.find(item=>item.name===rotatedName)
+ assert.equal(copy?.id,published.fileId)
+ assert.equal(copy.revision,published.revision)
  assert.ok((await workspace.listFiles(f.alice.token,{folderId:pdfFolder.id})).files.some(item=>item.id===copy.id))
  const stored=await PDFDocument.load(await f.files.readFile(f.alice.token,copy.id,copy.revision))
  assert.equal(stored.getPage(0).getRotation().angle,90)
  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
  await expect(persistence).toHaveAttribute('data-dirty','true')
+})
+
+test('native Web PDF saves numbered PNG and JPEG pages directly to a folder and retries partial writes',{skip:!directory,timeout:65000},async t=>{
+ let app
+ const server=createServer((req,res)=>app.routing(req,res))
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+ t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve))})
+ const origin='http://localhost:'+server.address().port
+ const f=await fileFixture(t,{origin,buildApp:false})
+ await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:false})
+ const pdf=await PDFDocument.create()
+ for(const color of [rgb(1,0,0),rgb(0,0,1)])pdf.addPage([144,72]).drawRectangle({x:0,y:0,width:144,height:72,color})
+ const original=Buffer.from(await pdf.save())
+ const {file}=await importFile(f,f.alice.token,original,'Quarterly.pdf')
+ app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
+ f.cleanup.unshift(()=>app.close())
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true})
+ const csrf=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
+ assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrf.csrfToken},data:{username:'alice',password}})).status(),200)
+ await page.addInitScript(()=>{
+  const encode=HTMLCanvasElement.prototype.toBlob
+  HTMLCanvasElement.prototype.toBlob=function(...args){
+   if(window.folderMode==='fail')window.folderEvents.push('encode '+this.width+'x'+this.height)
+   return encode.apply(this,args)
+  }
+  window.showDirectoryPicker=async options=>{
+   window.folderEvents=[]
+   window.pickDetails=[options.mode,navigator.userActivation.isActive]
+   if(window.folderMode==='cancel')throw new DOMException('Cancelled','AbortError')
+   const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures',{create:true})
+   if(window.folderMode!=='fail')return dir
+   return {name:dir.name,async getFileHandle(name,options){
+    window.folderEvents.push('write '+name)
+    const file=await dir.getFileHandle(name,options)
+    if(name!=='Quarterly-p2.png')return file
+    return {async createWritable(){
+     const stream=await file.createWritable()
+     return {async write(blob){await stream.write(blob);throw Error('Disk full')},abort:()=>stream.abort(),close:()=>stream.close()}
+    }}
+   }}
+  }
+ })
+ // Keep recognition in progress while exports report their own status.
+ await page.route('**/pdf/ocr', () => {})
+ await page.goto(origin+'/native-pdf/?fileId='+file.fileId)
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
+ await page.getByRole('button',{name:'Pages',exact:true}).click()
+ await page.getByRole('button',{name:'Rotate right',exact:true}).click()
+ await expect(page.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty','true')
+ await page.getByRole('button',{name:'Home',exact:true}).click()
+ const downloads=[]
+ page.on('download',file=>downloads.push(file.suggestedFilename()))
+ async function saveFolder(format,mode){
+  await page.evaluate(mode=>{window.folderMode=mode},mode)
+  await page.getByRole('button',{name:'PDF Converter',exact:true}).click()
+  await page.getByRole('button',{name:`Save ${format} images to folder…`,exact:true}).click({timeout:5000})
+ }
+ const readImage=async name=>Buffer.from(await page.evaluate(async name=>{
+  const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
+  const file=await (await dir.getFileHandle(name)).getFile()
+  return Array.from(new Uint8Array(await file.arrayBuffer()))
+ },name))
+ await saveFolder('PNG','cancel')
+ assert.deepEqual(await page.evaluate(()=>window.pickDetails),['readwrite',true])
+ await expect(page.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty','true')
+ assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+ await page.evaluate(async()=>{
+  const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures',{create:true})
+  const stream=await (await dir.getFileHandle('Quarterly-p2.png',{create:true})).createWritable()
+  await stream.write('existing page')
+  await stream.close()
+ })
+ await saveFolder('PNG','fail')
+ const exportNotice=page.getByRole('status').filter({hasText:'images to Pictures'})
+ const ocrNotice=page.getByRole('status').filter({hasText:'Recognizing scanned pages'})
+ await expect(exportNotice).toContainText('Saved 1 / 2 images to Pictures. Quarterly-p2.png: Disk full',{timeout:20000})
+ await expect(ocrNotice).toBeVisible()
+ const [savedBox,ocrBox]=await Promise.all([exportNotice.boundingBox(),ocrNotice.boundingBox()])
+ assert.ok(savedBox.y+savedBox.height<=ocrBox.y || ocrBox.y+ocrBox.height<=savedBox.y,'Both notices must be readable at the same time')
+ await exportNotice.getByRole('button',{name:'OK',exact:true}).click()
+ await expect(ocrNotice).toBeVisible()
+ assert.deepEqual(await page.evaluate(()=>window.folderEvents),['encode 150x300','write Quarterly-p1.png','encode 300x150','write Quarterly-p2.png'])
+ const portrait=PNG.sync.read(await readImage('Quarterly-p1.png'))
+ assert.deepEqual([portrait.width,portrait.height],[150,300])
+ assert.deepEqual([...portrait.data.subarray(0,4)],[255,0,0,255])
+ assert.equal((await readImage('Quarterly-p2.png')).toString(),'existing page')
+ for(const [label,ext] of [['PNG','png'],['JPEG','jpg']]){
+  await saveFolder(label,'save')
+  await expect(exportNotice).toContainText('Saved 2 images to Pictures')
+  const images=await Promise.all([1,2].map(page=>readImage(`Quarterly-p${page}.${ext}`)))
+  if(ext==='png'){
+   const blue=PNG.sync.read(images[1])
+   assert.deepEqual([blue.width,blue.height],[300,150])
+   assert.deepEqual([...blue.data.subarray(0,4)],[0,0,255,255])
+  }else{
+   const samples=await page.evaluate(async encoded=>Promise.all(encoded.map(async bytes=>{
+    const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(bytes),c=>c.charCodeAt(0))]))
+    const context=document.createElement('canvas').getContext('2d')
+    context.drawImage(bitmap,0,0)
+    const sample=[bitmap.width,bitmap.height,...context.getImageData(0,0,1,1).data]
+    bitmap.close()
+    return sample
+   })),images.map(bytes=>bytes.toString('base64')))
+   assert.deepEqual(samples.map(s=>s.slice(0,2)),[[150,300],[300,150]])
+   assert.ok(samples[0][2]>250&&samples[0][4]<5&&samples[1][2]<5&&samples[1][4]>250)
+  }
+  await exportNotice.getByRole('button',{name:'OK',exact:true}).click()
+ }
+ assert.deepEqual(downloads,[])
+ const {file:saved}=await f.files.openFile(f.alice.token,file.fileId)
+ assert.notEqual(saved.revision,file.revision)
+ assert.equal((await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,saved.revision))).getPage(0).getRotation().angle,90)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
 test('native Web PDF exports A0 pages as PNG and JPG after saving rotations',{skip:!directory,timeout:65000},async t=>{
@@ -915,29 +1159,44 @@ test('native Web PDF exports A0 pages as PNG and JPG after saving rotations',{sk
  pdf.addPage([240,300]).drawRectangle({x:0,y:0,width:240,height:300,color:rgb(0,0,1)})
  pdf.addPage([3600,4800]).drawRectangle({x:0,y:0,width:3600,height:4800,color:rgb(0,1,0)})
  const original=Buffer.from(await pdf.save())
- const {file}=await importFile(f,f.alice.token,original,'Large plan.pdf')
- app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
+ const prefix='a'.repeat(199)+'界'.repeat(15)
+ const imageStem=prefix+'📈'
+ const {file}=await importFile(f,f.alice.token,original,'Poster.pdf')
+ const output=await mkdtemp(join(f.directory,'export-'))
+ app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory,
+  localShellDirectory:process.env.DYOFFICE_TEST_LOCAL_SHELL_DIRECTORY??fileURLToPath(new URL('../../dist-local-shell',import.meta.url))})
  f.cleanup.unshift(()=>app.close())
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true})
  const csrf=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
  assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrf.csrfToken},data:{username:'alice',password}})).status(),200)
- await page.goto(origin+'/native-pdf/?fileId='+file.fileId)
- await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
- await page.getByRole('button',{name:'Pages',exact:true}).click()
- await page.getByRole('button',{name:'Rotate right',exact:true}).click()
- await expect(page.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty','true')
- await page.getByRole('button',{name:'Home',exact:true}).click()
+ await page.addInitScript(()=>{window.showDirectoryPicker=undefined})
+ await stubHomeHero(page)
+ await page.goto(origin+'/#/file/'+file.fileId)
+ const editor=page.frameLocator(`iframe[data-document-id="${file.fileId}"]`)
+ await expect(editor.locator('html')).toHaveAttribute('data-document-loading','ready')
+ await page.getByRole('tab',{name:'Poster.pdf',exact:true}).dblclick()
+ const rename=page.locator('.tab-rename-input')
+ await rename.fill(imageStem+'xyz')
+ await rename.press('Enter')
+ await expect(page.getByRole('tab',{name:imageStem+'xyz.pdf',exact:true})).toBeVisible()
+ await editor.getByRole('button',{name:'Pages',exact:true}).click()
+ await editor.getByRole('button',{name:'Rotate right',exact:true}).click()
+ await expect(editor.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty','true')
+ await editor.getByRole('button',{name:'Home',exact:true}).click()
  for(const format of ['png','jpg']){
-  await page.getByRole('button',{name:'PDF Converter',exact:true}).click()
-  const action=page.getByRole('button',{name:`Export as ${format.toUpperCase()}`,exact:true})
+  await editor.getByRole('button',{name:'PDF Converter',exact:true}).click()
+  await expect(editor.getByRole('button',{name:'Save PNG images to folder…'})).toHaveCount(0)
+  const action=editor.getByRole('button',{name:`Export as ${format.toUpperCase()}`,exact:true})
   const [download]=await Promise.all([page.waitForEvent('download',{timeout:17000}),action.click()])
-  assert.equal(download.suggestedFilename(),`Large plan-${format}.zip`)
-  const zip=await JSZip.loadAsync(await readFile(await download.path()))
-  assert.deepEqual(Object.keys(zip.files),[1,2,3].map(number=>`Large plan-0${number}.${format}`))
-  const big=await zip.file(`Large plan-01.${format}`).async('nodebuffer')
-  const small=await zip.file(`Large plan-02.${format}`).async('nodebuffer')
-  const limited=await zip.file(`Large plan-03.${format}`).async('nodebuffer')
+  assert.equal(download.suggestedFilename(),`${prefix}-${format}.zip`)
+  const archivePath=join(output,download.suggestedFilename())
+  await download.saveAs(archivePath)
+  const zip=await JSZip.loadAsync(await readFile(archivePath))
+  const names=[1,2,3].map(number=>`${imageStem}-p${number}.${format}`)
+  assert.deepEqual(Object.keys(zip.files),names)
+  for(const name of names)await writeFile(join(output,name),await zip.file(name).async('nodebuffer'))
+  const [big,small,limited]=await Promise.all(names.map(name=>readFile(join(output,name))))
   if(format==='png'){
    assert.deepEqual([big.readUInt32BE(16),big.readUInt32BE(20)],[7020,4966])
    const blue=PNG.sync.read(small)
@@ -1085,6 +1344,12 @@ test('native Web PDF prevents a 101st draft page and saves the existing edits',{
  await page.locator('.pdf-thumb-box').first().click({button:'right'})
  await expect(page.locator('.thumb-menu').getByRole('button',{name:'Insert blank page',exact:true})).toBeDisabled()
  await page.keyboard.press('Escape')
+ const [prompt,canClose]=await Promise.all([
+  page.waitForEvent('dialog',{timeout:5000}).then(async dialog=>{await dialog.dismiss();return dialog.message()}),
+  page.evaluate(()=>window.dyofficeEditorCanClose()),
+ ])
+ assert.equal(prompt,'Save changes to “page-limit.pdf” before closing? Cancel to keep this tab open.')
+ assert.equal(canClose,false)
  await page.keyboard.press('Control+s')
  const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
  await expect.poll(head,{timeout:40000}).not.toBe(file.revision)
@@ -1273,7 +1538,60 @@ test('native PDF OCR reads a real scan and saves a searchable layer without chan
  await page.getByRole('button',{name:'搜索',exact:true}).click()
  await page.getByPlaceholder('搜索',{exact:true}).fill('文件识别测试')
  await expect(page.locator('.pdf-search-count')).toHaveText(/\/\s*2$/)
+ await page.getByRole('button',{name:'PDF 转换',exact:true}).click()
+ const [exported]=await Promise.all([page.waitForEvent('download',{timeout:30000}),page.getByRole('button',{name:'PDF 转 Excel',exact:true}).click()])
+ assert.equal(exported.suggestedFilename(),'scan.xlsx')
+ const workbook=await JSZip.loadAsync(await readFile(await exported.path()))
+ const styles=await workbook.file('xl/styles.xml').async('string')
+ const fonts=styles.match(/<fonts\b[^>]*>[\s\S]*?<\/fonts>/)[0]
+ assert.doesNotMatch(fonts,/<color\b[^>]*rgb="(?:FF)?FFFFFF"/i)
+ for(const [pageNumber,text] of [[1,'OCR Smoke Fixture'],[2,'Digital second page'],[3,'文件识别测试'],[4,'扫描文件识别测试']]){
+  const sheet=await workbook.file('xl/worksheets/sheet'+pageNumber+'.xml').async('string')
+  assert.ok(sheet.replace(/<[^>]+>/g,'').replace(/\s/g,'').includes(text.replace(/\s/g,'')),'Page '+pageNumber+' '+sheet)
+ }
  assert.equal(await head(),savedRevision)
+})
+
+test('native PDF recognizes a colorful scan within the OCR upload limit',{skip:!directory||process.env.DYOFFICE_TEST_PDF_OCR!=='1',timeout:90000},async t=>{
+ const origin='http://localhost:4269',f=await fileFixture(t,{origin,buildApp:false})
+ await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:false})
+ const seed=await PDFDocument.create(),sheet=seed.addPage([2048,2048])
+ // A photographic background is much less compressible than a typical text-only scan.
+ const photo=new PNG({width:2048,height:1800})
+ let state=1
+ for(let i=0;i<photo.data.length;i+=4){
+  state=(Math.imul(1664525,state)+1013904223)>>>0
+  photo.data[i]=state>>>24;photo.data[i+1]=state>>>16;photo.data[i+2]=state>>>8;photo.data[i+3]=255
+ }
+ const background=await seed.embedPng(PNG.sync.write(photo))
+ sheet.drawImage(background,{x:0,y:0,width:2048,height:1800})
+ const title=await seed.embedPng(await readFile(new URL('../../../../packages/pdf2docx/ocr-helper/fixtures/smoke-en.png',import.meta.url)))
+ sheet.drawImage(title,{x:0,y:2048-title.height,width:title.width,height:title.height})
+ const original=Buffer.from(await seed.save())
+ const {file}=await importFile(f,f.alice.token,original,'color-scan.pdf')
+ const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,
+  origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
+ f.cleanup.unshift(()=>app.close())
+ await app.listen({port:4269,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage()
+ const csrf=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
+ assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrf.csrfToken},data:{username:'alice',password}})).status(),200)
+ const recognized=page.waitForResponse(r=>r.url().endsWith('/pdf/ocr'),{timeout:30000})
+ await page.goto(origin+'/native-pdf/?fileId='+file.fileId)
+ const response=await recognized
+ assert.equal(response.status(),200)
+ const {lines}=await response.json()
+ assert.match(lines.map(line=>line.text).join(' '),/quick brown fox/i)
+ const save=page.getByRole('button',{name:'Save',exact:true})
+ await expect(save).toBeEnabled()
+ await save.click()
+ const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await expect.poll(head,{timeout:20000}).not.toBe(file.revision)
+ const saved=await f.files.readFile(f.alice.token,file.fileId,await head())
+ const before=await renderPdfPages(original),after=await renderPdfPages(saved)
+ assert.match(after.pages[0].text,/quick\s+brown\s+fox/i)
+ assert.equal(after.pages[0].pixels,before.pages[0].pixels)
 })
 
 test('native PDF form marks and editable static fills follow an unsaved reorder',{skip:!directory,timeout:90000},async t=>{
@@ -1405,11 +1723,19 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
  assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrf.csrfToken},data:{username:'alice',password}})).status(),200)
  await page.route('**/api/v1/ai/catalog',route=>route.fulfill({json:{entries:[{id:'mock',label:'Office test model'}],defaultId:'mock'}}))
  const requests=[]
+ let attachmentResult
  let release
  const hold=new Promise(resolve=>{release=resolve})
  await page.route('**/api/v1/ai/turns',async route=>{
-  const message=route.request().postDataJSON().request.messages.findLast(item=>item.role==='user').text
+  const {messages}=route.request().postDataJSON().request
+  if(messages.at(-1)?.role==='tool'&&requests.length===2){
+   attachmentResult=messages.at(-1)
+   return route.fulfill({contentType:'text/event-stream',body:'event: delta\ndata: {"text":"Quick action reply 2"}\n\nevent: done\ndata: {}\n\n'})
+  }
+  const message=messages.findLast(item=>item.role==='user').text
   const n=requests.push(message)
+  if(n===2)return route.fulfill({contentType:'text/event-stream',body:'event: tool_call\ndata: '+JSON.stringify({id:'read-queued',name:'read_attachment',input:{index:1}})+'\n\nevent: done\ndata: {}\n\n'})
+  if(n===9)return route.fulfill({contentType:'text/event-stream',body:'event: error\ndata: {"message":"Temporary failure"}\n\nevent: done\ndata: {}\n\n'})
   if(n===1)await hold
   await route.fulfill({contentType:'text/event-stream',body:`event: delta\ndata: {"text":"Quick action reply ${n}"}\n\nevent: done\ndata: {}\n\n`})
  })
@@ -1428,11 +1754,24 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
   await action('AI Key Points').click()
   await expect(composer).toHaveValue('Keep this draft.\n\nPlease extract the key points of this document as a list.')
   assert.equal(requests.length,1)
+  await composer.evaluate(input=>{
+   const transfer=new DataTransfer()
+   transfer.items.add(new File([],'blank.md',{type:'text/markdown'}))
+   transfer.items.add(new File(['Queued attachment evidence'],'queued.txt',{type:'text/plain'}))
+   input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}))
+  })
+  await expect(assistant.getByRole('button',{name:'Remove attachment blank.md'})).toBeVisible()
+  await composer.press('Enter')
+  await expect(composer).toHaveValue('')
+  await composer.fill('Draft while the attachment waits')
  }finally{release()}
  await reply(1)
- await assistant.getByRole('button',{name:'Send',exact:true}).click()
  await reply(2)
  assert.match(requests[1],/Keep this draft\..*extract the key points/s)
+ assert.match(requests[1],/0 \| blank\.md/)
+ assert.match(JSON.stringify(attachmentResult),/Queued attachment evidence/)
+ await expect(composer).toHaveValue('Draft while the attachment waits')
+ await composer.fill('')
  for(const [tab,button,prompt] of [
   [null,'AI Summarize',/summarize the main content/],
   ['Annotate','AI Process Notes',/work through the notes/],
@@ -1461,6 +1800,77 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
  assert.match(requests.at(-1),/Explain the selected text/)
  assert.match(requests.at(-1),/selected the following text.*Selected text for the assistant/s)
  assert.equal(requests.length,6)
+ async function reopen(){
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
+  if(!await assistant.isVisible())await action('Open AI assistant').click()
+ }
+ await reopen()
+ const restoredAttachment=assistant.locator('.ai-msg-user').filter({hasText:'Keep this draft.'}).locator('.ai-attachment-card[title="blank.md"]')
+ await expect(restoredAttachment).toHaveAttribute('title','blank.md')
+ await expect(restoredAttachment.locator('.ai-attachment-card-size')).toHaveText('0.00 KB')
+ await assistant.getByRole('button',{name:'New chat',exact:true}).click()
+ await text.evaluate(element=>{
+  const range=document.createRange()
+  range.selectNodeContents(element)
+  const selection=window.getSelection()
+  selection.removeAllRanges();selection.addRange(range)
+  element.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))
+ })
+ const scope=assistant.getByRole('button',{name:'Selected on page 1: 5 words',exact:true})
+ await scope.click({timeout:5000})
+ await expect(scope).toHaveAttribute('aria-expanded','true')
+ await expect(assistant.locator('.ai-scope-preview')).toHaveText('Selected text for the assistant')
+ await assistant.getByRole('button',{name:'Key points',exact:true}).click({timeout:5000})
+ await reply(7)
+ assert.match(requests[6],/key points.*currently selected text/s)
+ assert.match(requests[6],/selected the following text.*Selected text for the assistant/s)
+ await assistant.getByRole('button',{name:'Clear the selection scope',exact:true}).click()
+ await expect(scope).toHaveCount(0)
+ const sent=assistant.locator('.ai-msg-user').filter({hasText:'Please extract the key points of the currently selected text as a list.'})
+ await expect(sent.locator('.ai-msg-scope-label')).toHaveText('Selected on page 1: 5 words')
+ await expect(sent.locator('.ai-msg-scope-text')).toHaveText('Selected text for the assistant')
+ await reopen()
+ await expect(sent.locator('.ai-msg-scope-text')).toHaveText('Selected text for the assistant')
+ await expect(sent.locator('.ai-msg-scope-label')).toHaveText('Selected on page 1: 5 words')
+ await assistant.getByRole('button',{name:'New chat',exact:true}).click()
+ await composer.fill('Draft for later')
+ await assistant.getByRole('button',{name:'Summarize',exact:true}).click()
+ await reply(8)
+ assert.match(requests[7],/summarize the main content of this document/)
+ assert.doesNotMatch(requests[7],/selected the following text|Draft for later/)
+ await expect(composer).toHaveValue('Draft for later')
+ await expect(assistant.locator('.ai-msg-user .ai-msg-scope')).toHaveCount(0)
+ await reopen()
+ await reply(8)
+ await expect(sent).toHaveCount(0)
+ await expect(restoredAttachment).toHaveCount(0)
+ await expect(assistant.locator('.ai-msg-user').filter({hasText:'Please summarize the main content of this document.'}).locator('.ai-msg-scope')).toHaveCount(0)
+ assert.equal(requests.length,8)
+ const selectText=async length=>text.evaluate((element,length)=>{
+  const range=document.createRange(),selection=window.getSelection()
+  range.setStart(element.firstChild,0);range.setEnd(element.firstChild,length)
+  selection.removeAllRanges();selection.addRange(range)
+  element.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))
+ },length)
+ await selectText(13)
+ await composer.fill('Explain this passage again.')
+ await assistant.getByRole('button',{name:'Send',exact:true}).click()
+ const retry=assistant.getByRole('button',{name:'Retry',exact:true})
+ const failedQuestion=assistant.locator('.ai-msg-user').filter({hasText:'Explain this passage again.'})
+ await expect(failedQuestion.getByRole('alert')).toHaveText('Temporary failure')
+ await expect(retry).toBeVisible()
+ await selectText(8)
+ await composer.fill('Separate pending question')
+ await retry.click({timeout:5000})
+ await reply(10)
+ await expect(failedQuestion.getByRole('alert')).toHaveCount(0)
+ await expect(composer).toHaveValue('Separate pending question')
+ assert.match(requests[9],/Explain this passage again/)
+ assert.doesNotMatch(requests[9],/Separate pending question/)
+ assert.match(requests[9],/selected the following text on visible page 1:\n"""\nSelected text\n"""/)
+ await expect(assistant.locator('.ai-msg-user').last().locator('.ai-msg-scope-text')).toHaveText('Selected text')
+
  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
@@ -1525,6 +1935,7 @@ test('native PDF model receives visible page and selection context, and cites na
   element.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))
  })
  await expect(page.locator('.pdf-sel-popup')).toBeVisible()
+ await expect(assistant.getByRole('button',{name:/第\s*1\s*页.*3/})).toBeVisible()
  const scoped=await send('Explain this passage. [User link](pdfnav://page/2)',3)
  assert.match(scoped,/viewing visible page 1/)
  assert.match(scoped,/selected the following text on visible page 1:.*Selected source passage/s)
@@ -1581,11 +1992,8 @@ test('native PDF renders a JPEG 2000 image with the packaged decoder',{skip:!dir
  assert.deepEqual(colors,[[0,128,255,255],[255,192,0,255]])
 })
 
-for (const theme of ['light','dark']) test(`native PDF saves and reopens an assistant mark without changing other page colors in the ${theme} UI theme`,{skip:!directory,timeout:90000},async t=>{
- const origin='http://localhost:4267',f=await fileFixture(t,{origin,buildApp:false})
- await f.preferences.update(f.alice.token,{theme})
+for(const rotated of [false,true])test(`native PDF saves and reopens an assistant mark with identical page colors in both UI themes (${rotated?'rotated crop':'ordinary page'})`,{skip:!directory,timeout:180000},async t=>{
  const source=await PDFDocument.create(),sheet=source.addPage([300,240])
- const rotated=theme==='dark'
  if(rotated){
   sheet.setCropBox(10,20,270,200)
   sheet.setRotation(degrees(90))
@@ -1594,7 +2002,19 @@ for (const theme of ['light','dark']) test(`native PDF saves and reopens an assi
  sheet.drawRectangle({x:40,y:140,width:16,height:16,borderWidth:1,borderColor:rgb(0,0,0)})
  sheet.drawText('Consent',{x:64,y:141,size:12})
  source.addPage([300,240]).drawRectangle({x:24,y:30,width:180,height:120,color:rgb(0.15,0.45,0.85)})
- const original=Buffer.from(await source.save()),{file}=await importFile(f,f.alice.token,original,'printed-check.pdf')
+ const original=Buffer.from(await source.save())
+ const pixels=[]
+ for(const theme of ['light','dark']){
+  await t.test(theme,async t=>{pixels.push(await savePdfMarkWithTheme(t,theme,original,rotated))})
+ }
+ assert.equal(pixels.length,2)
+ assert.deepEqual(pixels[0],pixels[1])
+})
+
+async function savePdfMarkWithTheme(t,theme,original,rotated){
+ const origin='http://localhost:4267',f=await fileFixture(t,{origin,buildApp:false})
+ await f.preferences.update(f.alice.token,{theme})
+ const {file}=await importFile(f,f.alice.token,original,'printed-check.pdf')
  const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,
   nativePdfDirectory:directory,localShellDirectory:process.env.DYOFFICE_TEST_LOCAL_SHELL_DIRECTORY??fileURLToPath(new URL('../../dist-local-shell',import.meta.url))})
  f.cleanup.unshift(()=>app.close())
@@ -1668,7 +2088,8 @@ for (const theme of ['light','dark']) test(`native PDF saves and reopens an assi
  await expect(mark).toHaveClass(/pdf-imgedit-selected/)
  assert.equal(await head(),revision)
  assert.equal(commits,1)
-})
+ return after.pages.map(page=>page.pixels)
+}
 
 test('GenOffice PDF assistant and ribbon edits preview and save, including recovery from lost receipts'+(liveImageConfig?' with real model image editing':''),{skip:!directory,timeout:liveImageConfig?210000:180000},async t=>{
  const origin='http://localhost:4239',f=await fileFixture(t,{origin,buildApp:false})
@@ -2112,8 +2533,7 @@ test('GenOffice PDF assistant and ribbon edits preview and save, including recov
  )
  const imageReadbackStart=readback.length
  await entry.click()
- await assistant.getByRole('textbox',{name:'消息'}).fill('先用 list_page_images 列出第 1 页的内嵌图片。按位置找出横向居中的图片，只用 flip_image 水平翻转这张图片一次。保留两侧的待保存编辑与表单。我会手动保存。')
- await assistant.getByRole('button',{name:'发送',exact:true}).click()
+ await submitPdfAssistantPrompt(page,assistant,'先用 list_page_images 列出第 1 页的内嵌图片。按位置找出横向居中的图片，只用 flip_image 水平翻转这张图片一次。保留两侧的待保存编辑与表单。我会手动保存。')
  const readImageTurn=()=>readback.slice(imageReadbackStart)
  await expect.poll(()=>readImageTurn().some(wire=>wire.includes('Image 2 on page 1 has a pending flip_image edit.')),{timeout:liveImageConfig?90000:20000}).toBe(true)
  const imageList=readImageTurn().flatMap(wire=>JSON.parse(wire).request.messages.flatMap(message=>message.results??[]))
@@ -2267,7 +2687,7 @@ test('native Web PDF compares local files and downloads page images and an embed
  const attachment=Buffer.from('Embedded test content')
  await pdf.attach(attachment,'evidence.txt',{mimeType:'text/plain'})
  const original=Buffer.from(await pdf.save())
- const {file}=await importFile(f,f.alice.token,original,'comparison.pdf')
+ const {file}=await importFile(f,f.alice.token,original,'comparison.v2..pdf')
  app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
  f.cleanup.unshift(()=>app.close())
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
@@ -2303,17 +2723,41 @@ test('native Web PDF compares local files and downloads page images and an embed
  const changed=await PDFDocument.create(),changedPage=changed.addPage([240,300])
  changedPage.drawText('Alpha Beta',{x:30,y:200,size:14})
  changedPage.drawText('Extra comparison line',{x:30,y:120,size:14})
+ changed.addPage([240,300]).drawText('Appendix')
  const comparisonBytes=Buffer.from(await changed.save())
  const {file:comparison}=await importFile(f,f.alice.token,comparisonBytes,'extra-line.pdf')
  await page.locator('.pdf-compare-pick').click()
  await picker.getByRole('listbox',{name:'Workspace files',exact:true}).selectOption(comparison.fileId)
- const [workspaceRead]=await Promise.all([
-  page.waitForResponse(response=>new URL(response.url()).pathname===`/api/v1/files/${comparison.fileId}/content`),
-  picker.getByRole('button',{name:'Use selected file',exact:true}).click(),
- ])
+ await f.files.renameFile(f.alice.token,comparison.fileId,'Revised comparison.pdf')
+ const contentPath='/api/v1/files/'+comparison.fileId+'/content'
+ const reading=Promise.withResolvers(),release=Promise.withResolvers()
+ await page.route(url=>url.pathname===contentPath,async route=>{
+  reading.resolve()
+  await release.promise
+  await route.continue()
+ },{times:1})
+ const workspaceResponse=page.waitForResponse(response=>new URL(response.url()).pathname===contentPath)
+ await picker.getByRole('button',{name:'Use selected file',exact:true}).click()
+ const swap=page.getByRole('button',{name:'Swap old and new',exact:true})
+ try{
+  await reading.promise
+  await swap.click()
+ }finally{release.resolve()}
+ const workspaceRead=await workspaceResponse
  assert.ok(workspaceRead.ok())
  assert.equal(new URL(workspaceRead.url()).searchParams.get('revision'),comparison.revision)
- await expect(page.locator('.pdf-compare-added')).toHaveText('+1 lines',{timeout:10000})
+ await expect(page.locator('.pdf-compare-other')).toHaveText('Revised comparison.pdf',{timeout:10000})
+ const sharedPage=page.getByRole('button',{name:/^Page 1 [−+]/})
+ const appendix=page.getByRole('button',{name:/^Page 2 [−+]/})
+ await expect(sharedPage).toBeEnabled()
+ await expect(appendix).toBeDisabled()
+ await expect(appendix).toHaveText(/−1 lines/)
+ await expect(sharedPage).toHaveText(/−1 lines/)
+ await swap.click()
+ await expect(appendix).toBeDisabled()
+ await expect(appendix).toHaveText(/\+1 lines/)
+ await expect(sharedPage).toHaveText(/\+1 lines/)
+ await sharedPage.click()
  assert.equal((await f.files.openFile(f.alice.token,comparison.fileId)).file.revision,comparison.revision)
  assert.deepEqual(await f.files.readFile(f.alice.token,comparison.fileId,comparison.revision),comparisonBytes)
  page.off('request',trackComparison)
@@ -2329,9 +2773,10 @@ test('native Web PDF compares local files and downloads page images and an embed
  await page.getByRole('button',{name:'PDF Converter',exact:true}).click()
  await expect(page.getByRole('button',{name:'PDF to Markdown',exact:true})).toBeEnabled()
  const [images]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export as PNG',exact:true}).click()])
+ assert.equal(images.suggestedFilename(),'comparison.v2.-png.zip')
  const archive=await JSZip.loadAsync(await readFile(await images.path()))
- assert.deepEqual(Object.keys(archive.files),['comparison-01.png'])
- const raster=PNG.sync.read(await archive.file('comparison-01.png').async('nodebuffer'))
+ assert.deepEqual(Object.keys(archive.files),['comparison.v2.-p1.png'])
+ const raster=PNG.sync.read(await archive.file('comparison.v2.-p1.png').async('nodebuffer'))
  assert.deepEqual([raster.width,raster.height],[500,625])
  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
  await page.getByRole('button',{name:'View',exact:true}).click()
@@ -2360,8 +2805,9 @@ test('native Web PDF compares local files and downloads page images and an embed
  await page.getByRole('button',{name:'Home',exact:true}).click()
  await page.getByRole('button',{name:'PDF Converter',exact:true}).click()
  const [afterSave]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export as JPG',exact:true}).click()])
+ assert.equal(afterSave.suggestedFilename(),'comparison.v2.-jpg.zip')
  const afterZip=await JSZip.loadAsync(await readFile(await afterSave.path()))
- assert.deepEqual(Object.keys(afterZip.files),['comparison-01.jpg'])
+ assert.deepEqual(Object.keys(afterZip.files),['comparison.v2.-p1.jpg'])
  await expect.poll(head,{timeout:30000}).not.toBe(file.revision)
  await page.reload()
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
@@ -2393,6 +2839,13 @@ test('native Web PDF saves exported attachments to a workspace folder and recove
  pdf.addPage().drawText('Attachment export fixture')
  await pdf.attach(evidence,'evidence.docx')
  await pdf.attach(Buffer.alloc(0),'blank.csv')
+ const longAttachment='notes-'+'x'.repeat(200)+'.txt'
+ const unicodeStem='报'.repeat(81)+'📈'
+ const textAttachments=[
+  [longAttachment,longAttachment,Buffer.from('Meeting notes')],
+  [unicodeStem+'🧾归档.资料',unicodeStem+'.资料',Buffer.from('附件正文')],
+ ]
+ for(const [name,,bytes] of textAttachments)await pdf.attach(bytes,name)
  const original=Buffer.from(await pdf.save())
  const {file}=await importFile(f,f.alice.token,original,'attachments-source.pdf')
  await workspace.moveFile(f.alice.token,file.fileId,{folderId:sourceFolder.id})
@@ -2413,6 +2866,11 @@ test('native Web PDF saves exported attachments to a workspace folder and recove
  const dialog=frame.getByRole('dialog',{name:'Save a copy to your workspace',exact:true})
  const name=dialog.getByRole('textbox',{name:'File name',exact:true})
  const folder=dialog.getByRole('combobox',{name:'Folder',exact:true})
+ for(const [originalName,downloadName,bytes] of textAttachments){
+  const [textFile]=await Promise.all([page.waitForEvent('download'),exportButton(originalName).click()])
+  assert.equal(textFile.suggestedFilename(),downloadName)
+  assert.deepEqual(await readFile(await textFile.path()),bytes)
+ }
  await exportButton('evidence.docx').click()
  await expect(name).toHaveValue('evidence.docx',{timeout:5000})
  await expect(folder).toHaveValue(sourceFolder.id)
@@ -2438,7 +2896,7 @@ test('native Web PDF saves exported attachments to a workspace folder and recove
  await name.fill('Audit evidence')
  await folder.selectOption(destination.id)
  await dialog.getByRole('button',{name:'Save copy',exact:true}).click()
- const confirm=frame.getByRole('button',{name:'确认副本保存结果',exact:true})
+ const confirm=frame.getByRole('button',{name:'Confirm save outcome',exact:true})
  await expect(confirm).toBeVisible({timeout:20000})
  await confirm.click()
  await expect(confirm).toHaveCount(0)
@@ -2583,7 +3041,7 @@ test('native Web PDF publishes and opens mixed workspace and local PDFs as one w
   await route.abort()
  })
  await destination.getByRole('button',{name:'Save copy',exact:true}).click()
- const confirm=source.getByRole('button',{name:'确认副本保存结果',exact:true})
+ const confirm=source.getByRole('button',{name:'Confirm save outcome',exact:true})
  await expect(confirm).toBeVisible({timeout:20000})
  assert.ok(copy)
  await confirm.click()
@@ -2729,12 +3187,116 @@ test('native Web PDF saves rotation, drawings, bookmarks and widget deletion tog
  await page.keyboard.press('Control+s')
  const getRevision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
  await expect.poll(getRevision,{timeout:25000}).not.toBe(file.revision)
- const stored=await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,await getRevision()))
+ const firstRevision=await getRevision()
+ const firstBytes=await f.files.readFile(f.alice.token,file.fileId,firstRevision)
+ const stored=await PDFDocument.load(firstBytes)
  assert.equal(stored.getPage(0).getRotation().angle,90)
  const annots=stored.getPage(0).node.Annots().asArray().map(ref=>stored.context.lookup(ref,PDFDict))
  assert.deepEqual(annots.map(annot=>String(annot.get(PDFName.of('Subtype')))),['/Ink'])
  const savedBookmark=stored.catalog.lookup(PDFName.of('Outlines'),PDFDict).lookup(PDFName.of('First'),PDFDict)
  assert.equal(savedBookmark.lookup(PDFName.of('Title')).decodeText(),'Updated bookmark')
  assert.equal(stored.getForm().getFieldMaybe('old field'),undefined)
+ const path=annots[0].lookup(PDFName.of('InkList'),PDFArray).lookup(0,PDFArray).asArray().map(n=>n.asNumber())
+ // On the clockwise-rotated page, PDF y increases to the right and x increases down.
+ const scale=box.width/300
+ for(const [index,x,y] of [[0,40,65],[path.length-2,85,100]]){
+  assert.ok(Math.abs(path[index]*scale-y)<2 && Math.abs(path[index+1]*scale-x)<2,
+   'Saved stroke endpoints must match the drawn positions on the rotated page')
+ }
+ await page.reload()
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
+ await page.getByRole('button',{name:'View',exact:true}).click()
+ await page.getByRole('button',{name:'Outline',exact:true}).click()
+ const currentPage=page.locator('.tb-page-input')
+ await currentPage.fill('2')
+ await currentPage.press('Enter')
+ await page.getByRole('treeitem',{name:'Updated bookmark',exact:true}).click()
+ await expect(currentPage).toHaveValue('1')
+ await page.getByRole('button',{name:'Pages',exact:true}).click()
+ await page.getByRole('button',{name:'Rotate left',exact:true}).click()
+ await page.keyboard.press('Control+s')
+ await expect.poll(getRevision,{timeout:25000}).not.toBe(firstRevision)
+ const reopened=await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,await getRevision()))
+ assert.deepEqual(reopened.getPages().map(page=>page.getRotation().angle),[0,0])
+ const remaining=reopened.getPage(0).node.Annots().asArray().map(ref=>reopened.context.lookup(ref,PDFDict))
+ assert.deepEqual(remaining.map(annot=>String(annot.get(PDFName.of('Subtype')))),['/Ink'])
+ assert.deepEqual(remaining[0].lookup(PDFName.of('InkList'),PDFArray).lookup(0,PDFArray).asArray().map(n=>n.asNumber()),path)
+ assert.equal(reopened.getForm().getFieldMaybe('old field'),undefined)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,firstRevision),firstBytes)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
  assert.deepEqual(errors,[])
+})
+
+test('web PDF text editing embeds the selected font after reopening the file',{skip:!directory,timeout:90000},async t=>{
+ const origin='http://localhost:4263',f=await fileFixture(t,{origin,buildApp:false})
+ await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:false})
+ const doc=await PDFDocument.create()
+ doc.addPage([400,300]).drawText('Invoice number',{x:32,y:140,size:16})
+ const original=Buffer.from(await doc.save()),{file}=await importFile(f,f.alice.token,original,'invoice.pdf')
+ const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,
+  origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
+ f.cleanup.unshift(()=>app.close())
+ await app.listen({port:4263,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage()
+ const csrf=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
+ assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrf.csrfToken},data:{username:'alice',password}})).status(),200)
+ await page.goto(origin+'/native-pdf/?fileId='+file.fileId)
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
+ await page.getByRole('button',{name:'Edit text',exact:true}).click()
+ await page.locator('.textLayer span').filter({hasText:/^Invoice number$/}).first().click({modifiers:['Alt']})
+ const draft=page.locator('.pdf-textedit-input')
+ await draft.fill('Invoice 42')
+ await draft.press('End')
+ const font=page.locator('.pdf-textedit-fontsel button').first()
+ await expect(font).toBeVisible()
+ await font.click()
+ await page.getByRole('option',{name:'Courier New',exact:true}).click()
+ await draft.press('Control+Enter')
+ await expect(page.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty','true')
+ await page.keyboard.press('Control+s')
+ const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await expect.poll(head,{timeout:25000}).not.toBe(file.revision)
+ await page.reload()
+ await expect(page.locator('.textLayer span').filter({hasText:'Invoice 42'}).first()).toBeAttached()
+ const leaves=await readPdfLeafObjects(await f.files.readFile(f.alice.token,file.fileId,await head()))
+ assert.match(leaves.find(item=>item.text==='Invoice 42')?.font??'',/Courier|LiberationMono/i)
+ await page.getByRole('button',{name:'Insert text',exact:true}).click()
+ const modal=page.locator('.pdf-modal'),input=modal.locator('textarea'),confirm=modal.locator('.primary')
+ await input.fill('Missing '+String.fromCodePoint(0x10ffff))
+ await confirm.click()
+ await expect(page.getByText(/No installed font can draw this text/)).toBeVisible()
+ await expect(input).toHaveValue('Missing '+String.fromCodePoint(0x10ffff))
+ await expect(page.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty','false')
+ let release
+ const hold=new Promise(resolve=>{release=resolve})
+ const delayed=Promise.withResolvers()
+ await page.route('**/font-coverage/query',async route=>{
+  const result=await route.fetch()
+  delayed.resolve()
+  await hold
+  await route.fulfill({response:result})
+ },{times:1})
+ await input.fill('Cancelled draft')
+ const returned=page.waitForResponse(response=>response.url().endsWith('/font-coverage/query'))
+ await confirm.click()
+ await delayed.promise
+ await modal.getByRole('button',{name:'Cancel',exact:true}).click()
+ release()
+ await returned
+ await page.getByRole('button',{name:'Insert text',exact:true}).click()
+ await expect(input).toHaveValue('')
+ await input.fill('Paid')
+ const checked=page.waitForResponse(response=>response.url().endsWith('/font-coverage/query'))
+ await confirm.click()
+ assert.equal((await checked).request().postDataJSON().glyphs,'Padi')
+ const placement=page.locator('.pdf-page.pdf-inserting-text').first()
+ await placement.click({position:{x:100,y:100}})
+ await expect(page.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty','true')
+ const editedRevision=await head()
+ await page.keyboard.press('Control+s')
+ await expect.poll(head,{timeout:25000}).not.toBe(editedRevision)
+ const updated=await readPdfLeafObjects(await f.files.readFile(f.alice.token,file.fileId,await head()))
+ assert.ok(updated.some(item=>item.text==='Paid'))
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })

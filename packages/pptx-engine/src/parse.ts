@@ -72,7 +72,15 @@ import {
   type TablePartStyle,
   type TableStyleFlags,
 } from './table-style'
-import { decodeNumericCharRefs, percentFraction, percentPoints } from './xml-utils'
+import {
+  decodeNumericCharRefs,
+  percentFraction,
+  percentPoints,
+  sliceXmlChildren,
+  XML_TAG_RE,
+  XML_TAG_NAME_RE,
+  type XmlChildSlice,
+} from './xml-utils'
 import { readRedactLabel } from './redaction-xml'
 
 const parser = new XMLParser({
@@ -893,6 +901,7 @@ function parseAvLst(avLst: any): Record<string, number> | undefined {
 // ── p:grpSp (group) ────────────────────────────────────────
 
 const GROUP_CHILD_TAGS = ['p:sp', 'p:pic', 'p:grpSp', 'p:graphicFrame', 'p:cxnSp'] as const
+const GROUP_XML_TAGS = new Set<string>(GROUP_CHILD_TAGS)
 const MAX_GROUP_DEPTH = 64
 const MAX_GROUP_DESCENDANTS = 10_000
 
@@ -950,17 +959,14 @@ function groupScaleWithinWriteRange(groupExt: EmuRect, childExt: EmuRect): boole
 }
 
 function groupExceedsBudget(xml: string): boolean {
-  const tags = new Set<string>(GROUP_CHILD_TAGS)
-  GROUP_TAG_RE.lastIndex = 0
   let groupDepth = 0
   let descendants = 0
-  let match: RegExpExecArray | null
-  while ((match = GROUP_TAG_RE.exec(xml))) {
+  for (const match of xml.matchAll(XML_TAG_RE)) {
     const tag = match[0]
     if (tag.startsWith('<!--') || tag.startsWith('<![') || tag.startsWith('<?')) continue
     const closing = tag.startsWith('</')
     const self = !closing && tag.endsWith('/>')
-    const name = GROUP_NAME_RE.exec(tag)?.[1] ?? ''
+    const name = XML_TAG_NAME_RE.exec(tag)?.[1] ?? ''
     if (closing) {
       if (name === 'p:grpSp') groupDepth--
       continue
@@ -970,7 +976,7 @@ function groupExceedsBudget(xml: string): boolean {
       if (!self && ++groupDepth > MAX_GROUP_DEPTH) return true
       continue
     }
-    if (groupDepth > 0 && tags.has(name) && ++descendants > MAX_GROUP_DESCENDANTS) return true
+    if (groupDepth > 0 && GROUP_XML_TAGS.has(name) && ++descendants > MAX_GROUP_DESCENDANTS) return true
   }
   return false
 }
@@ -1027,8 +1033,8 @@ function parseGroup(
   // render/editor positioning; saving still uses the whole group's originalXml:
   // if any child is dirty the whole group regenerates).
   const groupXml = rawXml || anchor.originalXml
-  const slices = sliceGroupChildren(groupXml)
-  const byTag: Record<string, GroupChildSlice[]> = {}
+  const slices = sliceXmlChildren(groupXml, GROUP_XML_TAGS)
+  const byTag: Record<string, XmlChildSlice[]> = {}
   for (const s of slices) (byTag[s.name] ??= []).push(s)
   const ordered: Array<{ el: SlideElement; start: number }> = []
   for (const tag of GROUP_CHILD_TAGS) {
@@ -1096,60 +1102,9 @@ function groupChildNvId(child: any): string | undefined {
   return undefined
 }
 
-// Same tag matching style as scan.ts (tolerates '>' inside attribute values);
-// the comment alternative comes first so a comment body containing '<' is skipped whole
-const GROUP_TAG_RE = /<!--[\s\S]*?-->|<\/?(?:[^<>"']|"[^"]*"|'[^']*')*>/g
-const GROUP_NAME_RE = /^<\/?\s*([A-Za-z_][\w:.-]*)/
-
-interface GroupChildSlice {
-  name: string
-  xml: string
-  start: number
-}
-
-/**
- * Group source XML → source fragments of direct child shapes, in document order.
- * Per-tag index order matches fast-xml-parser's same-name arrays; `start` restores
- * cross-tag document order. custGeom also needs source-order command parsing.
- */
-function sliceGroupChildren(xml: string): GroupChildSlice[] {
-  const out: GroupChildSlice[] = []
-  const tags = new Set<string>(GROUP_CHILD_TAGS)
-  GROUP_TAG_RE.lastIndex = 0
-  let depth = 0
-  let start = -1
-  let startName = ''
-  let m: RegExpExecArray | null
-  while ((m = GROUP_TAG_RE.exec(xml))) {
-    const tag = m[0]
-    if (tag.startsWith('<!--') || tag.startsWith('<![') || tag.startsWith('<?')) continue
-    const closing = tag.startsWith('</')
-    const self = !closing && tag.endsWith('/>')
-    const name = GROUP_NAME_RE.exec(tag)?.[1] ?? ''
-    if (closing) {
-      depth--
-      if (depth === 1 && startName) {
-        out.push({ name: startName, xml: xml.slice(start, m.index + tag.length), start })
-        startName = ''
-      }
-    } else if (self) {
-      // Self-closing direct children also need a slot, keeping indices aligned with the parsed arrays
-      if (depth === 1 && tags.has(name)) out.push({ name, xml: tag, start: m.index })
-    } else {
-      // depth 0 = the group's own open tag; depth 1 = direct children
-      if (depth === 1 && tags.has(name)) {
-        start = m.index
-        startName = name
-      }
-      depth++
-    }
-  }
-  return out
-}
-
 /** Direct child fragments of a p:grpSp in document order (depth-aware: nested groups stay one slice). */
 export function sliceGroupChildXmls(grpXml: string): string[] {
-  return sliceGroupChildren(grpXml).map((s) => s.xml)
+  return sliceXmlChildren(grpXml, GROUP_XML_TAGS).map((s) => s.xml)
 }
 
 // ── p:pic (picture) ──────────────────────────────────────────────────

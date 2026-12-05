@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { RunStyle } from '@genoffice/pptx-render'
+import { matchingEmbeddedFaces } from '@genoffice/pptx-engine'
 
 vi.mock('../src/main/shaped-metrics', () => ({
   initShapedMetrics: () => {},
@@ -26,6 +27,18 @@ const style = (fontFamily: string, over: Partial<RunStyle> = {}): RunStyle => ({
 })
 
 describe('document-embedded fonts', () => {
+  it('tries exact and partial style matches before other declared faces', () => {
+    const faces = new Map([
+      ['italic', 'first file'],
+      ['regular', 'second file'],
+      ['bold', 'third file'],
+    ] as const)
+    expect([...matchingEmbeddedFaces(faces, 'boldItalic')]).toEqual(['third file', 'first file', 'second file'])
+    expect([...matchingEmbeddedFaces(faces, 'bold')]).toEqual(['third file', 'second file', 'first file'])
+    faces.delete('regular')
+    expect([...matchingEmbeddedFaces(faces, 'regular')]).toEqual(['first file', 'third file'])
+  })
+
   it('a bold-only embed serves plain runs too (PowerPoint draws the only embedded face)', () => {
     const sfnt = new Uint8Array(
       readFileSync(join(__dirname, '../../docs/src/renderer/fonts/Caladea-Bold.ttf')),

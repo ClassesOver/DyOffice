@@ -139,7 +139,7 @@ import { pageDestination } from './page-destination'
 import { OutlinePanel } from './OutlinePanel'
 import { CommentsPanel, type CommentEntry } from './CommentsPanel'
 import { ComparePanel } from './ComparePanel'
-import { compareDocuments, type CompareResult, type PageText } from './compare-text'
+import { compareDocuments, type PageText } from './compare-text'
 import { AttachmentsPanel, type AttachmentRow } from './AttachmentsPanel'
 import type { OutlineNode } from './OutlinePanel'
 import {
@@ -242,7 +242,6 @@ import {
   ZOOM_STEPS,
   MIN_SCALE,
   MAX_SCALE,
-  MAX_PAGE_RENDER_PIXELS,
   PAGE_GAP,
   SCROLL_PAD,
   SIDEBAR_W_KEY,
@@ -256,6 +255,7 @@ import {
 } from './view-config'
 import type { PageSize, FitMode } from './view-config'
 import { useVisibleSet, PdfPage, MarkupOverlay } from './PdfPage'
+import { renderPdfPageImages, type PdfHostImageFolder, type PdfImageFormat, type PdfPageImageWriter } from './page-image-export'
 import { probePageGeometry } from './page-probe'
 import { loadPdfForView } from './open-document'
 import { PdfThumb, ThumbPendingOverlay } from './PdfThumb'
@@ -438,6 +438,8 @@ export type PdfAssistantView = {
   currentPage: number
   selection: { pages: readonly number[]; text: string } | null
   preset: { text: string; nonce: number } | null
+  clearSelection(): void
+  runPreset(text: string): void
   onPresetHandled(preset: { text: string; nonce: number }): void
   recognizeText(page: number, signal?: AbortSignal): Promise<string | null>
   searchIndex: PdfAppDeps['searchIndex']
@@ -449,7 +451,7 @@ export type PdfAssistantView = {
   deleteMarkups(page: number, keys: string[], check?: () => void): Promise<void>
   editText(input: TextEditInput, preflight: (edit: TextEditInput) => Promise<void>, current: () => boolean): Promise<string | null>
   pageGeom: PdfAppDeps['pageGeom']
-  textInsertApi: Pick<PdfAppDeps, 'insertText' | 'textInserts' | 'updateTextInsert' | 'moveTextInsert' | 'deleteTextInsert'>
+  textInsertApi: Pick<PdfAppDeps, 'editFonts' | 'insertText' | 'textInserts' | 'updateTextInsert' | 'moveTextInsert' | 'deleteTextInsert'>
   stampApi: Pick<PdfAppDeps, 'stamps' | 'setStamps'>
   insertImage: PdfAppDeps['insertImage']
   existingImageApi: Pick<PdfAppDeps, 'isImageClaimed' | 'transformImage' | 'replaceImage' | 'deleteImage'>
@@ -473,6 +475,7 @@ export type PdfHostLifecycle = {
   state(): { dirty: boolean; blocked: boolean }
   waitForSave?(): Promise<void>|undefined
   save(): Promise<boolean>
+  saveGeneratedBlank(check: () => boolean): Promise<boolean>
   saveForClose(): Promise<boolean>
   saveFromToolbar(): Promise<boolean>
   saveAsCopy(): Promise<void>
@@ -491,13 +494,15 @@ type WritePageRewrite = () => Promise<SavePdfResult>
 type PreparePageRewrite = () => WritePageRewrite | Promise<WritePageRewrite | null>
 type PageRewriteRun = { write: WritePageRewrite; afterReload?: () => void; restore?: boolean }
 
-export default function App({ hostReadOnly = false, hostInspectDocument, hostLastZoomStorage, hostSave, hostSaveCopy, hostOpenFile, hostAssistant, hostAssistantOpenState, hostLifecycle, hostDownloadUrl, hostReview, hostPageOverlay, hostFindSensitive, hostRedact, hostRedactionPending, hostImageBakePreview, hostOcr, hostMergePdf, hostProtectCopy, hostPageLimits, hostConvertOffice, hostReduceFileSize, hostCertificateWorkspaceIntro, hostSavePrintSelection }: {
+export default function App({ hostReadOnly = false, hostDocumentName, hostInspectDocument, hostReadingStorage, hostViewStateKey, hostSave, hostSaveCopy, hostOpenFile, hostAssistant, hostAssistantOpenState, hostLifecycle, hostDownloadUrl, hostReview, hostPageOverlay, hostFindSensitive, hostRedact, hostRedactionPending, hostImageBakePreview, hostOcr, hostMergePdf, hostProtectCopy, hostPageLimits, hostConvertOffice, hostReduceFileSize, hostCertificateWorkspaceIntro, hostImageFolder, hostSavePrintSelection }: {
   hostReadOnly?: boolean
+  hostDocumentName?: () => string
   hostInspectDocument?: (bytes: Uint8Array, encrypted: boolean) => Promise<{
     restriction: string | null
     staticFormFills: StaticFormFillRecord[]
   }>
-  hostLastZoomStorage?: Pick<Storage, 'getItem' | 'setItem'>
+  hostReadingStorage?: Pick<Storage, 'getItem' | 'setItem'>
+  hostViewStateKey?: string
   hostLifecycle?: (editor: PdfHostLifecycle | null) => void
   hostAssistantOpenState?: boolean
   hostAssistant?: (view: PdfAssistantView) => ReactNode
@@ -511,6 +516,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
   hostImageBakePreview?: (operations: readonly PdfHostImageBake[], signal: AbortSignal) => Promise<Uint8Array>
   hostOcr?: (png: string, signal?: AbortSignal) => Promise<PdfOcrLine[] | null>
   hostProtectCopy?: PdfHostProtectedCopy
+  hostImageFolder?: PdfHostImageFolder | undefined
   hostSavePrintSelection?: boolean
   hostCertificateWorkspaceIntro?: string
   hostMergePdf?: (request: MergePdfRequest, flushDraft: () => Promise<boolean>) => Promise<MergePdfResult>
@@ -594,14 +600,17 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
   const [sidebar, setSidebar] = useState<
     'thumbs' | 'outline' | 'comments' | 'compare' | 'attachments' | null
   >('thumbs')
-  const [compareResult, setCompareResult] = useState<CompareResult | null>(null)
-  const [compareName, setCompareName] = useState<string | null>(null)
+  const [comparison, setComparison] = useState<{ name: string; mine: PageText[]; theirs: PageText[] } | null>(null)
   const [compareBusy, setCompareBusy] = useState(false)
   const [compareSwapped, setCompareSwapped] = useState(false)
-  const compareSidesRef = useRef<{ mine: PageText[]; theirs: PageText[] } | null>(null)
-  const [sidebarW, setSidebarW] = useState(loadSidebarW)
+  const compareResult = useMemo(() => {
+    if (!comparison) return null
+    const { mine, theirs } = comparison
+    return compareSwapped ? compareDocuments(theirs, mine) : compareDocuments(mine, theirs)
+  }, [comparison, compareSwapped])
+  const [sidebarW, setSidebarW] = useState(() => loadSidebarW(hostReadingStorage))
   /** raster width for thumbnails — only updated when a drag ends (re-rastering every frame would jank) */
-  const [thumbRasterW, setThumbRasterW] = useState(() => loadSidebarW() - SIDEBAR_CHROME)
+  const [thumbRasterW, setThumbRasterW] = useState(sidebarW - SIDEBAR_CHROME)
   // Re-clamp when the window shrinks (max is 40% of the window), same as slides
   useEffect(() => {
     const onResize = () => setSidebarW((w) => clampSidebarW(w))
@@ -633,7 +642,12 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
       document.body.style.userSelect = ''
       setSidebarW(w)
       setThumbRasterW(w - SIDEBAR_CHROME)
-      localStorage.setItem(SIDEBAR_W_KEY, String(Math.round(w)))
+      try {
+        const storage = hostReadingStorage ?? localStorage
+        storage.setItem(SIDEBAR_W_KEY, String(Math.round(w)))
+      } catch {
+        // The resized pane remains usable when browser storage is unavailable.
+      }
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -1324,7 +1338,8 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
 
   /** Visible position → row index */
   const rowOfVis = useCallback((visIdx: number) => rowOfVisIdx(visIdx, spread), [spread])
-  const fileName = filePath.split(/[\\/]/).pop() ?? filePath
+  const documentName = () => hostDocumentName?.() ?? filePath.split(/[\\/]/).pop() ?? filePath
+  const baseName = () => documentName().replace(/\.pdf$/i, '')
 
   const rotDelta = useCallback(
     (origIdx: number) => rotationsRef.current.get(origIdx) ?? 0,
@@ -1875,13 +1890,13 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
         // Silently restore the last reading position (WPS-style). A saved custom
         // zoom (fitMode null) must be applied before 'ready', or the initial
         // fit-width recompute would take over; fit modes are recomputed anyway.
-        const savedView = loadViewState(path)
+        const savedView = loadViewState(hostViewStateKey ?? path, hostReadingStorage)
         if (savedView) {
           pendingViewRestoreRef.current = savedView
           applyOpeningZoom(savedView)
         } else {
           const pref = await window.pdfApi.getDefaultZoom().catch(() => 'width' as const)
-          const zoom = pref === 'last' ? loadLastZoom(hostLastZoomStorage) : null
+          const zoom = pref === 'last' ? loadLastZoom(hostReadingStorage) : null
           applyOpeningZoom(zoom ?? { scale: 1, fitMode: pref === 'page' ? 'page' : 'width' })
         }
         setStatus('ready')
@@ -1912,7 +1927,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
         setStatus('error')
       }
     },
-    [loadDoc, applyOpeningZoom, hostLastZoomStorage],
+    [loadDoc, applyOpeningZoom, hostReadingStorage, hostViewStateKey],
   )
 
   useEffect(() => {
@@ -2114,9 +2129,9 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
       scale,
       fitMode: fitModeRef.current,
     })
-    saveViewState(filePath, zoom ? { ...current, ...zoom } : current)
-    saveLastZoom(zoom ?? { scale, fitMode: fitModeRef.current }, hostLastZoomStorage)
-  }, [status, filePath, rows, rowSize, visList, scale, hostLastZoomStorage])
+    saveViewState(hostViewStateKey ?? filePath, zoom ? { ...current, ...zoom } : current, hostReadingStorage)
+    saveLastZoom(zoom ?? { scale, fitMode: fitModeRef.current }, hostReadingStorage)
+  }, [status, filePath, rows, rowSize, visList, scale, hostReadingStorage, hostViewStateKey])
 
   /** Persist the reading position after scrolling, and flush on page close. */
   useEffect(() => {
@@ -4658,18 +4673,13 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
       }
       const mineSide: PageText[] = mine.pages.map((text, pageIndex) => ({ pageIndex, text }))
       const theirs: PageText[] = picked.pages.map((text, pageIndex) => ({ pageIndex, text }))
-      compareSidesRef.current = { mine: mineSide, theirs }
-      setCompareName(picked.name)
-      setCompareResult(compareSides(mineSide, theirs, compareSwapped))
+      setComparison({ name: picked.name, mine: mineSide, theirs })
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err))
     } finally {
       setCompareBusy(false)
     }
   }
-
-  const compareSides = (mine: PageText[], theirs: PageText[], swapped: boolean): CompareResult =>
-    swapped ? compareDocuments(theirs, mine) : compareDocuments(mine, theirs)
 
   const attachmentBytes = (base64: string) => {
     const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0
@@ -4877,7 +4887,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
 
   // flushAll also writes the field whose card is open: callers that treat success as
   // "everything is in the file" (close-tab Save, flushThen) must not leave it behind
-  const save = (autosave = false, flushAll = false, check?: () => boolean, rewrite?: PageRewriteRun, manualSave = false): Promise<boolean> => {
+  const save = (autosave = false, flushAll = false, check?: () => boolean, rewrite?: PageRewriteRun, initiator?: 'manual' | 'generatedBlank'): Promise<boolean> => {
     if (hostSaveCopy && saveAsFlowRef.current) return Promise.resolve(false)
     if (editRestriction || redactionRequestInFlightRef.current) return Promise.resolve(false)
     if (check && (!check() || saveInFlightRef.current || confirmSaveRef.current)) return Promise.resolve(false)
@@ -4888,7 +4898,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
     // still reads 'idle' for both.
     if (saveInFlightRef.current !== null) {
       return new Promise<boolean>((resolve) =>
-        queuedSavesRef.current.push({ autosave, flushAll, manualSave, resolve }),
+        queuedSavesRef.current.push({ autosave, flushAll, manualSave: initiator === 'manual', resolve }),
       )
     }
     if (confirmSaveRef.current) {
@@ -4905,7 +4915,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
     const pending = formFieldsRef.current
     const fields =
       flushAll || !heldFormFieldId ? pending : pending.filter((f) => f.id !== heldFormFieldId)
-    const bakeOcr = !hostOcr || (canSaveOcr && manualSave)
+    const bakeOcr = !hostOcr || (canSaveOcr && initiator === 'manual')
     const anythingToSave =
       (flushAll ? ordinaryDirty : savableDirty) ||
       edits !== textEdits ||
@@ -4966,8 +4976,8 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
         opFailed(result.error)
         return false
       }
-      // Workspace autosave starts after a manual save has a confirmed receipt.
-      if (hostSave && manualSave) savedOnceRef.current = true
+      // A confirmed user save or the first generated blank PDF enables later autosaves.
+      if (hostSave && initiator) savedOnceRef.current = true
       if (result.skippedTextEdits && result.skippedTextEdits.length > 0) {
         noticeSkippedEdits(result.skippedTextEdits)
       }
@@ -5029,7 +5039,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
     return trackSave(run())
   }
 
-  const saveFromToolbar = () => save(false, false, undefined, undefined, true)
+  const saveFromToolbar = () => save(false, false, undefined, undefined, 'manual')
   const [finishCloseSave, setFinishCloseSave] = useState<(() => void) | null>(null)
 
   useLayoutEffect(() => {
@@ -5041,6 +5051,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
       }),
       waitForSave:()=>confirmSaveRef.current?undefined:saveInFlightRef.current?.then(()=>undefined,()=>undefined),
       save: () => save(false, true),
+      saveGeneratedBlank: check => save(true, true, check, undefined, 'generatedBlank'),
       saveForClose: async () => {
         if (!await save(false, true)) return false
         // The close guard checks the rendered dirty state after save returns.
@@ -5066,7 +5077,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
     // One explicit request makes the whole drained batch explicit (autosave opt-in)
     const autosaveOnly = queued.every((q) => q.autosave)
     const flushAll = queued.some((q) => q.flushAll)
-    void save(autosaveOnly, flushAll, undefined, undefined, queued.some((q) => q.manualSave)).then((ok) => {
+    void save(autosaveOnly, flushAll, undefined, undefined, queued.some((q) => q.manualSave) ? 'manual' : undefined).then((ok) => {
       for (const q of queued) q.resolve(ok)
     })
   })
@@ -5613,19 +5624,24 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
   /** Re-entry guard: the dialog stays open (and its OK stays clickable) while the
       canDrawText round-trip runs — a second click must not run the confirm again
       (double undo step / duplicate insert) */
-  const textInsertConfirmBusy = useRef(false)
+  const textInsertConfirmation = useRef<symbol | null>(null)
+  useLayoutEffect(() => () => {
+    textInsertConfirmation.current = null
+  }, [staticTextDialog, staticText, staticTextSize, staticTextColor, staticTextAlign, textInsertEditId, filePath])
 
   const confirmTextInsert = async () => {
     const text = staticText.trim()
     if (!text) return
-    if (textInsertConfirmBusy.current) return
-    textInsertConfirmBusy.current = true
+    if (textInsertConfirmation.current) return
+    const confirmation = Symbol()
+    textInsertConfirmation.current = confirmation
     try {
       // The dialog preview renders with the browser's per-char font fallback, which
       // proves nothing about save: gate on an embeddable face NOW, keeping the dialog
       // open, instead of failing at save time ("could not be saved" long after typing).
       // An IPC error must not block inserting — the save path re-checks anyway.
       const drawable = await window.pdfApi.canDrawText(text).catch(() => true)
+      if (textInsertConfirmation.current !== confirmation) return
       if (!drawable) {
         showNotice(t('textInsertNoFont'))
         return
@@ -5644,7 +5660,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
       }
       setPendingTextInsert(config)
     } finally {
-      textInsertConfirmBusy.current = false
+      if (textInsertConfirmation.current === confirmation) textInsertConfirmation.current = null
     }
   }
 
@@ -6619,71 +6635,52 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
     }
   }, [livePreviewRects, hostImageBakes, scale, pageGeom, rotDelta, filePath])
 
-  /** Export PNG or JPG: current page or all visible pages, 150dpi equivalent */
-  const exportImages = (allPages: boolean, format: 'png' | 'jpg' = 'png') =>
-    flushThen(async () => {
-      if (!doc || exporting) return
-      setExporting(format)
-      const canvas = document.createElement('canvas')
-      try {
-        // Saving pending edits reloads the PDF.js document and bakes its page order.
-        const exportDoc = dirty ? outlineDocRef.current : doc
-        if (!exportDoc || (dirty && exportDoc === doc)) throw new Error('The saved PDF could not be reopened for export.')
-        const targets = allPages
-          ? Array.from({length:exportDoc.numPages},(_,index)=>index+1)
-          : [Math.min(currentPage,exportDoc.numPages)]
-        const images: string[] = []
-        const pageNumbers: number[] = []
-        const encodePage = (cvs: HTMLCanvasElement) =>
-          format === 'jpg'
-            ? (cvs.toDataURL('image/jpeg', 0.92).split(',')[1] ?? '')
-            : (cvs.toDataURL('image/png').split(',')[1] ?? '')
-        let outputChars = 0
-        const put = () => {
-          const image = encodePage(canvas)
-          if (hostSave && !image) throw new Error('PDF page could not be encoded for image export.')
-          outputChars += image.length
-          if (hostSave && outputChars > 64 * 1024 * 1024) throw new Error('PDF image export exceeds its size limit.')
-          images.push(image)
-        }
-        for (const number of targets) {
-          const page = await exportDoc.getPage(number)
-          const exportScale = 150 / 72
-          let viewport = page.getViewport({ scale: exportScale })
-          if (hostSave) {
-            const { width, height } = viewport
-            const area = width * height
-            if (width <= 0 || height <= 0 || !Number.isFinite(area)) {
-              throw new Error('PDF page has invalid dimensions for image export.')
-            }
-            // Keep A0 at 150 DPI. Fit larger pages to the browser's raster
-            // budget and bound the long edge for unusually narrow drawings.
-            const factor = Math.min(1, Math.sqrt(MAX_PAGE_RENDER_PIXELS / area), 16_384 / Math.max(width, height))
-            if (factor < 1) viewport = page.getViewport({ scale: exportScale * factor })
-          }
-          canvas.width = Math.max(1,Math.floor(viewport.width))
-          canvas.height = Math.max(1,Math.floor(viewport.height))
-          await page.render({canvas,viewport}).promise
-          put()
-          canvas.width = 0
-          canvas.height = 0
-          pageNumbers.push(number)
-        }
-        const result = await window.pdfApi.exportImages({
-          images,
-          pageNumbers,
-          baseName: fileName.replace(/\.pdf$/i, ''),
-          format,
-        })
-        if (!result.ok) opFailed(result.error)
-      } catch (err) {
-        opFailed(err instanceof Error ? err.message : String(err))
-      } finally {
-        canvas.width = 0
-        canvas.height = 0
-        setExporting(null)
+  const renderPageImages = async (allPages: boolean, format: PdfImageFormat, writeFolder?: PdfPageImageWriter) => {
+    await flushThen(async () => {
+      // Saving pending edits reloads the PDF and bakes the visible page order.
+      const exportDoc = dirty ? outlineDocRef.current : doc
+      if (!exportDoc || (dirty && exportDoc === doc)) throw Error('The saved PDF could not be reopened for export.')
+      const targets = allPages
+        ? Array.from({length:exportDoc.numPages}, (_, i) => i + 1)
+        : [Math.min(currentPage,exportDoc.numPages)]
+      const base = baseName()
+      const mime = format === 'jpg' ? 'image/jpeg' : 'image/png'
+      if (writeFolder) {
+        const blobs = renderPdfPageImages(exportDoc, targets, true, canvas => new Promise<Blob>((resolve,reject) =>
+          canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('PDF page could not be encoded for image export.')), mime, 0.92)))
+        showNotice(await writeFolder(base, format, targets, blobs))
+        return
       }
+      const encoded = renderPdfPageImages(exportDoc, targets, !!hostSave, canvas => canvas.toDataURL(mime,0.92).split(',')[1] ?? '')
+      const images: string[] = []
+      let outputChars = 0
+      for await (const image of encoded) {
+        if (hostSave && !image) throw Error('PDF page could not be encoded for image export.')
+        outputChars += image.length
+        if (hostSave && outputChars > 64 * 1024 * 1024) throw Error('PDF image export exceeds its size limit.')
+        images.push(image)
+      }
+      const result = await window.pdfApi.exportImages({images, pageNumbers:targets, baseName:base, format})
+      if (!result.ok) opFailed(result.error)
     })
+  }
+  // A picker can outlive the render that opened it. Flush the current PDF draft after selection.
+  const renderPageImagesRef = useRef(renderPageImages)
+  renderPageImagesRef.current = renderPageImages
+  const exportImages = async (allPages: boolean, format: PdfImageFormat = 'png', toFolder = false) => {
+    if (!doc || exporting) return
+    setExporting(format)
+    try {
+      if (toFolder) await hostImageFolder?.run(write => renderPageImagesRef.current(allPages,format,write))
+      else await renderPageImages(allPages,format)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (toFolder) showNotice(message)
+      else opFailed(message)
+    } finally {
+      setExporting(null)
+    }
+  }
 
   /** Commit the margin draft card as a pending note; the new thread becomes active */
   const confirmNoteDraft = (text: string) => {
@@ -6971,7 +6968,6 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
       pageCount: held.before ? await reloadWritten(held.before) : await loadDoc(filePath, doc),
     }
   }
-  const baseName = () => fileName.replace(/\.pdf$/i, '')
 
   const extractPagesToFile = (visIdxs: number[]) => {
     const first = visIdxs[0]! + 1
@@ -7155,7 +7151,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
   }
 
   const mergePdf = async () => {
-    const base = fileName.replace(/\.pdf$/i, '')
+    const base = baseName()
     const request = { path: filePath, suggestedName: `${base}-merged.pdf` }
     const result = hostMergePdf
       ? await hostMergePdf(request, async () => (await flushThen(async () => true)) === true)
@@ -7379,7 +7375,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
 
   const aiApi: PdfAppDeps & Pick<PdfAssistantView, 'moveTextBlock' | 'deleteMarkups'> = {
     doc: () => doc,
-    fileName: () => fileName,
+    fileName: documentName,
     pageCount: pageCountNow,
     currentPage: () => (visList[currentPage - 1] ?? 0) + 1,
     readOnly: () => readOnly,
@@ -8219,7 +8215,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
       <div className="app">
         <div className="pdf-placeholder" />
         <PasswordDialog
-          fileName={fileName}
+          fileName={documentName()}
           value={pwInput}
           wrong={pwWrong}
           onChange={(value) => {
@@ -8850,7 +8846,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
                     <span className="rb-big-icon">
                       <GensparkMark size={26} />
                     </span>
-                    <span>AI 助手</span>
+                    <span>{lang.startsWith('zh') ? 'AI 助手' : t('aiOpenAssistant')}</span>
                   </button>
                   {aiPresetsAvailable && <><button
                     className="rb-big ai-entry"
@@ -8942,6 +8938,12 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
                         >
                           {t('exportImagesJpg')}
                         </button>
+                        {hostImageFolder && (['png','jpg'] as const).map(format => (
+                          <button key={format} onClick={() => {
+                            setConvertOpen(false)
+                            void exportImages(true,format,true)
+                          }}>{hostImageFolder.labels[format]}</button>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -9771,7 +9773,8 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
       <div className="app-main">
         {hostAssistant?.({doc, editRestriction, pages: visList, currentPage, recognizeText,
           selection: aiSelection ? { pages: aiSelection.originalPages, text: aiSelection.text } : null,
-          preset: aiPreset, onPresetHandled: preset => setAiPreset(current => current === preset ? null : current),
+          clearSelection: () => setAiSelection(null),
+          preset: aiPreset, runPreset: runAiPreset, onPresetHandled: preset => setAiPreset(current => current === preset ? null : current),
           gotoPage: scrollToPage, collapsed: aiCollapsed, setCollapsed: setAiCollapsed,
           searchIndex: aiApi.searchIndex, sourceTextIndex: () => doc ? searchIndexCache.get(doc) : null,
           addMarkup: aiApi.addMarkup, editText: queueAiTextEdit,
@@ -9971,15 +9974,11 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
                 <ComparePanel
                   t={t}
                   result={compareResult}
-                  otherName={compareName}
+                  otherName={comparison?.name ?? null}
+                  openPageCount={pageCount}
                   busy={compareBusy}
                   onPick={() => void runCompare()}
-                  onSwap={() => {
-                    const swapped = !compareSwapped
-                    setCompareSwapped(swapped)
-                    const sides = compareSidesRef.current
-                    setCompareResult(sides ? compareSides(sides.mine, sides.theirs, swapped) : null)
-                  }}
+                  onSwap={() => setCompareSwapped(swapped => !swapped)}
                   onGoToPage={(pageNo) => scrollToPage(pageNo)}
                 />
               </div>
@@ -11760,62 +11759,64 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
                 </button>
               </div>
             )}
-            {deleteToast && (
-              <div className="pdf-toast" role="status">
-                <span>{t(deletedInsertedText ? 'insertedTextDeleted' : 'annotationDeleted')}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeleteToast(false)
-                    undo()
-                  }}
-                >
-                  {t('undo')}
-                </button>
-              </div>
-            )}
-            {notice && (
-              <div className="pdf-toast pdf-toast-notice" role="status">
-                <span>{notice}</span>
-                <button type="button" onClick={() => setNotice(null)}>
-                  {t('ok')}
-                </button>
-              </div>
-            )}
-            {ocrRun && (
-              <div className="pdf-toast pdf-toast-notice" role="status">
-                <span>
-                  {ocrRun.stop === null
-                    ? t('ocrRunning', { done: ocrRun.done, total: ocrRun.total })
-                    : ocrRun.stop === 'cap'
-                      ? t('ocrPageCap', {
-                          done: ocrRun.done,
-                          total: ocrRun.total,
-                          limit: AUTO_OCR_PAGE_CAP,
-                        })
-                      : t('ocrStopped', { done: ocrRun.done, total: ocrRun.total })}
-                </span>
-                {ocrRun.stop === null ? (
-                  <button type="button" onClick={() => ocrAbortRef.current?.abort()}>
-                    {t('cancel')}
+            <div className="pdf-toast-stack">
+              {deleteToast && (
+                <div className="pdf-toast" role="status">
+                  <span>{t(deletedInsertedText ? 'insertedTextDeleted' : 'annotationDeleted')}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteToast(false)
+                      undo()
+                    }}
+                  >
+                    {t('undo')}
                   </button>
-                ) : (
-                  <>
-                    {ocrPending !== null && (
-                      <button
-                        type="button"
-                        onClick={() => startOcrPass(ocrPending, ocrRun?.done ?? 0)}
-                      >
-                        {t('ocrContinue')}
-                      </button>
-                    )}
-                    <button type="button" onClick={() => setOcrRun(null)}>
-                      {t('ok')}
+                </div>
+              )}
+              {notice && (
+                <div className="pdf-toast pdf-toast-notice" role="status">
+                  <span>{notice}</span>
+                  <button type="button" onClick={() => setNotice(null)}>
+                    {t('ok')}
+                  </button>
+                </div>
+              )}
+              {ocrRun && (
+                <div className="pdf-toast pdf-toast-notice" role="status">
+                  <span>
+                    {ocrRun.stop === null
+                      ? t('ocrRunning', { done: ocrRun.done, total: ocrRun.total })
+                      : ocrRun.stop === 'cap'
+                        ? t('ocrPageCap', {
+                            done: ocrRun.done,
+                            total: ocrRun.total,
+                            limit: AUTO_OCR_PAGE_CAP,
+                          })
+                        : t('ocrStopped', { done: ocrRun.done, total: ocrRun.total })}
+                  </span>
+                  {ocrRun.stop === null ? (
+                    <button type="button" onClick={() => ocrAbortRef.current?.abort()}>
+                      {t('cancel')}
                     </button>
-                  </>
-                )}
-              </div>
-            )}
+                  ) : (
+                    <>
+                      {ocrPending !== null && (
+                        <button
+                          type="button"
+                          onClick={() => startOcrPass(ocrPending, ocrRun?.done ?? 0)}
+                        >
+                          {t('ocrContinue')}
+                        </button>
+                      )}
+                      <button type="button" onClick={() => setOcrRun(null)}>
+                        {t('ok')}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
             {thumbMenu && (
               <div
                 ref={thumbMenuRef}
@@ -12005,7 +12006,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
             {propsDlg && (
               <PropertiesDialog
                 doc={doc}
-                fileName={fileName}
+                fileName={documentName()}
                 fileSize={fileSize}
                 pageCount={pageCount}
                 pending={metadata}
@@ -12020,7 +12021,7 @@ export default function App({ hostReadOnly = false, hostInspectDocument, hostLas
             )}
             {conversionPassword && (
               <PasswordDialog
-                fileName={fileName}
+                fileName={documentName()}
                 title={lang === 'zh' ? '输入 PDF 所有者密码' : 'Enter the PDF owner password'}
                 description={lang === 'zh' ? '转换此 PDF 需要所有者授权。' : 'Enter the owner password to authorize conversion of this PDF.'}
                 submitLabel={lang === 'zh' ? '转换' : 'Convert'}

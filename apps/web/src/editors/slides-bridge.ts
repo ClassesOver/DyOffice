@@ -1,3 +1,5 @@
+import {browserEditorTheme} from './browser-editor-theme'
+import {shapeFillPatch, shapeStrokePatch} from '../../../slides/src/shared/shape-format'
 import {WEB_EMBEDDED_FONT_LIMITS} from '../../../slides/src/shared/embedded-font-limits'
 import {isSelfContainedGlb,WEB_MODEL3D_MAX_BYTES} from '../../../slides/src/shared/model3d-glb'
 import type {SessionFileHost} from '../../../../packages/browser-host/src/files.ts'
@@ -7,28 +9,29 @@ import {browserAutoSaveDefault} from './browser-autosave-default'
 import {hostError} from '../../../../packages/web-contracts/src/errors.ts'
 import {mapScriptOpsForWidth} from '../../../../packages/pptx-ops/src/ops/script-map.ts'
 import {parsePageSpec} from '../../../../packages/pipelines/src/slides/page-spec-parser.ts'
-import {planSlideMoves} from '../../../slides/src/shared/slide-selection.ts'
+import {blankSlideOps, deleteSlideOps, duplicateSlideOps, planSlideMoves} from '../../../slides/src/shared/slide-selection.ts'
 import {AUDIO_EXTS,VIDEO_EXTS,WEB_SLIDE_MEDIA_MAX_BYTES,fileExt} from '../../../slides/src/shared/media-kinds.ts'
 import {unplayableAudioCodec} from '../../../slides/src/main/mp4-audio-sniff.ts'
 import {buildPrintDocumentHtml} from '../../../slides/src/shared/print-html.ts'
-import {pictureFrame} from '../../../slides/src/main/picture-frame.ts'
+import {MIN_PASTED_PICTURE_PX, pictureFrame} from '../../../slides/src/main/picture-frame.ts'
 import {sniffImageMime} from '../../../slides/src/main/media-mime.ts'
 import {imageDpiFromBytes, imageSizeFromBytes} from '../../../../packages/pptx-render/src/image-dpi.ts'
 import {normalizeLang} from '@genoffice/i18n'
 import {tMain} from '../../../slides/src/main/i18n-main.ts'
 import {messages} from './messages.ts'
-import {browserFileName, decodeBrowserBase64, downloadBrowserFile} from './browser-download'
+import {browserExportStem, browserPdfFileName, decodeBrowserBase64, downloadBrowserFile} from './browser-download'
 import {fetchClipboardImage, type ClipboardImageFetcher} from './docs-image-clipboard'
 import {printInBrowser} from './browser-print.ts'
+import {pasteSlideText} from './slides-text-clipboard'
 import {createBrowserVideoFiles} from './slides-browser-video'
 import {subscribeBrowserDocumentCommands} from './browser-document-command'
 import {createDocumentImageApi} from './web-ai-media-api.ts'
 import type {AiPanelPrefs} from '@genoffice/ui'
 import type {
-  SlidesApi, OpenResult, SlideUpdate, SectionInfo, CustomShowInfo, UiTheme, ApplyTxnOp, ApplyTxnResult,
+  SlidesApi, OpenResult, SlideUpdate, SectionInfo, CustomShowInfo, ApplyTxnOp, ApplyTxnResult,
   AiSettings, TransitionKind, ShowTiming, GetLayoutsResult, SlideComment, AnimationItem, ShapeKey,
   ApplyEditScriptOp,
-  EditTextOp, AddSlideOp, AddBlankSlideOp, MoveSlideOp, AddElementOp, DeleteElementOp,
+  EditTextOp, AddImageBytesOp, AddSlideOp, AddBlankSlideOp, MoveSlideOp, AddElementOp, DeleteElementOp,
   DeleteElementsOp, EditTransformOp, EditTransformMultiOp, BatchEditTransformOp, ReorderElementOp,
   GroupElementsOp, UngroupElementOp, SetElementFontOp, SetElementParagraphFormatOp,
   FindReplaceOp, SetNotesOp, SetTransitionOp, SetSlideHiddenOp, SetSlideLayoutOp,
@@ -44,7 +47,7 @@ type Recovery = {candidate?:string|undefined;saved?: SaveReceipt; resolve(value:
 /** The server pptx session: pinned to the file revision, fenced by generation. */
 type Session = {fontIds?:string;nameCandidate?:string;authority?:{editorId:string;leaseEpoch:number};revision: string; generation: number; dirty: boolean; size: {cx: number; cy: number}; defaultFont: string; writeProtected: boolean}
 type EditAuthority = NonNullable<Session['authority']>
-type ApplyResponse = {generation: number; dirty: boolean; changed?: number[]; created?: Array<{id:string;slide:number;index:number}>; size?: {cx:number;cy:number}; order?: string[]; index?: number; sections?: SectionInfo[] | null; history?: {canUndo: boolean; canRedo: boolean}; slide?: OpenResult['slides'][number]; transaction?: {applied:boolean;dryRun?:boolean;plan?:string[];failures?:Array<{index:number;error:string}>;records?:Array<{op:{op:string};slidePath?:string;created?:string[];after?:unknown}>}}
+type ApplyResponse = {generation: number; dirty: boolean; changed?: number[]; replacementCount?: number; created?: Array<{id:string;slide:number;index:number}>; size?: {cx:number;cy:number}; order?: string[]; index?: number; sections?: SectionInfo[] | null; history?: {canUndo: boolean; canRedo: boolean}; slide?: OpenResult['slides'][number]; transaction?: {applied:boolean;dryRun?:boolean;plan?:string[];failures?:Array<{index:number;error:string}>;records?:Array<{op:{op:string};slidePath?:string;elementId?:string;note?:string;created?:string[];after?:unknown}>}}
 type HistoryState = {canUndo: boolean; canRedo: boolean}
 const SLIDE_IMAGE_LIMIT = 6990508
 const CLIPBOARD_KEY = 'dyoffice.pptx.clipboard'
@@ -61,7 +64,7 @@ function clipboardMarker():ClipboardMarker|null {
     return typeof value?.id==='string'&&(value.kind==='slides'||value.kind==='elements')?value:null
   }catch{return localClipboard}
 }
-function setClipboardMarker(marker:ClipboardMarker) {
+function setClipboardMarker(marker:ClipboardMarker|null) {
   localClipboard=marker
   try { if(typeof window!=='undefined')window.sessionStorage.setItem(CLIPBOARD_KEY,JSON.stringify(marker)) }catch { /* In-memory fallback for restricted embeds. */ }
 }
@@ -80,16 +83,20 @@ async function writeSystemClipboard(marker:ClipboardMarker,png?:string):Promise<
   }catch{return false}
 }
 
-async function readClipboard(allowPermissionPrompt=true):Promise<{marker:ClipboardMarker|null;items:ClipboardItem[];markerItem?:ClipboardItem}> {
+async function readClipboard(allowPermissionPrompt=true):Promise<{marker:ClipboardMarker|null;items:ClipboardItem[];markerItem?:ClipboardItem;text?:string}> {
   const local=clipboardMarker()
   const clipboard=globalThis.navigator?.clipboard
   let items:ClipboardItem[]
   try {
-    if(!clipboard?.read)return {marker:local,items:[]}
+    if(!clipboard?.read && (!clipboard?.readText || (!allowPermissionPrompt && !local)))return {marker:local,items:[]}
     if(!allowPermissionPrompt){
       // Chromium keeps read() pending while the site permission prompt is open.
       const permission=await navigator.permissions?.query({name:'clipboard-read' as PermissionName}).catch(()=>null)
       if(permission?.state!=='granted')return {marker:local,items:[]}
+    }
+    if (!clipboard.read) {
+      const text = (await clipboard.readText()).slice(0, 4 * 1024 * 1024)
+      return {marker:text ? null : local, items:[], text}
     }
     items=await clipboard.read()
   }catch{return {marker:local,items:[]}}
@@ -126,26 +133,58 @@ async function readClipboardPng(item:ClipboardItem):Promise<string> {
 
 type ReadClipboardPicture = (html:string)=>Promise<{kind:'image';base64:string;ext:string}|null>
 
+const clipboardImageExtensions = new Map([
+  ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'],
+  ['image/bmp', 'bmp'], ['image/webp', 'webp'], ['image/tiff', 'tif'],
+])
+
+function isClipboardPictureType(mime: string) {
+  return mime === 'application/octet-stream' || clipboardImageExtensions.has(mime)
+}
+
+async function clipboardPicture(blob: Blob) {
+  if (!blob.size || blob.size > 5 * 1024 * 1024) return null
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  const mime = sniffImageMime(bytes)
+  const ext = mime && clipboardImageExtensions.get(mime)
+  return ext ? {kind:'image' as const, base64:bytesToBase64(bytes), ext} : null
+}
+
 async function readSystemClipboard(readPicture?:ReadClipboardPicture):ReturnType<SlidesApi['clipboardExternal']> {
-  const {marker,items}=await readClipboard()
+  const {marker,items,text}=await readClipboard()
+  if (text) return text.trim() ? {kind:'text', text} : {kind:'none'}
   if(marker?.kind==='slides')return {kind:'slide'}
   if(marker?.kind==='elements')return {kind:'internal',elementReference:marker.id}
-  try {
-    for(const item of items){
-      const data=await readClipboardPng(item)
-      if(data)return {kind:'image',base64:data,ext:'png'}
-      if(readPicture&&item.types.includes('text/html')){
-        const blob=await item.getType('text/html')
-        const picture=blob.size<=4*1024*1024?await readPicture(await blob.text()):null
-        if(picture)return picture
-      }
-      if(item.types.includes('text/plain')){
-        const blob=await item.getType('text/plain')
-        const text=await blob.slice(0,4*1024*1024).text()
-        if(text.trim())return {kind:'text',text}
-      }
+  // Match the desktop paste order across all clipboard items.
+  for (const item of items) {
+    for (const type of item.types) {
+      // Web custom formats expose the original MIME type with a "web " prefix.
+      const mime = type.startsWith('web ') ? type.slice(4) : type
+      if (!isClipboardPictureType(mime)) continue
+      try {
+        const picture = await clipboardPicture(await item.getType(type))
+        if (picture) return picture
+      } catch { /* Try the other representations. */ }
     }
-  }catch{ /* The clipboard data is unavailable. */ }
+  }
+  if (readPicture) {
+    for (const item of items) {
+      if (!item.types.includes('text/html')) continue
+      try {
+        const blob = await item.getType('text/html')
+        const picture = blob.size <= 4*1024*1024 && await readPicture(await blob.text())
+        if (picture) return picture
+      } catch { /* Fall back to another item or its plain text. */ }
+    }
+  }
+  for (const item of items) {
+    if (!item.types.includes('text/plain')) continue
+    try {
+      const blob = await item.getType('text/plain')
+      const text = await blob.slice(0,4*1024*1024).text()
+      if (text.trim()) return {kind:'text',text}
+    } catch { /* Try the next text item. */ }
+  }
   return {kind:'none'}
 }
 async function readBrowserPaste(transfer:DataTransfer,readPicture?:ReadClipboardPicture):ReturnType<SlidesApi['clipboardExternal']> {
@@ -153,7 +192,7 @@ async function readBrowserPaste(transfer:DataTransfer,readPicture?:ReadClipboard
   const text = transfer.getData('text/plain').slice(0, 4 * 1024 * 1024)
   const html = readPicture ? transfer.getData('text/html') : ''
   const images = Array.from(transfer.files).filter(file =>
-    ['image/png', 'image/jpeg', 'image/gif'].includes(file.type),
+    !file.type || isClipboardPictureType(file.type)
   )
   const { marker, markerItem } = await readClipboard(false)
   // The system item provides a current reference; a remembered marker can
@@ -161,12 +200,9 @@ async function readBrowserPaste(transfer:DataTransfer,readPicture?:ReadClipboard
   if (markerItem && marker?.kind === 'slides') return { kind: 'slide' }
   if (markerItem && marker?.kind === 'elements') return { kind: 'internal', elementReference: marker.id }
   for (const image of images) {
-    if (!image.size || image.size > 5 * 1024 * 1024) continue
     try {
-      const bytes = new Uint8Array(await image.arrayBuffer())
-      const mime = sniffImageMime(bytes)
-      const ext = mime === 'image/png' ? 'png' : mime === 'image/jpeg' ? 'jpg' : mime === 'image/gif' ? 'gif' : null
-      if (ext) return { kind: 'image', base64: bytesToBase64(bytes), ext }
+      const picture = await clipboardPicture(image)
+      if (picture) return picture
     } catch { /* Try the next readable format. */ }
   }
   const picture=html&&await readPicture?.(html)
@@ -183,8 +219,8 @@ async function normalizeWebp(base64: string) {
   return normalizePdfGeneratedImage({mime:'image/webp',base64})
 }
 type ImageEdit = {slideIndex:number;url?:string;base64?:string;ext?:string} & (
-  {mode:'insert';xPx:number;yPx:number;wPx:number;hPx:number;fitWidthPx:number} |
-  {mode:'insert';placement:'natural'} |
+  {mode:'insert';name?:string;xPx:number;yPx:number;wPx:number;hPx:number;fitWidthPx:number} |
+  {mode:'insert';name?:string;placement:'natural'} |
   {mode:'replace';sourceId:string;keepSrcRect?:boolean}
 )
 
@@ -216,7 +252,7 @@ function chooseLocalFile(signal: AbortSignal,accept:string): Promise<File | null
 }
 const choosePicture=(signal:AbortSignal)=>chooseLocalFile(signal,'.png,.jpg,.jpeg,.gif,.bmp,.webp,.tif,.tiff')
 
-export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs: Preferences, {fetchImpl = fetch, onChange = () => {}, searchApi, mediaApi, clipboardImageFetcher, skillsApi, pickPicture = choosePicture, confirmImportedChart = () => typeof window !== 'undefined' && window.confirm('Editing this imported chart may remove number formats, trendlines, error bars, and per-point styles. Continue?')}: {fetchImpl?: typeof fetch; onChange?: () => void; searchApi?: {webSearch: (query: string, maxResults?: number) => Promise<Awaited<ReturnType<SlidesApi['webSearch']>>>; imageSearch: (query: string, maxResults?: number) => Promise<Awaited<ReturnType<SlidesApi['imageSearch']>>>}; mediaApi?: {generateImage: SlidesApi['generateImage']; analyzeMedia: SlidesApi['analyzeMedia'];fetchImage?:(url:string)=>Promise<{base64:string;mime:string}|null>}; clipboardImageFetcher?: ClipboardImageFetcher; skillsApi?: Pick<SlidesApi, 'skillsList' | 'skillText'>; pickPicture?: (signal: AbortSignal) => Promise<File|null>; confirmImportedChart?:()=>boolean} = {}) {
+export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs: Preferences, {guest = false, fetchImpl = fetch, onChange = () => {}, onTextClipboardUnavailable, searchApi, mediaApi, clipboardImageFetcher, skillsApi, pickPicture = choosePicture, confirmImportedChart = () => typeof window !== 'undefined' && window.confirm('Editing this imported chart may remove number formats, trendlines, error bars, and per-point styles. Continue?')}: {guest?: boolean; fetchImpl?: typeof fetch; onChange?: () => void; onTextClipboardUnavailable?: (op:'cut'|'copy'|'paste')=>void; searchApi?: {webSearch: (query: string, maxResults?: number) => Promise<Awaited<ReturnType<SlidesApi['webSearch']>>>; imageSearch: (query: string, maxResults?: number) => Promise<Awaited<ReturnType<SlidesApi['imageSearch']>>>}; mediaApi?: {generateImage: SlidesApi['generateImage']; analyzeMedia: SlidesApi['analyzeMedia'];fetchImage?:(url:string)=>Promise<{base64:string;mime:string}|null>}; clipboardImageFetcher?: ClipboardImageFetcher; skillsApi?: Pick<SlidesApi, 'skillsList' | 'skillText'>; pickPicture?: (signal: AbortSignal) => Promise<File|null>; confirmImportedChart?:()=>boolean} = {}) {
   let saveFence:(()=>boolean)|null=null,applyFence:(()=>boolean)|null=null
   let committed:import('../../../../packages/web-contracts/src/api').RevisionRef|null=null
   async function guardedSave(check:()=>boolean,action:()=>Promise<boolean>){
@@ -266,7 +302,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     const source=websitePictureSource(html)
     const captured=session
     if(!source||disposed||opening||!captured||captured.writeProtected)return null
-    const stillCurrent=captureImageTarget(captured)
+    const stillCurrent=captureEditTarget(captured)
     if(!stillCurrent())return null
     const controller=new AbortController()
     controllers.add(controller)
@@ -319,7 +355,20 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     if (!state) return
     for (const handler of historyHandlers) { try { handler(state) } catch { /* renderer listeners cannot change durable results */ } }
   }
-  async function requestPath(path:string,httpMethod:'GET'|'POST'|'PUT',payload?:object,beforeDispatch?:()=>void) {
+  // Both hyperlink endpoints are read-only POSTs. Repeat the identical request inside
+  // its queue slot so edits cannot move the slide generation between attempts.
+  const fetchLinkMetadata: typeof fetch = async (url, init) => {
+    try {
+      const response = await fetchImpl(url, init)
+      if (![502, 503, 504].includes(response.status)) return response
+      void response.body?.cancel().catch(() => {})
+    } catch (error) {
+      if (!(error instanceof TypeError) || init?.signal?.aborted) throw error
+    }
+    return fetchImpl(url, init)
+  }
+
+  async function requestPath(path:string,httpMethod:'GET'|'POST'|'PUT',payload?:object,beforeDispatch?:()=>void,send=fetchImpl) {
     if (disposed) throw hostError('UNAVAILABLE', 'disposed')
     const controller = new AbortController(); controllers.add(controller)
     try {
@@ -335,7 +384,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
         if(path.endsWith('/apply')&&applyFence&&!applyFence())throw hostError('UNAVAILABLE','analysis target changed')
         beforeDispatch?.()
         const proof = csrf
-        const response = await fetchImpl(path, {method:httpMethod,credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{...(payload?{'content-type':'application/json'}:{}),'x-csrf-token':proof!},...(payload?{body:JSON.stringify(payload)}:{})})
+        const response = await send(path, {method:httpMethod,credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{...(payload?{'content-type':'application/json'}:{}),'x-csrf-token':proof!},...(payload?{body:JSON.stringify(payload)}:{})})
         if (response.status === 403 && attempt === 0) { if (csrf === proof) csrf = undefined; continue }
         if (!response.ok) throw hostError(response.status === 401 || response.status === 403 ? 'UNAUTHORIZED' : response.status === 409 ? 'CONFLICT' : 'UNAVAILABLE', 'slides call')
         if (!response.headers.get('content-type')?.includes('application/json')) throw hostError('INVALID_RESPONSE', 'slides call')
@@ -350,7 +399,8 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       if(disposed||current.revision.revision!==revision||current.lease?.editorId!==authority.editorId||
         current.lease.leaseEpoch!==authority.leaseEpoch)throw hostError('CONFLICT','slides unlock')
     }:undefined
-    return requestPath(`/api/v1/files/${fileId}/slides/${method}`,'POST',{revision,generation,...input,editorId:lease?.editorId,leaseEpoch:lease?.leaseEpoch},beforeDispatch)
+    const send = method === 'links' || method === 'run-links' ? fetchLinkMetadata : fetchImpl
+    return requestPath(`/api/v1/files/${fileId}/slides/${method}`,'POST',{revision,generation,...input,editorId:lease?.editorId,leaseEpoch:lease?.leaseEpoch},beforeDispatch,send)
   }
   async function acquireSlot(){
     if (inFlight.count >= 1) await new Promise<void>(resolve => waiting.push(resolve))
@@ -375,6 +425,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       // 先采用代数再唤醒排队读取；写操作仍使用调用时捕获的代数，绝不自动重试。
       if (!readOnly && method !== 'open' && method !== 'unlock-editing' && !disposed && epoch === openEpoch && session === captured && captured?.revision === revision && typeof result?.generation === 'number') {
         captured.generation = result.generation
+        if (typeof result.defaultFont === 'string') captured.defaultFont = result.defaultFont
         if (Array.isArray(result.sections)) sections = result.sections
       }
       return result
@@ -398,7 +449,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     }finally{opening--}
   }
   /** Every body carries the pinned {revision, generation}; a moved head or a stale generation conflicts. */
-  async function applyOps(ops: unknown[], options: Pick<ApplyTxnOp, 'isolation' | 'dryRun'> = {}): Promise<ApplyResponse | null> {
+  async function runTransaction(ops: unknown[], options: Pick<ApplyTxnOp, 'isolation' | 'dryRun'> = {}): Promise<ApplyResponse | null> {
     const current = requireSession()
     // No lease, no mutation: unowned edits never reach the server session.
     // An unconfirmed receipt parks mutations too: the pinned revision may be
@@ -412,7 +463,11 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     emitHistory(raw.history)
     return raw
   }
-  async function fetchSlideInfo(index: number): Promise<SlideInfo> {
+  async function applyOps(ops: unknown[], options: Pick<ApplyTxnOp, 'isolation'> = {}) {
+    const result = await runTransaction(ops, options)
+    return result?.transaction?.applied === false ? null : result
+  }
+  async function fetchPresentationInfo(): Promise<SlideInfo[]> {
     const current = requireSession()
     const {generation, revision} = current
     if (!slideInfo || slideInfo.session !== current || slideInfo.generation !== generation || slideInfo.revision !== revision) {
@@ -420,9 +475,13 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       slideInfo = info
       void info.result.catch(() => { if (slideInfo === info) slideInfo = undefined })
     }
-    const active = slideInfo
-    const info = (await active.result)[index]
-    if (disposed || current !== session || !info) throw hostError('INVALID_RESPONSE','slide presentation settings')
+    const result = await slideInfo.result
+    if (disposed || current !== session) throw hostError('INVALID_RESPONSE','slide presentation settings')
+    return result
+  }
+  async function fetchSlideInfo(index: number): Promise<SlideInfo> {
+    const info = (await fetchPresentationInfo())[index]
+    if (!info) throw hostError('INVALID_RESPONSE','slide presentation settings')
     return info
   }
   async function editRecording(input:({kind:'save'}&SaveRecordingOp)|{kind:'clear';indexes:number[]}) {
@@ -458,6 +517,11 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     const current = requireSession()
     return await call(current.revision, current.generation, 'slides') as {slides: OpenResult['slides']}
   }
+  async function fetchSlideUpdate(changedIndexes: number[], generation: number): Promise<SlideUpdate> {
+    const current = requireSession()
+    const {order,slides} = await call(current.revision, generation, 'slides', {indexes: changedIndexes}) as SlideUpdate
+    return {order,slides}
+  }
   async function readMasterParts(current:Session, width:number) {
     if (recovery || opening || !host.getState(fileId).lease) return null
     return await call(current.revision, current.generation, 'master-parts', {fitWidthPx:width}) as {items:MasterPartItem[]}
@@ -486,6 +550,33 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     const scale = current.size.cx / Math.max(1, fitWidthPx)
     return {x: Math.round(xPx * scale), y: Math.round(yPx * scale), cx: Math.round(wPx * scale), cy: Math.round(hPx * scale)}
   }
+  function newShapeFields(current: Session, input: Omit<AddElementOp, 'slideIndex'>) {
+    const paragraphs = input.paragraphs?.length
+      ? input.paragraphs
+      : input.text ? input.text.split('\n').map(line => ({runs: [{text: line}]})) : undefined
+    return {
+      kind: input.kind,
+      offset: emuBox(current, input.fitWidthPx, input.xPx, input.yPx, input.wPx, input.hPx),
+      ...(paragraphs ? {paragraphs} : {}),
+      ...(input.fillColor ? {fill: input.fillColor} : {}),
+      ...(input.stroke ? {stroke: shapeStrokePatch(input.stroke)} : {}),
+      ...(input.bodyPr ? {bodyPr: input.bodyPr} : {}),
+    }
+  }
+  function transformOp(current: Session, slide: number, fitWidthPx: number, item: EditTransformMultiOp['items'][number]) {
+    const box = emuBox(current, fitWidthPx, item.xPx, item.yPx, item.wPx, item.hPx)
+    return op('setTransform', {
+      target: {slide, el: item.sourceId},
+      rotDeg: item.rotationDeg,
+      ...(item.groupId ? {group: item.groupId, groupLocalBox: box} : {box, resizeTableGrid: true}),
+    })
+  }
+  async function editedTable(raw: ApplyResponse | null, originalId: string) {
+    if (!raw?.changed?.length) return null
+    // Row and merge edits reparse the slide and can assign the table a new canvas ID.
+    const after = raw.transaction?.records?.[0]?.after as {elementId?: string} | undefined
+    return {slide: await fetchSlide(raw.changed[0]!), sourceId: after?.elementId ?? originalId}
+  }
   function createdId(raw:ApplyResponse){const value=raw.created?.[0];return typeof value==='string'?value:value?.id??''}
   async function imageBytes(input:{url?:string;base64?:string;ext?:string}){
     let base64=input.base64, mime=''
@@ -498,7 +589,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       if(!fetched)return null
       base64=fetched.base64;mime=fetched.mime
     }
-    if(!base64||base64.length>SLIDE_IMAGE_LIMIT||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64))return null
+    if(!base64||base64.length>SLIDE_IMAGE_LIMIT||base64.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(base64))return null
     const ext=(input.ext??({ 'image/png':'png','image/jpeg':'jpg','image/gif':'gif'} as Record<string,string>)[mime]??'').toLowerCase().replace(/^jpeg$/,'jpg').replace(/^tiff$/,'tif')
     if(ext==='webp'&&input.base64){
       try {
@@ -513,7 +604,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   function applyImage(input: Extract<ImageEdit, {mode:'replace'}>): ReturnType<SlidesApi['replacePictureUrl']>
   async function applyImage(input: ImageEdit){
     const current=requireSession()
-    const stillCurrent = captureImageTarget(current)
+    const stillCurrent = captureEditTarget(current)
     if (!stillCurrent()) return null
     const image=await imageBytes(input)
     if(!image || image.bytesBase64.length > SLIDE_IMAGE_LIMIT || !stillCurrent())return null
@@ -521,7 +612,8 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       ? {sourceId:input.sourceId,keepSrcRect:input.keepSrcRect}
       : 'placement' in input ? {placement:input.placement}
       : {xPx:input.xPx,yPx:input.yPx,wPx:input.wPx,hPx:input.hPx,fitWidthPx:input.fitWidthPx}
-    const raw=await editPictureMedia(current,{mode:input.mode,slide:input.slideIndex,...image,...target})
+    const raw=await editPictureMedia(current,{mode:input.mode,slide:input.slideIndex,...image,...target,
+      ...(input.mode==='insert' && input.name ? {name:input.name} : {})})
     if(!raw?.slide)return null
     return input.mode==='insert'?{slide:raw.slide,sourceId:createdId(raw)}:raw.slide
   }
@@ -536,7 +628,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     return result
   }
 
-  function captureImageTarget(current: Session) {
+  function captureEditTarget(current: Session) {
     const {revision, generation} = current
     const lease = host.getState(fileId).lease
     return () => {
@@ -553,7 +645,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     const extensions:readonly string[]=input.kind==='video'?VIDEO_EXTS:AUDIO_EXTS
     if(!('base64' in input)||!input.base64||input.base64.length>Math.ceil(WEB_SLIDE_MEDIA_MAX_BYTES/3)*4||!extensions.includes(input.ext))throw mediaInputError()
     const current=requireSession()
-    if(!captureImageTarget(current)())return null
+    if(!captureEditTarget(current)())return null
     const {slideIndex,kind,ext,base64,name,fitWidthPx,centerPx}=input
     const result=await call(current.revision,current.generation,'embedded-media',{slide:slideIndex,kind,ext,bytesBase64:base64,name:name?.slice(0,255),fitWidthPx,centerPx}).catch(error=>{
       if((error as {code?:string}).code==='UNAVAILABLE')throw mediaInputError()
@@ -569,7 +661,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     return {slide:result.slide,sourceId:createdId(result),...(warning?{warning}:{})}
   }
   const insertMedia:SlidesApi['insertMedia']=async (slideIndex,kind,fitWidthPx)=>{
-    const stillCurrent=captureImageTarget(requireSession())
+    const stillCurrent=captureEditTarget(requireSession())
     if(!stillCurrent())return null
     const controller=new AbortController()
     controllers.add(controller)
@@ -588,7 +680,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   const modelError=()=>Error(prefs.language==='en'?'Choose a self-contained GLB file up to 8 MiB.':'请选择不超过 8 MiB 的自包含 GLB 文件。')
   async function editModel3d(method:'model3d-insert'|'model3d-view',input:object){
     const current=requireSession()
-    if(!captureImageTarget(current)())return null
+    if(!captureEditTarget(current)())return null
     const result=await call(current.revision,current.generation,method,input) as ApplyResponse
     if(disposed||session!==current||!result.slide)return null
     current.dirty=result.dirty
@@ -597,7 +689,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     return result
   }
   const pickModel3d:SlidesApi['pickModel3d']=async()=>{
-    const current=requireSession(),stillCurrent=captureImageTarget(current)
+    const current=requireSession(),stillCurrent=captureEditTarget(current)
     if(!stillCurrent())return null
     const controller=new AbortController()
     controllers.add(controller)
@@ -630,7 +722,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   }
 
   async function pickLocalPicture() {
-    const stillCurrent = captureImageTarget(requireSession())
+    const stillCurrent = captureEditTarget(requireSession())
     if (!stillCurrent()) return null
     const controller = new AbortController()
     controllers.add(controller)
@@ -649,10 +741,10 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     } finally { controllers.delete(controller) }
   }
 
-  const addImageBytes: SlidesApi['addImageBytes'] = async input => {
+  async function addImageBytes(input: AddImageBytesOp, minSidePx = MIN_PASTED_PICTURE_PX): ReturnType<SlidesApi['addImageBytes']> {
     let {base64, ext} = input
     const current = requireSession()
-    const stillCurrent = captureImageTarget(current)
+    const stillCurrent = captureEditTarget(current)
     if (!stillCurrent()) return null
     if (!base64 || base64.length > SLIDE_IMAGE_LIMIT) return {error:'unsupported', ext}
     if (ext === 'webp') {
@@ -670,9 +762,17 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     const gif = ext === 'gif' && bytes.length >= 10
       ? {width: bytes[6]! + bytes[7]! * 256, height: bytes[8]! + bytes[9]! * 256}
       : null
-    const frame = pictureFrame({width:current.size.cx, height:current.size.cy}, size ? {width:size.w, height:size.h} : gif ?? input.naturalPx, imageDpiFromBytes(bytes), 96,
-      input.centerPx ? {center:{x:input.centerPx.x/scale,y:input.centerPx.y/scale}} : undefined)
-    return applyImage({mode:'insert', slideIndex:input.slideIndex, fitWidthPx:input.fitWidthPx, base64, ext, xPx:frame.x*scale,yPx:frame.y*scale,wPx:frame.cx*scale,hPx:frame.cy*scale})
+    const frame = pictureFrame(
+      {width: current.size.cx, height: current.size.cy},
+      size ? {width: size.w, height: size.h} : gif ?? input.naturalPx,
+      imageDpiFromBytes(bytes),
+      96,
+      {
+        center: input.centerPx ? {x: input.centerPx.x / scale, y: input.centerPx.y / scale} : undefined,
+        minEmu: Math.round(minSidePx / scale),
+      },
+    )
+    return applyImage({mode:'insert', slideIndex:input.slideIndex, fitWidthPx:input.fitWidthPx, base64, ext, name:input.name, xPx:frame.x*scale,yPx:frame.y*scale,wPx:frame.cx*scale,hPx:frame.cy*scale})
   }
   async function copyClipboard(kind:ClipboardMarker['kind'], input:object) {
     const current=requireSession()
@@ -687,7 +787,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   type ClipboardResult = PasteSlideResult & {generation:number;dirty:boolean;history:HistoryState;sourceIds:string[]}
   async function clipboardEdit(method:'clipboard-paste'|'clipboard-duplicate',input:object):Promise<ClipboardResult|null|undefined> {
     const current=requireSession()
-    if(!captureImageTarget(current)()||current.writeProtected)return undefined
+    if(!captureEditTarget(current)()||current.writeProtected)return undefined
     const result=await call(current.revision,current.generation,method,input).catch(()=>undefined) as ClipboardResult|null|undefined
     if(disposed||session!==current)return undefined
     if(!result)return result
@@ -698,7 +798,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   }
   async function pasteSlideClipboard(index:number,fitWidthPx:number,mode:PasteSlideMode,replace=false):Promise<PasteSlideResult|null> {
     const current=requireSession()
-    const stillCurrent=captureImageTarget(current)
+    const stillCurrent=captureEditTarget(current)
     if(!stillCurrent()||current.writeProtected)return null
     const {marker}=await readClipboard(false)
     if(marker?.kind!=='slides'||!stillCurrent())return null
@@ -708,8 +808,18 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     lastClipboardPaste={session:current,id:marker.id,index,generation:result.generation}
     return {order:result.order,slides:result.slides,index:result.index,count:result.count,sourceIds:result.sourceIds}
   }
-  const slideUpdateFrom = (order: string[], deck: {slides: OpenResult['slides']}) => ({order, slides: deck.slides})
+  async function structuralUpdate(raw: ApplyResponse, order: string[]): Promise<SlideUpdate> {
+    if (!raw.changed?.length) return {order, slides: []}
+    return fetchSlideUpdate(raw.changed, raw.generation)
+  }
   const op = (name: string, fields: Record<string, unknown>) => ({op: name, ...fields})
+
+  async function editSelection(slideIndex: number, sourceIds: string[], change: ReturnType<typeof op>, groupId?: string) {
+    if (!sourceIds.length) return null
+    const ops = sourceIds.map(el => ({...change, target: {slide: slideIndex, el}, ...(groupId ? {group: groupId} : {})}))
+    const raw = await applyOps(ops, {isolation: 'per_op'})
+    return raw?.changed?.length ? fetchSlide(slideIndex) : null
+  }
 
   const deckHandlers = new Set<Parameters<SlidesApi['onDeckChanged']>[0]>()
   async function refreshSavedFontSet(current:Session){
@@ -724,15 +834,16 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     }catch{/* the next renderer refresh can retry font synchronization */}
   }
 
+  const {getTheme,onThemeChanged} = browserEditorTheme(prefs)
   const api = {
     getLanguage: async () => prefs.language === 'en' ? 'en' as const : 'zh' as const,
-    getTheme: async (): Promise<UiTheme> => prefs.theme,
+    getTheme, onThemeChanged,
     ...browserAutoSaveDefault(prefs),
     getAiPanelPrefs: async (): Promise<AiPanelPrefs> => ({side: 'left', fontSize: 'default', customFontSize: 14, spellcheck: true, showAiSidebar: false, showAiAskTrigger: true} as AiPanelPrefs),
     setAiPanelPrefs: async (patch: Partial<AiPanelPrefs>) => ({side: 'left', fontSize: 'default', customFontSize: 14, spellcheck: true, showAiSidebar: false, showAiAskTrigger: true, ...patch} as AiPanelPrefs),
     getAiSettings: async () => ({provider: 'genspark', providers: {}}) as unknown as AiSettings,
     setAiSettings: async () => {},
-    onLanguageChanged: noEvent, onThemeChanged: noEvent,
+    onLanguageChanged: noEvent,
     onAiPanelPrefsChanged: noEvent, onAiSettingsChanged: noEvent,
     onChromePressed: noEvent, onFontsChanged: noEvent, onRenamed: noEvent,
     onMenuCommand(listener:Parameters<SlidesApi['onMenuCommand']>[0]){
@@ -794,7 +905,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async insertImage(slideIndex, fitWidthPx) {
       const picture = await pickLocalPicture()
       if (picture?.base64 && picture.ext==='tif') return applyImage({mode:'insert',placement:'natural',...picture,slideIndex})
-      return picture ? addImageBytes({...picture, slideIndex, fitWidthPx, naturalPx:{width:0,height:0}}) : null
+      return picture ? addImageBytes({...picture, slideIndex, fitWidthPx, naturalPx:{width:0,height:0}}, 0) : null
     },
     insertMedia, addMediaBytes,
     async getMediaData(index,sourceId){
@@ -821,7 +932,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async savePicture({pngBase64,defaultName}) {
       if(!pngBase64.startsWith('iVBORw0KGgo'))return {ok:false,error:text.unavailable}
       const bytes=decodeBrowserBase64(pngBase64)
-      const name=browserFileName(defaultName.replace(/\.png$/i,''),'Picture')+'.png'
+      const name=browserExportStem(defaultName.replace(/\.png$/i,''),'Picture','.png')+'.png'
       downloadBrowserFile(new Blob([bytes],{type:'image/png'}),name)
       return {ok:true,path:name}
     },
@@ -837,8 +948,8 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
           srcs:pngsBase64.map(data=>`data:image/png;base64,${data}`),
           ratio:widthPx/heightPx,layout,notes,orientation,order,frame,
         })
-        const name=pdfName?.replace(/\.pdf$/i,'') ?? state.name.replace(/\.pptx$/i,'')
-        await printInBrowser(html,browserFileName(name,'Presentation'))
+        const name=pdfName ?? state.name.replace(/\.pptx$/i,'')+'.pdf'
+        await printInBrowser(html,browserPdfFileName(name,'Presentation'))
         return {ok:true}
       } catch {
         return {ok:false,error:text.unavailable}
@@ -881,9 +992,22 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
         'Recording stopped at the Web recording limit. You can save this take.',
     },
     getRecentFiles: async () => <string[]>[],
-    setShowFullScreen: async () => {}, nativeClipboard: async () => {},
+    setShowFullScreen: async () => {},
+    async nativeClipboard(op:'cut'|'copy'|'paste') {
+      const current=session
+      if (!current || disposed || opening) return
+      const canEdit=captureEditTarget(current)
+      if (op!=='copy' && (current.writeProtected || !canEdit())) return
+      try {
+        if (op==='paste') await pasteSlideText(canEdit)
+        else if (document.execCommand(op)) setClipboardMarker(null)
+        else onTextClipboardUnavailable?.(op)
+      } catch {
+        if (!disposed && session===current) onTextClipboardUnavailable?.(op)
+      }
+    },
     clipboardExternal:()=>readSystemClipboard(readClipboardPicture),
-    clipboardProbe:async()=>clipboardMarker()!==null||Boolean(globalThis.navigator?.clipboard?.read),
+    clipboardProbe:async()=>clipboardMarker()!==null||Boolean(globalThis.navigator?.clipboard?.read || globalThis.navigator?.clipboard?.readText),
     hasSlideClipboard:async()=>(await readClipboard(false)).marker?.kind==='slides',
     async copySlides({slideIndexes,pngs,cut}) {
       const indexes=[...new Set(slideIndexes)].sort((a,b)=>a-b)
@@ -909,7 +1033,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async pasteElements({slideIndex,fitWidthPx,elementReference}) {
       const current=session
       if(!current)return null
-      const stillCurrent=captureImageTarget(current)
+      const stillCurrent=captureEditTarget(current)
       if(!stillCurrent()||current.writeProtected)return null
       const {marker}=await readClipboard(false)
       if(marker?.kind!=='elements'||(elementReference&&marker.id!==elementReference)||!stillCurrent())return null
@@ -948,18 +1072,30 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       const current = requireSession()
       const ops = mapScriptOpsForWidth(current.size.cx, input)
       if (ops.length === 0) return null
-      const applied = await applyOps(ops)
+      const applied = await runTransaction(ops)
+      if (applied?.transaction?.applied === false) {
+        return {error: applied.transaction.failures?.[0]?.error ?? 'the transaction could not be applied'}
+      }
       if (!applied?.changed?.includes(input.slideIndex)) return null
-      return {slide: await fetchSlide(input.slideIndex)}
+      const notes = (applied.transaction?.records ?? []).flatMap(record =>
+        record.note ? [`${record.elementId ?? record.op.op}: ${record.note}`] : [],
+      )
+      return {slide: await fetchSlide(input.slideIndex), ...(notes.length ? {notes} : {})}
     },
     async applyTxn(input: ApplyTxnOp): Promise<ApplyTxnResult | null> {
-      const raw = await applyOps(input.ops, {isolation:input.isolation,dryRun:input.dryRun})
+      const raw = await runTransaction(input.ops, {isolation:input.isolation,dryRun:input.dryRun})
       if (!raw?.transaction) return null
       const transaction = raw.transaction
       const slides = transaction.applied && !transaction.dryRun ? (await fetchDeck()).slides : undefined
       const records = (transaction.records ?? []).map(record => {
         const page = record.slidePath ? slides?.findIndex(slide => slide.partPath === record.slidePath) ?? -1 : -1
-        return {op:record.op.op,...(page >= 0 ? {target:String(page)} : {}),...(record.created ? {created:record.created} : {})}
+        const target = record.elementId ? `${page}/${record.elementId}` : String(page)
+        return {
+          op: record.op.op,
+          ...(page >= 0 ? {target} : {}),
+          ...(record.note ? {note: record.note} : {}),
+          ...(record.created ? {created: record.created} : {}),
+        }
       })
       return {applied:transaction.applied,...(transaction.dryRun ? {dryRun:true} : {}),...(transaction.plan ? {plan:transaction.plan} : {}),...(transaction.failures ? {failures:transaction.failures} : {}),...(records.length ? {records} : {}),...(slides ? {slides} : {})}
     },
@@ -989,8 +1125,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     async addElement(input: AddElementOp) {
       const current = requireSession()
-      const paragraphs = input.paragraphs ?? (input.text !== undefined ? String(input.text).split('\n').map(line => ({runs: [{text: line}]})) : [])
-      const payload = op('addElement', {target: {slide: input.slideIndex}, kind: input.kind, offset: emuBox(current, input.fitWidthPx, input.xPx, input.yPx, input.wPx, input.hPx), ...(paragraphs.length ? {paragraphs} : {}), ...(input.fillColor ? {fill: input.fillColor} : {}), ...(input.stroke ? {stroke: input.stroke} : {}), ...(input.bodyPr ? {bodyPr: input.bodyPr} : {})})
+      const payload = op('addElement', {target: {slide: input.slideIndex}, ...newShapeFields(current, input)})
       const raw = await applyOps([payload])
       if (!raw?.changed?.length) return null
       return {slide: await fetchSlide(raw.changed[0]!), sourceId: createdId(raw)}
@@ -1000,24 +1135,21 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       if (!raw?.changed?.length) return null
       return await fetchSlide(raw.changed[0]!)
     },
-    async deleteElements(input: DeleteElementsOp) {
-      const ops = input.sourceIds.map(id => op('deleteElement', {target: {slide: input.slideIndex, el: id}}))
-      const raw = await applyOps(ops)
-      if (!raw?.changed?.length) return null
-      return await fetchSlide(raw.changed[0]!)
+    deleteElements(input: DeleteElementsOp) {
+      return editSelection(input.slideIndex, input.sourceIds, op('deleteElement', {}))
     },
     async editTransform(input: EditTransformOp) {
       // Drag previews stay local (each server transaction is an undo step); the release commit lands as one transaction.
       if (input.preview) return null
       const current = requireSession()
-      const payload = op('setTransform', {target: {slide: input.slideIndex, el: input.sourceId}, box: emuBox(current, input.fitWidthPx, input.xPx, input.yPx, input.wPx, input.hPx), rotDeg: input.rotationDeg, ...(input.groupId ? {group: input.groupId} : {})})
+      const payload = transformOp(current, input.slideIndex, input.fitWidthPx, input)
       const raw = await applyOps([payload])
       if (!raw?.changed?.length) return null
       return await fetchSlide(raw.changed[0]!)
     },
     async editTransformMulti(input: EditTransformMultiOp) {
       const current = requireSession()
-      const ops = input.items.map(item => op('setTransform', {target: {slide: input.slideIndex, el: item.sourceId}, box: emuBox(current, input.fitWidthPx, item.xPx, item.yPx, item.wPx, item.hPx), rotDeg: item.rotationDeg, ...(item.groupId ? {group: item.groupId} : {})}))
+      const ops = input.items.map(item => transformOp(current, input.slideIndex, input.fitWidthPx, item))
       const raw = await applyOps(ops)
       if (!raw?.changed?.length) return null
       return await fetchSlide(raw.changed[0]!)
@@ -1032,32 +1164,27 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async addSlide(input: AddSlideOp) {
       const raw = await applyOps([op('duplicateSlide', {target: {slide: input.sourceIndex}, ...(input.clearText ? {clearText: true} : {})})])
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), index: raw.index ?? -1, sections: raw.sections ?? []} as SlideUpdate & {index: number}
+      return {...await structuralUpdate(raw, raw.order), index: raw.index ?? -1, sections: raw.sections ?? []} as SlideUpdate & {index: number}
     },
     async addBlankSlide(input: AddBlankSlideOp) {
-      const raw = await applyOps([op('addBlankSlide', {target: {slide: input.sourceIndex}})])
+      const raw = await applyOps(blankSlideOps(input.sourceIndex, input.before))
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), index: raw.index ?? -1, sections: raw.sections ?? []} as SlideUpdate & {index: number}
+      return {...await structuralUpdate(raw, raw.order), index: raw.index ?? -1, sections: raw.sections ?? []} as SlideUpdate & {index: number}
     },
     async addSlideWithLayout(input: AddSlideWithLayoutOp) {
       const raw = await applyOps([op('addSlideWithLayout', {target: {slide: input.sourceIndex}, layoutPath: input.layoutPath})])
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), index: raw.index ?? -1, sections: raw.sections ?? []} as SlideUpdate & {index: number}
+      return {...await structuralUpdate(raw, raw.order), index: raw.index ?? -1, sections: raw.sections ?? []} as SlideUpdate & {index: number}
     },
     async deleteSlide(slideIndex: number) {
       const raw = await applyOps([op('deleteSlide', {target: {slide: slideIndex}})])
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return slideUpdateFrom(raw.order, deck)
+      return structuralUpdate(raw, raw.order)
     },
     async moveSlide(input: MoveSlideOp) {
       const raw = await applyOps([op('moveSlide', {target: {slide: input.fromIndex}, to: input.toIndex})])
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), sections: raw.sections ?? []}
+      return {...await structuralUpdate(raw, raw.order), sections: raw.sections ?? []}
     },
     async reorderElement(input: ReorderElementOp) {
       const raw = await applyOps([op('reorderElement', {target: {slide: input.slideIndex, el: input.sourceId}, dir: input.dir})])
@@ -1074,27 +1201,18 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       if (!raw?.changed?.length) return null
       return await fetchSlide(raw.changed[0]!)
     },
-    async setElementFont(input: SetElementFontOp) {
-      const font = {...(input.fontFamily !== undefined ? {fontFamily: input.fontFamily} : {}), ...(input.fontSizePt !== undefined ? {fontSizePt: input.fontSizePt} : {}), ...(input.fontSizeStep !== undefined ? {fontSizeStep: input.fontSizeStep} : {}), ...(input.bold !== undefined ? {bold: input.bold} : {}), ...(input.italic !== undefined ? {italic: input.italic} : {}), ...(input.underline !== undefined ? {underline: input.underline} : {}), ...(input.strike !== undefined ? {strike: input.strike} : {}), ...(input.color !== undefined ? {color: input.color} : {})}
-      const raw = await applyOps([op('setFont', {target: {slide: input.slideIndex, el: input.sourceIds[0] ?? ''}, font, ...(input.groupId ? {group: input.groupId} : {})})])
-      if (!raw?.changed?.length) return null
-      return await fetchSlide(raw.changed[0]!)
+    setElementFont(input: SetElementFontOp) {
+      const {slideIndex,sourceIds,groupId,...font} = input
+      return editSelection(slideIndex, sourceIds, op('setFont', {font}), groupId)
     },
-    async setElementParagraphFormat(input: SetElementParagraphFormatOp) {
-      const format: Record<string, unknown> = {}
-      for (const [key, value] of Object.entries(input) as [keyof SetElementParagraphFormatOp, unknown][]) {
-        if (['slideIndex', 'sourceIds', 'groupId'].includes(key)) continue
-        if (value !== undefined) format[key] = value
-      }
-      const raw = await applyOps([op('setParagraphFormat', {target: {slide: input.slideIndex, el: input.sourceIds[0] ?? ''}, format, ...(input.groupId ? {group: input.groupId} : {})})])
-      if (!raw?.changed?.length) return null
-      return await fetchSlide(raw.changed[0]!)
+    setElementParagraphFormat(input: SetElementParagraphFormatOp) {
+      const {slideIndex,sourceIds,groupId,...format} = input
+      return editSelection(slideIndex, sourceIds, op('setParagraphFormat', {format}), groupId)
     },
     async findReplace(input: FindReplaceOp) {
       const raw = await applyOps([op('findReplace', {find: input.find, replace: input.replace, ...(input.matchCase !== undefined ? {matchCase: input.matchCase} : {}), ...(input.firstOnly !== undefined ? {firstOnly: input.firstOnly} : {}), ...(input.slideIndex !== undefined ? {slideIndex: input.slideIndex} : {}), ...(input.elementId !== undefined ? {elementId: input.elementId} : {})})])
-      if (!raw?.changed?.length) return {count: 0, update: null}
-      const deck = await fetchDeck()
-      return {count: raw.changed.length, update: {order: deck.slides.map(slide => slide.partPath ?? ''), slides: deck.slides}}
+      if (!raw?.replacementCount || !raw.changed?.length) return {count: 0, update: null}
+      return {count: raw.replacementCount, update: await fetchSlideUpdate(raw.changed, raw.generation)}
     },
     async setSlideLayout(input: SetSlideLayoutOp) {
       const raw = await applyOps([op('setSlideLayout', {target: {slide: input.slideIndex}, ...(input.layoutPath ? {layout: input.layoutPath} : {})})])
@@ -1109,7 +1227,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     async setNotes(input: SetNotesOp) {
       const raw = await applyOps([op('setNotes', {target: {slide: input.slideIndex}, text: input.text})])
-      return raw !== null && raw.transaction?.applied !== false
+      return raw !== null
     },
     async getNotes(slideIndex: number) {
       const current = session
@@ -1120,9 +1238,14 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       return result.text
     },
     async setTransition(input: SetTransitionOp) {
-      const targets=input.slideIndex===-1?(await fetchDeck()).slides.map((_,index)=>index):[input.slideIndex]
+      const current = requireSession()
+      const generation = current.generation
+      const targets = input.slideIndex === -1
+        ? (await fetchSlideUpdate([], generation)).order.map((_, index) => index)
+        : [input.slideIndex]
+      if (!targets.length || session !== current || current.generation !== generation) return false
       const raw = await applyOps(targets.map(slide=>op('setTransition',{target:{slide},kind:input.kind})))
-      return raw!==null&&raw.transaction?.applied!==false
+      return raw !== null
     },
     async getTransition(slideIndex: number) { return (await fetchSlideInfo(slideIndex)).transition },
     async setSlideHidden(input: SetSlideHiddenOp) {
@@ -1144,30 +1267,29 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async getSections() { return sections },
     async setSections(input: SectionInfo[]) {
       const raw = await applyOps([op('setSections', {sections: input})])
-      return raw && raw.transaction?.applied !== false ? raw.sections ?? sections : null
+      return raw ? raw.sections ?? sections : null
     },
     async addSection(input: AddSectionOp) {
       const raw = await applyOps([op('addSection', {atSlideIndex: input.atSlideIndex, name: input.name})])
-      return raw && raw.transaction?.applied !== false ? raw.sections ?? sections : null
+      return raw ? raw.sections ?? sections : null
     },
     async renameSection(input: RenameSectionOp) {
       const raw = await applyOps([op('renameSection', {id: input.id, name: input.name})])
-      return raw && raw.transaction?.applied !== false ? raw.sections ?? sections : null
+      return raw ? raw.sections ?? sections : null
     },
     async removeSection(input: RemoveSectionOp) {
       const raw = await applyOps([op('removeSection', {id: input.id})])
-      return raw && raw.transaction?.applied !== false ? raw.sections ?? sections : null
+      return raw ? raw.sections ?? sections : null
     },
     async removeSectionSlides(input: RemoveSectionSlidesOp) {
       const raw = await applyOps([op('removeSectionSlides', {id: input.id})])
       if (!raw?.order) return null
-      return {...slideUpdateFrom(raw.order, await fetchDeck()), sections: raw.sections ?? sections}
+      return {...await structuralUpdate(raw, raw.order), sections: raw.sections ?? sections}
     },
     async moveSection(input: MoveSectionOp) {
       const raw = await applyOps([op('moveSection', {id: input.id, dir: input.dir})])
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), sections: raw.sections ?? sections}
+      return {...await structuralUpdate(raw, raw.order), sections: raw.sections ?? sections}
     },
     async undo() {
       const current = session
@@ -1279,17 +1401,13 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     audienceReady: async () => null, audienceNav() {}, presenterSync() {}, presenterInk() {},
     // Format edits, shape styles, and table operations mapped to the server op whitelist.
     async editFill(input) {
-      const fill = typeof input.fill === 'string'
-        ? input.fill
-        : {stops: input.fill.gradient.stops ?? [{pos: 0, color: input.fill.gradient.from}, {pos: 1, color: input.fill.gradient.to}], ...(input.fill.gradient.angleDeg !== undefined ? {angle: input.fill.gradient.angleDeg} : {})}
+      const fill = shapeFillPatch(input.fill)
       const raw = await applyOps([op('setFill', {target: {slide: input.slideIndex, el: input.sourceId}, fill, ...(input.groupId ? {group: input.groupId} : {})})])
       if (!raw?.changed?.length) return null
       return await fetchSlide(raw.changed[0]!)
     },
     async editStroke(input) {
-      const stroke = input.stroke === null
-        ? null
-        : {color: input.stroke.color, widthEmu: Math.max(1, Math.round(input.stroke.widthPt * 12700)), ...(input.stroke.gradient ? {gradient: {stops: input.stroke.gradient.stops, angle: input.stroke.gradient.angleDeg}} : {})}
+      const stroke = shapeStrokePatch(input.stroke)
       const raw = await applyOps([op('setStroke', {target: {slide: input.slideIndex, el: input.sourceId}, stroke, ...(input.groupId ? {group: input.groupId} : {})})])
       if (!raw?.changed?.length) return null
       return await fetchSlide(raw.changed[0]!)
@@ -1297,7 +1415,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async editBackground(input) {
       const current=requireSession()
       if(input.kind==='image'){
-        const stillCurrent=captureImageTarget(current)
+        const stillCurrent=captureEditTarget(current)
         if(!stillCurrent())return null
         let source:{sourceSlide:number}|{bytesBase64:string;ext:string}
         if(input.pick===false)source={sourceSlide:input.sourceSlideIndex??input.slideIndex}
@@ -1309,10 +1427,13 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
         }
         const raw=await editPictureMedia(current,{mode:'background',slide:input.slideIndex,tile:input.mode==='tile',...source})
         if(!raw?.changed?.length)return null
-        const {slides}=await fetchDeck()
-        return {order:slides.map(slide=>slide.partPath??''),slides:raw.changed.map(index=>slides[index]!).filter(Boolean)}
+        return fetchSlideUpdate(raw.changed, raw.generation)
       }
-      const slides = input.slideIndex === -1 ? (await fetchDeck()).slides.map((_, index) => index) : [input.slideIndex]
+      const generation = current.generation
+      const slides = input.slideIndex === -1
+        ? (await fetchSlideUpdate([], generation)).order.map((_, index) => index)
+        : [input.slideIndex]
+      if (!slides.length || session !== current || current.generation !== generation) return null
       const ops = slides.map(slide => input.kind === 'hideGraphics'
         ? op('setBackground', {target: {slide}, kind: 'graphics', hidden: input.hidden})
         : input.kind === 'solid'
@@ -1322,12 +1443,11 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
             : op('setBackground', {target: {slide}, kind: 'reset'}))
       const raw = await applyOps(ops)
       if (!raw?.changed?.length) return null
-      const deck = await fetchDeck()
-      return {order: deck.slides.map(slide => slide.partPath ?? ''), slides: await Promise.all(raw.changed.map(fetchSlide))}
+      return fetchSlideUpdate(raw.changed, raw.generation)
     },
     async editImageFill(input) {
       if(!input.targets.length)return null
-      const current=requireSession(),stillCurrent=captureImageTarget(current)
+      const current=requireSession(),stillCurrent=captureEditTarget(current)
       if(!stillCurrent())return null
       const picked=input.source??await pickLocalPicture()
       const image=picked&&await imageBytes(picked)
@@ -1408,7 +1528,9 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async setAnimations(input){const raw=await applyOps([op('setAnimations',{target:{slide:input.slideIndex},items:input.items})]);if(!raw)return false;onChange();return true},
     async setAdvanceTimes(input) {
       const current = requireSession()
-      const count = (await fetchDeck()).slides.length
+      const generation = current.generation
+      const count = (await fetchSlideUpdate([], generation)).order.length
+      if (session !== current || current.generation !== generation) return false
       const times = input.times.filter(time => Number.isSafeInteger(time.slideIndex) && time.slideIndex >= 0 && time.slideIndex < count)
       if (!times.length) return false
       const raw = await applyOps(times.map(time => op('setAdvanceTime', {target: {slide: time.slideIndex}, ms: time.ms})))
@@ -1420,7 +1542,8 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     async addTable(input) {
       const current = requireSession()
       const box = emuBox(current, input.fitWidthPx, input.xPx, input.yPx, input.wPx, input.hPx)
-      const offset = input.rowHeightEmu ? {...box, cy: input.rows * input.rowHeightEmu} : box
+      const rowHeight = Math.round(input.rowHeightEmu ?? 0)
+      const offset = rowHeight > 0 ? {...box, cy: input.rows * rowHeight} : box
       const raw = await applyOps([op('addTable', {target: {slide: input.slideIndex}, offset, rows: input.rows, cols: input.cols})])
       if (!raw?.changed?.length) return null
       return {slide: await fetchSlide(raw.changed[0]!), sourceId: createdId(raw)}
@@ -1485,13 +1608,11 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     async tableStructure(input) {
       const raw = await applyOps([op('tableStructure', {target: {slide: input.slideIndex, el: input.sourceId}, kind: input.kind, index: input.index, ...(input.before !== undefined ? {before: input.before} : {})})])
-      if (!raw?.changed?.length) return null
-      return {slide: await fetchSlide(raw.changed[0]!), sourceId: createdId(raw) || input.sourceId}
+      return editedTable(raw, input.sourceId)
     },
     async tableMerge(input) {
       const raw = await applyOps([op('tableMerge', {target: {slide: input.slideIndex, el: input.sourceId}, kind: input.kind, row: input.row, col: input.col})])
-      if (!raw?.changed?.length) return null
-      return {slide: await fetchSlide(raw.changed[0]!), sourceId: createdId(raw) || input.sourceId}
+      return editedTable(raw, input.sourceId)
     },
     async setTableColWidth(input) {
       const current = requireSession()
@@ -1530,7 +1651,12 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     async addComment(input) {
       const current = requireSession()
-      const result = await applyOps([op('addComment', {target:{slide:input.slideIndex},author:prefs.authorName?.trim()||'Web User',text:input.text})])
+      const stillCurrent = captureEditTarget(current)
+      if (!stillCurrent()) return null
+      const name = guest ? 'DSH' : (await host.getPreferences()).authorName?.trim() || await host.getAccountName()
+      if (!stillCurrent()) return null
+      const author = name.trim().replace(/\s+/g, ' ').slice(0, 120)
+      const result = await applyOps([op('addComment', {target:{slide:input.slideIndex},author,text:input.text})])
       if (!result?.changed?.includes(input.slideIndex) || session !== current) return null
       return fetchComments(input.slideIndex)
     },
@@ -1544,44 +1670,52 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       const ops = input.slideIndexes.map((slide: number) => op('setHidden', {target: {slide}, hidden: input.hidden}))
       const raw = await applyOps(ops)
       if (!raw?.changed?.length) return null
-      const slides = await Promise.all(raw.changed.map(index => fetchSlide(index)))
-      return {order: raw.order ?? [], slides}
+      return fetchSlideUpdate(raw.changed, raw.generation)
     },
     async deleteSlides(input) {
-      const ops = [...input.slideIndexes].sort((a, b) => b - a).map((slide: number) => op('deleteSlide', {target: {slide}}))
+      const ops = deleteSlideOps(input.slideIndexes)
+      if (!ops.length) return null
+      // Only a selection covering the whole prefix could remove the last remaining page.
+      if (ops[0]!.target.slide === ops.length - 1 && ops[ops.length - 1]!.target.slide === 0) {
+        const current = requireSession()
+        const generation = current.generation
+        const pages = await fetchPresentationInfo()
+        if (session !== current || current.generation !== generation || ops.length >= pages.length) return null
+      }
       const raw = await applyOps(ops)
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), sections: raw.sections ?? []}
+      return {...await structuralUpdate(raw, raw.order), sections: raw.sections ?? []}
     },
     async duplicateSlides(input) {
-      const sorted = [...input.slideIndexes].sort((a, b) => a - b)
-      const ops = sorted.map((slide: number, idx: number) => op('duplicateSlide', {target: {slide: slide + idx}}))
+      const ops = duplicateSlideOps(input.slideIndexes)
+      if (!ops.length) return null
       const raw = await applyOps(ops)
       if (!raw?.order) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), index: (sorted[0] ?? 0) + 1, sections: raw.sections ?? []}
+      return {...await structuralUpdate(raw, raw.order), index: Math.max(...input.slideIndexes) + 1, sections: raw.sections ?? []}
     },
     async moveSlides(input) {
       const current = requireSession()
+      const generation = current.generation
       const indexes = [...new Set(input.slideIndexes)].sort((a, b) => a - b)
       if (!indexes.length || !Number.isSafeInteger(input.insertAt)) return null
-      const count = (await fetchDeck()).slides.length
+      const count = (await fetchPresentationInfo()).length
+      if (changing || session !== current || current.generation !== generation) return null
       if (indexes.some(index => !Number.isSafeInteger(index) || index < 0 || index >= count)) return null
       if (input.insertAt < 0 || input.insertAt > count) return null
       const steps = planSlideMoves(count, indexes, input.insertAt)
       if (!steps.length) return null
       const raw = await applyOps(steps.map(step => op('moveSlide', {target: {slide: step.from}, to: step.to})))
       if (!raw?.order || session !== current) return null
-      const deck = await fetchDeck()
-      return {...slideUpdateFrom(raw.order, deck), sections: raw.sections ?? []}
+      return {...await structuralUpdate(raw, raw.order), sections: raw.sections ?? []}
     },
     insertImageUrl: (input:Parameters<SlidesApi['insertImageUrl']>[0])=>applyImage({mode:'insert',...input}),
     replacePictureUrl: (input:Parameters<SlidesApi['replacePictureUrl']>[0])=>applyImage({mode:'replace',...input}),
     async applyTheme(input) {
       const current = requireSession()
       const {fitWidthPx: _fitWidthPx, ...theme} = input
-      const raw = await applyOps([op('applyTheme', theme)])
+      const raw = await runTransaction([op('applyTheme', theme)])
+      const failure = raw?.transaction?.failures?.[0]
+      if (failure && session === current) return {error: failure.error}
       if (!raw?.changed?.length || session !== current) return null
       return (await fetchDeck()).slides
     },
@@ -1632,11 +1766,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       return (await editMaster(op('setTransform',{target:{el:input.sourceId},box,rotDeg:input.rotationDeg})))?.slide ?? null
     },
     async masterEditFill(input) {
-      const fill = typeof input.fill === 'string' ? input.fill : {
-        stops:input.fill.gradient.stops ?? [{pos:0,color:input.fill.gradient.from},{pos:1,color:input.fill.gradient.to}],
-        ...(input.fill.gradient.path ? {path:input.fill.gradient.path}
-          : input.fill.gradient.radial ? {path:'circle'} : {angle:Math.round((input.fill.gradient.angleDeg ?? 0)*60000)}),
-      }
+      const fill = shapeFillPatch(input.fill)
       return (await editMaster(op('setFill',{target:{el:input.sourceId},fill})))?.slide ?? null
     },
     async masterEditStroke(input) {
@@ -1648,11 +1778,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     async masterAddElement(input) {
       if (!master) return null
-      const offset = emuBox(master.session,input.fitWidthPx,input.xPx,input.yPx,input.wPx,input.hPx)
-      const result = await editMaster(op('addElement', {
-        kind:input.kind, offset, paragraphs:input.paragraphs, fill:input.fillColor, bodyPr:input.bodyPr,
-        ...(input.stroke ? {stroke:{color:input.stroke.color,widthEmu:Math.round(input.stroke.widthPt*12700)}} : {}),
-      }))
+      const result = await editMaster(op('addElement', newShapeFields(master.session, input)))
       return result?.slide && result.sourceId ? {slide:result.slide,sourceId:result.sourceId} : null
     },
     presenterStart: async () => ({audience:false}), presenterSwap: async () => false, presenterEnd: async () => {},
@@ -1684,7 +1810,13 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       const previewUrl = await generatedPreview(result.url)
       return previewUrl ? {...result,previewUrl} : {error: 'The generated image is no longer available.'}
     },
-    saveStyleSidecar: unavailable,
+    async saveStyleSidecar(data){
+      const current=session,authority=current?.authority
+      if(!current||!authority||current.writeProtected||opening||recovery)return {ok:false}
+      try{
+        return await requestPath('/api/v1/files/'+fileId+'/slides/style-sidecar','PUT',{...data,...authority}) as {ok:boolean}
+      }catch{return {ok:false}}
+    },
     async saveStyleTemplate(name,data){try{return await requestPath('/api/v1/ai/style-templates','PUT',{name,...data}) as {ok:boolean;error?:string}}catch{return {ok:false,error:'Style template save failed.'}}},
     async listStyleTemplates(){try{return await requestPath('/api/v1/ai/style-templates','GET') as Array<{name:string;topic:string;createdAt:string}>}catch{return []}},
     async loadStyleTemplate(name){try{return await requestPath('/api/v1/ai/style-templates/load?name='+encodeURIComponent(name),'GET') as Awaited<ReturnType<SlidesApi['loadStyleTemplate']>>}catch{return {ok:false,error:'Style template unavailable.'}}},
@@ -1783,6 +1915,13 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
   }
   return {
     api,readBrowserPaste:(transfer:DataTransfer)=>readBrowserPaste(transfer,readClipboardPicture),guardedSave,guardedApply,waitForSave,getReceipt:()=>committed,getAnalysisGeneration:()=>session?.generation??null,
+    async readPresentationStyle() {
+      if (!session || opening || recovery) return null
+      const {style} = await requestPath('/api/v1/files/'+fileId+'/slides/style-sidecar','GET') as {
+        style: {topic:string; styleSkill:string} | null
+      }
+      return style
+    },
     confirmSave,
     prepareDownload,exportDraftCopy,hasGeneratedName:()=>Boolean(session?.nameCandidate&&session.dirty&&host.getState(fileId).autoNamePending),
     takeover,unlockEditing,
@@ -1790,6 +1929,7 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     isDirty: () => session?.dirty ?? false,
     isWriteProtected: () => session?.writeProtected ?? false,
     videoExportActive: videoFiles.active,
+    pickVideoSaveFile: videoFiles.pickVideoSaveFile,
     cleanRevision: () => !disposed&&!opening&&!changing&&!saveFence&&!applyFence&&!recovery&&!session?.dirty ? session?.revision : undefined,
     dispose() {
       disposed = true

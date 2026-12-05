@@ -35,9 +35,9 @@ const PLAIN_NUMBER = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/
 const GROUPED_NUMBER = /^-?[1-9][0-9]{0,2}(,[0-9]{3})+(\.[0-9]+)?$/
 /** currency symbols accepted as a prefix (v1: $, ¥/￥, €, £); the minus may
  * sit on either side of the symbol ("-$45" and "$-45" both parse) */
-const CURRENCY_PREFIX = /^(-?)([$¥￥€£])\s?(-?[0-9.,]+)$/
+const CURRENCY_PREFIX = /^(-?)([$¥￥€£]\s?)(-?[0-9.,]+)$/
 /** currency words/symbols accepted as a suffix (v1: CNY yuan character, euro, dollar) */
-const CURRENCY_SUFFIX = /^(-?[0-9.,]+)\s?(元|€|\$)$/
+const CURRENCY_SUFFIX = /^(-?[0-9.,]+)(\s?[元€$])$/
 /** percent: numeric part then '%' */
 const PERCENT = /^(-?[0-9.,]+)\s?%$/
 
@@ -47,19 +47,21 @@ const PERCENT = /^(-?[0-9.,]+)\s?%$/
  */
 const MAX_INTEGER_DIGITS = 15
 
-/** '¥' normalizes over the full-width '￥' (same currency, one style pool entry) */
-const CURRENCY_FMT: Record<string, { int: string; dec: string }> = {
-  $: { int: '"$"#,##0', dec: '"$"#,##0.00' },
-  '¥': { int: '"¥"#,##0', dec: '"¥"#,##0.00' },
-  '€': { int: '"€"#,##0', dec: '"€"#,##0.00' },
-  '£': { int: '"£"#,##0', dec: '"£"#,##0.00' },
-  元: { int: '#,##0"元"', dec: '#,##0.00"元"' },
-}
-
 /** digits after the decimal point in the source text (0 = integer) */
 function decimalDigits(text: string): number {
   const dot = text.indexOf('.')
   return dot < 0 ? 0 : text.length - dot - 1
+}
+
+function groupedFormat(text: string): string {
+  const digits = decimalDigits(text)
+  return digits ? `#,##0.${'0'.repeat(digits)}` : '#,##0'
+}
+
+function currencyLiteral(symbol: string): string {
+  // Keep printed spaces, including non-breaking spaces. PDF line breaks and
+  // tabs between the symbol and value render as an ordinary space in Excel.
+  return `"${symbol.replace('￥', '¥').replace(/[^\S\p{Zs}]/gu, ' ')}"`
 }
 
 function significantIntegerDigits(text: string): number {
@@ -102,6 +104,11 @@ function percentFmt(digits: number): string {
  */
 export function parseCellValue(raw: string): ParsedCell {
   const text = raw.trim()
+    .replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, digit => String(digit.charCodeAt(0) - 0x06f0))
+    .replaceAll('٫', '.')
+    .replaceAll('٬', ',')
+    .replaceAll('٪', '%')
   const asText: ParsedText = { kind: 'text', text: raw }
   if (text === '') return asText
 
@@ -114,9 +121,7 @@ export function parseCellValue(raw: string): ParsedCell {
       kind: 'number',
       value: bare.value,
       numFmt: bare.grouped
-        ? text.includes('.')
-          ? '#,##0.00'
-          : '#,##0'
+        ? groupedFormat(text)
         : dec
           ? `0.${'0'.repeat(dec[1]!.length)}`
           : 'General',
@@ -146,11 +151,10 @@ export function parseCellValue(raw: string): ParsedCell {
     if (prefix[1] === '-' && prefix[3]!.startsWith('-')) return asText
     const num = parseBareNumber(prefix[3]!)
     if (num) {
-      const fmt = CURRENCY_FMT[prefix[2] === '￥' ? '¥' : prefix[2]!]!
       return {
         kind: 'number',
         value: prefix[1] === '-' ? -num.value : num.value,
-        numFmt: decimalDigits(prefix[3]!) > 0 ? fmt.dec : fmt.int,
+        numFmt: currencyLiteral(prefix[2]!) + groupedFormat(prefix[3]!),
       }
     }
     return asText
@@ -160,11 +164,10 @@ export function parseCellValue(raw: string): ParsedCell {
   if (suffix) {
     const num = parseBareNumber(suffix[1]!)
     if (num) {
-      const fmt = CURRENCY_FMT[suffix[2]!]!
       return {
         kind: 'number',
         value: num.value,
-        numFmt: decimalDigits(suffix[1]!) > 0 ? fmt.dec : fmt.int,
+        numFmt: groupedFormat(suffix[1]!) + currencyLiteral(suffix[2]!),
       }
     }
     return asText

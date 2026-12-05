@@ -45,9 +45,18 @@ async function testLocalPictures(t,method){
   const canvas=document.createElement('canvas');canvas.width=4;canvas.height=3
   return canvas.toDataURL('image/jpeg').split(',')[1]
  }),'base64')
+ // JPEG markers may have extra 0xff fill bytes before the marker code.
+ const paddedJpeg=Buffer.concat([jpeg.subarray(0,2),Buffer.from([0xff,0xff]),jpeg.subarray(2)])
+ const dimensions=await page.evaluate(async base64=>{
+  const picture=new Image()
+  picture.src='data:image/jpeg;base64,'+base64
+  await picture.decode()
+  return [picture.naturalWidth,picture.naturalHeight]
+ },paddedJpeg.toString('base64'))
+ assert.deepEqual(dimensions,[4,3])
  const fixtures=[
   {name:'photo.PNG',mimeType:'application/octet-stream',buffer:PNG.sync.write(png),extension:/\.png$/},
-  {name:'camera.JPG',mimeType:'',buffer:jpeg,extension:/\.jpe?g$/},
+  {name:'camera.JPG',mimeType:'',buffer:paddedJpeg,extension:/\.jpe?g$/},
   {name:'animation.gif',mimeType:'application/octet-stream',buffer:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64'),extension:/\.gif$/},
  ]
  async function choose(file){
@@ -70,14 +79,14 @@ async function testLocalPictures(t,method){
    assert.ok(route.request().headers()['x-csrf-token'])
    assert.ok(urls.includes(body.url))
    fetched.push(body.url)
-   if(mixed&&body.url===urls[0])await paused
+   if(body.url===urls[0])await paused
    if(body.url===missing)return route.fulfill({status:404})
    const index=fixtures.findIndex(fixture=>body.url.endsWith('/'+fixture.name))
    assert.ok(index>=0)
    await route.fulfill({json:{mime:['image/png','image/jpeg','image/gif'][index],base64:fixtures[index].buffer.toString('base64')}})
   })
   await editor.click()
-  if(mixed)await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.press('ControlOrMeta+End')
   await editor.evaluate((node,{urls,mixed})=>{
    const clipboardData=new DataTransfer()
    const pictures=urls.map(src=>'<img src="'+src+'">').join('')
@@ -88,16 +97,75 @@ async function testLocalPictures(t,method){
    node.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}))
   },{urls,mixed})
   try{
-   if(mixed){
-    await expect.poll(()=>fetched.length).toBe(1)
-    await page.keyboard.press('ControlOrMeta+Home')
-    await page.keyboard.insertText('Typed while the pictures loaded. ')
-   }
+   await expect.poll(()=>fetched.length).toBe(1)
+   await page.keyboard.press('ControlOrMeta+Home')
+   await page.keyboard.insertText('Typed while the pictures loaded. ')
   }finally{resume()}
   await expect(images).toHaveCount(3,{timeout:7000})
-  if(mixed)await page.keyboard.insertText('Continued here. ')
+  await page.keyboard.insertText('Continued here. ')
   assert.deepEqual(fetched,urls)
- }else if(method==='drop'){
+ }else if(method==='ribbon-paste'||method==='paste-special'){
+  const special=method==='paste-special'
+  await page.evaluate(({pictures,special})=>{
+   const items=pictures.map(({type,base64},index)=>{
+    const image=new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type})
+    const flavors={[type]:image}
+    if(special&&index===0)flavors['text/plain']=new Blob(['Alternate clipboard text'],{type:'text/plain'})
+    if(index===0)flavors['text/html']=new Blob(['unreadable'],{type:'text/html'})
+    const item=new ClipboardItem(flavors)
+    if(index===0){
+     const getType=item.getType.bind(item)
+     Object.defineProperty(item,'getType',{value:type=>{
+      if(type==='text/html')throw new DOMException('Representation unavailable','NotFoundError')
+      return getType(type)
+     }})
+    }
+    return item
+   })
+   Object.defineProperty(navigator.clipboard,'read',{configurable:true,value:async()=>items})
+  },{pictures:fixtures.map(({buffer},index)=>({type:['image/png','image/jpeg','image/gif'][index],base64:buffer.toString('base64')})),special})
+  await editor.click()
+  await page.getByRole('button',{name:'Home',exact:true}).click()
+  if(special){
+   const dialog=page.getByRole('dialog',{name:'Paste Special'})
+   async function openPasteSpecial(){
+    await page.getByTestId('ribbon-paste-menu').click()
+    await page.getByRole('menuitem',{name:'Paste Special…'}).click()
+   }
+   await page.evaluate(()=>{
+    const read=navigator.clipboard.read.bind(navigator.clipboard)
+    Object.defineProperty(navigator.clipboard,'read',{configurable:true,value:async()=>{
+     Object.defineProperty(navigator.clipboard,'read',{configurable:true,value:read})
+     await new Promise(resolve=>{window.finishClipboardRead=resolve})
+     return read()
+    }})
+   })
+   await openPasteSpecial()
+   await page.waitForFunction(()=>typeof window.finishClipboardRead==='function')
+   await editor.evaluate(node=>node.editor.commands.setContent('<p>Replacement during clipboard read</p>'))
+   await expect(dialog).toHaveCount(0)
+   await page.evaluate(()=>window.finishClipboardRead())
+   await openPasteSpecial()
+   await dialog.getByText('Unformatted Unicode Text',{exact:true}).click()
+   // Confirm before React has had an opportunity to remove the old dialog.
+   await dialog.getByRole('button',{name:'OK',exact:true}).evaluate(button=>{
+    document.querySelector('.tiptap.doc-page[contenteditable=true]').editor.commands.setContent('<p>Fresh document. ReplacePictures</p>',{emitUpdate:false})
+    button.click()
+   })
+   await expect(dialog).toHaveCount(0)
+   await expect(editor).toHaveText('Fresh document. ReplacePictures')
+   await editor.click()
+   await page.keyboard.press('ControlOrMeta+End')
+   await page.keyboard.press('Control+Shift+ArrowLeft')
+   assert.equal(await page.evaluate(()=>getSelection().toString()),'ReplacePictures')
+   await openPasteSpecial()
+   await dialog.getByText('Picture',{exact:true}).click()
+   await editor.evaluate(node=>node.editor.chain().setTextSelection(1).insertContent('Concurrent edit. ').run())
+   await dialog.getByRole('button',{name:'OK',exact:true}).click()
+  }else{
+   await page.locator('button[aria-label="Paste"]').click()
+  }
+ }else if(method==='drop'||method==='file-paste'){
   const unsupported={name:'masquerading.png',mimeType:'application/octet-stream',buffer:Buffer.from(webp,'base64')}
   const malformed={name:'invalid.png',mimeType:'application/octet-stream',buffer:Buffer.from('not a picture')}
   const transfer=await page.evaluateHandle(files=>{
@@ -105,13 +173,33 @@ async function testLocalPictures(t,method){
    for(const {name,mimeType,data} of files)dt.items.add(new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],name,{type:mimeType}))
    return dt
   },[unsupported,malformed,...fixtures].map(({name,mimeType,buffer})=>({name,mimeType,data:buffer.toString('base64')})))
-  const target=await editor.locator('p').first().boundingBox()
-  assert.ok(target)
-  const event={dataTransfer:transfer,clientX:target.x+4,clientY:target.y+target.height/2}
-  await editor.dispatchEvent('dragover',event)
-  await expect(page.locator('.editor-scroll')).toHaveClass(/image-drop-target/,{timeout:3000})
-  await editor.dispatchEvent('drop',event)
-  await expect(page.locator('.editor-scroll')).not.toHaveClass(/image-drop-target/)
+  if(method==='file-paste'){
+   await editor.click()
+   await page.keyboard.press('ControlOrMeta+End')
+   await page.keyboard.insertText(' ReplacePictures')
+   await page.keyboard.press('Control+Shift+ArrowLeft')
+   assert.equal(await page.evaluate(()=>getSelection().toString()),'ReplacePictures')
+   await editor.evaluate((node,data)=>{
+    const file=Array.from(data.files).find(file=>file.name==='photo.PNG')
+    const read=file.arrayBuffer.bind(file)
+    file.arrayBuffer=()=>new Promise(resolve=>{window.finishPictureRead=()=>resolve(read())})
+    node.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+   },transfer)
+   await page.waitForFunction(()=>typeof window.finishPictureRead==='function')
+   await page.keyboard.press('ControlOrMeta+Home')
+   await page.keyboard.insertText('Typing during paste. ')
+   await page.evaluate(()=>window.finishPictureRead())
+   await expect(images).toHaveCount(3)
+   await page.keyboard.insertText('Still here. ')
+  }else{
+   const target=await editor.locator('p').first().boundingBox()
+   assert.ok(target)
+   const event={dataTransfer:transfer,clientX:target.x+4,clientY:target.y+target.height/2}
+   await editor.dispatchEvent('dragover',event)
+   await expect(page.locator('.editor-scroll')).toHaveClass(/image-drop-target/,{timeout:3000})
+   await editor.dispatchEvent('drop',event)
+   await expect(page.locator('.editor-scroll')).not.toHaveClass(/image-drop-target/)
+  }
   await transfer.dispose()
  }else{
   for(const [index,file] of fixtures.entries()){
@@ -130,6 +218,10 @@ async function testLocalPictures(t,method){
  const parts=await Promise.all(doc.file(/^word\/media\//).map(async part=>({name:part.name,bytes:await part.async('nodebuffer')})))
  assert.equal(parts.length,3)
  for(const fixture of fixtures)assert.ok(parts.some(part=>fixture.extension.test(part.name)&&part.bytes.equals(fixture.buffer)),fixture.name)
+ if(method==='paste'){
+  const xml=await doc.file('word/document.xml').async('string')
+  assert.match(xml.slice(0,xml.indexOf('<w:drawing>')).replace(/<[^>]+>/g,''),/Typed while the pictures loaded\. Continued here\./)
+ }
  if(method==='mixed-paste'){
   const xml=await doc.file('word/document.xml').async('string')
   const before=xml.indexOf('Before the pictures')
@@ -140,11 +232,30 @@ async function testLocalPictures(t,method){
  }
  await page.reload()
  await expect(images).toHaveCount(3,{timeout:18000})
+ if(method==='file-paste'){
+  const xml=await doc.file('word/document.xml').async('string')
+  assert.doesNotMatch(xml,/ReplacePictures/)
+  assert.match(xml.replace(/<[^>]+>/g,''),/Typing during paste\. Still here\./)
+  assert.ok(xml.indexOf('Typing during paste')<xml.indexOf('<w:drawing>'))
+ }
+ if(method==='paste-special'){
+  const xml=await doc.file('word/document.xml').async('string')
+  assert.doesNotMatch(xml,/ReplacePictures/)
+  assert.match(xml.slice(0,xml.indexOf('<w:drawing>')).replace(/<[^>]+>/g,''),/Concurrent edit\. Fresh document\./)
+ }
+ if(['ribbon-paste','paste-special','file-paste'].includes(method)){
+  assert.doesNotMatch(await doc.file('word/document.xml').async('string'),/Alternate clipboard text/)
+  const sources=await images.evaluateAll(nodes=>nodes.map(img=>img.getAttribute('src')))
+  assert.deepEqual(sources.map(src=>Buffer.from(src.split(',')[1],'base64')),fixtures.map(file=>file.buffer))
+ }
  assert.deepEqual(await f.files.readFile(f.alice.token,opened.fileId,opened.revision),original)
 }
 
 test('Word inserts local PNG JPEG and GIF when the browser reports an unknown MIME type',{timeout:65000},t=>testLocalPictures(t,'picker'))
 test('Word drops local PNG JPEG and GIF when the browser reports an unknown MIME type',{timeout:65000},t=>testLocalPictures(t,'drop'))
+test('Word pastes multiple local image files with unknown MIME types in clipboard order',{timeout:65000},t=>testLocalPictures(t,'file-paste'))
+test('Word ribbon Paste inserts all clipboard pictures in order',{timeout:65000},t=>testLocalPictures(t,'ribbon-paste'))
+test('Word Paste Special inserts all clipboard pictures when the picture format is selected',{timeout:65000},t=>testLocalPictures(t,'paste-special'))
 test('Word pastes remote pictures with their original bytes when cross-origin access is denied',{timeout:65000},t=>testLocalPictures(t,'paste'))
 test('Word pastes webpage text and embeds remote pictures in their original order',{timeout:65000},t=>testLocalPictures(t,'mixed-paste'))
 

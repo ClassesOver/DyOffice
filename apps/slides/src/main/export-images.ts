@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { exportImageNames } from '../shared/export-image-names'
+import { exportImageNames } from '@genoffice/electron-utils/export-image-names'
 
 /**
  * File paths for a page-image export, in page order: <baseName>-01.<ext> …

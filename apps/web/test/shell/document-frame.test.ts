@@ -24,13 +24,13 @@ async function load(mime='application/json',body=JSON.stringify({type:'about:bla
 }
 for(const mime of ['application/json','application/problem+json'])test(`${mime} entry failure can retry or close before an editor starts`,async()=>{
  await mount();await load(mime)
- expect(host.querySelector('[role="alert"]')?.textContent).toContain('编辑器加载失败')
+ expect(host.querySelector('[role="alert"]')?.textContent).toContain('文档打开失败')
  expect(await guard()).toBe(true)
  const previous=host.querySelector('iframe')!
  await act(async()=>host.querySelector<HTMLButtonElement>('button')!.click())
  expect(host.querySelector('iframe')).not.toBe(previous)
  const alert=vi.spyOn(window,'alert').mockImplementation(()=>{})
- expect(await guard()).toBe(false);expect(alert).toHaveBeenCalledOnce()
+ expect(await guard()).toBe(false);expect(alert).toHaveBeenCalledWith('“Test.docx”正在加载，请稍候再关闭。')
  await load('text/html','Editor',1)
  const editor=host.querySelector('iframe')!.contentWindow!
  Object.assign(editor,{dyofficeEditorCanClose:vi.fn(async()=>true),dyofficeEditorDispose:vi.fn(async()=>true)})

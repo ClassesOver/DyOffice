@@ -6,7 +6,7 @@
 import type { Rect } from '../geometry'
 import { median, rectArea, rectUnion, verticalOverlapRatio } from '../geometry'
 import type { PdfChar } from '../ir'
-import { isCombiningMark } from '../script'
+import { isCombiningMark, isRtlScript } from '../script'
 
 export interface RawLine {
   /** visible chars in order (whitespace kept for the word layer) */
@@ -97,9 +97,14 @@ function sameLine(open: OpenLine, c: PdfChar): boolean {
   // super/subscripts sit off the baseline but overlap the line box vertically
   const overlaps =
     open.box !== null && rectArea(c.box) > 0 && verticalOverlapRatio(c.box, open.box) >= 0.5
-  if (!onBaseline(open, c) && !overlaps) return false
-  // a hard x regression on the same baseline is a new visual line (or column)
-  return c.originX >= anchor.originX - X_REGRESSION_EMS * Math.max(c.fontSize, anchor.fontSize, 1)
+  const aligned = onBaseline(open, c)
+  if (!aligned && !overlaps) return false
+  const tolerance = X_REGRESSION_EMS * Math.max(c.fontSize, anchor.fontSize, 1)
+  if (c.originX >= anchor.originX - tolerance) return true
+  // PDFium can return a logical-order RTL run with an embedded LTR number.
+  // Crossing either end of the number moves backwards by its full width.
+  return aligned && c.textObjId !== undefined && c.textObjId === anchor.textObjId &&
+    (isRtlScript(anchor.script) || isRtlScript(c.script))
 }
 
 /** Group clustered chars into visual lines. Whitespace stays inside its line. */
