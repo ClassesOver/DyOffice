@@ -174,6 +174,22 @@ export function registerFileRoutes(app: FastifyInstance, files: FileService, ses
     })
     api.post('/api/v1/files/:id/assistant-chat',{bodyLimit:1024*1024,schema:{params,querystring:emptyQuery,body:chatBodySchema}},
       request=>files.syncAssistantChat(token(request),(request.params as {id:string}).id,request.body as Parameters<typeof files.syncAssistantChat>[2]))
+    const chatSequence={type:'string',pattern:'^(?:0|[1-9][0-9]{0,9})$'}
+    api.post<{Params:{id:string;turnId:string};Querystring:{thread:string;seq:string}}>('/api/v1/files/:id/assistant-chat/:turnId/complete',{
+      bodyLimit:48000,
+      schema:{
+        params:{type:'object',additionalProperties:false,required:['id','turnId'],properties:{id,turnId:id}},
+        querystring:{type:'object',additionalProperties:false,required:['thread','seq'],properties:{thread:chatSequence,seq:chatSequence}},
+      },
+    },async(request,reply)=>{
+      if(contentType(request.headers['content-type'])!=='application/octet-stream')throw authError(415)
+      if(!Buffer.isBuffer(request.body)||request.body.length%2!==0)throw authError(400)
+      const thread=Number(request.query.thread),seq=Number(request.query.seq)
+      await files.syncAssistantChat(token(request),request.params.id,{thread,updates:[{
+        turnId:request.params.turnId,role:'assistant',state:'done',seq,text:request.body.toString('utf16le'),
+      }]},'complete-existing')
+      return reply.code(204).send()
+    })
     api.get('/api/v1/files/:id', { schema: { params, querystring: emptyQuery } }, request => files.openFile(token(request), (request.params as { id: string }).id))
     api.post<{Params:{id:string};Body:{revision:string;password:string;editorId?:string}}>('/api/v1/files/:id/docx/unlock', {bodyLimit:4096,schema:{params,querystring:emptyQuery,body:{
       type:'object',additionalProperties:false,required:['revision','password'],properties:{revision:id,editorId:id,password:{type:'string',minLength:1,maxLength:255}},

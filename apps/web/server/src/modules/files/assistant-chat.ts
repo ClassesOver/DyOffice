@@ -4,14 +4,14 @@ import { uuidSchema } from './http-schema.ts'
 import { loadFile, runFileTransaction, scope, uuid } from './queries.ts'
 
 type Attachment = {name:string;ext:string;sizeBytes:number}
-type Message = {turnId:string;role:'user'|'assistant';sender?:'dsh';text:string;state:'streaming'|'done'|'failed';seq:number;attachments?:Attachment[]}
+type Message = {turnId:string;role:'user'|'assistant';sender?:'dsh';text?:string;state:'streaming'|'done'|'failed';seq:number;attachments?:Attachment[]}
 type Request = {after?:number;updates?:Message[];thread?:number|null;newThread?:boolean}
 const sequence={type:'integer',minimum:0,maximum:2147483647}
 const maxAttachmentBytes=50*1024*1024
 export const chatBodySchema={type:'object',additionalProperties:false,properties:{
   thread:{type:['integer','null'],minimum:0,maximum:2147483647},newThread:{type:'boolean'},
   after:{type:'integer',minimum:0,maximum:Number.MAX_SAFE_INTEGER},
-  updates:{type:'array',maxItems:8,items:{type:'object',additionalProperties:false,required:['turnId','role','text','state','seq'],properties:{
+  updates:{type:'array',maxItems:8,items:{type:'object',additionalProperties:false,required:['turnId','role','state','seq'],properties:{
     turnId:uuidSchema,role:{enum:['user','assistant']},sender:{const:'dsh'},text:{type:'string',maxLength:24000},
     state:{enum:['streaming','done','failed']},seq:sequence,
     attachments:{type:'array',maxItems:20,items:{type:'object',additionalProperties:false,required:['name','ext','sizeBytes'],properties:{
@@ -24,17 +24,19 @@ const own='deployment_id=$1 AND owner_id=$2 AND file_id=$3'
 
 // Keep one row per visible message rather than retaining every streaming token.
 // The file-row lock orders acknowledgements, and also fences trash and permanent purge.
-export function syncFileAssistantChat(tx:PrincipalTransactions,token:string,fileId:string,{after=0,updates=[],thread,newThread=false}:Request){
+export function syncFileAssistantChat(tx:PrincipalTransactions,token:string,fileId:string,{after=0,updates=[],thread,newThread=false}:Request,mode?:'complete-existing'){
   const id=uuid(fileId)
   if(!Number.isSafeInteger(after)||after<0||!Array.isArray(updates)||updates.length>8)throw authError(400)
   if(thread!=null && (!Number.isSafeInteger(thread)||thread<0||thread>2147483647))throw authError(400)
   if((newThread && (thread==null||updates.length)) || (thread===null && updates.length))throw authError(400)
   for(const m of updates){
     uuid(m.turnId)
+    // A closing tab can mark an existing reply interrupted without resending its body.
+    const interruption=thread!=null&&m.role==='assistant'&&m.state==='failed'&&m.text===undefined
     if(!['assistant','user'].includes(m.role)||!['streaming','done','failed'].includes(m.state)||
       m.sender!==undefined&&(m.role!=='user'||m.sender!=='dsh')||
       !Number.isSafeInteger(m.seq)||m.seq<0||m.seq>2147483647||
-      typeof m.text!=='string'||m.text.length>24000||m.text.includes('\0'))throw authError(400)
+      !interruption&&(typeof m.text!=='string'||m.text.length>24000||m.text.includes('\0')))throw authError(400)
     if(m.attachments!==undefined&&(m.role!=='user'||m.state!=='done'||!Array.isArray(m.attachments)||m.attachments.length>20||
       m.attachments.some(a=>!a||Object.keys(a).some(key=>!['name','ext','sizeBytes'].includes(key))||
         typeof a.name!=='string'||!a.name.length||a.name.length>255||a.name.includes('\0')||
@@ -64,13 +66,14 @@ export function syncFileAssistantChat(tx:PrincipalTransactions,token:string,file
         const args=[...turn,m.role]
         if(previous && (previous.seq>=m.seq||previous.state!=='streaming'))continue
         if(previous){
-          await c.query('UPDATE file_assistant_messages SET body=$6,state=$7,seq=$8,changed=$9 WHERE '+own+' AND turn_id=$4 AND role=$5',[...args,m.text,m.state,m.seq,++high])
-        }else{
+          await c.query('UPDATE file_assistant_messages SET body=COALESCE($6,body),state=$7,seq=$8,changed=$9 WHERE '+own+' AND turn_id=$4 AND role=$5',[...args,m.text??null,m.state,m.seq,++high])
+        }else if(m.text!==undefined&&mode!=='complete-existing'){
           if(++count>2048)throw authError(413)
           await c.query('INSERT INTO file_assistant_messages(deployment_id,owner_id,file_id,turn_id,role,body,state,seq,position,changed,sender,attachments,thread) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12)',[...args,m.text,m.state,m.seq,++high,m.sender??null,JSON.stringify(m.attachments??[]),writeThread])
         }
       }
     }
+    if(mode==='complete-existing')return {thread:activeThread,cursor:after,hasMore:false,messages:[]}
     // Untagged clients stay on the original transcript. A cooperating client
     // always reads the active thread, from its first page when the binding changes.
     const readThread=thread===undefined?0:activeThread

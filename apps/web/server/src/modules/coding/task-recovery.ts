@@ -35,6 +35,9 @@ function readContinuation(value:unknown,task:ReturnType<typeof taskInput>,curren
     (checkpoint.chatTurnId!==undefined&&!isChatTurnId(checkpoint.chatTurnId))||
     (checkpoint.consumedChatTurnIds!==undefined&&(!Array.isArray(checkpoint.consumedChatTurnIds)||!checkpoint.consumedChatTurnIds.every(isChatTurnId)))||
     !Array.isArray(checkpoint.messages)||checkpoint.messages.length>256||!Number.isSafeInteger(checkpoint.userIndex)||
+    (checkpoint.chatUserAnchors!==undefined&&(!Array.isArray(checkpoint.chatUserAnchors)||checkpoint.chatUserAnchors.length>checkpoint.messages.length||
+      checkpoint.chatUserAnchors.some(anchor=>!Array.isArray(anchor)||anchor.length!==2||!Number.isSafeInteger(anchor[0])||
+        checkpoint.messages[anchor[0]]?.role!=='user'||!isChatTurnId(anchor[1]))))||
     !Number.isSafeInteger(checkpoint.turns)||checkpoint.turns<0||!Array.isArray(checkpoint.executedCalls)||
     checkpoint.executedCalls.some(call=>typeof call?.name!=='string'||typeof call.ok!=='boolean')||
     checkpoint.messages.some(message=>message?.role==='user'?typeof message.text!=='string'||message.images!==undefined:
@@ -105,7 +108,7 @@ export function createCodingTaskRecovery(turns:TurnRunner,identity:(token:string
           return flushing
         }
         const publisher=store&&setInterval(()=>void flush(),EVENT_FLUSH_MS)
-        publisher&&publisher.unref()
+        publisher?.unref()
         const publish=(event:TaskEvent)=>{if(store&&buffered.length<64)buffered.push(event)}
         try {
           entry.controller.signal.throwIfAborted()
