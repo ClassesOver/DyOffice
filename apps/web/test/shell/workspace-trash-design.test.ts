@@ -83,11 +83,17 @@ test('trash page renders one server page, honest metadata and local search witho
  expect(paths.at(-1)).toBe('/api/v1/workspace/files?view=trash&limit=10&offset=10')
 })
 test('permanent deletion is confirmed once, uses real purge API and reports deferred reclamation honestly',async()=>{
- let writes=0;const request=vi.fn(async(path:string,method?:string)=>{if(method==='POST'){writes++;expect(path).toBe('/api/v1/files/file-a/purge');return {state:'pending'}}return {files:[row],total:1}})
+ let writes=0,reads=0
+ const request=vi.fn(async(path:string,method?:string)=>{
+  if(method==='POST'){writes++;expect(path).toBe('/api/v1/files/file-a/purge');return {state:'pending'}}
+  reads++
+  // The workspace list excludes files as soon as their purge starts.
+  return writes?{files:[],total:0}:{files:[row],total:1}
+ })
  await mount(request);await act(async()=>button('永久删除').click());expect(writes).toBe(0)
  expect(document.body.textContent).toContain('无法恢复')
  await act(async()=>button('确认永久删除').click())
- expect(writes).toBe(1);expect(document.body.textContent).toContain('后台回收')
+ expect(writes).toBe(1);expect(reads).toBe(2);expect(document.body.textContent).toContain('后台回收')
  expect(document.querySelector('[data-row-key="file-a"]')).toBeNull()
 })
 test('unknown purge preserves the row and blocks repeat writes and close until reloading',async()=>{
