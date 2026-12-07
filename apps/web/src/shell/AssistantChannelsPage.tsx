@@ -4,6 +4,7 @@ import type {ChannelSnapshot} from '../../../../packages/browser-host/src/assist
 import {defaultDshTokenExpiryMinutes,dshTokenExpiryOptions} from '../../../../packages/web-contracts/src/assistant-channel'
 import {channelBase as base,type ChannelEntry,type WorkspaceRequest} from './background-workspace'
 import {NativeSettingsDialog} from './NativeSettingsDialog'
+import {startVisiblePolling} from './visible-polling'
 import './background-workspace.css'
 
 export function AssistantChannelsPage({request,onOpenDocument,initialChannelId}:{request:WorkspaceRequest;onOpenDocument:(fileId:string,channelId:string)=>Promise<void>;initialChannelId?:string}){
@@ -41,9 +42,15 @@ export function AssistantChannelsPage({request,onOpenDocument,initialChannelId}:
  useEffect(()=>{
   setSnapshot(null);setFileId('');setDshToken(null);setCopied(false);setAllowCreate(false);setHistoryOpen(false)
   if(!selected)return
-  void refresh(selected).catch(()=>{if(alive.current&&currentRequest.current===request)setError('频道暂时无法加载，请刷新重试。')})
-  const timer=setInterval(()=>{if(document.visibilityState==='visible')void refresh(selected).catch(()=>{})},5000)
-  return()=>{clearInterval(timer);sequence.current++}
+  let initial=true
+  const stop=startVisiblePolling(async()=>{
+   const first=initial
+   initial=false
+   try{await refresh(selected)}catch{
+    if(first&&alive.current&&currentRequest.current===request&&currentSelected.current===selected)setError('频道暂时无法加载，请刷新重试。')
+   }
+  },5000,{immediate:true})
+  return()=>{stop();sequence.current++}
  },[selected,request])
  useEffect(()=>{if(dshToken?.fromHistory)tokenInput.current?.focus()},[dshToken])
  useEffect(()=>{if(mobileDetail&&snapshot&&window.matchMedia('(max-width:640px)').matches){channelDetail.current?.focus();channelDetail.current?.scrollIntoView?.({block:'start'})}},[mobileDetail,snapshot?.conversationId])

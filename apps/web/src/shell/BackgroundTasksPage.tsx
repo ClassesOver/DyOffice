@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {channelBase as base,backgroundTaskLabels as labels,type BackgroundTask,type WorkspaceRequest} from './background-workspace'
+import {startVisiblePolling} from './visible-polling'
 import './background-workspace.css'
 export function BackgroundTasksPage({request,onOpenDocument,onOpenChannel}:{request:WorkspaceRequest;onOpenDocument:(fileId:string,channelId:string)=>Promise<void>;onOpenChannel:(id:string)=>void}){
  const [items,setItems]=useState<BackgroundTask[]>([]),[cursor,setCursor]=useState<string|null>(null),[detail,setDetail]=useState<BackgroundTask|null>(null)
@@ -36,14 +37,10 @@ export function BackgroundTasksPage({request,onOpenDocument,onOpenChannel}:{requ
  useEffect(()=>{alive.current=true;selected.current=null;loadedPages.current=1;setDetail(null);setItems([]);setBusy(false);setCursor(null);setLoaded(false);setLoading(true);setError('');void load().catch(()=>{if(alive.current&&currentRequest.current===request)setError('后台任务暂时无法加载。')});return()=>{alive.current=false}},[request])
  useEffect(()=>{
   if(busy||!items.some(t=>['queued','running','waiting_peer','cancel_requested'].includes(t.state)))return
-  // A slow refresh must finish before the next timer tick can supersede it.
-  let polling=false
-  const timer=setInterval(()=>{
-   if(polling||document.visibilityState!=='visible')return
-   polling=true
-   void load().then(()=>selected.current?read(selected.current):undefined).catch(()=>{}).finally(()=>{polling=false})
+  return startVisiblePolling(async()=>{
+   await load()
+   if(selected.current)await read(selected.current)
   },3000)
-  return()=>clearInterval(timer)
  },[items,request,busy])
  useEffect(()=>{if(detail?.taskId){detailElement.current?.focus();detailElement.current?.scrollIntoView?.({block:'start'})}},[detail?.taskId])
  const visibleItems=items.filter(t=>filter==='all'||t.state===filter)
