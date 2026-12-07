@@ -4,19 +4,13 @@ import type {PdfComparisonReply,PdfComparisonTask} from './pdf-comparison.worker
 import type {ExportImagesRequest} from '../../../pdf/src/shared/ipc'
 import {browserFileName, downloadBrowserFile} from './browser-download'
 
-// Retain the engine asset for this viewer. Each file still gets its own worker
-// so the PDFium heap can be released as soon as the extraction finishes.
-let comparisonEngine:Promise<Blob>|undefined
-function loadComparisonEngine(signal?:AbortSignal):Promise<Blob>{
-  comparisonEngine??=fetch(wasmUrl,{signal:signal??null}).then(response=>{
-    if(!response.ok)throw Error('PDF comparison engine could not load.')
-    return response.blob()
-  }).catch(error=>{
-    comparisonEngine=undefined
-    throw error
-  })
-  return comparisonEngine
-}
+import {createPdfComparisonEngine} from './pdf-comparison-engine'
+
+const loadComparisonEngine = createPdfComparisonEngine(async signal => {
+  const response = await fetch(wasmUrl, {signal: signal ?? null})
+  if (!response.ok) throw Error('PDF comparison engine could not load.')
+  return response.blob()
+})
 
 export async function readPdfComparisonPages(bytes: Uint8Array, password?: string, signal?: AbortSignal): Promise<string[]> {
   if (!bytes.length || bytes.length > 64 * 1024 * 1024) throw new Error('PDF exceeds the comparison size limit.')
