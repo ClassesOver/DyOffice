@@ -6,7 +6,7 @@ export function BackgroundTasksPage({request,onOpenDocument,onOpenChannel}:{requ
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[filter,setFilter]=useState('all')
  const [loading,setLoading]=useState(true),[loaded,setLoaded]=useState(false)
  const detailElement=useRef<HTMLElement>(null),returnFocus=useRef<HTMLButtonElement|null>(null)
- const alive=useRef(true),selected=useRef<string|null>(null),currentRequest=useRef(request),loadedPages=useRef(1),loadSequence=useRef(0)
+ const alive=useRef(true),selected=useRef<string|null>(null),currentRequest=useRef(request),loadedPages=useRef(1),loadSequence=useRef(0),detailSequence=useRef(0)
  currentRequest.current=request
  const load=async(after?:string)=>{
   if(!alive.current||currentRequest.current!==request)return
@@ -25,9 +25,12 @@ export function BackgroundTasksPage({request,onOpenDocument,onOpenChannel}:{requ
   }finally{if(alive.current&&currentRequest.current===request&&stamp===loadSequence.current)setLoading(false)}
  }
  const read=async(id:string)=>{
+  if(!alive.current||currentRequest.current!==request||selected.current!==id)return
+  const stamp=++detailSequence.current
+  const isCurrent=()=>alive.current&&currentRequest.current===request&&selected.current===id&&stamp===detailSequence.current
   let task:BackgroundTask
-  try{task=await request<BackgroundTask>(base+'/background-tasks/'+encodeURIComponent(id))}catch(error){if(alive.current&&currentRequest.current===request&&selected.current===id)setDetail(null);throw error}
-  if(alive.current&&currentRequest.current===request&&selected.current===id)setDetail(task)
+  try{task=await request<BackgroundTask>(base+'/background-tasks/'+encodeURIComponent(id))}catch(error){if(isCurrent())setDetail(null);throw error}
+  if(isCurrent())setDetail(task)
  }
  const perform=async(work:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError('');try{await work()}catch{if(alive.current&&currentRequest.current===request)setError('任务操作未完成，请刷新后核对。')}finally{if(alive.current&&currentRequest.current===request)setBusy(false)}}
  useEffect(()=>{alive.current=true;selected.current=null;loadedPages.current=1;setDetail(null);setItems([]);setBusy(false);setCursor(null);setLoaded(false);setLoading(true);setError('');void load().catch(()=>{if(alive.current&&currentRequest.current===request)setError('后台任务暂时无法加载。')});return()=>{alive.current=false}},[request])

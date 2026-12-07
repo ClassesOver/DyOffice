@@ -35,3 +35,41 @@ test.each([false,true])('background task polling waits for a slow request and ca
   host.remove();visibility.mockRestore();vi.unstubAllGlobals();vi.useRealTimers()
  }
 })
+
+test.each([false,true])('newer task detail survives late poll completion or rejection (%s)',async reject=>{
+ vi.useFakeTimers()
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+ const visibility=vi.spyOn(document,'visibilityState','get').mockReturnValue('visible')
+ const host=document.createElement('div');document.body.append(host)
+ const root=createRoot(host)
+ let listReads=0,detailReads=0,complete:(()=>void)|undefined
+ const request=vi.fn(async(path:string)=>{
+  if(path.endsWith('/background-tasks'))return page(++listReads<3?'running':'succeeded')
+  if(path.endsWith('/background-tasks/task')){
+   if(++detailReads===1)return task
+   if(detailReads===2)return new Promise((resolve,fail)=>{
+    complete=()=>{if(reject)fail(Error('late read failure'));else resolve(task)}
+   })
+   return {...task,state:'succeeded',summary:'Verified result: 42'}
+  }
+  throw Error('Unexpected path: '+path)
+ })
+ try{
+  await act(async()=>root.render(h(BackgroundTasksPage,{request:request as never,onOpenDocument:async()=>{},onOpenChannel:()=>{}})))
+  const button=(label:string)=>Array.from(host.querySelectorAll('button')).find(node=>node.textContent===label)!
+  const detail=()=>host.querySelector('.background-task-detail')
+  await act(async()=>button('查看结果').click())
+  expect(detail()?.querySelector('h3')?.textContent).toContain('执行中')
+  await act(async()=>vi.advanceTimersByTimeAsync(3000))
+  expect(detailReads).toBe(2)
+  await act(async()=>button('刷新').click())
+  expect(detailReads).toBe(3)
+  expect(detail()?.textContent).toContain('Verified result: 42')
+  await act(async()=>complete?.())
+  expect(detail()?.querySelector('h3')?.textContent).toContain('已完成')
+  expect(detail()?.textContent).toContain('Verified result: 42')
+ }finally{
+  await act(async()=>root.unmount())
+  host.remove();visibility.mockRestore();vi.unstubAllGlobals();vi.useRealTimers()
+ }
+})
