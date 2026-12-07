@@ -33,7 +33,13 @@ export function BackgroundTasksPage({request,onOpenDocument,onOpenChannel}:{requ
  useEffect(()=>{alive.current=true;selected.current=null;loadedPages.current=1;setDetail(null);setItems([]);setBusy(false);setCursor(null);setLoaded(false);setLoading(true);setError('');void load().catch(()=>{if(alive.current&&currentRequest.current===request)setError('后台任务暂时无法加载。')});return()=>{alive.current=false}},[request])
  useEffect(()=>{
   if(busy||!items.some(t=>['queued','running','waiting_peer','cancel_requested'].includes(t.state)))return
-  const timer=setInterval(()=>{if(document.visibilityState==='visible')void load().then(()=>selected.current?read(selected.current):undefined).catch(()=>{})},3000)
+  // A slow refresh must finish before the next timer tick can supersede it.
+  let polling=false
+  const timer=setInterval(()=>{
+   if(polling||document.visibilityState!=='visible')return
+   polling=true
+   void load().then(()=>selected.current?read(selected.current):undefined).catch(()=>{}).finally(()=>{polling=false})
+  },3000)
   return()=>clearInterval(timer)
  },[items,request,busy])
  useEffect(()=>{if(detail?.taskId){detailElement.current?.focus();detailElement.current?.scrollIntoView?.({block:'start'})}},[detail?.taskId])
