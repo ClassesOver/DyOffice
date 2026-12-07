@@ -73,7 +73,8 @@ export function WorkspaceTrash({request,onClose,onChanged,presentation='dialog',
      :targets.length>1
       ?`已永久删除 ${removed.size} 个文件。${deferred?`其中 ${deferred} 个文件的存储空间正在后台回收。`:''}`
       :deferred?`「${name}」已不可恢复，存储空间正在后台回收。`:`已永久删除「${name}」。`)
-    if(!unknown&&remaining>0){
+    // The cached count can be stale even when the local list is empty.
+    if(!unknown){
      try{
       const refreshed=await readPage(nextPage)
       if(mounted.current){

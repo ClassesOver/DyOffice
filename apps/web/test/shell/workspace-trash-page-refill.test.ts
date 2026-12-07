@@ -45,3 +45,18 @@ for(const action of ['restore','purge'] as const){
   expect(offsets).toEqual([0,10,10,0]);expect(writes).toEqual([`/api/v1/files/file-10/${action}`])
  })
 }
+
+for(const action of ['restore','purge'] as const){
+ test(`${action} reloads the trash when another device replaced the only visible file`,async()=>{
+  let rows=[file(0)],reads=0,writes=0
+  await mount((async(path:string,method?:string)=>{
+   if(method==='POST'){writes++;rows=[file(1)];return action==='purge'?{state:'purged'}:undefined}
+   reads++;return {files:rows,total:rows.length}
+  }) as SettingsRequest)
+  await mutate('file-0',action)
+  expect(document.querySelector('[data-row-key="file-0"]')).toBeNull()
+  expect(document.querySelector('[data-row-key="file-1"]')).not.toBeNull()
+  expect(reads).toBe(2)
+  expect(writes).toBe(1)
+ })
+}
