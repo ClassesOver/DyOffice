@@ -73,3 +73,46 @@ test.each([false,true])('newer task detail survives late poll completion or reje
   host.remove();visibility.mockRestore();vi.unstubAllGlobals();vi.useRealTimers()
  }
 })
+
+test.each(['recover','close','not found','retry fails'])('selected result survives a transient final detail failure (%s)',async outcome=>{
+ vi.useFakeTimers()
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+ const visibility=vi.spyOn(document,'visibilityState','get').mockReturnValue('visible')
+ const host=document.createElement('div');document.body.append(host)
+ const root=createRoot(host)
+ let listReads=0,detailReads=0
+ const request=vi.fn(async(path:string)=>{
+  if(path.endsWith('/background-tasks'))return page(++listReads===1?'running':'succeeded')
+  if(path.endsWith('/background-tasks/task')){
+   if(++detailReads===1)return task
+   if(detailReads===2&&outcome==='not found')throw Object.assign(Error('not found'),{status:404})
+   if(detailReads===2||outcome==='retry fails')throw Object.assign(Error('transient read failure'),{status:503})
+   return {...task,state:'succeeded',summary:'Verified result: 42'}
+  }
+  throw Error('Unexpected path: '+path)
+ })
+ try{
+  await act(async()=>root.render(h(BackgroundTasksPage,{request:request as never,onOpenDocument:async()=>{},onOpenChannel:()=>{}})))
+  const button=(label:string)=>Array.from(host.querySelectorAll('button')).find(node=>node.textContent===label)!
+  const detail=()=>host.querySelector('.background-task-detail')
+  await act(async()=>button('查看结果').click())
+  await act(async()=>vi.advanceTimersByTimeAsync(3000))
+  expect(host.querySelector('.background-state')?.getAttribute('data-state')).toBe('succeeded')
+  if(outcome==='not found')expect(detail()).toBeNull()
+  else expect(detail()?.textContent).toContain('正在重试')
+  if(outcome==='close')await act(async()=>button('关闭详情').click())
+  await act(async()=>vi.advanceTimersByTimeAsync(6000))
+  expect(listReads).toBe(2)
+  expect(detailReads).toBe(outcome==='close'||outcome==='not found'?2:3)
+  if(outcome==='recover'){
+   expect(detail()?.querySelector('h3')?.textContent).toContain('已完成')
+   expect(detail()?.textContent).toContain('Verified result: 42')
+   expect(detail()?.textContent).not.toContain('正在重试')
+  }else if(outcome==='retry fails'){
+   expect(detail()?.textContent).toContain('请点击刷新')
+  }else expect(detail()).toBeNull()
+ }finally{
+  await act(async()=>root.unmount())
+  host.remove();visibility.mockRestore();vi.unstubAllGlobals();vi.useRealTimers()
+ }
+})
