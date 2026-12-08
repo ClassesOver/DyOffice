@@ -41,6 +41,19 @@ async function newImageName(directory: FileSystemDirectoryHandle, name: string, 
   throw new Error(language === 'zh' ? '同名图片过多，请选择其他文件夹。' : 'Too many files share this name. Choose another folder.')
 }
 
+// A suffix can also be another export's original name. Use one lock for all
+// folder writes in this origin, not one per requested name. Rendering and
+// choosing the folder stay outside the lock.
+let localImageWrite: Promise<unknown> = Promise.resolve()
+async function serializeImageWrite(write: () => Promise<void>): Promise<void> {
+  const locks = globalThis.navigator?.locks
+  if (locks) return locks.request('dyoffice:write-page-image-folder', write)
+  // Browsers without Web Locks can only coordinate writers in this context.
+  const next = localImageWrite.then(write)
+  localImageWrite = next.catch(() => {})
+  return next
+}
+
 export async function writePageImageFolder(
   directory: FileSystemDirectoryHandle,
   names: readonly string[],
@@ -51,19 +64,21 @@ export async function writePageImageFolder(
   let saved = 0, writingName: string | undefined
   try {
     for await (const {name,image} of namedPageImages(names,pages,language)) {
-      writingName = await newImageName(directory,name,checkAccess,language)
-      checkAccess()
-      const file = await directory.getFileHandle(writingName, {create:true})
-      const stream = await file.createWritable()
-      try {
+      await serializeImageWrite(async () => {
+        writingName = await newImageName(directory,name,checkAccess,language)
         checkAccess()
-        await stream.write(image)
-        checkAccess()
-        await stream.close()
-      } catch (error) {
-        await stream.abort().catch(() => {})
-        throw error
-      }
+        const file = await directory.getFileHandle(writingName, {create:true})
+        const stream = await file.createWritable()
+        try {
+          checkAccess()
+          await stream.write(image)
+          checkAccess()
+          await stream.close()
+        } catch (error) {
+          await stream.abort().catch(() => {})
+          throw error
+        }
+      })
       saved++
       writingName = undefined
     }
@@ -76,3 +91,4 @@ export async function writePageImageFolder(
   }
   return directory.name
 }
+

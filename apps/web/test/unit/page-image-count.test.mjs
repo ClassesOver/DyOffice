@@ -73,3 +73,77 @@ test('folder lookup failure does not authorize a write',async()=>{
  await assert.rejects(writePageImageFolder(directory,['Quarterly-p2.png'],image(),()=>{},'en'),/Saved 0 \/ 1.*Permission lost/)
  assert.deepEqual(writable,[])
 })
+
+
+test('parallel folder exports preserve both payloads through the lock and stream close',async()=>{
+ const property=Object.getOwnPropertyDescriptor(globalThis,'navigator')
+ const lockNames=[]
+ let tail=Promise.resolve()
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:{request(name,write){
+  lockNames.push(name)
+  const result=tail.then(write)
+  tail=result.catch(()=>{})
+  return result
+ }}}})
+ try{
+  const original='Quarterly-p2.png',second='Quarterly (2)-p2.png',third='Quarterly (3)-p2.png'
+  const {directory,files}=directoryWith([[original,'original']])
+  const read=directory.getFileHandle.bind(directory)
+  let began,release
+  const firstWriting=new Promise(resolve=>{began=resolve})
+  const closeAllowed=new Promise(resolve=>{release=resolve})
+  let writers=0
+  const probed=[]
+  directory.getFileHandle=async(name,options)=>{
+   if(!options?.create){probed.push(name);return read(name,options)}
+   const handle=await read(name,options)
+   const writable=handle.createWritable.bind(handle)
+   handle.createWritable=async()=>{
+    const stream=await writable()
+    if(++writers===1){
+     const close=stream.close.bind(stream)
+     stream.close=async()=>{began();await closeAllowed;await close()}
+    }
+    return stream
+   }
+   return handle
+  }
+  const a=writePageImageFolder(directory,[original],image('A'),()=>{},'en')
+  await firstWriting
+  const b=writePageImageFolder(directory,[original],image('B'),()=>{},'en')
+  await new Promise(resolve=>setImmediate(resolve))
+  const probesBeforeClose=[...probed]
+  release()
+  await Promise.all([a,b])
+  assert.deepEqual(probesBeforeClose,[original,second])
+  assert.deepEqual([...files],[[original,'original'],[second,'A'],[third,'B']])
+  assert.equal(lockNames.length,2)
+  assert.equal(lockNames[0],lockNames[1])
+ }finally{
+  if(property)Object.defineProperty(globalThis,'navigator',property)
+  else delete globalThis.navigator
+ }
+})
+
+test('a failed folder write releases the queue for a later export',async()=>{
+ const {directory,files}=directoryWith([['Quarterly-p2.png','original']])
+ const read=directory.getFileHandle.bind(directory)
+ let first=true
+ directory.getFileHandle=async(name,options)=>{
+  const handle=await read(name,options)
+  if(!options?.create||!first)return handle
+  first=false
+  return {async createWritable(){return {
+   async write(){throw new Error('disk full')},
+   async abort(){},
+  }}}
+ }
+ const [failed,next]=await Promise.allSettled([
+  writePageImageFolder(directory,['Quarterly-p2.png'],image('A'),()=>{},'en'),
+  writePageImageFolder(directory,['Quarterly-p2.png'],image('B'),()=>{},'en'),
+ ])
+ assert.equal(failed.status,'rejected')
+ assert.match(failed.reason.message,/disk full/)
+ assert.equal(next.status,'fulfilled')
+ assert.deepEqual([...files],[['Quarterly-p2.png','original'],['Quarterly (2)-p2.png','B']])
+})
