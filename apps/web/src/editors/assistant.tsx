@@ -132,7 +132,9 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
         else if(!channel!.snapshot())setState('failed')
       })
       let active=true
-      void initialConnection!.then(ok=>{if(active)setState(ok&&channel!.connected()&&!channel!.error()?'connected':'failed')})
+      // The initial attempt may have failed before a successful manual retry.
+      // On remount, read the live channel state rather than the old result.
+      void initialConnection!.then(()=>{if(active)setState(channel!.connected()&&!channel!.error()?'connected':'failed')})
       return()=>{active=false;unsubscribe()}
     },[])
     if(state==='connected')return null
