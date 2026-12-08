@@ -40,12 +40,13 @@ export function BackgroundTasksPage({request,onOpenDocument,onOpenChannel}:{requ
    }catch(error){
     if(!isCurrent())return
     const status=(error as {status?:number}|null)?.status
-    if(status===401||status===403||status===404){
+    // Only recognized temporary failures can keep previously authorized details visible.
+    const transient=status===408||status===429||(typeof status==='number'&&status>=500&&status<=599)
+    if(!transient){
      selected.current=null;setDetail(null);setDetailNotice('')
      throw error
     }
-    const transient=status===undefined||status===408||status===429||status>=500
-    if(!retryFinal||attempt>0||!transient){
+    if(!retryFinal||attempt>0){
      setDetailNotice('任务详情暂未更新，请点击刷新重试。')
      throw error
     }
