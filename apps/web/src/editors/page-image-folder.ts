@@ -1,3 +1,5 @@
+import {fitExportStem} from '../../../../packages/ui/src/export-image-names'
+
 export function imageDirectoryPicker(stage: Window) {
   const browser = stage as Window & {
     showDirectoryPicker?: (options: {mode: 'readwrite'}) => Promise<FileSystemDirectoryHandle>
@@ -20,6 +22,25 @@ export async function* namedPageImages<T>(
   if (count !== names.length) throw mismatch()
 }
 
+/** Probe without creating or truncating an existing entry. */
+async function newImageName(directory: FileSystemDirectoryHandle, name: string, checkAccess: () => void, language: 'en' | 'zh') {
+  const ending = /(?:-p?\d+)?\.[^.]+$/i.exec(name)?.[0] ?? ''
+  const stem = name.slice(0, name.length - ending.length)
+  for (let copy = 1; copy <= 1000; copy++) {
+    checkAccess()
+    const suffix = ` (${copy})${ending}`
+    const candidate = copy === 1 ? name : fitExportStem(stem, suffix) + suffix
+    try {
+      await directory.getFileHandle(candidate)
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'NotFoundError') return candidate
+      if (!(error instanceof DOMException) || error.name !== 'TypeMismatchError') throw error
+      // A directory of the same name also occupies the name.
+    }
+  }
+  throw new Error(language === 'zh' ? '同名图片过多，请选择其他文件夹。' : 'Too many files share this name. Choose another folder.')
+}
+
 export async function writePageImageFolder(
   directory: FileSystemDirectoryHandle,
   names: readonly string[],
@@ -27,11 +48,12 @@ export async function writePageImageFolder(
   checkAccess: () => void,
   language: 'en' | 'zh',
 ): Promise<string> {
-  let saved = 0
+  let saved = 0, writingName: string | undefined
   try {
     for await (const {name,image} of namedPageImages(names,pages,language)) {
+      writingName = await newImageName(directory,name,checkAccess,language)
       checkAccess()
-      const file = await directory.getFileHandle(name, {create:true})
+      const file = await directory.getFileHandle(writingName, {create:true})
       const stream = await file.createWritable()
       try {
         checkAccess()
@@ -43,10 +65,11 @@ export async function writePageImageFolder(
         throw error
       }
       saved++
+      writingName = undefined
     }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    const name = names[saved]
+    const name = writingName ?? names[saved]
     throw new Error(language === 'zh'
       ? `已保存 ${saved} / ${names.length} 张图片到 ${directory.name}。${name ? name+'：' : ''}${reason}`
       : `Saved ${saved} / ${names.length} images to ${directory.name}. ${name ? name+': ' : ''}${reason}`)

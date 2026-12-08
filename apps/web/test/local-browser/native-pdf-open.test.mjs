@@ -1032,7 +1032,7 @@ for(const embedded of [false,true])test('native Web PDF Save As recovers the sam
  await expect(persistence).toHaveAttribute('data-dirty','true')
 })
 
-test('native Web PDF saves numbered PNG and JPEG pages directly to a folder and retries partial writes',{skip:!directory,timeout:65000},async t=>{
+test('native Web PDF saves numbered images to a folder without replacing existing files, including after partial writes',{skip:!directory,timeout:65000},async t=>{
  let app
  const server=createServer((req,res)=>app.routing(req,res))
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
@@ -1063,9 +1063,9 @@ test('native Web PDF saves numbered PNG and JPEG pages directly to a folder and 
    const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures',{create:true})
    if(window.folderMode!=='fail')return dir
    return {name:dir.name,async getFileHandle(name,options){
-    window.folderEvents.push('write '+name)
+    if(options?.create)window.folderEvents.push('write '+name)
     const file=await dir.getFileHandle(name,options)
-    if(name!=='Quarterly-p2.png')return file
+    if(!options?.create||name!=='Quarterly (2)-p2.png')return file
     return {async createWritable(){
      const stream=await file.createWritable()
      return {async write(blob){await stream.write(blob);throw Error('Disk full')},abort:()=>stream.abort(),close:()=>stream.close()}
@@ -1106,22 +1106,29 @@ test('native Web PDF saves numbered PNG and JPEG pages directly to a folder and 
  await saveFolder('PNG','fail')
  const exportNotice=page.getByRole('status').filter({hasText:'images to Pictures'})
  const ocrNotice=page.getByRole('status').filter({hasText:'Recognizing scanned pages'})
- await expect(exportNotice).toContainText('Saved 1 / 2 images to Pictures. Quarterly-p2.png: Disk full',{timeout:20000})
+ await expect(exportNotice).toContainText('Saved 1 / 2 images to Pictures. Quarterly (2)-p2.png: Disk full',{timeout:20000})
  await expect(ocrNotice).toBeVisible()
  const [savedBox,ocrBox]=await Promise.all([exportNotice.boundingBox(),ocrNotice.boundingBox()])
  assert.ok(savedBox.y+savedBox.height<=ocrBox.y || ocrBox.y+ocrBox.height<=savedBox.y,'Both notices must be readable at the same time')
  await exportNotice.getByRole('button',{name:'OK',exact:true}).click()
  await expect(ocrNotice).toBeVisible()
- assert.deepEqual(await page.evaluate(()=>window.folderEvents),['encode 150x300','write Quarterly-p1.png','encode 300x150','write Quarterly-p2.png'])
+ assert.deepEqual(await page.evaluate(()=>window.folderEvents),['encode 150x300','write Quarterly-p1.png','encode 300x150','write Quarterly (2)-p2.png'])
  const portrait=PNG.sync.read(await readImage('Quarterly-p1.png'))
  assert.deepEqual([portrait.width,portrait.height],[150,300])
  assert.deepEqual([...portrait.data.subarray(0,4)],[255,0,0,255])
  assert.equal((await readImage('Quarterly-p2.png')).toString(),'existing page')
+ // The failed attempt may have reserved an empty new entry. Seed it explicitly so the next chosen name is deterministic.
+ await page.evaluate(async()=>{
+  const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
+  await dir.getFileHandle('Quarterly (2)-p2.png',{create:true})
+ })
  for(const [label,ext] of [['PNG','png'],['JPEG','jpg']]){
   await saveFolder(label,'save')
   await expect(exportNotice).toContainText('Saved 2 images to Pictures')
-  const images=await Promise.all([1,2].map(page=>readImage(`Quarterly-p${page}.${ext}`)))
+  const images=await Promise.all((ext==='png'?['Quarterly (2)-p1.png','Quarterly (3)-p2.png']:['Quarterly-p1.jpg','Quarterly-p2.jpg']).map(readImage))
   if(ext==='png'){
+   assert.equal((await readImage('Quarterly-p2.png')).toString(),'existing page')
+   assert.deepEqual(await readImage('Quarterly-p1.png'),images[0])
    const blue=PNG.sync.read(images[1])
    assert.deepEqual([blue.width,blue.height],[300,150])
    assert.deepEqual([...blue.data.subarray(0,4)],[0,0,255,255])
