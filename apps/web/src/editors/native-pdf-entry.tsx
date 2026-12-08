@@ -640,6 +640,7 @@ async function mount(){
   },
   waitForSave:()=>editor?.waitForSave?.(),
   save:()=>editor?.saveForClose()??Promise.resolve(false),
+  flushAssistant:()=>assistant?.flushCompletedReplies(),confirmAssistantUnsaved:()=>window.confirm('助手回复尚未确认保存。继续关闭可能丢失回复；取消可保留页签稍后重试。仍要关闭？'),
   release:async()=>{},cleanup,
   confirm:()=>window.confirm('PDF 有未保存修改。保存并关闭？'),
   notify:()=>window.alert('PDF 保存尚未完成，请在文档中核对保存结果。'),

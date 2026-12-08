@@ -170,6 +170,17 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     for(const notify of listeners)notify()
     void refresh()
   }
+  function hasPendingReply(){
+    for(const view of pending)for(const message of view.outbox.values()){
+      if(message.role==='assistant'&&message.state!=='streaming')return true
+    }
+    return false
+  }
+  async function flushCompletedReplies(){
+    if(closed||!hasPendingReply())return true
+    await refresh()
+    return !closed&&!hasPendingReply()
+  }
   function dispose(){
     if(!closed&&!verifyBeforeWrite&&postOnClose){
       for(const view of pending){
@@ -198,5 +209,5 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
   const unbind=bindFileChat(transport,start)
   void refresh()
   return {resume,reset,orderOf,viewKey:()=>current.key,onThreadChange(listener:()=>void){threadListeners.add(listener);return ()=>{threadListeners.delete(listener)}},read:()=>remote,subscribe:(listener:()=>void)=>{listeners.add(listener);return ()=>{listeners.delete(listener)}},
-    dispose}
+    flushCompletedReplies,dispose}
 }

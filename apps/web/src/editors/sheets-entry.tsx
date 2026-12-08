@@ -350,7 +350,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   const beforeUnload = (event: BeforeUnloadEvent) => { if (closeState().dirty||closeState().blocked) { event.preventDefault(); event.returnValue='' } }
   window.addEventListener('beforeunload',beforeUnload)
   const cleanup=()=>{if(disposed)return;closeHandoff();unregisterAnalysis?.();analysisTarget.dispose();disposed=true;copyLifetime.abort();workbookImages?.dispose();assistant?.dispose();realtime.dispose();changed=()=>{};window.removeEventListener('beforeunload',beforeUnload);stop();unsubscribe();root.unmount();bridge.dispose()}
-  const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:()=>editor?.waitForSave()??bridge.waitForSave(),save:()=>editor?.saveAndWait()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;container.inert=value;if(!value)changed()},confirm:()=>window.confirm('工作簿有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>window.alert('保存仍在进行或结果待确认，请先在工作簿中核对后再关闭。')})
+  const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:()=>editor?.waitForSave()??bridge.waitForSave(),save:()=>editor?.saveAndWait()??Promise.resolve(false),flushAssistant:()=>assistant?.flushCompletedReplies(),confirmAssistantUnsaved:()=>window.confirm('助手回复尚未确认保存。继续关闭可能丢失回复；取消可保留页签稍后重试。仍要关闭？'),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;container.inert=value;if(!value)changed()},confirm:()=>window.confirm('工作簿有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>window.alert('保存仍在进行或结果待确认，请先在工作簿中核对后再关闭。')})
   return {save:()=>editor?.saveAndWait()??Promise.resolve(false),canClose:lifecycle.canClose,dispose:lifecycle.dispose,unload(){void host.releaseLease(fileId,true).catch(()=>{});cleanup()}}
 }
 async function bootstrap() {
@@ -359,7 +359,7 @@ async function bootstrap() {
   installEditorCloseLifecycle(window,{canClose:async()=>false,dispose:async()=>false})
   try {
     const mounted=await mountSheetsEditor(host,document.getElementById('root')!,fileId)
-    installEditorCloseLifecycle(window,{canClose:mounted.canClose,dispose:async()=>{const closed=await mounted.dispose();if(closed)host.dispose();return closed}})
+    installEditorCloseLifecycle(window,{canClose:mounted.canClose,dispose:async(interactive)=>{const closed=await mounted.dispose(interactive);if(closed)host.dispose();return closed}})
     window.addEventListener('pagehide',()=>{mounted.unload();host.dispose()},{once:true})
   } catch(error){await host.releaseLease(fileId).catch(()=>{});host.dispose();installEditorCloseLifecycle(window,{canClose:async()=>true,dispose:async()=>true});throw error}
 }

@@ -165,4 +165,36 @@ test('desktop and mobile continue the same Office thread, including after New ch
   assert.deepEqual({desktop:await visible(pc),phone:await visible(phone),history},
     {desktop:expected,phone:expected,history:expected})
  })
+
+ await t.test('in-app PDF close waits for the assistant reply to persist',async()=>{
+  const doneRequest=Promise.withResolvers(),releaseWrite=Promise.withResolvers()
+  const holdReply=async route=>{
+   const {updates}=route.request().postDataJSON()
+   if(updates?.some(m=>m.role==='assistant'&&m.state==='done'&&m.text===finalText)){
+    doneRequest.resolve()
+    await releaseWrite.promise
+   }
+   await route.continue()
+  }
+  await phone.page.route(chatUrl,holdReply)
+  try{
+   await phone.panel.getByRole('textbox',{name:'消息'}).fill(closePrompt)
+   await phone.panel.getByRole('button',{name:'发送',exact:true}).click()
+   await doneRequest.promise
+   await expect(phone.panel.locator('.ai-msg-assistant').last()).toContainText('🌐END')
+   await phone.page.evaluate(()=>{
+    window.__closeReceipt='pending'
+    void window.dyofficeEditorDispose(true).then(result=>{window.__closeReceipt=String(result)})
+   })
+   assert.equal(await phone.page.evaluate(()=>window.__closeReceipt),'pending')
+   assert.notEqual((await persisted()).text,finalText)
+   releaseWrite.resolve()
+   await expect.poll(()=>phone.page.evaluate(()=>window.__closeReceipt)).toBe('true')
+   assert.equal((await persisted()).text,finalText)
+  }finally{
+   releaseWrite.resolve()
+   await phone.page.unroute(chatUrl,holdReply)
+  }
+ })
+
 })
