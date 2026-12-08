@@ -123,10 +123,20 @@ export async function resolveEntrySnapshot<T extends {id:string}>(snapshot:Entry
    if(entry.id!==id)throw Error('File identity mismatch')
    entries.push(entry)
   }
-  catch(error){if((error as {status?:number})?.status===401||(error as {code?:string})?.code==='stale_session')throw error;failed++}
+  catch(error){
+   const status=(error as {status?:number})?.status
+   if(status===401||(error as {code?:string})?.code==='stale_session')throw error
+   // Keep a detached window's URL intact so the startup retry can reopen this
+   // exact document instead of reloading Home after a temporary outage.
+   if(retryUnavailableRoute&&id===route&&status===503){
+    throw new Error('文档暂时无法打开。请点击重试，重新打开同一文档。',{cause:error})
+   }
+   failed++
+  }
  }
  const surviving=entries.map(entry=>entry.id)
  const selected=surviving.includes(active)?active:'home'
  const split=recoverSplit(snapshot.split,surviving,selected)
  return {entries,active:selected,pinned:(snapshot.pinned??[]).filter(id=>surviving.includes(id)),failed,...(split?{split}:{})}
 }
+

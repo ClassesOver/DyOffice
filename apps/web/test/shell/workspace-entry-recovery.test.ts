@@ -148,7 +148,6 @@ test('restoring a split accepts Home on the right of the active document',async(
 
 test.each([
  {status:503,allow:true,repeat:false,calls:2,selected:id},
- {status:503,allow:true,repeat:true,calls:2,selected:'home'},
  {status:503,allow:false,repeat:false,calls:1,selected:'home'},
  {status:403,allow:true,repeat:false,calls:1,selected:'home'},
  {status:404,allow:true,repeat:false,calls:1,selected:'home'},
@@ -181,6 +180,34 @@ test('retry stops if the authenticated session changes before the second read',a
   const check=expect(resolveEntrySnapshot({ids:[],active:'home'},id,read,{retryUnavailableRoute:true})).rejects.toBe(stale)
   await vi.advanceTimersByTimeAsync(1000)
   await check
+  expect(read.mock.calls).toEqual([[id],[id]])
+ }finally{vi.useRealTimers()}
+})
+
+
+test('a detached target still unavailable after retry rejects before navigation can discard its route',async()=>{
+ const {resolveEntrySnapshot}=await import('../../src/shell/workspace-entry-recovery')
+ vi.useFakeTimers()
+ try{
+  const unavailable=Object.assign(Error('unavailable'),{status:503})
+  const read=vi.fn().mockRejectedValueOnce(unavailable).mockRejectedValueOnce(unavailable).mockResolvedValue({id})
+  const restore=()=>resolveEntrySnapshot({ids:[],active:'home'},id,read,{retryUnavailableRoute:true})
+  const first=expect(restore()).rejects.toThrow(/暂时|temporarily/i)
+  await Promise.all([first,vi.advanceTimersByTimeAsync(1000)])
+  const afterReload=await restore()
+  expect(afterReload.active).toBe(id)
+  expect(read.mock.calls).toEqual([[id],[id],[id]])
+ }finally{vi.useRealTimers()}
+})
+
+test('a detached target that becomes inaccessible on retry still falls back to Home',async()=>{
+ const {resolveEntrySnapshot}=await import('../../src/shell/workspace-entry-recovery')
+ vi.useFakeTimers()
+ try{
+  const read=vi.fn().mockRejectedValueOnce({status:503}).mockRejectedValueOnce({status:403})
+  const pending=resolveEntrySnapshot({ids:[],active:'home'},id,read,{retryUnavailableRoute:true})
+  await vi.advanceTimersByTimeAsync(1000)
+  expect((await pending).active).toBe('home')
   expect(read.mock.calls).toEqual([[id],[id]])
  }finally{vi.useRealTimers()}
 })
