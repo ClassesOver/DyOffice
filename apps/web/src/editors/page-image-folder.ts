@@ -91,4 +91,3 @@ export async function writePageImageFolder(
   }
   return directory.name
 }
-
