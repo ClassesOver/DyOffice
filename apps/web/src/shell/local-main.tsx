@@ -439,7 +439,7 @@ async function restore(){
   if(!restoreSession)entryRecovery.clear()
   const allowLast=canCheckpointWorkspace&&!restoringHash&&!entryUrl.search
   const snapshot=detached||!restoreSession?undefined:entryRecovery.read(allowLast)
-  const restored=await resolveEntrySnapshot(snapshot??{ids:[],active:'home'},parseEntryHash(restoringHash),async id=>resolvedDocument(capabilities,id,await bound.request(`/api/v1/files/${encodeURIComponent(id)}`)))
+  const restored=await resolveEntrySnapshot(snapshot??{ids:[],active:'home'},parseEntryHash(restoringHash),async id=>resolvedDocument(capabilities,id,await bound.request(`/api/v1/files/${encodeURIComponent(id)}`)),{retryUnavailableRoute:detached})
   const pinned=detached&&entryUrl.searchParams.get('pinned')==='1'?[restored.active]:restored.pinned
   documentTabs.restoreEntries(restored.entries,restored.active,pinned,restored.split)
   entryRecoveryNotice=restored.failed?'部分文档入口无法恢复，请从最近文件重新打开。未保存内容不会由入口恢复。':''
