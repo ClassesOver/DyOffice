@@ -98,10 +98,10 @@ test('an existing file-thread migration at version 75 upgrades without replaying
   })
   const migrations = await loadMigrations()
   await pool.query('CREATE TABLE identity_migrations(version integer PRIMARY KEY,sha256 text NOT NULL)')
-  for (const migration of migrations.filter(m => m.version <= 74 || m.version === 78)) {
+  // Seed the real v75 schema and migration history, without applying later SQL.
+  for (const migration of migrations.filter(m => m.version <= 75)) {
     await pool.query(migration.sql)
-    await pool.query('INSERT INTO identity_migrations VALUES($1,$2)',
-      [migration.version === 78 ? 75 : migration.version, migration.digest])
+    await pool.query('INSERT INTO identity_migrations VALUES($1,$2)', [migration.version, migration.digest])
   }
   const db = createIdentityStore(pool)
   await db.migrate()
