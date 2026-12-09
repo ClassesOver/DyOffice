@@ -1234,12 +1234,15 @@ test('native Word exports unsaved mixed-paper pages as numbered PNGs', {timeout:
   await page.addInitScript(() => {
     window.showDirectoryPicker = async options => {
       window.folderPick = [options.mode, navigator.userActivation.isActive]
+      window.pickedMode = window.folderMode
       if (window.folderMode === 'cancel') throw new DOMException('Cancelled', 'AbortError')
       const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures', {create:true})
-      if (window.folderMode !== 'fail') return directory
+      window.imageWrites = []
       return {name:directory.name, async getFileHandle(name, options) {
         const file = await directory.getFileHandle(name, options)
-        if (name !== 'Mixed sheets-02.png') return file
+        if (!options?.create) return file
+        window.imageWrites.push(name)
+        if (window.folderMode !== 'fail' || window.imageWrites.length !== 2) return file
         return {async createWritable() {
           const stream = await file.createWritable()
           return {
@@ -1305,6 +1308,7 @@ test('native Word exports unsaved mixed-paper pages as numbered PNGs', {timeout:
     await page.evaluate(mode => { window.folderMode = mode }, mode)
     await page.getByRole('button',{name:menu,exact:true}).click()
     await page.getByRole('button',{name:'Save page images to folder…',exact:true}).click({timeout:5000})
+    await expect.poll(()=>page.evaluate(()=>window.pickedMode)).toBe(mode)
   }
   const folderDownloads = []
   page.on('download', download => folderDownloads.push(download.suggestedFilename()))
@@ -1325,13 +1329,21 @@ test('native Word exports unsaved mixed-paper pages as numbered PNGs', {timeout:
     return Array.from(new Uint8Array(await file.arrayBuffer()))
   }, name))
   await saveFolder('Convert','fail')
-  await expect(page.locator('.status-msg')).toContainText('1 / 2 images to Pictures. Mixed sheets-02.png: Disk full',{timeout:45000})
+  await expect(page.locator('.status-msg')).toContainText('1 / 2 images to Pictures. Mixed sheets (2)-02.png: Disk full',{timeout:45000})
+  assert.deepEqual(await page.evaluate(()=>window.imageWrites),['Mixed sheets-01.png','Mixed sheets (2)-02.png'])
   assert.deepEqual(await folderBytes('Mixed sheets-01.png'),await archive.file('Mixed sheets-01.png').async('nodebuffer'))
   assert.equal((await folderBytes('Mixed sheets-02.png')).toString(),'original')
   await saveFolder('File','save')
   await expect(page.locator('.status-msg')).toContainText('Exported 2 images to Pictures',{timeout:45000})
   await expect(page.locator('.pagination-preview')).toHaveCount(0)
-  for (const name of Object.keys(archive.files)) assert.deepEqual(await folderBytes(name),await archive.file(name).async('nodebuffer'))
+  const retryNames = await page.evaluate(()=>window.imageWrites)
+  assert.equal(retryNames.length,2)
+  assert.match(retryNames[0],/^Mixed sheets \(\d+\)-01\.png$/)
+  assert.match(retryNames[1],/^Mixed sheets \(\d+\)-02\.png$/)
+  for (const [index,name] of Object.keys(archive.files).entries())
+    assert.deepEqual(await folderBytes(retryNames[index]),await archive.file(name).async('nodebuffer'))
+  assert.deepEqual(await folderBytes('Mixed sheets-01.png'),await archive.file('Mixed sheets-01.png').async('nodebuffer'))
+  assert.equal((await folderBytes('Mixed sheets-02.png')).toString(),'original')
   assert.equal((await folderBytes('Keep.txt')).toString(),'original')
   assert.deepEqual(folderDownloads,[])
   await f.preferences.update(f.alice.token,{theme:'dark',documentTheme:'dark'})
