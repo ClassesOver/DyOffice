@@ -1,6 +1,5 @@
-import type {PdfSavedImageOperation} from './pdf-saved-image-drafts'
 import type {SettingsRequest} from '../../../../packages/browser-host/src/preferences'
-import type {PdfImageInfo,PdfImageOperation,PdfImageTools,PdfImageContentOperation,PdfImageBytes,PdfImageDraftInfo} from './pdf-types'
+import type {PdfImageInfo,PdfImageOperation,PdfImageTools,PdfImageContentOperation,PdfImageBytes,PdfImageDraftInfo,PdfSavedImageOperation} from './pdf-types'
 
 export function createPdfImageAccess({fileId,request,getRevision,isReady,write,fetchImage,writeContent,queueInsert,queueEdit,isClaimed,isDraftReady,isReadable}:{fileId:string;request:SettingsRequest;getRevision:()=>string;isReady:()=>boolean;write:(operation:PdfImageOperation,signal?:AbortSignal)=>Promise<boolean>;fetchImage?:(url:string,signal?:AbortSignal)=>Promise<{base64:string;mime:string}|null>;writeContent?:(operation:PdfImageContentOperation,signal?:AbortSignal)=>Promise<boolean>;queueInsert?:(operation:Extract<PdfImageContentOperation,{op:'insert_image'}>,signal?:AbortSignal)=>Promise<PdfImageDraftInfo>;queueEdit?:(operation:PdfSavedImageOperation,signal?:AbortSignal)=>Promise<void>;isClaimed?:(page:number,imageNumber:number)=>boolean;isDraftReady?:()=>boolean;isReadable?:()=>boolean}):PdfImageTools{
  let snapshot:{revision:string;images:readonly PdfImageInfo[]}|undefined

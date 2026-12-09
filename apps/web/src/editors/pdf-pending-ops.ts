@@ -1,7 +1,7 @@
 import {validatePdfApplyOperations} from '../../../../packages/web-contracts/src/pdf-apply-ops'
 import {geomDispSize,viewToPdf,type PageGeom} from '../../../pdf/src/renderer/annotations'
 import type {AnnotDeleteInput,BlankPageInput,DrawingInput,FormFieldInput,FormValueInput,ImageEditInput,MarkupInput,NoteEditInput,TextEditInput,TextInsertInput} from '../../../pdf/src/shared/ipc'
-import type {PdfSavedImageOperation} from './pdf-saved-image-drafts'
+import type {PdfSavedImageOperation} from './pdf-types'
 
 type Frozen<T>=T extends readonly unknown[]?{readonly [K in keyof T]:Frozen<T[K]>}:T extends object?{readonly [K in keyof T]:Frozen<T[K]>}:T
 export type PdfPendingMetadata=Readonly<Partial<Record<'title'|'author'|'subject'|'keywords',string>>>
