@@ -1837,3 +1837,27 @@ test('Ctrl+S names an untitled Word document from its first paragraph', {timeout
  await expect(page.locator('.qa-btn.qa-name-with-ai')).toHaveCount(0)
  assert.equal(await page.evaluate(()=>window.dyofficeEditorDispose()),true)
 })
+
+test('Word recovers editing after an initial competing lease is released', {timeout:60000}, async t => {
+  const f=await fixture(t)
+  const {createLeaseService}=await import('../../server/src/modules/leases/service.ts')
+  const leases=createLeaseService({transactions:f.transactions})
+  const {fileId,revision}=f.opened.file
+  const editorId=crypto.randomUUID()
+  const {leaseEpoch}=await leases.acquireLease(f.alice.token,fileId,{editorId})
+  const calls=[]
+  f.page.on('request',request=>{
+    if(request.url().includes(`/files/${fileId}/lease`))calls.push([request.method(),new URL(request.url()).pathname])
+  })
+  await f.page.goto(`${f.origin}/native-docx/?fileId=${fileId}`)
+  await expect(f.page.getByText('Read only: another editor holds this document.',{exact:true})).toBeVisible({timeout:15000})
+  assert.equal((await leases.getLease(f.alice.token,fileId)).editorId,editorId)
+  await leases.releaseLease(f.alice.token,fileId,{editorId,leaseEpoch})
+  await expect(f.page.locator('.tiptap.doc-page[contenteditable="true"]').first()).toBeVisible({timeout:12000})
+  const active=await leases.getLease(f.alice.token,fileId)
+  assert.equal(active.active,true)
+  assert.notEqual(active.editorId,editorId)
+  assert.equal(calls.some(([,path])=>path.endsWith('/takeover')),false)
+  assert.equal((await f.files.openFile(f.alice.token,fileId)).file.revision,revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,fileId,revision),f.original)
+})

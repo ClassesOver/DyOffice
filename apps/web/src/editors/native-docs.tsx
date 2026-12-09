@@ -403,9 +403,50 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
     setAiPanelPrefs: async (patch:Parameters<DesktopApi['setAiPanelPrefs']>[0]) =>
       patch.side ? appearance.movePanel(patch.side,assistant?.sessionProof) : appearance.updatePanelPrefs(patch)} as unknown as DesktopApi
   installScreenTips()
-  let initialLease = canEdit()
-  if(initialLease)try { await host.acquireLease(fileId) } catch { initialLease = false }
+  let initialLease = canEdit(), recoverInitialConflict=false, recoveringLease=false, leaseRecoveryScheduled=false
+  let recoveryLeaseTimer:ReturnType<typeof setTimeout>|undefined
+  if(initialLease)try { await host.acquireLease(fileId) } catch(error) {
+    initialLease=false
+    recoverInitialConflict=!guest&&!initiallyProtected&&(error as {code?:string})?.code==='CONFLICT'
+  }
   const stop = host.startRenewal(fileId)
+  function stopLeaseRecovery(){
+    recoverInitialConflict=false
+    clearTimeout(recoveryLeaseTimer)
+  }
+  function scheduleLeaseRecovery(){
+    if(!recoverInitialConflict||leaseRecoveryScheduled)return
+    leaseRecoveryScheduled=true
+    const deadline=Date.now()+8000
+    const allowed=()=>recoverInitialConflict&&!disposed&&!closing&&canEdit()&&documentLoaded&&
+      !editorHandle?.isDirty()&&!bridge.getState().dirty&&bridge.getState().status==='idle'&&!bridge.getState().takingOver
+    async function check(){
+      if(!allowed()||Date.now()>=deadline||host.getState(fileId).lease||host.getState(fileId).status!=='conflict'){
+        stopLeaseRecovery()
+        return
+      }
+      if(document.visibilityState==='visible'){
+        recoveringLease=true
+        try{
+          const active=await host.wordLeaseActive(fileId)
+          if(!active&&allowed()){
+            if(!await host.isCurrentRevision(fileId)){stopLeaseRecovery();return}
+            if(!allowed())return
+            // Normal acquire does not take over another editor. Do not enable
+            // editing on a stale revision, even if it changed during acquire.
+            await host.acquireLease(fileId)
+            let usable=false
+            try{usable=allowed()&&await host.isCurrentRevision(fileId)&&allowed()}
+            finally{if(!usable&&!disposed)await host.releaseLease(fileId).catch(()=>{})}
+            if(usable){initialLease=true;stopLeaseRecovery();return}
+          }
+        }catch{ /* A competing editor may still hold the lock. */ }
+        finally{recoveringLease=false;if(!disposed)changed()}
+      }
+      if(recoverInitialConflict&&!disposed)recoveryLeaseTimer=setTimeout(check,700)
+    }
+    recoveryLeaseTimer=setTimeout(check,300)
+  }
   const realtime = mountEditorRealtime(host, fileId, () => changed(),channels=>assistant?.channel?.observe(channels))
   async function saveAndDownload() {
     const editor = editorHandle
@@ -426,6 +467,8 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
   async function takeOver(){
     if(!editorHandle||disposed||bridge.getState().takingOver)return
     const wasInert=element.inert;actionError='';element.inert=true
+    if(recoveringLease)return
+    stopLeaseRecovery()
     try{await bridge.takeover(editorHandle);initialLease=true}
     catch(error){if(!disposed)actionError=error instanceof Error&&(error.message===text.takeoverDirty||error.message===text.takeoverStale)?error.message:text.takeoverFailed}
     finally{if(!disposed){element.inert=wasInert;changed()}}
@@ -679,7 +722,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         ...(encrypted && !needsEditUnlock ? [{id:'document-unlocked',level:'info' as const,title:en?'Password-protected document':'受密码保护的文档',message:en?'Saved revisions and DOCX downloads retain password protection.':'保存的修订和下载的 DOCX 原件仍受密码保护。'}] : []),
         ...(assistantNotice && !noAssistant ? [{id:'assistant',level:'warning' as const,title:locale === 'zh' ? 'AI 助手' : 'AI Assistant',message:assistantNotice}] : []),
         ...(warning ? [{id:'document-state',level:'error' as const,title:locale === 'zh' ? '文档需要处理' : 'Document needs attention',message:warning,actions:<>
-        {canEdit() && !state.lease && !failed && state.status !== 'unauthorized' && <button data-takeover-blockers={[!loaded && 'loading', !editorHandle && 'no-handle', local.takingOver && 'taking-over', downloading && 'downloading', local.dirty && 'dirty', local.status !== 'idle' && 'local-busy', state.status === 'unknown' && 'host-unknown', state.status === 'saving' && 'host-saving'].filter(Boolean).join(',')} disabled={!loaded || !editorHandle || local.takingOver || downloading || local.dirty || local.status !== 'idle' || state.status === 'unknown' || state.status === 'saving'} onClick={() => { void takeOver() }}>{text.takeover}</button>}
+        {canEdit() && !state.lease && !failed && state.status !== 'unauthorized' && <button data-takeover-blockers={[!loaded && 'loading', !editorHandle && 'no-handle', local.takingOver && 'taking-over', downloading && 'downloading', local.dirty && 'dirty', local.status !== 'idle' && 'local-busy', state.status === 'unknown' && 'host-unknown', state.status === 'saving' && 'host-saving'].filter(Boolean).join(',')} disabled={!loaded || !editorHandle || local.takingOver || recoveringLease || downloading || local.dirty || local.status !== 'idle' || state.status === 'unknown' || state.status === 'saving'} onClick={() => { void takeOver() }}>{text.takeover}</button>}
         {state.status === 'unknown' && <button onClick={() => { void host.reconcile(fileId).then(() => changed()).catch(() => {}) }}>{text.retry}</button>}
       </>}] : []),
         ...(notice ? [{id:'version',level:'info' as const,title:locale === 'zh' ? '版本同步' : 'Version updates',message:notice}] : []),
@@ -687,7 +730,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         ...(mailMergeNotice ? [{id:'mail-merge-output',level:mailMergeNotice.failed?'error' as const:'info' as const,title:en?'Mail merge':'邮件合并',message:mailMergeNotice.message,actions:mailMergeOutput?.hasPending()&&<button type="button" disabled={copying} onClick={()=>void confirmMailMergeSave()}>{en?'Confirm mail merge save':'确认邮件合并保存'}</button>}] : []),
       ]} />
       {unlockDialog}
-      <App host={{ embeddedDocument,fileActions,saveStatus,setImageAttachments,desktopActionsAvailable:false,openPasswordAvailable:!guest&&canEdit()&&!!draftAuthority.proof&&!!state.lease,mailMergeMaxBytes:BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES,openWorkspaceFile,getSupportedCreateDocumentTypes:()=>bridge.supportedCreateDocumentTypes,resolveKnowledgeCitation:bridge.resolveKnowledgeCitation,saveAsCopy,canSaveAsCopy:loaded&&!failed&&!copying&&!pendingCopy&&canSaveCopy(),namedCopy:!privateView&&loaded&&!failed&&!copying&&!pendingCopy&&assistant?.available&&canSaveCopy()?nameCopy:undefined,onCollabEditor,syncBody,bodyCollaboration:bodyFollower,readOnly: !loaded || failed || !state.lease || !canEdit() || local.takingOver || !['active','unavailable'].includes(syncState),assistantAvailable:!citationMode&&!noAssistant&&(assistantAvailable||!!(job&&assistant?.available)),assistant:noAssistant?undefined:assistant,recoveryRevision:continuationRevision(),externalAssistant:noAssistant?undefined:externalAssistant,preferenceScope: fileId,onEditorReady: registerDraftEditor,onHandoffReady:registerOfficeHandoff,lifecycle: { ...bridge.lifecycle,canStartSave:()=>!copying||!host.hasDocxPasswordChange(fileId),afterSave(ok,reasons){bridge.lifecycle.afterSave(ok,reasons);if(resumeCollab)queueMicrotask(resumeWordAfterPasswordRemoval)},wordSyncActive:()=>syncState==='active',documentOpened() { bridge.lifecycle.documentOpened(); documentLoaded=true; setLoaded(true) } },onDocumentEdited: bridge.lifecycle.edited,onOpenFailed: () => {documentLoaded=false; setFailed(true); reportDocumentLoading('error')} }} />
+      <App host={{ embeddedDocument,fileActions,saveStatus,setImageAttachments,desktopActionsAvailable:false,openPasswordAvailable:!guest&&canEdit()&&!!draftAuthority.proof&&!!state.lease,mailMergeMaxBytes:BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES,openWorkspaceFile,getSupportedCreateDocumentTypes:()=>bridge.supportedCreateDocumentTypes,resolveKnowledgeCitation:bridge.resolveKnowledgeCitation,saveAsCopy,canSaveAsCopy:loaded&&!failed&&!copying&&!pendingCopy&&canSaveCopy(),namedCopy:!privateView&&loaded&&!failed&&!copying&&!pendingCopy&&assistant?.available&&canSaveCopy()?nameCopy:undefined,onCollabEditor,syncBody,bodyCollaboration:bodyFollower,readOnly: !loaded || failed || !state.lease || !canEdit() || local.takingOver || recoveringLease || !['active','unavailable'].includes(syncState),assistantAvailable:!citationMode&&!noAssistant&&(assistantAvailable||!!(job&&assistant?.available)),assistant:noAssistant?undefined:assistant,recoveryRevision:continuationRevision(),externalAssistant:noAssistant?undefined:externalAssistant,preferenceScope: fileId,onEditorReady: registerDraftEditor,onHandoffReady:registerOfficeHandoff,lifecycle: { ...bridge.lifecycle,canStartSave:()=>!copying||!host.hasDocxPasswordChange(fileId),afterSave(ok,reasons){bridge.lifecycle.afterSave(ok,reasons);if(resumeCollab)queueMicrotask(resumeWordAfterPasswordRemoval)},wordSyncActive:()=>syncState==='active',documentOpened() { bridge.lifecycle.documentOpened(); documentLoaded=true; setLoaded(true); scheduleLeaseRecovery() } },onDocumentEdited: bridge.lifecycle.edited,onOpenFailed: () => {documentLoaded=false; setFailed(true); reportDocumentLoading('error')} }} />
     </div>
   }
   reportDocumentLoading(initiallyUnlocked?'rendering':'ready')
@@ -704,7 +747,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
     if (closeState().dirty || closeState().blocked) { event.preventDefault(); event.returnValue = '' }
   }
   window.addEventListener('beforeunload',beforeUnload)
-  const cleanup=()=>{if(disposed)return;disposed=true;unlockedBytes=undefined;if(passwordProtected())void host.closeDocxEdit(fileId).catch(()=>{});clearTimeout(grantExpiry);copyLifetime.abort();clearTimeout(peerSaveTimer);wordSync?.dispose();stopFollowup?.();stopExternalWriting?.();unregisterAnalysis?.();analysisTarget.dispose();window.removeEventListener('beforeunload',beforeUnload);imageAttachments.set([]);assistant?.dispose();realtime.dispose();stop();unsubscribe();root.unmount();bridge.dispose()}
+  const cleanup=()=>{if(disposed)return;disposed=true;stopLeaseRecovery();unlockedBytes=undefined;if(passwordProtected())void host.closeDocxEdit(fileId).catch(()=>{});clearTimeout(grantExpiry);copyLifetime.abort();clearTimeout(peerSaveTimer);wordSync?.dispose();stopFollowup?.();stopExternalWriting?.();unregisterAnalysis?.();analysisTarget.dispose();window.removeEventListener('beforeunload',beforeUnload);imageAttachments.set([]);assistant?.dispose();realtime.dispose();stop();unsubscribe();root.unmount();bridge.dispose()}
   const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:bridge.waitForSave,save:()=>editorHandle?.save()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;element.inert=value;if(!value)changed()},confirm:()=>window.confirm('文档有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>window.alert('保存仍在进行或结果待确认，请先在文档中核对后再关闭。')})
   return {
     canClose:lifecycle.canClose,
