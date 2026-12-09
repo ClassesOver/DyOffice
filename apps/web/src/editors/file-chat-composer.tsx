@@ -1,4 +1,4 @@
-import {useLayoutEffect,useMemo,useState,useSyncExternalStore} from 'react'
+import {useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react'
 import {AgentLoop,type AgentTransport} from '@genoffice/agent-core'
 import {AiComposer,type AssistantWorkspace} from '@genoffice/ui'
 import type {createFileChat} from './file-chat'
@@ -12,14 +12,15 @@ export function FileChatComposer({chat,transport,workspace,getLanguage}:{
 }){
   const [draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
   const view=useSyncExternalStore(chat.subscribe,chat.viewKey)
+  const sentDraft=useRef('')
   const loop=useMemo(()=>new AgentLoop({
     transport,
     skill:{id:'file-conversation',systemPrompt:'Continue the conversation using its messages. This device has no document editing lease or document tools.',tools:[],
       executeTool(){throw new Error('No document tools are available in this view.')}},
-    events:{onDone:()=>setBusy(false),onError:message=>{setError(message);setBusy(false)}},
-  }),[transport])
+    events:{onDone:()=>{const sent=sentDraft.current;sentDraft.current='';if(chat.historyFull())setDraft(current=>current||sent);setBusy(false)},onError:message=>{setError(message);setBusy(false)}},
+  }),[transport,chat])
   useLayoutEffect(()=>{
-    setBusy(false);setError('')
+    sentDraft.current='';setBusy(false);setError('')
     return ()=>loop.reset()
   },[loop,view])
   async function send(){
@@ -32,7 +33,8 @@ export function FileChatComposer({chat,transport,workspace,getLanguage}:{
       finally{setBusy(false)}
       return
     }
-    setBusy(true);setDraft('')
+    if(chat.historyFull())return
+    sentDraft.current=draft;setBusy(true);setDraft('')
     loop.run(text,undefined,undefined,{text,renderFromTranscript:true})
   }
   const zh=getLanguage()==='zh'

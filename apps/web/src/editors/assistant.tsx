@@ -34,6 +34,7 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
       return () => { mounted = false }
     }, [])
     const messages=useSyncExternalStore(fileChat?.subscribe??(()=>()=>{}),fileChat?.read??(()=>empty))
+    const historyFull=useSyncExternalStore(fileChat?.subscribe??(()=>()=>{}),fileChat?.historyFull??(()=>false))
     const hasHandoff=useSyncExternalStore(subscribeDocumentHandoff,()=>!!channelOptions&&hasDocumentHandoffMessages(channelOptions.fileId))
     const visible=(nodes:ReactNode):ReactNode[]=>Children.toArray(nodes).flatMap(node=>
       isValidElement<{children?:ReactNode;className?:string}>(node)&&node.type===Fragment?visible(node.props.children):
@@ -48,6 +49,7 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
         {m.state==='failed'&&<small className="assistant-reply-status">{lang()==='zh'?'未完成':'Not completed'}</small>}
       </div>)}
       {format!=='docx'&&channelOptions&&<DocumentHandoffMessages fileId={channelOptions.fileId}/>}{visible(children)}
+      {historyFull&&<p role="status" className="ai-chat-history-full">{lang()==='zh'?'此文件的助手历史已满，新的消息未保存，新建对话也不会腾出空间。请复制需要留存的内容。':'This file’s assistant history is full. Starting a new chat will not free space. Copy anything you need to keep.'}</p>}
     </AssistantTeamConversation>
   }
   const attachments=createWebAttachments(bound.request,format)
@@ -161,7 +163,7 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
     },
     hasMessages:()=>fileChat.read().length>0||workspace.hasConversationTasks()||hasDocumentHandoffMessages(channelOptions.fileId),
     onThreadChange:fileChat.onThreadChange,
-    reset(){resetRelatedHistory();fileChat.reset()},
+    reset(){if(!fileChat.historyFull()){resetRelatedHistory();fileChat.reset()}},
   }
   const editorWorkspace={...(fileHistory?{fileHistory}:{}),
       conversation:(children:ReactNode,navs:readonly MarkdownNav[]=[])=><Conversation navs={navs}>{children}</Conversation>,isOffice:workspace.isOffice,submit:workspace.submit,panel:<WorkspacePanel/>}

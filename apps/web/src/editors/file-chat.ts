@@ -27,7 +27,9 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
   const pending=new Set<Thread>()
   const switches:{from:Thread;to:Thread}[]=[]
   let cursor=0,closed=false,timer:ReturnType<typeof setTimeout>,active:Promise<void>|undefined
-  let remote:Stored[]=[],verifyBeforeWrite=false
+  let remote:Stored[]=[],verifyBeforeWrite=false,historyFull=false
+  const canWriteMessage=(view:Thread,m:Message)=>!historyFull||m.role==='assistant'&&view.storedAssistant.has(m.turnId)
+  const nextPending=()=>historyFull?[...pending].find(view=>[...view.outbox.values()].some(m=>canWriteMessage(view,m))):pending.values().next().value
   function clearHistory(){
     records.clear()
     cursor=0
@@ -43,10 +45,10 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
       try{
         for(;;){
           const next=switches[0]
-          const view=next?.from??pending.values().next().value??current
+          const view=next?.from??nextPending()??current
           const known=view.id!==null
           const canWrite=known&&!verifyBeforeWrite
-          const queued=canWrite?Array.from(view.outbox.values()):[]
+          const queued=canWrite?[...view.outbox.values()].filter(m=>canWriteMessage(view,m)):[]
           // A fresh turn may exceed the file's history limit and roll back its
           // whole batch. Finish known existing replies separately in that case.
           const mayAddRows=queued.some(m=>m.role==='user'||!view.storedAssistant.has(m.turnId))
@@ -88,10 +90,14 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
             cursor=batch.cursor
             if(batch.hasMore)continue
           }
-          if(received===current&&!pending.size&&!switches.length)break
+          if(received===current&&!nextPending()&&!switches.length)break
         }
       }catch(error){
         const failure=error as {code?:string;status?:number;cause?:unknown}|null
+        if(!owner.signal.aborted&&failure?.code==='FILE_ASSISTANT_HISTORY_FULL'&&failure.status===413){
+          changed ||= !historyFull
+          historyFull=true
+        }
         if(!owner.signal.aborted && (failure?.code==='stale_session'||[401,403,404].includes(failure?.status??0))){
           changed ||= remote.length>0
           clearHistory()
@@ -99,6 +105,8 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
             verifyBeforeWrite=true
           }else{
             closed=true
+            changed ||= historyFull
+            historyFull=false
             pending.clear()
             switches.length=0
           }
@@ -117,7 +125,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     return active
   }
   function put(view:Thread,message:Message){
-    if(closed)return
+    if(closed||!canWriteMessage(view,message)&&!view.outbox.has(key(message)))return
     view.outbox.set(key(message),message)
     pending.add(view)
   }
@@ -176,6 +184,6 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
   }
   const unbind=bindFileChat(transport,start)
   void refresh()
-  return {resume,reset,viewKey:()=>current.key,onThreadChange(listener:()=>void){threadListeners.add(listener);return ()=>{threadListeners.delete(listener)}},read:()=>remote,subscribe:(listener:()=>void)=>{listeners.add(listener);return ()=>{listeners.delete(listener)}},
+  return {resume,reset,historyFull:()=>historyFull,viewKey:()=>current.key,onThreadChange(listener:()=>void){threadListeners.add(listener);return ()=>{threadListeners.delete(listener)}},read:()=>remote,subscribe:(listener:()=>void)=>{listeners.add(listener);return ()=>{listeners.delete(listener)}},
     dispose(){unbind();closed=true;clearTimeout(timer);owner.abort();pending.clear();switches.length=0;listeners.clear();threadListeners.clear()}}
 }

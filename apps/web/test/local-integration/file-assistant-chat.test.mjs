@@ -205,24 +205,32 @@ test('two editor loops alternate follow-ups on one thread and both drop the old 
   assert.equal(reopened.requests.length,0)
 })
 
-test('a full transcript cannot block persisting the known prior reply behind a new turn',async t=>{
+test('file history exhaustion preserves the existing reply and does not retry adding a rejected turn',async t=>{
  const f=await fileFixture(t),token=f.alice.token
  const {file:{fileId}}=await importFile(f,token,await docxBytes(),'capacity-client-test.docx')
  const csrf=createCsrfService({db:f.db,deploymentId:f.deploymentId,origin,key:f.csrfKey})
  const headers={origin,cookie:SESSION_COOKIE+'='+token,'x-csrf-token':csrf.sessionToken(token)}
  const path='/api/v1/files/'+fileId+'/assistant-chat'
  const send=(payload)=>f.app.inject({method:'POST',url:path,headers,payload})
+ const oversize=await send({updates:[{turnId:randomUUID(),role:'user',state:'done',seq:0,text:'x'.repeat(1024*1024)}]})
+ assert.equal(oversize.statusCode,413)
+ assert.equal(oversize.json().code,undefined,'a large request body is not file history exhaustion')
  assert.equal((await send({thread:0,newThread:true})).json().thread,1)
  const transport={},held=Promise.withResolvers(),release=Promise.withResolvers()
  t.after(()=>release.resolve())
  let pauseNextRead=false
+ const rejected=[]
  const chat=createFileChat(fileId,transport,async(_path,method,body,signal)=>{
    if(pauseNextRead&&!body.updates.length){
      pauseNextRead=false;held.resolve();await release.promise
    }
    signal.throwIfAborted()
    const result=await send(body)
-   if(result.statusCode!==200)throw Object.assign(new Error('sync error'),{status:result.statusCode})
+   if(result.statusCode!==200){
+     const code=result.json().code
+     rejected.push([result.statusCode,code])
+     throw Object.assign(new Error('sync error'),{status:result.statusCode,code})
+   }
    return result.json()
  })
  t.after(()=>chat.dispose())
@@ -244,4 +252,9 @@ test('a full transcript cannot block persisting the known prior reply behind a n
  await inFlight
  const {rows}=await runFileTransaction(f.transactions,token,'files:read',c=>c.query('SELECT body,state FROM file_assistant_messages WHERE file_id=$1 AND turn_id=$2 AND role=$3',[fileId,older,'assistant']))
  assert.deepEqual(rows,[{state:'done',body:'completed existing reply'}])
+ assert.deepEqual(rejected,[[413,'FILE_ASSISTANT_HISTORY_FULL']])
+ assert.equal(chat.historyFull(),true)
+ await chat.resume('absent',{})
+ await chat.resume('absent',{})
+ assert.equal(rejected.length,1,'reading must not retry rejected new turns indefinitely')
 })
