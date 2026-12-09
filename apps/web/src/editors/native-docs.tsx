@@ -427,6 +427,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
       }
       if(document.visibilityState==='visible'){
         recoveringLease=true
+        changed()
         try{
           const active=await host.wordLeaseActive(fileId)
           if(!active&&allowed()){
@@ -465,9 +466,8 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
     finally { downloading = false; if (!disposed) changed() }
   }
   async function takeOver(){
-    if(!editorHandle||disposed||bridge.getState().takingOver)return
+    if(!editorHandle||disposed||recoveringLease||bridge.getState().takingOver)return
     const wasInert=element.inert;actionError='';element.inert=true
-    if(recoveringLease)return
     stopLeaseRecovery()
     try{await bridge.takeover(editorHandle);initialLease=true}
     catch(error){if(!disposed)actionError=error instanceof Error&&(error.message===text.takeoverDirty||error.message===text.takeoverStale)?error.message:text.takeoverFailed}
