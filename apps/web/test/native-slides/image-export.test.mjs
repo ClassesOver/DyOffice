@@ -679,13 +679,20 @@ test('PPTX writes visible slide images into the chosen folder and retries a fail
       window.pickDetails=[options.mode,navigator.userActivation.isActive]
       if(window.cancelFolder)throw new DOMException('Cancelled','AbortError')
       const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures',{create:true})
-      if(!window.failSecond)return dir
+      window.imageWrites=[]
+      window.imageCloses=[]
       return {name:dir.name,async getFileHandle(name,options){
         const file=await dir.getFileHandle(name,options)
-        if(name!=='_CON.Portfolio-02.png')return file
+        if(!options?.create)return file
+        window.imageWrites.push(name)
+        const fail=window.failSecond&&window.imageWrites.length===2
         return {async createWritable(){
           const writer=await file.createWritable()
-          return {async write(bytes){await writer.write(bytes);throw Error('Disk full')},abort:()=>writer.abort(),close:()=>writer.close()}
+          return {
+            async write(bytes){await writer.write(bytes);if(fail)throw Error('Disk full')},
+            abort:()=>writer.abort(),
+            async close(){await writer.close();window.imageCloses.push(name)},
+          }
         }}
       }}
     }
@@ -718,17 +725,28 @@ test('PPTX writes visible slide images into the chosen folder and retries a fail
   await page.evaluate(()=>{window.cancelFolder=false;window.failSecond=true})
   await save('PNG')
   await expect(page.locator('.status-msg')).toContainText('1 / 2')
-  await expect(page.locator('.status-msg')).toContainText('Disk full')
+  await expect(page.locator('.status-msg')).toContainText('_CON.Portfolio (2)-02.png: Disk full')
+  assert.deepEqual(await page.evaluate(()=>window.imageWrites),['_CON.Portfolio-01.png','_CON.Portfolio (2)-02.png'])
   assert.equal(await page.evaluate(async()=>{
     const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
     return (await (await dir.getFileHandle('_CON.Portfolio-02.png')).getFile()).text()
   }),'Keep me')
   await page.evaluate(()=>{window.failSecond=false})
+  const savedNames={}
   for(const format of ['PNG','JPEG']){
     const ext=format==='PNG'?'png':'jpg'
     await save(format)
+    // A previous success can still have the same status text. Wait for
+    // the writer to close the new files, not for the old status to match.
+    await expect.poll(()=>page.evaluate(ext=>(window.imageCloses??[]).filter(name=>name.endsWith('.'+ext)).length,ext)).toBe(2)
     await expect(page.locator('.status-msg')).toContainText('Exported 2 images to Pictures')
-    await expect.poll(entries).toContain('_CON.Portfolio-02.'+ext)
+    const names=await page.evaluate(()=>window.imageCloses)
+    assert.equal(names.length,2)
+    assert.notEqual(names[0],names[1])
+    assert.deepEqual(names.map(name=>name.replace(/ [(][0-9]+[)](?=-0[12][.])/g,'')),
+      ['_CON.Portfolio-01.'+ext,'_CON.Portfolio-02.'+ext])
+    if(ext==='png')assert.ok(names.every(name=>!['_CON.Portfolio-01.png','_CON.Portfolio-02.png'].includes(name)))
+    savedNames[ext]=names
     for(const [index,expected] of [[1,[255,0,0]],[2,[0,0,255]]]){
       const result=await page.evaluate(async name=>{
         const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
@@ -739,18 +757,18 @@ test('PPTX writes visible slide images into the chosen folder and retries a fail
         const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0,1,1,0,0,1,1)
         const result={size:[bitmap.width,bitmap.height],rgb:[...ctx.getImageData(0,0,1,1).data].slice(0,3),signature:[...new Uint8Array(await file.slice(0,2).arrayBuffer())]}
         bitmap.close();return result
-      },'_CON.Portfolio-0'+index+'.'+ext)
+      },names[index-1])
       assert.deepEqual(result.size,sizes[index-1])
       assert.deepEqual(result.signature,ext==='png'?[137,80]:[255,216])
       assert.ok(result.rgb.every((channel,i)=>Math.abs(channel-expected[i])<=2))
     }
   }
   assert.deepEqual(await page.evaluate(()=>window.pickDetails),['readwrite',true])
-  assert.deepEqual(await entries(),['Keep.txt','_CON.Portfolio-01.jpg','_CON.Portfolio-01.png','_CON.Portfolio-02.jpg','_CON.Portfolio-02.png'])
   assert.equal(await page.evaluate(async()=>{
     const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
-    return (await (await dir.getFileHandle('Keep.txt')).getFile()).text()
-  }),'Keep me')
+    const prior=['Keep.txt','_CON.Portfolio-02.png']
+    return (await Promise.all(prior.map(async name=>(await (await dir.getFileHandle(name)).getFile()).text()))).join('|')
+  }),'Keep me|Keep me')
   assert.deepEqual(downloads,[])
   for(const ext of ['png','jpg']){
     await page.locator('.ribbon-tab-file').click()
@@ -759,11 +777,11 @@ test('PPTX writes visible slide images into the chosen folder and retries a fail
     const archive=await JSZip.loadAsync(await readFile(await download.path()))
     const names=['01','02'].map(n=>'_CON.Portfolio-'+n+'.'+ext)
     assert.deepEqual(Object.keys(archive.files),names)
-    for(const name of names){
+    for(const [i,name] of names.entries()){
       const bytes=await page.evaluate(async name=>{
         const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('Pictures')
         return Array.from(new Uint8Array(await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer()))
-      },name)
+      },savedNames[ext][i])
       assert.deepEqual(await archive.file(name).async('nodebuffer'),Buffer.from(bytes))
     }
   }
