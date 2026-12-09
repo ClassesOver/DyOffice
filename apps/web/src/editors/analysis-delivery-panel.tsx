@@ -5,13 +5,12 @@ import {prepareAnalysisInsertContent} from '../../../../packages/browser-host/sr
 import {imageAltText,prepareImageContent} from '../../../../packages/browser-host/src/analysis-image.ts'
 import type {createAnalysisDocumentRegistry} from '../../../../packages/browser-host/src/analysis-document-registry.ts'
 import type {AnalysisDocumentTarget} from '../../../../packages/web-contracts/src/analysis-document.ts'
+import {downloadBrowserFile} from './browser-download'
 import './analysis-delivery-panel.css'
 type Client=ReturnType<typeof createAnalysisDeliveryClient>
 function offerDownload(file:Awaited<ReturnType<Client['download']>>) {
  if(!file.current())return
- const url=URL.createObjectURL(new Blob([file.bytes],{type:'application/octet-stream'}))
- try {if(!file.current())return;const link=document.createElement('a');link.href=url;link.download=file.name;link.click()}
- finally{setTimeout(()=>URL.revokeObjectURL(url),0)}
+ downloadBrowserFile(new Blob([file.bytes],{type:'application/octet-stream'}),file.name,file.current)
 }
 const isImage=(file:{mediaType:string})=>file.mediaType==='image/png'||file.mediaType==='image/jpeg'
 type Applied={target:AnalysisDocumentTarget;applicationId:string;commandId:string;artifactId:string;sha256:string;baseRevision:string;state:'applied'|'saved'|'unknown';revision?:string}

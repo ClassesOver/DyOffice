@@ -18,6 +18,19 @@ test('only an explicit download click offers an inert attachment',async()=>{
  ;(globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true
  try {await act(async()=>root.render(h(AnalysisDeliveryPanel,{client:fake as never,lang:'en'})));expect(fake.download).not.toHaveBeenCalled();expect(offer).not.toHaveBeenCalled();await act(async()=>host.querySelector('button')!.click());expect(fake.download).toHaveBeenCalledWith('command','artifact');expect(offer).toHaveBeenCalledTimes(1);expect((URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls[0]![0].type).toBe('application/octet-stream')}finally{await act(async()=>root.unmount());host.remove()}
 })
+test('revocation during object URL setup prevents the download and releases the URL',async()=>{
+ let current=true
+ const fake=client(),offer=spyDownload(),host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+ fake.download.mockResolvedValue({name:'report.html',bytes:new Uint8Array([1]),current:()=>current})
+ URL.createObjectURL=vi.fn(()=>{current=false;return 'blob:revoked-download'})
+ try{
+  await act(async()=>root.render(h(AnalysisDeliveryPanel,{client:fake as never,lang:'en'})))
+  await act(async()=>host.querySelector('button')!.click())
+  expect(URL.createObjectURL).toHaveBeenCalledOnce()
+  expect(offer).not.toHaveBeenCalled()
+  await vi.waitFor(()=>expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:revoked-download'))
+ }finally{await act(async()=>root.unmount());host.remove()}
+})
 test('late download completion after unmount or invalidation never clicks a link',async()=>{
  for(const unmount of [false,true]) {
   let release!:(x:unknown)=>void;const fake=client();fake.download=vi.fn(()=>new Promise(resolve=>release=resolve)) as never
