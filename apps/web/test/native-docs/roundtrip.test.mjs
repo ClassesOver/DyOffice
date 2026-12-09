@@ -735,6 +735,8 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   await panel.getByRole('button',{name:'Close',exact:true}).click()
   const confirm=page.getByRole('button',{name:'Confirm mail merge save',exact:true})
   await confirm.click()
+  // The recoverable receipt can clear before the remaining copies finish.
+  await expect(page.getByText('Saved 2 merged documents.',{exact:true})).toBeVisible({timeout:20000})
   await expect(confirm).toHaveCount(0,{timeout:20000})
   assert.deepEqual((await listCopies()).map(item=>item.name).sort(),['Lee-2.docx','Lee.docx'])
   assert.equal(finishes.length,3)
