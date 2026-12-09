@@ -27,3 +27,59 @@ test('close waits for an in-flight save to settle before showing a prompt or pen
  expect(waitForSave).toHaveBeenCalledTimes(2)
  expect(f.notify).not.toHaveBeenCalled()
 })
+
+function withAssistantFlush(flushAssistant:()=>Promise<boolean>) {
+ const events:string[]=[]
+ let released=false, disposed=false
+ const lifecycle=createEditorCloseLifecycle({
+  state:()=>({dirty:false,blocked:false}),save:async()=>true,confirm:()=>false,
+  flushAssistant,
+  notify:()=>events.push('notify'),
+  release:async()=>{events.push('release');released=true},
+  cleanup:()=>{events.push('cleanup');disposed=true},
+  setClosing:value=>events.push(value?'disable':'enable'),
+ })
+ return {lifecycle,events,released:()=>released,disposed:()=>disposed}
+}
+
+test('an in-app close keeps its lease and editor until pending assistant replies are acknowledged',async()=>{
+ let acknowledge!: (ok:boolean)=>void
+ const ready=new Promise<boolean>(resolve=>acknowledge=resolve)
+ const s=withAssistantFlush(()=>ready)
+ const closing=s.lifecycle.dispose()
+ try {
+  await new Promise(resolve=>setImmediate(resolve))
+  expect(s.released()).toBe(false)
+  expect(s.disposed()).toBe(false)
+ } finally { acknowledge(true) }
+ expect(await closing).toBe(true)
+ expect(s.events).toEqual(['disable','release','cleanup'])
+})
+
+test('without a save receipt the tab stays open and a subsequent close can retry',async()=>{
+ let attempts=0
+ const s=withAssistantFlush(async()=>++attempts>1)
+ expect(await s.lifecycle.dispose()).toBe(false)
+ expect(s.released()).toBe(false)
+ expect(s.disposed()).toBe(false)
+ expect(await s.lifecycle.dispose()).toBe(true)
+ expect(s.released()).toBe(true)
+ expect(s.disposed()).toBe(true)
+})
+
+test('only a deliberate close can accept a missing assistant receipt; idle disposal never prompts',async()=>{
+ const confirmAssistantUnsaved=vi.fn()
+ const release=vi.fn(async()=>{})
+ const lifecycle=createEditorCloseLifecycle({
+  state:()=>({dirty:false,blocked:false}),save:async()=>true,confirm:()=>false,notify:()=>{},
+  flushAssistant:async()=>false,confirmAssistantUnsaved,release,cleanup:()=>{},
+ })
+ expect(await lifecycle.dispose()).toBe(false)
+ expect(confirmAssistantUnsaved).not.toHaveBeenCalled()
+ expect(release).not.toHaveBeenCalled()
+ confirmAssistantUnsaved.mockReturnValueOnce(false).mockReturnValueOnce(true)
+ expect(await lifecycle.dispose(true)).toBe(false)
+ expect(release).not.toHaveBeenCalled()
+ expect(await lifecycle.dispose(true)).toBe(true)
+ expect(release).toHaveBeenCalledOnce()
+})

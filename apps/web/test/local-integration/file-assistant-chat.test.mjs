@@ -202,3 +202,64 @@ test('two editor loops alternate follow-ups on one thread and both drop the old 
   assert.equal(pc.requests.length+mobile.requests.length,5)
   assert.equal(reopened.requests.length,0)
 })
+
+test('an unload interruption preserves the last shared text and leaves a concurrent device turn running',async t=>{
+  const f=await fileFixture(t)
+  const {file:{fileId}}=await importFile(f,f.alice.token,await docxBytes())
+  const phone=(await f.sessions.login('alice',password)).token
+  const sync=(token,updates)=>f.files.syncAssistantChat(token,fileId,{thread:0,updates})
+  const start=text=>{
+    const turnId=randomUUID()
+    return [{turnId,role:'user',state:'done',seq:0,text:'Question'},
+      {turnId,role:'assistant',state:'streaming',seq:3,text}]
+  }
+  const desktopTurn=start('中文段落'.repeat(6000)),phoneTurn=start('Phone is still answering')
+  await Promise.all([sync(f.alice.token,desktopTurn),sync(phone,phoneTurn)])
+  const interrupt={turnId:desktopTurn[0].turnId,role:'assistant',state:'failed',seq:4}
+  await sync(f.alice.token,[interrupt])
+  const reply=await sync(f.alice.token,[interrupt,{...interrupt,turnId:randomUUID()}])
+  const states=reply.messages.filter(m=>m.role==='assistant').map(m=>[m.turnId,m.state,m.text])
+  assert.equal(states.length,2)
+  assert.deepEqual(states.find(([id])=>id===interrupt.turnId),[interrupt.turnId,'failed',desktopTurn[1].text])
+  assert.deepEqual(states.find(([id])=>id===phoneTurn[0].turnId),[phoneTurn[0].turnId,'streaming',phoneTurn[1].text])
+  await sync(phone,[{...phoneTurn[1],state:'done',seq:4,text:'Finished on phone'}])
+  const done=await sync(phone,[{...interrupt,turnId:phoneTurn[0].turnId,seq:5}])
+  const final=done.messages.find(m=>m.turnId===phoneTurn[0].turnId&&m.role==='assistant')
+  assert.deepEqual([final.state,final.text],['done','Finished on phone'])
+  for(const invalid of [{...interrupt,state:'done'},{...interrupt,role:'user'}]){
+    assert.throws(()=>sync(phone,[invalid]),error=>error.statusCode===400)
+  }
+})
+
+test('a closing editor commits a completed reply once to its original thread',async t=>{
+  const f=await fileFixture(t)
+  const {file:{fileId}}=await importFile(f,f.alice.token,await docxBytes())
+  const token=f.alice.token,turnId=randomUUID()
+  const csrf=createCsrfService({db:f.db,deploymentId:f.deploymentId,origin,key:f.csrfKey})
+  const finish=(id,bytes,seq=4,proof=csrf.sessionToken(token))=>f.app.inject({method:'POST',
+    url:'/api/v1/files/'+fileId+'/assistant-chat/'+id+'/complete?thread=0&seq='+seq,
+    headers:{origin,cookie:SESSION_COOKIE+'='+token,'x-csrf-token':proof,'content-type':'application/octet-stream'},payload:bytes})
+  const sync=body=>f.files.syncAssistantChat(token,fileId,body)
+  await sync({thread:0,updates:[{turnId,role:'user',state:'done',seq:0,text:'Question'},
+    {turnId,role:'assistant',state:'streaming',seq:3,text:'Partial'}]})
+  await sync({thread:0,newThread:true})
+  const answer='文'.repeat(23998)+'🌐',bytes=Buffer.from(answer,'utf16le')
+  assert.equal((await finish(turnId,bytes,4,'invalid')).statusCode,403)
+  assert.equal((await finish(turnId,Buffer.alloc(1))).statusCode,400)
+  assert.equal((await finish(turnId,Buffer.alloc(48002))).statusCode,413)
+  assert.equal((await finish(randomUUID(),bytes)).statusCode,204)
+  assert.equal((await finish(turnId,bytes)).statusCode,204)
+  assert.equal((await finish(turnId,Buffer.from('late retry','utf16le'),5)).statusCode,204)
+  const archived=(await sync({})).messages
+  assert.equal(archived.length,2)
+  assert.equal(archived[1].state,'done')
+  assert.ok(archived[1].text===answer)
+  assert.deepEqual((await sync({thread:null})).messages,[])
+
+  const empty=randomUUID()
+  await sync({thread:0,updates:[{turnId:empty,role:'user',state:'done',seq:0,text:'Another question'},
+    {turnId:empty,role:'assistant',state:'streaming',seq:1,text:''}]})
+  assert.equal((await finish(empty,Buffer.alloc(0))).statusCode,204)
+  const last=(await sync({})).messages.at(-1)
+  assert.deepEqual([last.turnId,last.state,last.text],[empty,'done',''])
+})

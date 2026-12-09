@@ -39,12 +39,22 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const report='## FRESH-REPLY\n\n| 指标 | 同比 |\n|---|---|\n| 收入 | **+13.5%** |\n\n1. **[查看明细](sheetnav://B12)**'
  const observed=[]
+ let heldReply
  const provider=mockProviderNetwork(t,()=>{
   observed.push(JSON.parse(provider.wire.toString()).messages)
+  if(heldReply&&JSON.stringify(observed.at(-1).at(-1)).includes(heldReply.prompt)){
+   const gate=heldReply.release.promise,partial=heldReply.partial??'Partial answer'
+   return Readable.from((async function*(){
+    yield Buffer.from('data: '+JSON.stringify({choices:[{delta:{content:partial},finish_reason:null}]})+'\n\n')
+    await gate
+    yield Buffer.from('data: '+JSON.stringify({choices:[{delta:{content:' completed'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n')
+   })())
+  }
   return Readable.from([Buffer.from('data: '+JSON.stringify({choices:[{delta:{content:report},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n')])
  })
  const page=await browser.newPage({viewport:{width:1440,height:1000}})
- const peer=await browser.newPage({viewport:{width:1280,height:900}})
+ const peerContext=await browser.newContext({viewport:{width:1280,height:900}})
+ const peer=await peerContext.newPage()
  const peerRequests=[]
  peer.on('request',request=>{
   if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/ai/turns'){
@@ -97,6 +107,8 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
    assert.doesNotMatch(JSON.stringify(observed.at(-1)),/OLD-QUESTION|OLD-REPLY/)
    await expect(reset).toBeVisible()
    await expect.poll(async()=>(await syncFileAssistantChat(f.transactions,f.alice.token,file.fileId,{thread:null})).messages.map(m=>m.text)).toEqual(['FRESH-QUESTION-'+format,report])
+   const active=await syncFileAssistantChat(f.transactions,f.alice.token,file.fileId,{thread:null})
+   for(const role of ['user','assistant'])await expect(panel.locator('.ai-msg-'+role)).toHaveAttribute('data-file-chat-turn',active.messages[0].turnId)
    assert.deepEqual((await history([])).messages.map(m=>m.text),['OLD-QUESTION','OLD-REPLY','OLD-PEER-'+format,report])
    await expect(peerPanel.locator('.ai-msg-user')).toHaveText(['FRESH-QUESTION-'+format])
    await peerPanel.locator('textarea').fill('PEER-FOLLOWUP-'+format)
@@ -123,6 +135,73 @@ test('Word, Sheets and Slides can start a fresh chat after restoring file histor
     await expect.poll(()=>page.evaluate(()=>{const range=globalThis.window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveRange();return [range.getRow(),range.getColumn()]})).toEqual([11,1])
    }
    assert.equal(observed.length,count+2,'restoring a reply does not call the model again')
+   if(format!=='docx'){
+    heldReply={prompt:'Read-only reload '+format,partial:'Before reload',release:Promise.withResolvers()}
+    try{
+     const reader=format==='xlsx'?await peerContext.newPage():peer
+     let readerPanel=peerPanel
+     if(reader!==peer){
+      await reader.goto(peer.url())
+      await expect(reader.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+      const readerRail=reader.locator('.expand-copilot')
+      if(await readerRail.isVisible())await readerRail.click()
+      readerPanel=reader.locator('.copilot:not(.collapsed)')
+     }
+     await readerPanel.locator('textarea').fill(heldReply.prompt)
+     await readerPanel.getByRole('button',{name:'发送',exact:true}).click()
+     await expect(panel.getByText('Before reload',{exact:true})).toBeVisible()
+     // Keep the ordinary sync busy until teardown so the last write cannot win by chance.
+     const heldPoll=Promise.withResolvers()
+     const chatUrl='**/assistant-chat'
+     const pausePoll=async route=>{
+      if(route.request().postDataJSON().updates?.length)return route.continue()
+      heldPoll.resolve(route)
+     }
+     await reader.route(chatUrl,pausePoll)
+     const poll=await heldPoll.promise
+     await reader.unroute(chatUrl,pausePoll)
+     try{
+      if(reader===peer)await peer.reload()
+      else await Promise.all([reader.waitForEvent('close'),reader.close({runBeforeUnload:true})])
+     }finally{await poll.abort().catch(()=>{})}
+     await expect(peer.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+     if(await peerRail.isVisible())await peerRail.click()
+     for(const target of [panel,peerPanel]){
+      const oldReply=target.locator('.ai-msg-assistant').filter({hasText:'Before reload'})
+      await expect(oldReply.locator('.assistant-reply-status')).toHaveText('未完成')
+     }
+     assert.equal(observed.length,count+3,'reopening never restarts an interrupted read-only turn')
+    }finally{heldReply.release.resolve();heldReply=undefined}
+    heldReply={prompt:'Read-only takeover '+format,release:Promise.withResolvers()}
+    try{
+     await peerPanel.locator('textarea').fill(heldReply.prompt)
+     const send=peerPanel.getByRole('button',{name:'发送',exact:true})
+     if(format==='pptx'){
+      for(const viewport of [{width:390,height:844},{width:1280,height:900}]){
+       await peer.setViewportSize(viewport)
+       await expect(send).toBeInViewport()
+       await send.click({trial:true,timeout:5000})
+       await peer.getByRole('button',{name:'接管编辑',exact:true}).click({trial:true,timeout:5000})
+      }
+     }
+     await send.click()
+     await expect(panel.getByText('Partial answer',{exact:true})).toBeVisible()
+     const active=()=>syncFileAssistantChat(f.transactions,f.alice.token,file.fileId,{thread:null})
+     const initial=await active(),turnId=initial.messages.at(-1).turnId
+     await peer.getByRole('button',{name:'接管编辑',exact:true}).click()
+     await expect(peer.getByRole('button',{name:'接管编辑',exact:true})).toHaveCount(0)
+     heldReply.release.resolve()
+     await expect.poll(async()=>{
+      const {thread,messages}=await active(),last=messages.at(-1)
+      return [thread,last.turnId,last.state,last.text]
+     }).toEqual([initial.thread,turnId,'done','Partial answer completed'])
+     await expect(peer.locator('html')).toHaveAttribute('data-document-loading','ready')
+     if(await peerRail.isVisible())await peerRail.click()
+     for(const target of [peerPanel,panel])await expect(target.getByText('Partial answer completed',{exact:true})).toBeVisible()
+     assert.deepEqual(peerRequests.at(-1).tools,[])
+     assert.equal(observed.length,count+4,'taking over does not rerun the question')
+    }finally{heldReply.release.resolve();heldReply=undefined}
+   }
    assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
   })
  }

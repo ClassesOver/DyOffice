@@ -173,6 +173,7 @@ function safeJsonInput(input: unknown): string | undefined {
 }
 
 interface ChatEntry {
+  chatTurnId?: string | undefined
   sender?: 'dsh'
   role: 'user' | 'assistant'
   text: string
@@ -1341,18 +1342,20 @@ export function AiPanel({
     runSnapshotRef.current = null
     runUsageRef.current = undefined
     stickToBottomRef.current = true
+    const chatTurnId = transport && (!continuationToken || handoff) ? crypto.randomUUID() : undefined
     setChat((prev) =>
       boundChatHistory([
         ...prev,
         {
           role: 'user',
+          chatTurnId,
           text: displayInstruction,
           ...(handoff && {sender:'dsh' as const}),
           ...(sentAtts.length > 0 ? { attachments: sentAtts } : {}),
           ...(sentSkills.length > 0 ? { skills: sentSkills } : {}),
           ...(scope ? { scope } : {}),
         },
-        { role: 'assistant', text: '', streaming: true },
+        { role: 'assistant', chatTurnId, text: '', streaming: true },
       ]),
     )
     runStartedAtRef.current = Date.now()
@@ -1401,11 +1404,11 @@ export function AiPanel({
           ? { text: draft, attachments: sentAtts, skills: sentSkills }
           : undefined
         if (transport) runImagesRef.current = images
-        if(handoff)return loop.runDocumentHandoff(modelInstruction,handoff)
+        if(handoff)return loop.runDocumentHandoff(modelInstruction,handoff,chatTurnId)
         const attached = [...images.values()]
         const imageContext = setImageAttachments?.(attached)
         const prompt = imageContext ? modelInstruction + '\n\n' + imageContext : modelInstruction
-        loop.run(prompt, attached.map(({image}) => image), prompt !== instruction && transport ? instruction : undefined,continuationToken?undefined:{text:displayInstruction,attachments:sentAtts})
+        loop.run(prompt, attached.map(({image}) => image), prompt !== instruction && transport ? instruction : undefined,continuationToken?undefined:{turnId:chatTurnId,text:displayInstruction,attachments:sentAtts})
       })
   }
 
@@ -1779,6 +1782,7 @@ export function AiPanel({
           return (
             <div
               key={i}
+              data-file-chat-turn={entry.chatTurnId}
               data-sender={entry.sender}
               className={`ai-msg ai-msg-${entry.role}${entry.role === 'assistant' && entry.streaming ? ' ai-msg-streaming' : ''}`}
             >

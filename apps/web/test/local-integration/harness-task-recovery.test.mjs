@@ -90,7 +90,8 @@ test('recovering a document Harness task rechecks a real login and current file 
  const origin=await app.listen({host:'127.0.0.1',port:0})
  const csrf=createCsrfService({db:f.db,deploymentId:f.deploymentId,origin:restrictedOrigin,key:f.csrfKey})
  const headers=token=>({cookie:'__Host-dyoffice-session='+token,'x-csrf-token':csrf.sessionToken(token)})
- const checkpoint={userIndex:0,turns:0,executedCalls:[],messages:[{role:'user',text:'Read the fixture and use its calculated total'},{role:'assistant',text:'',toolCalls:[{id:'pending-delegate',name:'delegate_agent_task',input:{instruction:'Calculate the fixture total'}}]}]}
+ const chatTurnId='10000000-0000-4000-8000-000000000004'
+ const checkpoint={chatTurnId,chatUserAnchors:[[0,chatTurnId]],userIndex:0,turns:0,executedCalls:[],messages:[{role:'user',text:'Read the fixture and use its calculated total'},{role:'assistant',text:'',toolCalls:[{id:'pending-delegate',name:'delegate_agent_task',input:{instruction:'Calculate the fixture total'}}]}]}
  const payload={turnId:'fixture-recover',documentId:file.fileId,modelId:'fixture',continuation:{revision:file.revision,checkpoint},
   request:{system:'',tools:[],messages:[{role:'user',text:JSON.stringify({instruction:'Calculate the fixture total',officeModelId:'local-fixture'})}]}}
  const denied=await app.inject({method:'POST',url:'/api/v1/agents/tasks',headers:{...headers(f.bob.token),origin:restrictedOrigin},payload})

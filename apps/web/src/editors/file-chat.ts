@@ -15,13 +15,13 @@ function temporaryVerificationFailure(cause: unknown): boolean {
 
 /** The server owns the transcript. Only explicit foreground chat messages are
  * published; receiving messages never submits them to an editor or model. */
-export function createFileChat(fileId:string,transport:AgentTransport,request:Request){
+export function createFileChat(fileId:string,transport:AgentTransport,request:Request,postOnClose?:(path:string,body:unknown)=>void){
   const path='/api/v1/files/'+fileId+'/assistant-chat'
   const owner=new AbortController()
   const listeners=new Set<()=>void>(),threadListeners=new Set<()=>void>()
   const records=new Map<string,Stored>()
   let nextViewKey=0
-  const makeThread=(id:number|null)=>({id,key:nextViewKey++,outbox:new Map<string,Message>(),local:new Set<string>(),consumed:new WeakMap<object,Set<string>>()})
+  const makeThread=(id:number|null)=>({id,key:nextViewKey++,outbox:new Map<string,Message>(),reservedReplies:new Set<string>(),local:new Set<string>(),consumed:new WeakMap<object,Set<string>>()})
   type Thread=ReturnType<typeof makeThread>
   let current=makeThread(null)
   const pending=new Set<Thread>()
@@ -53,7 +53,13 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
           },signal)
           if(closed)return
           verifyBeforeWrite=false
-          for(const u of updates)if(view.outbox.get(key(u))===u)view.outbox.delete(key(u))
+          for(const u of updates){
+            if(u.role==='assistant'){
+              if(u.state==='streaming')view.reservedReplies.add(u.turnId)
+              else view.reservedReplies.delete(u.turnId)
+            }
+            if(view.outbox.get(key(u))===u)view.outbox.delete(key(u))
+          }
           if(!view.outbox.size)pending.delete(view)
           // Each handle keeps the thread it started in, including after a reset or lost receipt.
           let received=view
@@ -74,8 +80,8 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
           }
           if(received===current){
             for(const m of batch.messages){
+              if(!current.local.has(m.turnId)||!records.has(key(m)))changed=true
               records.set(key(m),m)
-              if(!current.local.has(m.turnId))changed=true
             }
             cursor=batch.cursor
             if(batch.hasMore)continue
@@ -113,24 +119,29 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     view.outbox.set(key(message),message)
     pending.add(view)
   }
+  const orderOf=(turnId:string)=>records.get(turnId+':user')?.order??records.get(turnId+':assistant')?.order
   function attach(view:Thread,turnId:string,loop:object,seq=0,last=''):FileChatTurn {
     const consumed=view.consumed
     const seen=consumed.get(loop)??new Set<string>()
     consumed.set(loop,seen);seen.add(turnId)
     const update=(text:string,state:Message['state'])=>put(view,{turnId,role:'assistant',text:bounded(text),state,seq:++seq})
     return {
-      turnId,
+      turnId,orderOf,
       consumedTurns:()=>[...seen],
       restoreConsumedTurns(ids){for(const id of ids)seen.add(id)},
-      async history(){
+      async history(signal,identifyUser){
         await refresh()
-        if(closed||view!==current)return []
+        if(signal?.aborted||closed||view!==current)return []
         const additions:AgentMessage[]=[]
+        const ownOrder=orderOf(turnId)
         for(const user of [...records.values()].filter(m=>m.role==='user').sort((a,b)=>a.order-b.order)){
+          if(ownOrder!==undefined&&user.order>=ownOrder)break
           const answer=records.get(user.turnId+':assistant')
           if(!seen.has(user.turnId)&&answer?.state==='done'&&answer.text){
             seen.add(user.turnId)
-            additions.push({role:'user',text:user.text},{role:'assistant',text:answer.text})
+            const question:AgentMessage={role:'user',text:user.text}
+            identifyUser?.(question,user.turnId)
+            additions.push(question,{role:'assistant',text:answer.text})
           }
         }
         return additions
@@ -140,7 +151,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     }
   }
   function start(message:VisibleChatMessage,loop:object):FileChatTurn {
-    const turnId=crypto.randomUUID()
+    const turnId=message.turnId??crypto.randomUUID()
     const view=current
     if(!message.renderFromTranscript)view.local.add(turnId)
     const attachments=message.attachments?.slice(0,20).map(({name,ext,sizeBytes})=>({
@@ -154,6 +165,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     await refresh()
     const user=records.get(turnId+':user'), answer=records.get(turnId+':assistant')
     if(closed||!user||user.sender||answer?.state!=='streaming')return
+    current.reservedReplies.add(turnId)
     return attach(current,turnId,loop,answer.seq,answer.text)
   }
   function reset(){
@@ -165,8 +177,54 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     for(const notify of listeners)notify()
     void refresh()
   }
+  function hasPendingReply(){
+    for(const view of pending)for(const message of view.outbox.values()){
+      if(message.role==='assistant'&&message.state!=='streaming')return true
+    }
+    return false
+  }
+  function hasReplyWithoutFallback(){
+    if(closed)return false
+    for(const view of pending)for(const message of view.outbox.values()){
+      // The unload endpoint can only complete a reply already reserved on
+      // the server. Do not silently discard a visible, unreserved answer.
+      if(message.role==='assistant'&&message.state==='done'&&
+        (!postOnClose||verifyBeforeWrite||view.id===null||!view.reservedReplies.has(message.turnId)))return true
+    }
+    return false
+  }
+  async function flushCompletedReplies(){
+    if(closed||!hasPendingReply())return true
+    await refresh()
+    return !closed&&!hasPendingReply()
+  }
+  function dispose(){
+    if(!closed&&!verifyBeforeWrite&&postOnClose){
+      for(const view of pending){
+        if(view.id===null)continue
+        const updates=[]
+        for(const message of view.outbox.values()){
+          if(message.role!=='assistant')continue
+          const {turnId,state,seq}=message
+          if(state==='failed')updates.push({turnId,role:message.role,state,seq})
+          if(state==='done'){
+            // UTF-16LE fits even a 24,000-code-unit reply within the browser's 64 KiB keepalive budget.
+            const bytes=new DataView(new ArrayBuffer(2*message.text.length))
+            for(let i=0;i<message.text.length;i++)bytes.setUint16(2*i,message.text.charCodeAt(i),true)
+            postOnClose(path+'/'+turnId+'/complete?thread='+view.id+'&seq='+seq,new Blob([bytes.buffer]))
+          }
+        }
+        // A resumable turn may still be running on another device.
+        for(let index=0;index<updates.length;index+=8){
+          postOnClose(path,{thread:view.id,after:Number.MAX_SAFE_INTEGER,updates:updates.slice(index,index+8)})
+        }
+      }
+    }
+    unbind();closed=true;clearTimeout(timer);owner.abort()
+    pending.clear();switches.length=0;listeners.clear();threadListeners.clear()
+  }
   const unbind=bindFileChat(transport,start)
   void refresh()
-  return {resume,reset,viewKey:()=>current.key,onThreadChange(listener:()=>void){threadListeners.add(listener);return ()=>{threadListeners.delete(listener)}},read:()=>remote,subscribe:(listener:()=>void)=>{listeners.add(listener);return ()=>{listeners.delete(listener)}},
-    dispose(){unbind();closed=true;clearTimeout(timer);owner.abort();pending.clear();switches.length=0;listeners.clear();threadListeners.clear()}}
+  return {resume,reset,orderOf,viewKey:()=>current.key,onThreadChange(listener:()=>void){threadListeners.add(listener);return ()=>{threadListeners.delete(listener)}},read:()=>remote,subscribe:(listener:()=>void)=>{listeners.add(listener);return ()=>{listeners.delete(listener)}},
+    flushCompletedReplies,hasReplyWithoutFallback,dispose}
 }

@@ -701,11 +701,11 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
     return documentLoaded&&savedBody&&!state.dirty&&!state.blocked&&!journalAhead&&current.status!=='unauthorized'?revision:undefined
   })
   const beforeUnload = (event: BeforeUnloadEvent) => {
-    if (closeState().dirty || closeState().blocked) { event.preventDefault(); event.returnValue = '' }
+    if (closeState().dirty || closeState().blocked || assistant?.hasReplyWithoutFallback()) { event.preventDefault(); event.returnValue = '' }
   }
   window.addEventListener('beforeunload',beforeUnload)
   const cleanup=()=>{if(disposed)return;disposed=true;unlockedBytes=undefined;if(passwordProtected())void host.closeDocxEdit(fileId).catch(()=>{});clearTimeout(grantExpiry);copyLifetime.abort();clearTimeout(peerSaveTimer);wordSync?.dispose();stopFollowup?.();stopExternalWriting?.();unregisterAnalysis?.();analysisTarget.dispose();window.removeEventListener('beforeunload',beforeUnload);imageAttachments.set([]);assistant?.dispose();realtime.dispose();stop();unsubscribe();root.unmount();bridge.dispose()}
-  const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:bridge.waitForSave,save:()=>editorHandle?.save()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;element.inert=value;if(!value)changed()},confirm:()=>window.confirm('文档有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>window.alert('保存仍在进行或结果待确认，请先在文档中核对后再关闭。')})
+  const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:bridge.waitForSave,save:()=>editorHandle?.save()??Promise.resolve(false),flushAssistant:()=>assistant?.flushCompletedReplies(),confirmAssistantUnsaved:()=>window.confirm('助手回复尚未确认保存。继续关闭可能丢失回复；取消可保留页签稍后重试。仍要关闭？'),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;element.inert=value;if(!value)changed()},confirm:()=>window.confirm('文档有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>window.alert('保存仍在进行或结果待确认，请先在文档中核对后再关闭。')})
   return {
     canClose:lifecycle.canClose,
     dispose:lifecycle.dispose,

@@ -621,7 +621,7 @@ async function mount(){
  }
  const beforeUnload=(event:BeforeUnloadEvent)=>{
   const state=editor?.state()
-  if(state?.dirty||state?.blocked||redacting||recoverRedaction||recoverManual||ribbonBusy||ribbonPending){event.preventDefault();event.returnValue=''}
+  if(state?.dirty||state?.blocked||redacting||recoverRedaction||recoverManual||ribbonBusy||ribbonPending||assistant?.hasReplyWithoutFallback()){event.preventDefault();event.returnValue=''}
  }
  function cleanup(){
   if(disposed)return
@@ -640,6 +640,7 @@ async function mount(){
   },
   waitForSave:()=>editor?.waitForSave?.(),
   save:()=>editor?.saveForClose()??Promise.resolve(false),
+  flushAssistant:()=>assistant?.flushCompletedReplies(),confirmAssistantUnsaved:()=>window.confirm('助手回复尚未确认保存。继续关闭可能丢失回复；取消可保留页签稍后重试。仍要关闭？'),
   release:async()=>{},cleanup,
   confirm:()=>window.confirm('PDF 有未保存修改。保存并关闭？'),
   notify:()=>window.alert('PDF 保存尚未完成，请在文档中核对保存结果。'),

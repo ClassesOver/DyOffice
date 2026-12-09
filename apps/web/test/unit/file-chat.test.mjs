@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {AgentLoop} from '../../../../packages/agent-core/src/loop.ts'
 import {startFileChat} from '../../../../packages/agent-core/src/file-chat.ts'
 import {createFileChat} from '../../src/editors/file-chat.ts'
+import {createReadOnlyFileReply} from '../../src/editors/file-chat-reply.ts'
 
 function transcript({gate,pageSize=32}={}){
   const rows=new Map()
@@ -160,4 +162,165 @@ test('lost New chat acknowledgement cannot move queued messages into a later pee
   assert.deepEqual(texts(chat.read()),['latest question','latest answer'])
   assert.ok(texts(server.archived()).includes('late reply'))
   assert.deepEqual(await queued.history(),[])
+})
+
+test('stopping during a shared history read leaves a peer reply available to the next turn',{timeout:5000},async t=>{
+  const server=transcript(),peerTransport={},requests=[]
+  const transport={stream(request,callbacks){
+    requests.push(texts(request.messages))
+    queueMicrotask(()=>{callbacks.onDelta('Final');callbacks.onDone()})
+    return {cancel(){}}
+  }}
+  let gate
+  const chat=createFileChat('file',transport,async(...args)=>{
+    const response=await server.request(...args)
+    if(gate){gate.started.resolve();await gate.release.promise}
+    return response
+  })
+  const peer=createFileChat('file',peerTransport,server.request)
+  t.after(()=>{chat.dispose();peer.dispose()})
+  await Promise.all([chat.resume('absent',{}),peer.resume('absent',{})])
+  const published=startFileChat(peerTransport,{text:'Peer question'},{})
+  published.finish('Peer answer',false)
+  await peer.resume('absent',{})
+  let completion=Promise.withResolvers()
+  const loop=new AgentLoop({transport,skill:{id:'office',systemPrompt:'',tools:[],executeTool:assert.fail},
+    events:{onDone:value=>completion.resolve(value),onError:message=>completion.reject(Error(message))}})
+  gate={started:Promise.withResolvers(),release:Promise.withResolvers()}
+  loop.run('Withdrawn',undefined,undefined,{text:'Withdrawn'})
+  await gate.started.promise
+  loop.cancel()
+  assert.equal((await completion.promise).cancelled,true)
+  assert.deepEqual(requests,[])
+  gate.release.resolve()
+  gate=undefined
+  await chat.resume('absent',{})
+  completion=Promise.withResolvers()
+  loop.run('Follow up',undefined,undefined,{text:'Follow up'})
+  await completion.promise
+  assert.deepEqual(requests,[['Peer question','Peer answer','Follow up']])
+})
+
+test('starting a new thread on another device stops a read-only reply in its original thread',{timeout:5000},async t=>{
+  const server=transcript()
+  let stream=Promise.withResolvers(),cancelled=0
+  const transport={stream(request,callbacks){
+    stream.resolve({request,callbacks})
+    return {cancel(){cancelled++}}
+  }}
+  const chat=createFileChat('file',transport,server.request)
+  const reply=createReadOnlyFileReply(chat,transport)
+  t.after(()=>{reply.dispose();chat.dispose()})
+  await chat.resume('absent',{})
+  reply.send('Old question')
+  const first=await stream.promise
+  first.callbacks.onDelta('Partial reply')
+  assert.equal(reply.read().busy,true)
+  await server.request('','POST',{thread:0,newThread:true,updates:[],after:0})
+  await chat.resume('absent',{})
+  assert.equal(reply.read().busy,false)
+  assert.equal(cancelled,1)
+  first.callbacks.onDelta('Late text')
+  first.callbacks.onDone()
+  await chat.resume('absent',{})
+  assert.deepEqual(server.archived().map(m=>[m.text,m.state]),[['Old question','done'],['Partial reply','failed']])
+  assert.deepEqual(chat.read(),[])
+  stream=Promise.withResolvers()
+  reply.send('New question')
+  const next=await stream.promise
+  assert.deepEqual(texts(next.request.messages),['New question'])
+  next.callbacks.onDelta('New answer')
+  next.callbacks.onDone()
+  await chat.resume('absent',{})
+  assert.deepEqual(texts(chat.read()),['New question','New answer'])
+})
+
+test('a late peer answer precedes the complete local tool exchange on subsequent requests',async t=>{
+  const server=transcript(),requests=[]
+  const call={id:'lookup',name:'read_selection',input:{}}
+  const transport={stream(request,callbacks){
+    requests.push(structuredClone(request.messages))
+    queueMicrotask(()=>{
+      if(requests.length===1)callbacks.onToolCall(call)
+      else callbacks.onDelta('Local answer')
+      callbacks.onDone()
+    })
+    return {cancel(){}}
+  }}
+  const chat=createFileChat('file',transport,server.request)
+  t.after(()=>chat.dispose())
+  const peer='Same question'
+  server.add(peer,'','streaming')
+  let done=Promise.withResolvers()
+  const loop=new AgentLoop({transport,skill:{id:'office',systemPrompt:'',tools:[{name:call.name,description:'Read',inputSchema:{}}],
+    executeTool:()=>({output:'Selected text',summary:'Read selection'})},
+    events:{onDone:()=>done.resolve(),onError:message=>done.reject(Error(message))}})
+  loop.run('Same question with local skill',undefined,peer,{text:peer})
+  await done.promise
+  server.add(peer,'Peer answer')
+  done=Promise.withResolvers()
+  loop.run('Follow up',undefined,undefined,{text:'Follow up'})
+  await done.promise
+  const previous=requests[1]
+  assert.deepEqual(requests[2],[
+    {role:'user',text:peer},{role:'assistant',text:'Peer answer'},
+    {role:'user',text:peer},...previous.slice(1),{role:'assistant',text:'Local answer'},
+    {role:'user',text:'Follow up'},
+  ])
+  assert.deepEqual(previous[1].toolCalls,[call])
+  assert.equal(previous[2].results[0].id,call.id)
+})
+
+test('a later question completed during paged sync first enters the following request',async t=>{
+  const server=transcript(),transport={},loop={}
+  let inject=true
+  const chat=createFileChat('file',transport,async(path,method,body,signal)=>{
+    const batch=await server.request(path,method,body,signal)
+    if(inject&&body.updates.some(m=>m.text==='First')){
+      inject=false
+      server.add('Second','Peer answer')
+      // The peer completed while the local client was restoring the next page.
+      return {...batch,hasMore:true}
+    }
+    return batch
+  })
+  t.after(()=>chat.dispose())
+  const first=startFileChat(transport,{text:'First'},loop)
+  assert.deepEqual(await first.history(),[])
+  first.finish('First answer',false)
+  const next=startFileChat(transport,{text:'Third'},loop)
+  assert.deepEqual(texts(await next.history()),['Second','Peer answer'])
+})
+
+test('a restored checkpoint keeps earlier questions in place when a peer finishes late',async t=>{
+  const server=transcript(),requests=[]
+  server.add('first','','streaming')
+  server.add('second','Second answer')
+  server.add('third','','streaming')
+  const transport={stream(request,callbacks){
+    requests.push(structuredClone(request.messages))
+    queueMicrotask(()=>{callbacks.onDelta('Finished');callbacks.onDone()})
+    return {cancel(){}}
+  }}
+  const chat=createFileChat('file',transport,server.request)
+  t.after(()=>chat.dispose())
+  let done=Promise.withResolvers()
+  const loop=new AgentLoop({allowHarnessResume:true,transport,skill:{id:'office',systemPrompt:'',tools:[],executeTool:assert.fail},
+    events:{onDone:()=>done.resolve(),onError:message=>done.reject(Error(message))}})
+  const call={id:'task',name:'delegate_agent_task',input:{}}
+  const messages=[{role:'user',text:'second'},{role:'assistant',text:'Second answer'},
+    {role:'user',text:'third'},{role:'assistant',text:'',toolCalls:[call]}]
+  const checkpoint={chatTurnId:'third',chatUserAnchors:[[0,'second'],[2,'third']],consumedChatTurnIds:['second','third'],
+    userIndex:2,turns:0,executedCalls:[],messages}
+  const result={id:call.id,name:call.name,output:'Task result'}
+  assert.equal(loop.resumeHarness(checkpoint,result,{chat:await chat.resume('third',loop),modelId:'fixture'}),true)
+  await done.promise
+  server.add('first','First answer')
+  done=Promise.withResolvers()
+  loop.run('Fourth',undefined,undefined,{text:'Fourth'})
+  await done.promise
+  assert.deepEqual(requests.at(-1),[
+    {role:'user',text:'first'},{role:'assistant',text:'First answer'},...messages,
+    {role:'tool',results:[result]},{role:'assistant',text:'Finished'},{role:'user',text:'Fourth'},
+  ])
 })

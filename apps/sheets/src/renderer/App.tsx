@@ -2322,6 +2322,7 @@ export function App({
     continuationToken?: string,
     handoff?: import('@genoffice/agent-core').DocumentHandoffOptions,
     composerDraft?: string,
+    chatTurnId?: string,
   ) {
     const loop = agentLoopRef.current
     if (!instruction.trim() || !loop || loop.busy || runStartingRef.current || harnessResumeRef.current) return
@@ -2336,7 +2337,7 @@ export function App({
     runMutatedRef.current = false
     setAiBusy(true)
     setMessage(t('appAiThinking'))
-    appendChat({ role: 'assistant', text: '', tools: [], streaming: true })
+    appendChat({ role: 'assistant', chatTurnId, text: '', tools: [], streaming: true })
     return collectImageAttachments(sentAttachments)
       .catch(() => [])
       .then(async (attachments) => {
@@ -2356,17 +2357,18 @@ export function App({
         recoverableDraftRef.current = host?.assistant && draft !== undefined
           ? { text: draft, attachments: sentAttachments, skills: sentSkills }
           : undefined
-        if(handoff)return loop.runDocumentHandoff(withSkills,handoff)
+        if(handoff)return loop.runDocumentHandoff(withSkills,handoff,chatTurnId)
         const imageContext = hostRef.current?.setImageAttachments?.(attachments)
         const modelInstruction = imageContext ? withSkills + '\n\n' + imageContext : withSkills
-        loop.run(modelInstruction, attachments.map(({image}) => image), modelInstruction !== instruction && host?.assistant ? instruction : undefined,continuationToken?undefined:{text:instruction,attachments:sentAttachments})
+        loop.run(modelInstruction, attachments.map(({image}) => image), modelInstruction !== instruction && host?.assistant ? instruction : undefined,continuationToken?undefined:{turnId:chatTurnId,text:instruction,attachments:sentAttachments})
       })
   }
 
   function runContinuation(instruction: string, continuationToken?: string,handoff?:import('@genoffice/agent-core').DocumentHandoffOptions) {
-    appendChat({ role: 'user', text: instruction, tools: [], ...(handoff&&{sender:'dsh' as const}) })
+    const chatTurnId = host?.assistant && (!continuationToken || handoff) ? crypto.randomUUID() : undefined
+    appendChat({ role: 'user', chatTurnId, text: instruction, tools: [], ...(handoff&&{sender:'dsh' as const}) })
     persistChatMessage('user', instruction)
-    return runAgent(instruction, [], [], continuationToken,handoff)
+    return runAgent(instruction, [], [], continuationToken,handoff,undefined,chatTurnId)
   }
 
   const mergeAttachments = (result: AttachmentAddResult | null): void => {
@@ -4557,8 +4559,10 @@ export function App({
           : undefined
     const persisted =
       alreadyPersisted || persistChatMessage('user', instruction, undefined, sentAtts, scope)
+    const chatTurnId = agentConfigured && host?.assistant ? crypto.randomUUID() : undefined
     appendChat({
       role: 'user',
+      chatTurnId,
       text: instruction,
       tools: [],
       persisted,
@@ -4580,7 +4584,7 @@ export function App({
     // otherwise fall back to the local, deterministic regex planner
     // (kept for offline use and for the fixed micro-DSL it still supports).
     if (agentConfigured) {
-      runAgent(instruction, sentAtts, sentSkills, undefined, undefined, overrideInstruction === undefined ? prompt : undefined)
+      runAgent(instruction, sentAtts, sentSkills, undefined, undefined, overrideInstruction === undefined ? prompt : undefined, chatTurnId)
       return
     }
     const outcome = runDeterministicPlan(instruction)
