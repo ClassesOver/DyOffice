@@ -2965,22 +2965,21 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
       setAiSelection(null)
       return
     }
-    setTimeout(() => {
+    const capture = (afterEvent: boolean): boolean => {
       const el = scrollRef.current
       const sel = window.getSelection()
       if (!el || !sel || sel.isCollapsed || sel.rangeCount === 0) {
-        setSelPopup(null)
-        setAiSelection(null)
-        return
+        if (afterEvent) { setSelPopup(null); setAiSelection(null) }
+        return false
       }
       // Selection lives outside the document (e.g. panel text): leave the scope alone
-      if (!el.contains(sel.getRangeAt(0).commonAncestorContainer)) return
+      if (!el.contains(sel.getRangeAt(0).commonAncestorContainer)) return true
       const box = sel.getRangeAt(0).getBoundingClientRect()
       const quads = box.width >= 1 || box.height >= 1 ? selectionQuads() : null
       if (!quads) {
         // A live document selection the scope can't represent must not leave a stale chip
-        setAiSelection(null)
-        return
+        if (afterEvent) setAiSelection(null)
+        return false
       }
       const selText = sel.toString()
       // min/max, not insertion order: after a page reorder the visual walk can hit
@@ -3001,7 +3000,12 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
         y: box.top >= 52 ? box.top - 44 : Math.min(box.bottom + 8, window.innerHeight - 44),
         quads,
       })
-    }, 0)
+      return true
+    }
+    // Capture an existing range before another control takes focus. If the
+    // browser has yet to finish laying out the range, preserve the deferred
+    // path for the selection that becomes available after mouseup.
+    if (!capture(false)) setTimeout(() => capture(true), 0)
   }
 
   /** The existing markup of `type` whose quads equal this page selection (tolerance-

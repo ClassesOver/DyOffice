@@ -1790,15 +1790,22 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
   await reply(next)
   assert.match(requests.at(-1),prompt)
  }
- const text=page.locator('.textLayer span').getByText('Selected text for the assistant',{exact:true})
- await expect(text).toBeVisible()
- await text.evaluate(element=>{
-  const selection=window.getSelection(),range=document.createRange()
-  range.selectNodeContents(element)
-  selection.removeAllRanges()
-  selection.addRange(range)
+ // PDF.js can replace an entire text layer during open/zoom. Query the
+ // attached node in the same browser task that constructs the selection.
+ const selectText=async (length=null,moveFocus=false)=>expect.poll(()=>page.evaluate(({length,moveFocus})=>{
+  const element=[...document.querySelectorAll('.textLayer span')].find(el=>el.textContent==='Selected text for the assistant'&&el.getBoundingClientRect().width>0)
+  const node=element?.firstChild, selection=window.getSelection()
+  if(!node||!selection||!element.isConnected)return false
+  const range=document.createRange()
+  if(length===null)range.selectNodeContents(element)
+  else{range.setStart(node,0);range.setEnd(node,length)}
+  selection.removeAllRanges();selection.addRange(range)
+  if(selection.isCollapsed||!element.isConnected||range.getBoundingClientRect().width<=0)return false
   element.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))
- })
+  if(moveFocus){document.querySelector('.shared-editor-assistant textarea')?.focus();selection.removeAllRanges()}
+  return true
+ },{length,moveFocus})).toBe(true)
+ await selectText()
  await page.locator('.pdf-sel-ask').click()
  const ask=page.locator('.ai-ask-pop').getByRole('textbox')
  await ask.fill('Explain the selected text.')
@@ -1817,13 +1824,7 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
  await expect(restoredAttachment).toHaveAttribute('title','blank.md')
  await expect(restoredAttachment.locator('.ai-attachment-card-size')).toHaveText('0.00 KB')
  await assistant.getByRole('button',{name:'New chat',exact:true}).click()
- await text.evaluate(element=>{
-  const range=document.createRange()
-  range.selectNodeContents(element)
-  const selection=window.getSelection()
-  selection.removeAllRanges();selection.addRange(range)
-  element.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))
- })
+ await selectText()
  const scope=assistant.getByRole('button',{name:'Selected on page 1: 5 words',exact:true})
  await scope.click({timeout:5000})
  await expect(scope).toHaveAttribute('aria-expanded','true')
@@ -1854,20 +1855,18 @@ test('native Web PDF sends the desktop ribbon and selected-text assistant prompt
  await expect(restoredAttachment).toHaveCount(0)
  await expect(assistant.locator('.ai-msg-user').filter({hasText:'Please summarize the main content of this document.'}).locator('.ai-msg-scope')).toHaveCount(0)
  assert.equal(requests.length,8)
- const selectText=async length=>text.evaluate((element,length)=>{
-  const range=document.createRange(),selection=window.getSelection()
-  range.setStart(element.firstChild,0);range.setEnd(element.firstChild,length)
-  selection.removeAllRanges();selection.addRange(range)
-  element.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))
- },length)
- await selectText(13)
+ await selectText(13,true)
+ await expect(assistant.locator('.ai-scope-label').first()).toContainText('2 words')
  await composer.fill('Explain this passage again.')
  await assistant.getByRole('button',{name:'Send',exact:true}).click()
  const retry=assistant.getByRole('button',{name:'Retry',exact:true})
  const failedQuestion=assistant.locator('.ai-msg-user').filter({hasText:'Explain this passage again.'})
  await expect(failedQuestion.getByRole('alert')).toHaveText('Temporary failure')
+ assert.match(requests[8],/selected the following text on visible page 1:\n"""\nSelected text\n"""/)
+ await expect(failedQuestion.locator('.ai-msg-scope-text')).toHaveText('Selected text')
  await expect(retry).toBeVisible()
  await selectText(8)
+ await expect.poll(()=>page.evaluate(()=>window.getSelection()?.toString())).toBe('Selected')
  await composer.fill('Separate pending question')
  await retry.click({timeout:5000})
  await reply(10)
