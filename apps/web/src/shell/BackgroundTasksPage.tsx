@@ -58,13 +58,14 @@ export function BackgroundTasksPage({request,onOpenDocument,onOpenChannel}:{requ
  }
  const perform=async(work:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError('');try{await work()}catch{if(alive.current&&currentRequest.current===request)setError('任务操作未完成，请刷新后核对。')}finally{if(alive.current&&currentRequest.current===request)setBusy(false)}}
  useEffect(()=>{alive.current=true;selected.current=null;loadedPages.current=1;setDetail(null);setDetailNotice('');setItems([]);setBusy(false);setCursor(null);setLoaded(false);setLoading(true);setError('');void load().catch(()=>{if(alive.current&&currentRequest.current===request)setError('后台任务暂时无法加载。')});return()=>{alive.current=false}},[request])
+ const hasActiveTasks=items.some(isActive)
  useEffect(()=>{
-  if(busy||!items.some(isActive))return
+  if(busy||!hasActiveTasks)return
   return startVisiblePolling(async()=>{
    const active=await load()
    if(active!==undefined&&selected.current)await read(selected.current,!active)
   },3000)
- },[items,request,busy])
+ },[hasActiveTasks,request,busy])
  useEffect(()=>{if(detail?.taskId){detailElement.current?.focus();detailElement.current?.scrollIntoView?.({block:'start'})}},[detail?.taskId])
  const visibleItems=items.filter(t=>filter==='all'||t.state===filter)
  return <section className="background-workspace" aria-label="后台任务">

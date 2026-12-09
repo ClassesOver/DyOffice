@@ -116,3 +116,36 @@ test.each(['recover','close','not found','retry fails'])('selected result surviv
   host.remove();visibility.mockRestore();vi.unstubAllGlobals();vi.useRealTimers()
  }
 })
+
+test('automatic refresh does not start another list read while selected detail is pending',async()=>{
+ vi.useFakeTimers()
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+ const visibility=vi.spyOn(document,'visibilityState','get').mockReturnValue('visible')
+ const host=document.createElement('div');document.body.append(host)
+ const root=createRoot(host)
+ let listReads=0,detailReads=0,complete:()=>void=()=>{}
+ const request=vi.fn(async(path:string)=>{
+  if(path.endsWith('/background-tasks')){listReads++;return page('running')}
+  if(path.endsWith('/background-tasks/task')){
+   if(++detailReads===2)return new Promise(resolve=>{complete=()=>resolve(task)})
+   return task
+  }
+  throw Error('Unexpected path: '+path)
+ })
+ try{
+  await act(async()=>root.render(h(BackgroundTasksPage,{request:request as never,onOpenDocument:async()=>{},onOpenChannel:()=>{}})))
+  const show=Array.from(host.querySelectorAll('button')).find(node=>node.textContent==='查看结果')!
+  await act(async()=>show.click())
+  await act(async()=>vi.advanceTimersByTimeAsync(3000))
+  expect([listReads,detailReads]).toEqual([2,2])
+  await act(async()=>vi.advanceTimersByTimeAsync(3000))
+  expect([listReads,detailReads]).toEqual([2,2])
+  await act(async()=>complete())
+  await act(async()=>vi.advanceTimersByTimeAsync(3000))
+  expect([listReads,detailReads]).toEqual([3,3])
+ }finally{
+  await act(async()=>complete())
+  await act(async()=>root.unmount())
+  host.remove();visibility.mockRestore();vi.unstubAllGlobals();vi.useRealTimers()
+ }
+})
