@@ -21,7 +21,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
   const listeners=new Set<()=>void>(),threadListeners=new Set<()=>void>()
   const records=new Map<string,Stored>()
   let nextViewKey=0
-  const makeThread=(id:number|null)=>({id,key:nextViewKey++,outbox:new Map<string,Message>(),local:new Set<string>(),consumed:new WeakMap<object,Set<string>>()})
+  const makeThread=(id:number|null)=>({id,key:nextViewKey++,outbox:new Map<string,Message>(),storedAssistant:new Set<string>(),local:new Set<string>(),consumed:new WeakMap<object,Set<string>>()})
   type Thread=ReturnType<typeof makeThread>
   let current=makeThread(null)
   const pending=new Set<Thread>()
@@ -46,14 +46,22 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
           const view=next?.from??pending.values().next().value??current
           const known=view.id!==null
           const canWrite=known&&!verifyBeforeWrite
-          const updates=canWrite?Array.from(view.outbox.values()).slice(0,8):[]
+          const queued=canWrite?Array.from(view.outbox.values()):[]
+          // A fresh turn may exceed the file's history limit and roll back its
+          // whole batch. Finish known existing replies separately in that case.
+          const mayAddRows=queued.some(m=>m.role==='user'||!view.storedAssistant.has(m.turnId))
+          const completions=mayAddRows?queued.filter(m=>m.role==='assistant'&&m.state!=='streaming'&&view.storedAssistant.has(m.turnId)):[]
+          const updates=(completions.length?completions:queued).slice(0,8)
           const rotate=canWrite&&!!next&&!updates.length
           const batch=await request<Batch>(path,'POST',{
             thread:view.id,after:view===current?cursor:0,updates,...(rotate&&{newThread:true}),
           },signal)
           if(closed)return
           verifyBeforeWrite=false
-          for(const u of updates)if(view.outbox.get(key(u))===u)view.outbox.delete(key(u))
+          for(const u of updates){
+            if(u.role==='assistant')view.storedAssistant.add(u.turnId)
+            if(view.outbox.get(key(u))===u)view.outbox.delete(key(u))
+          }
           if(!view.outbox.size)pending.delete(view)
           // Each handle keeps the thread it started in, including after a reset or lost receipt.
           let received=view
@@ -154,6 +162,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     await refresh()
     const user=records.get(turnId+':user'), answer=records.get(turnId+':assistant')
     if(closed||!user||user.sender||answer?.state!=='streaming')return
+    current.storedAssistant.add(turnId)
     return attach(current,turnId,loop,answer.seq,answer.text)
   }
   function reset(){
