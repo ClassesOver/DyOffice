@@ -475,7 +475,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     const revision=current.revision.revision
     return documentLoaded&&editor?.canContinueAssistant()&&!state.dirty&&!state.blocked&&current.status!=='unauthorized'&&bridge.cleanRevision()===revision?revision:undefined
   })
-  const beforeUnload = (event: BeforeUnloadEvent) => { if (closeState().dirty||closeState().blocked) { event.preventDefault(); event.returnValue = '' } }
+  const beforeUnload = (event: BeforeUnloadEvent) => { if (closeState().dirty||closeState().blocked||sharedAssistant?.hasReplyWithoutFallback()) { event.preventDefault(); event.returnValue = '' } }
   stage.addEventListener('beforeunload', beforeUnload)
   // Save shortcuts use the renderer's serialized save and copy flows.
   // Flush pending text edits before the bridge decides whether a revision is needed.

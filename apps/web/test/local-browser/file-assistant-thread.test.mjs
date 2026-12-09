@@ -197,4 +197,49 @@ test('desktop and mobile continue the same Office thread, including after New ch
   }
  })
 
+
+ await t.test('browser reload warns when an already visible reply has no saved row',async()=>{
+  const held=Promise.withResolvers()
+  let firstRejected=false
+  const interruptWrite=route=>{
+   const {updates}=route.request().postDataJSON()
+   if(!firstRejected&&updates?.some(m=>m.role==='user'&&m.text===closePrompt)){
+    firstRejected=true
+    return route.fulfill({status:503,json:{error:'Synthetic history close race'}})
+   }
+   if(updates?.some(m=>m.role==='assistant'&&m.state==='done'&&m.text===finalText))held.resolve(route)
+   else return route.continue()
+  }
+  await pc.page.route(chatUrl,interruptWrite)
+  let write
+  try{
+   await pc.panel.getByRole('textbox',{name:'消息'}).fill(closePrompt)
+   await pc.panel.getByRole('button',{name:'发送',exact:true}).click()
+   write=await held.promise
+   const {turnId,seq}=write.request().postDataJSON().updates.find(m=>m.role==='assistant'&&m.state==='done')
+   const saved=async()=>(await f.files.syncAssistantChat(f.alice.token,fileId,{thread:null})).messages.find(m=>m.turnId===turnId&&m.role==='assistant')
+   assert.equal(await saved(),undefined)
+   await expect(pc.panel.locator('.ai-msg-assistant').last()).toContainText('🌐END')
+   const prompt=Promise.withResolvers()
+   const warn=async dialog=>{prompt.resolve(dialog.type());await dialog.dismiss()}
+   pc.page.once('dialog',warn)
+   try{
+    await pc.page.reload().catch(()=>{})
+    assert.equal(await Promise.race([prompt.promise,Promise.resolve(null)]),'beforeunload')
+   }finally{pc.page.off('dialog',warn)}
+   await expect(pc.panel.locator('.ai-msg-assistant').last()).toContainText('🌐END')
+   assert.equal(await saved(),undefined)
+   await pc.page.unroute(chatUrl,interruptWrite)
+   await write.continue()
+   write=undefined
+   await expect.poll(async()=>{const row=await saved();return row&&[row.state,row.seq,row.text]}).toEqual(['done',seq,finalText])
+   await pc.page.reload()
+   await pc.open()
+   await expect(pc.panel.locator('.ai-msg-assistant').last()).toContainText('🌐END')
+  }finally{
+   await pc.page.unroute(chatUrl,interruptWrite)
+   await write?.abort().catch(()=>{})
+  }
+ })
+
 })

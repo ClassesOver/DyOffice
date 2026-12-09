@@ -347,7 +347,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
     const revision=current.revision.revision,session=editor?.getWorkbookSessionId()
     return documentLoaded&&!state.dirty&&!state.blocked&&current.status!=='unauthorized'&&session&&bridge.getWorkbookRevision(session)===revision?revision:undefined
   })
-  const beforeUnload = (event: BeforeUnloadEvent) => { if (closeState().dirty||closeState().blocked) { event.preventDefault(); event.returnValue='' } }
+  const beforeUnload = (event: BeforeUnloadEvent) => { if (closeState().dirty||closeState().blocked||assistant?.hasReplyWithoutFallback()) { event.preventDefault(); event.returnValue='' } }
   window.addEventListener('beforeunload',beforeUnload)
   const cleanup=()=>{if(disposed)return;closeHandoff();unregisterAnalysis?.();analysisTarget.dispose();disposed=true;copyLifetime.abort();workbookImages?.dispose();assistant?.dispose();realtime.dispose();changed=()=>{};window.removeEventListener('beforeunload',beforeUnload);stop();unsubscribe();root.unmount();bridge.dispose()}
   const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:()=>editor?.waitForSave()??bridge.waitForSave(),save:()=>editor?.saveAndWait()??Promise.resolve(false),flushAssistant:()=>assistant?.flushCompletedReplies(),confirmAssistantUnsaved:()=>window.confirm('助手回复尚未确认保存。继续关闭可能丢失回复；取消可保留页签稍后重试。仍要关闭？'),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;container.inert=value;if(!value)changed()},confirm:()=>window.confirm('工作簿有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>window.alert('保存仍在进行或结果待确认，请先在工作簿中核对后再关闭。')})

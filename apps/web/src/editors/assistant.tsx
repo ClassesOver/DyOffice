@@ -196,6 +196,7 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
       openAiModelSettings: () => openSettings('models'),
     },
     flushCompletedReplies:()=>fileChat?.flushCompletedReplies(),
+    hasReplyWithoutFallback:()=>fileChat?.hasReplyWithoutFallback()===true,
     dispose() {insertDisposed=true;readOnlyReply?.dispose();fileChat?.dispose();pdfImages?.dispose();attachments.dispose();workspace.dispose();documents.dispose();deliveries.dispose();channel?.dispose();assistant.dispose(); client.invalidateSession()},
   }
 }

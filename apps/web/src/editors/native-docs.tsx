@@ -701,7 +701,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
     return documentLoaded&&savedBody&&!state.dirty&&!state.blocked&&!journalAhead&&current.status!=='unauthorized'?revision:undefined
   })
   const beforeUnload = (event: BeforeUnloadEvent) => {
-    if (closeState().dirty || closeState().blocked) { event.preventDefault(); event.returnValue = '' }
+    if (closeState().dirty || closeState().blocked || assistant?.hasReplyWithoutFallback()) { event.preventDefault(); event.returnValue = '' }
   }
   window.addEventListener('beforeunload',beforeUnload)
   const cleanup=()=>{if(disposed)return;disposed=true;unlockedBytes=undefined;if(passwordProtected())void host.closeDocxEdit(fileId).catch(()=>{});clearTimeout(grantExpiry);copyLifetime.abort();clearTimeout(peerSaveTimer);wordSync?.dispose();stopFollowup?.();stopExternalWriting?.();unregisterAnalysis?.();analysisTarget.dispose();window.removeEventListener('beforeunload',beforeUnload);imageAttachments.set([]);assistant?.dispose();realtime.dispose();stop();unsubscribe();root.unmount();bridge.dispose()}

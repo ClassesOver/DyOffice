@@ -621,7 +621,7 @@ async function mount(){
  }
  const beforeUnload=(event:BeforeUnloadEvent)=>{
   const state=editor?.state()
-  if(state?.dirty||state?.blocked||redacting||recoverRedaction||recoverManual||ribbonBusy||ribbonPending){event.preventDefault();event.returnValue=''}
+  if(state?.dirty||state?.blocked||redacting||recoverRedaction||recoverManual||ribbonBusy||ribbonPending||assistant?.hasReplyWithoutFallback()){event.preventDefault();event.returnValue=''}
  }
  function cleanup(){
   if(disposed)return

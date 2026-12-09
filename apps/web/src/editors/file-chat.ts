@@ -21,7 +21,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
   const listeners=new Set<()=>void>(),threadListeners=new Set<()=>void>()
   const records=new Map<string,Stored>()
   let nextViewKey=0
-  const makeThread=(id:number|null)=>({id,key:nextViewKey++,outbox:new Map<string,Message>(),local:new Set<string>(),consumed:new WeakMap<object,Set<string>>()})
+  const makeThread=(id:number|null)=>({id,key:nextViewKey++,outbox:new Map<string,Message>(),reservedReplies:new Set<string>(),local:new Set<string>(),consumed:new WeakMap<object,Set<string>>()})
   type Thread=ReturnType<typeof makeThread>
   let current=makeThread(null)
   const pending=new Set<Thread>()
@@ -53,7 +53,13 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
           },signal)
           if(closed)return
           verifyBeforeWrite=false
-          for(const u of updates)if(view.outbox.get(key(u))===u)view.outbox.delete(key(u))
+          for(const u of updates){
+            if(u.role==='assistant'){
+              if(u.state==='streaming')view.reservedReplies.add(u.turnId)
+              else view.reservedReplies.delete(u.turnId)
+            }
+            if(view.outbox.get(key(u))===u)view.outbox.delete(key(u))
+          }
           if(!view.outbox.size)pending.delete(view)
           // Each handle keeps the thread it started in, including after a reset or lost receipt.
           let received=view
@@ -159,6 +165,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     await refresh()
     const user=records.get(turnId+':user'), answer=records.get(turnId+':assistant')
     if(closed||!user||user.sender||answer?.state!=='streaming')return
+    current.reservedReplies.add(turnId)
     return attach(current,turnId,loop,answer.seq,answer.text)
   }
   function reset(){
@@ -173,6 +180,16 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
   function hasPendingReply(){
     for(const view of pending)for(const message of view.outbox.values()){
       if(message.role==='assistant'&&message.state!=='streaming')return true
+    }
+    return false
+  }
+  function hasReplyWithoutFallback(){
+    if(closed)return false
+    for(const view of pending)for(const message of view.outbox.values()){
+      // The unload endpoint can only complete a reply already reserved on
+      // the server. Do not silently discard a visible, unreserved answer.
+      if(message.role==='assistant'&&message.state==='done'&&
+        (!postOnClose||verifyBeforeWrite||view.id===null||!view.reservedReplies.has(message.turnId)))return true
     }
     return false
   }
@@ -209,5 +226,5 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
   const unbind=bindFileChat(transport,start)
   void refresh()
   return {resume,reset,orderOf,viewKey:()=>current.key,onThreadChange(listener:()=>void){threadListeners.add(listener);return ()=>{threadListeners.delete(listener)}},read:()=>remote,subscribe:(listener:()=>void)=>{listeners.add(listener);return ()=>{listeners.delete(listener)}},
-    flushCompletedReplies,dispose}
+    flushCompletedReplies,hasReplyWithoutFallback,dispose}
 }
