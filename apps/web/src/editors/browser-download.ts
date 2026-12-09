@@ -2,20 +2,32 @@ export function browserFileName(value: string, fallback: string): string {
   return value.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').slice(0, 180).replace(/^[.\s]+|[.\s]+$/g, '') || fallback
 }
 
-export function downloadBrowserFile(blob: Blob, name: string, canOffer?: () => boolean): void {
-  const url = URL.createObjectURL(blob)
+export type DownloadPlatform = {
+  document: Pick<Document, 'createElement' | 'body'>
+  url: Pick<typeof URL, 'createObjectURL' | 'revokeObjectURL'>
+  schedule?: (callback: () => void) => unknown
+}
+
+export function downloadBrowserFile(
+  blob: Blob,
+  name: string,
+  canOffer?: () => boolean,
+  platform: DownloadPlatform = { document, url: URL },
+): void {
+  const schedule = platform.schedule ?? (callback => setTimeout(callback, 0))
+  const url = platform.url.createObjectURL(blob)
   let link: HTMLAnchorElement | undefined
   try {
     if (canOffer && !canOffer()) return
-    link = document.createElement('a')
+    link = platform.document.createElement('a')
     link.href = url
     link.download = name
     link.hidden = true
-    document.body.append(link)
+    platform.document.body.append(link)
     link.click()
   } finally {
     link?.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 0)
+    schedule(() => platform.url.revokeObjectURL(url))
   }
 }
 
