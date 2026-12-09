@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {once} from 'node:events'
+import {createServer} from 'node:http'
 import {PDFDocument} from 'pdf-lib'
 import {expect} from '@playwright/test'
 import {buildLocalApp} from '../../server/src/app.ts'
@@ -12,16 +14,26 @@ import {officeBrowserAsset} from '../helpers/office-browser-assets.mjs'
 
 const nativePdfDirectory=(process.env.DYOFFICE_TEST_NATIVE_PDF_DIST||process.env.DYOFFICE_TEST_OFFICE_ASSETS)&&officeBrowserAsset('pdf')
 test('the assistant visibly distinguishes a full transcript from a network error',{skip:!nativePdfDirectory,timeout:60000},async t=>{
- const origin='http://127.0.0.1:43588',f=await fileFixture(t,{origin,buildApp:false}),token=f.alice.token
+ let app
+ const server=createServer((req,res)=>app.routing(req,res))
+ const listening=once(server,'listening')
+ server.listen(0,'127.0.0.1')
+ await listening
+ t.after(async()=>{
+  server.closeAllConnections()
+  await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()))
+ })
+ const origin='http://127.0.0.1:'+server.address().port,f=await fileFixture(t,{origin,buildApp:false}),token=f.alice.token
  const doc=await PDFDocument.create();doc.addPage()
  const {file:{fileId}}=await importFile(f,token,Buffer.from(await doc.save()),'full-transcript.pdf')
  await runFileTransaction(f.transactions,token,'files:write',c=>c.query(`INSERT INTO file_assistant_messages(deployment_id,owner_id,file_id,turn_id,role,body,state,seq,position,changed,attachments,thread)
  SELECT f.deployment_id,f.owner_id,f.id,gen_random_uuid(),'user','synthetic','done',0,i,i,'[]'::jsonb,0
  FROM files f CROSS JOIN generate_series(1,2047) AS g(i) WHERE f.id=$1`,[fileId]))
  assert.equal((await f.files.syncAssistantChat(token,fileId,{thread:0,newThread:true})).thread,1)
- const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,
+ app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,
   objectStore:f.objects,nativePdfDirectory,localShellDirectory:officeBrowserAsset('local-shell')})
- f.cleanup.unshift(()=>app.close());await app.listen({port:43588,host:'127.0.0.1'})
+ f.cleanup.unshift(()=>app.close())
+ await app.ready()
  const browser=await launchTestBrowser()
  f.cleanup.unshift(()=>browser.close())
  const page=await browser.newPage()
