@@ -200,6 +200,15 @@ test('native Sheets transposes typed workbook values without copying display for
   const book=window.__genofficeDebug.univerAPI.getActiveWorkbook()
   book.setActiveRange(book.getActiveSheet().getRange(address))
  },address)
+ const readCopyMarker=()=>page.evaluate(async()=>{
+  for(const item of await navigator.clipboard.read()){
+   if(!item.types.includes('text/html')||!item.types.includes('text/plain'))continue
+   const html=await(await item.getType('text/html')).text()
+   const marker=/data-copy-id="([^\s"]+)"/.exec(html)?.[1]
+   if(marker)return {marker,plain:await(await item.getType('text/plain')).text()}
+  }
+  return null
+ })
  await select('A1:F1')
  const formats=()=>page.evaluate(()=>{
   const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getSheet()
@@ -208,7 +217,8 @@ test('native Sheets transposes typed workbook values without copying display for
  const destinationFormats=await formats()
  assert.match(destinationFormats[2],/kg/)
  await page.getByRole('button',{name:/^Copy (?:⌘|Ctrl)/}).click()
- await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toContain('Owner')
+ await expect.poll(async()=>(await readCopyMarker())?.plain).toContain('Owner')
+ const firstMarker=(await readCopyMarker()).marker
  await select('H1')
  await page.keyboard.press('Control+Alt+v')
  const dialog=page.getByRole('dialog',{name:'Paste Special',exact:true})
@@ -247,9 +257,21 @@ test('native Sheets transposes typed workbook values without copying display for
  const expected=[['Owner 李',1],[45292,2],[0.125,2],[1234.567,2],[0.25,2],[1,3]].map(pair=>[...pair,null,false])
  assert.deepEqual(await readValues(),expected)
  assert.deepEqual(await formats(),destinationFormats)
+ // Plain text of the same displayed value is not an internal workbook copy.
+ await page.evaluate(()=>navigator.clipboard.writeText('12.50%'))
+ await select('A1:D1')
+ await page.keyboard.press('Control+Alt+v')
+ await expect(dialog.getByRole('radio',{name:'Add',exact:true})).toBeDisabled()
+ await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
+ await expect(dialog).toBeHidden()
  await select('C1')
  await page.getByRole('button',{name:/^Copy (?:⌘|Ctrl)/}).click()
- await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toContain('12.50%')
+ // The first copied range includes C1, so a plain-text substring can
+ // succeed before the new single-cell clipboard write is visible.
+ await expect.poll(async()=>{
+  const copied=await readCopyMarker()
+  return !!copied&&copied.marker!==firstMarker&&copied.plain.trim()==='12.50%'
+ }).toBe(true)
  await select('A1:D1')
  await page.keyboard.press('Control+Alt+v')
  await dialog.getByRole('radio',{name:'Values',exact:true}).check()
