@@ -1,3 +1,4 @@
+import { getFormatDateInfo } from 'numfmt'
 import type { ZipLimits } from '@genoffice/zip-gate'
 import { BUILTIN_NUMBER_FORMATS } from '../shared/builtin-number-formats.ts'
 import { formatWorkbookNumber } from '../shared/format-workbook-number.ts'
@@ -49,7 +50,7 @@ export async function readSheetRows(buffer: Uint8Array, sheetName?: string, limi
 
 /** how a worksheet's numbers read as text */
 interface RowTextOptions {
-  /** An elapsed-time pattern, or null for the ISO date/time representation. */
+  /** A clock or duration pattern, or null for the ISO calendar representation. */
   dateStyles: ReadonlyMap<number, string | null>
   date1904: boolean
 }
@@ -80,8 +81,10 @@ function dateStyleFormats(stylesXml: string): Map<number, string | null> {
   for (const [index, format] of readCellNumberFormats(stylesXml).entries()) {
     const code = format.code ?? BUILTIN_NUMBER_FORMATS[format.id]
     if (code && hasElapsedToken(code)) formats.set(index, code)
-    else if (format.code !== undefined ? isDateFormatCode(format.code) : BUILTIN_DATE_FORMATS.has(format.id)) {
-      formats.set(index, null)
+    else if (code) {
+      const {year, month, day, hours, minutes, seconds} = getFormatDateInfo(code)
+      if (!year && !month && !day && (hours || minutes || seconds)) formats.set(index, 'hh:mm:ss')
+      else if (format.code !== undefined ? isDateFormatCode(code) : BUILTIN_DATE_FORMATS.has(format.id)) formats.set(index, null)
     }
   }
   return formats
@@ -144,7 +147,7 @@ function cellText(
   if (dateFormat !== undefined && (type === undefined || type === 'n')) {
     const serial = finiteDecimalCellValue(decodeCellMarkup(rawValue))
     if (serial !== null) {
-      // Durations count days from zero regardless of the workbook calendar.
+      // Clock times and durations are independent of the workbook calendar.
       return dateFormat === null ? serialDateText(serial, date1904) : formatWorkbookNumber(serial, dateFormat, false)
     }
   }

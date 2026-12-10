@@ -68,6 +68,15 @@ describe('readSheetRows', () => {
     expect(rows[2]).toEqual(['0x10', '', '1e999', '12:00:00'])
   })
 
+  it('keeps calendar days out of clock fields even for whole-day and custom time formats', async () => {
+    const zip = await JSZip.loadAsync(await datedWorkbook())
+    const styles = 'xl/styles.xml', sheet = 'xl/worksheets/sheet1.xml'
+    zip.file(styles, (await zip.file(styles)!.async('string')).replace('formatCode="#,##0.00"', 'formatCode="hh:mm:ss AM/PM"'))
+    zip.file(sheet, (await zip.file(sheet)!.async('string')).replace('</sheetData>',
+      '<row r="4"><c s="3"><v>45930.75</v></c><c s="4"><v>45930</v></c></row></sheetData>'))
+    expect((await readSheetRows(await zip.generateAsync({ type: 'nodebuffer' })))[3]).toEqual(['18:00:00', '00:00:00'])
+  })
+
   it.each([false, true])('keeps elapsed hours and minutes independent of the workbook epoch (1904: %s)', async date1904 => {
     const zip = await JSZip.loadAsync(await datedWorkbook())
     const replace = async (path: string, before: string, after: string) => {
