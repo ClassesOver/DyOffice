@@ -22,6 +22,8 @@
 
 ### PowerPoint 演讲者视图中的备注草稿
 
+观众窗口可按 End 跳至末页，或输入文稿页码再按 Enter 跳页。输入页码时按 Esc 会清空输入；白屏时按前进键会先恢复原页。Chromium 双窗口回归核对了演讲者页码、观众画面和退出放映。[双窗口快捷键回归](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 修改本页备注后，若备注写入返回 503，演讲者视图仍显示刚输入的讲稿。退出放映后，备注编辑框保留同一份草稿。[浏览器回归](../../../apps/web/test/native-slides/image-export.test.mjs)
 
 ### PowerPoint 放映前提交标题草稿

@@ -1347,7 +1347,7 @@ export type ShowInkEvent =
   | { type: 'clear' }
 
 /** Navigation actions sent back from the audience window (click/keypress) */
-export type AudienceNavAction = 'next' | 'prev' | 'exit'
+export type AudienceNavAction = 'next' | 'prev' | 'exit' | { key: string }
 
 export type MenuCommand =
   | 'open'

@@ -20,6 +20,7 @@ import { MorphStage } from './MorphStage'
 import { InkLayer, type InkStroke, type ShowInkState } from './ShowInk'
 import { mergeBroadcastUpdate } from '../../shared/slide-update'
 import { readShowPlayback, useShowPageData, type ShowPlayback } from '../use-show-page-data'
+import { INITIAL_SHOW_KEYS, reduceShowKey } from '../show-keys'
 import { setImageSource } from '../image-loader'
 
 const ANIMATED = ['fade', 'push', 'wipe', 'split', 'circle'] as const
@@ -217,22 +218,9 @@ function AudienceScreen({ target, slides, images, sync, playbackForSlide, ink }:
   // Navigation input sent back to the presenter (this side doesn't change state); Esc ends the whole show
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        window.slidesApi.audienceNav('exit')
-      } else if (
-        e.key === 'ArrowRight' ||
-        e.key === 'ArrowDown' ||
-        e.key === ' ' ||
-        e.key === 'Enter' ||
-        e.key === 'PageDown'
-      ) {
-        e.preventDefault()
-        window.slidesApi.audienceNav('next')
-      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp') {
-        e.preventDefault()
-        window.slidesApi.audienceNav('prev')
-      }
+      if (e.ctrlKey || e.altKey || e.metaKey || !reduceShowKey(INITIAL_SHOW_KEYS, e.key)) return
+      e.preventDefault()
+      window.slidesApi.audienceNav({ key: e.key })
     }
     target.addEventListener('keydown', onKey, true)
     return () => target.removeEventListener('keydown', onKey, true)

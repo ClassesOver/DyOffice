@@ -302,29 +302,9 @@ export function PresenterView({
     if (pos > 0) goTo(pos - 1, false)
   }, [ended, pos, goTo])
 
-  // Navigation sent back from the audience window (clicks/keys)
-  const nextRef = useRef(next)
-  nextRef.current = next
-  const prevRef = useRef(prev)
-  prevRef.current = prev
-  useEffect(
-    () =>
-      window.slidesApi.onAudienceNav((action) => {
-        const r = reduceAudienceNav(showKeysRef.current, action)
-        setKeys(r.state)
-        if (r.action.type === 'next') nextRef.current()
-        else if (r.action.type === 'prev') prevRef.current()
-        else if (r.action.type === 'exit') exitRef.current()
-      }),
-    [setKeys],
-  )
-
-  // Keyboard navigation (capture beats the editor's generic shortcuts; keys match SlideShowView)
+  // Both windows share the same digit buffer, blackout state and animation cursor.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const r = reduceShowKey(showKeysRef.current, e.key)
-      if (!r) return
-      e.preventDefault()
+    const navigate = (r: NonNullable<ReturnType<typeof reduceShowKey>>) => {
       setKeys(ended ? { ...r.state, screen: 'none' } : r.state)
       switch (r.action.type) {
         case 'exit':
@@ -353,8 +333,23 @@ export function PresenterView({
         }
       }
     }
+    const onKey = (e: KeyboardEvent) => {
+      const r = reduceShowKey(showKeysRef.current, e.key)
+      if (!r) return
+      e.preventDefault()
+      navigate(r)
+    }
+    const unsubscribe = window.slidesApi.onAudienceNav(action => {
+      const r = typeof action === 'string'
+        ? reduceAudienceNav(showKeysRef.current, action)
+        : reduceShowKey(showKeysRef.current, action.key)
+      if (r) navigate(r)
+    })
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      unsubscribe()
+    }
   }, [next, prev, goTo, order, ended, setKeys])
 
   // Scroll the current thumbnail into view
