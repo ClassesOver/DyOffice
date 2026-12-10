@@ -191,6 +191,7 @@ const cases=[
  ['confirm_pdf_copies',{},[['source-1.pdf',[400,500]],['source-2.pdf',[600]]]],
  ['split_pages',{per_page:2},[['source-split.pdf',[200,200,250,250,300,300]]]],
  ['merge_pages',{per_sheet:2},[['source-2in1.pdf',2]]],
+ ['extract_pages',{pages:'2'},[]],
  ['crop_pages',{pages:'1',left:.1,top:.1,right:.9,bottom:.9},[]],
  ['crop_pages',{pages:'2',left:.1,top:.1,right:.9,bottom:.9},[]],
  ['set_page_size',{width:420,height:595},[]],
@@ -225,8 +226,17 @@ test('native PDF assistant and ribbon save separate page copies',{skip:!nativePd
  await frame.getByRole('button',{name:'AI 助手',exact:true}).click()
  const assistant=frame.locator('.shared-editor-assistant')
  let confirmationCount=0
+ const copyPrompts=[]
+ const copyStages=[]
+ page.on('request',req=>{if(/\/pdf\/(?:extract-pages|split|page-layout)\/uploads$/.test(req.url()))copyStages.push(req.url())})
  page.on('dialog',async dialog=>{
   if(dialog.type()!=='confirm'){await dialog.dismiss();return}
+  if(dialog.message().includes('工作区')){
+   copyPrompts.push(dialog.message())
+   if(dialog.message().includes('提取第 2 页'))await dialog.dismiss()
+   else await dialog.accept()
+   return
+  }
   confirmationCount++
   if(confirmationCount===1)await dialog.dismiss()
   else await dialog.accept()
@@ -248,6 +258,7 @@ test('native PDF assistant and ribbon save separate page copies',{skip:!nativePd
   return Readable.from([Buffer.from('data: '+JSON.stringify({choices:[{delta,finish_reason:isTool?'tool_calls':'stop'}]})+'\n\ndata: [DONE]\n\n')])
  })
  for(const [index,[name,,outputs]] of cases.entries()){
+  const stagesBefore=copyStages.length
   const request=page.waitForRequest(req=>req.method()==='POST'&&new URL(req.url()).pathname==='/api/v1/ai/turns')
   await assistant.getByRole('textbox',{name:'消息'}).fill(name+' '+index)
   await assistant.getByRole('button',{name:'发送',exact:true}).click()
@@ -289,7 +300,11 @@ test('native PDF assistant and ribbon save separate page copies',{skip:!nativePd
    continue
   }
   if(!outputs.length){
-   assert.match(reply.content,/Save or discard PDF changes/)
+   if(name==='extract_pages'&&index!==cases.length-1){
+    assert.match(reply.content,/user canceled/i)
+    assert.equal(copyStages.length,stagesBefore)
+    assert.equal((await f.files.listFiles(f.alice.token)).files.length,6)
+   }else assert.match(reply.content,/Save or discard PDF changes/)
    continue
   }
   const entries=(await f.files.listFiles(f.alice.token)).files
@@ -314,6 +329,7 @@ test('native PDF assistant and ribbon save separate page copies',{skip:!nativePd
  }
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,6)
  assert.equal(confirmationCount,3)
+ assert.equal(copyPrompts.length,5)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
  for(const effect of ['extract_pages','confirm_pdf_copies','split_pages','merge_pages','crop_pages','set_page_size']){
   recordVerifiedOfficeEffect('pdf',effect)
@@ -530,6 +546,7 @@ test('native PDF assistant replaces only the confirmed page and splits the saved
  assert.deepEqual(texts,['Source 400','Replacement marker','Source 600'])
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
  await page.reload({waitUntil:'commit'})
+ page.once('dialog',dialog=>dialog.accept())
  await send('每两页另存为副本')
  await expect(assistant.getByText('已保存两个副本',{exact:true})).toBeAttached({timeout:30000})
  const files=(await f.files.listFiles(f.alice.token)).files

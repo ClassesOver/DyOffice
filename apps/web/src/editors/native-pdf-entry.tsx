@@ -1371,7 +1371,11 @@ async function mount(){
   if(disposed)return
   const skills=[skill,...creation]
   if(copies){
-   const copySkill=createNativePdfPageCopies(copies,()=>review?.candidates.length?undefined:savedPageCount(),()=>!redacting&&!recoverRedaction&&!recoverManual&&!ribbonBusy&&!ribbonPending)
+   const copySkill=createNativePdfPageCopies(
+    copies,()=>review?.candidates.length?undefined:savedPageCount(),
+    ()=>!redacting&&!recoverRedaction&&!recoverManual&&!ribbonBusy&&!ribbonPending,
+    (en,zh)=>window.confirm(prefs?.language==='en'?en:zh),
+   )
    skills.push({...copySkill,get tools(){return view?.editRestriction?[]:copySkill.tools}})
   }
   const result=await loadEditorAssistant({fileId,editorId,conversationId,generation:()=>1,continuationRevision:()=>isClean()?grant.current().revision:undefined},false,'pdf',new Set(skills.flatMap(item=>item.tools.map(tool=>tool.name))),skills)
