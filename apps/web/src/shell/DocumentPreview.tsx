@@ -284,7 +284,10 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
    if(!parts.length&&++cells>20000)throw Error('文本数量超过预览限制。')
    rows.push({values:[parts.join('')]})
   }
-  pages.push({name:path.name||(format==='xlsx'?`工作表 ${pages.length+1}`:`幻灯片 ${pages.length+1}`),rows,...(columns?{columns}:{})})
+  const slide=doc.documentElement
+  const slideName=format==='pptx'&&slide.localName==='sld'&&previewNamespaces.presentation.includes(slide.namespaceURI??'')
+   ?directChildren(slide,'cSld')[0]?.getAttribute('name')?.trim():undefined
+  pages.push({name:path.name||slideName||(format==='xlsx'?`工作表 ${pages.length+1}`:`幻灯片 ${pages.length+1}`),rows,...(columns?{columns}:{})})
  }
  if(!pages.length)throw Error('此文档没有可预览的内容，请下载原件。')
  return pages

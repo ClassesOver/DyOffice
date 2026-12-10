@@ -180,13 +180,14 @@ test.each([
  ['http://purl.oclc.org/ooxml/presentationml/main','http://purl.oclc.org/ooxml/drawingml/main'],
 ])('slide previews preserve paragraphs, fields and soft breaks (%s)',async(presentation,drawing)=>{
  const zip=new JSZip()
- zip.file('ppt/slides/slide1.xml',`<p:sld xmlns:p="${presentation}" xmlns:d="${drawing}" xmlns:e="urn:extension"><p:cSld><p:spTree>
+ zip.file('ppt/slides/slide1.xml',`<p:sld xmlns:p="${presentation}" xmlns:d="${drawing}" xmlns:e="urn:extension"><p:cSld name="季度预算"><p:spTree>
   <p:sp><p:txBody><d:p><d:r><d:t>预算 </d:t></d:r><d:r><d:rPr b="1"/><d:t>Q4</d:t></d:r><d:br/><d:fld><d:t>2026</d:t></d:fld><e:r><d:t>hidden</d:t></e:r></d:p><d:p/></p:txBody></p:sp>
   <p:graphicFrame><d:graphic><d:graphicData><d:tbl><d:tr><d:tc><d:txBody><d:p><d:r><d:t>合计</d:t></d:r></d:p></d:txBody></d:tc></d:tr></d:tbl></d:graphicData></d:graphic></p:graphicFrame>
  </p:spTree></p:cSld></p:sld>`)
  vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
  await mount(async()=>metadata(),undefined,'pptx')
  await vi.waitFor(()=>expect(host.querySelector('table')).not.toBeNull())
+ expect(host.textContent).toContain('季度预算')
  expect([...host.querySelectorAll('td')].map(cell=>cell.textContent)).toEqual(['预算 Q4\n2026','','合计'])
  expect(host.querySelector('th')).toBeNull()
 })
