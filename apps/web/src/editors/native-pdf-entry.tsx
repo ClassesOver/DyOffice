@@ -356,14 +356,12 @@ async function mount(){
    ribbonSingleCopy(path,suggestedName,'pages',(client,destination,signal)=>
     client.extract(pages.map(page=>page+1),signal,destination)),
   splitPdf:async({path,chunkSize,baseName}:Parameters<PdfApi['splitPdf']>[0])=>{
-   const signal=browserActions.signal,base=grant.current()
-   const locale=prefs?.language==='en'?'en':'zh'
+   const signal=browserActions.signal
    let canceled=false
    const result=await ribbonCopy(path,async client=>{
-    const chosen=await confirmWorkspaceCopy(baseName,{locale,signal,request:grant.workspaceRequest,fileId,batchPdf:true})
-    if(!chosen){canceled=true;return false}
-    if(disposed||base!==grant.current())throw Error('PDF copy authorization changed.')
-    return client.split(chunkSize,signal,{name:copyName(chosen.name,'split'),folderId:chosen.folderId})
+    const destination=await pickSplitDestination(baseName,signal)
+    if(!destination){canceled=true;return false}
+    return client.split(chunkSize,signal,destination)
    })
    if(canceled)return {ok:true as const,canceled:true as const}
    return result.ok?{ok:true as const,savedDir:'',count:copies!.getReceipts().length}:result
@@ -401,6 +399,14 @@ async function mount(){
  const workspaceCopies=canChooseWorkspaceFile?copies:undefined
  const saveAsCopies=copies??grant.pageCopies(language)
  let ribbonBusy=false,ribbonPending=false,ribbonError=''
+ async function pickSplitDestination(baseName:string,signal:AbortSignal){
+  const base=grant.current(),locale=prefs?.language==='en'?'en':'zh'
+  const chosen=await confirmWorkspaceCopy(baseName,{locale,signal,request:grant.workspaceRequest,fileId,batchPdf:true})
+  signal.throwIfAborted()
+  if(!chosen)return null
+  if(disposed||base!==grant.current()||!isClean())throw Error('PDF copy authorization changed.')
+  return {name:copyName(chosen.name,'split'),folderId:chosen.folderId}
+ }
  async function deliverSignedCopy(bytes:Uint8Array<ArrayBuffer>,base:RevisionRef,signal:AbortSignal):Promise<SignWithCertificateResult>{
   const publisher=workspaceCopies
   const locale=prefs?.language==='en'?'en':'zh'
@@ -1387,6 +1393,7 @@ async function mount(){
     copies,()=>review?.candidates.length?undefined:savedPageCount(),
     ()=>!redacting&&!recoverRedaction&&!recoverManual&&!ribbonBusy&&!ribbonPending,
     (en,zh)=>window.confirm(prefs?.language==='en'?en:zh),
+    signal=>pickSplitDestination(documentStem(),signal?AbortSignal.any([signal,browserActions.signal]):browserActions.signal),
    )
    skills.push({...copySkill,get tools(){return view?.editRestriction?[]:copySkill.tools}})
   }

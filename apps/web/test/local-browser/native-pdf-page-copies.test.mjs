@@ -192,6 +192,7 @@ const cases=[
  ['split_pages',{per_page:2},[['source-split.pdf',[200,200,250,250,300,300]]]],
  ['merge_pages',{per_sheet:2},[['source-2in1.pdf',2]]],
  ['extract_pages',{pages:'2'},[]],
+ ['split_pdf',{pages_per_file:1},[]],
  ['crop_pages',{pages:'1',left:.1,top:.1,right:.9,bottom:.9},[]],
  ['crop_pages',{pages:'2',left:.1,top:.1,right:.9,bottom:.9},[]],
  ['set_page_size',{width:420,height:595},[]],
@@ -273,6 +274,7 @@ test('English PDF assistant confirms the crop bounds and paper preset before sav
 test('native PDF assistant and ribbon save separate page copies',{skip:!nativePdfDirectory,timeout:150000},async t=>{
  const {f,app,page,frame,assistant,original,file,origin}=await openAssistantPdf(t)
  let confirmationCount=0
+ const splitFolder=await createWorkspaceService(f.transactions).createFolder(f.alice.token,{name:'Assistant parts',parentId:null})
  const copyPrompts=[]
  const copyStages=[]
  page.on('request',req=>{if(/\/pdf\/(?:extract-pages|split|page-layout)\/uploads$/.test(req.url()))copyStages.push(req.url())})
@@ -316,9 +318,21 @@ test('native PDF assistant and ribbon save separate page copies',{skip:!nativePd
    assert.match(system,/crop_pages, set_page_size, replace_pages.*user confirmation.*new revision/)
    assert.match(system,/extract_pages, split_pdf, split_pages, merge_pages.*separate saved PDF/)
   }
+  if(name==='split_pdf'){
+   const picker=frame.getByRole('dialog',{name:'保存拆分后的 PDF'})
+   if(index===1){
+    await picker.getByRole('combobox',{name:'保存位置'}).selectOption(splitFolder.id)
+    await picker.getByRole('button',{name:'保存拆分文件',exact:true}).click()
+   }else await picker.getByRole('button',{name:'取消',exact:true}).click()
+  }
   await expect(assistant.getByText('Finished case '+index,{exact:true})).toBeAttached({timeout:20000})
   const reply=JSON.parse(network.wire.toString()).messages.filter(message=>message.role==='tool').at(-1)
   if(name==='split_pdf'){
+   if(index!==1){
+    assert.match(reply.content,/user canceled/i)
+    assert.equal(copyStages.length,stagesBefore)
+    continue
+   }
    assert.equal(dropped,true)
    assert.match(reply.content,/batch incomplete.*confirm_pdf_copies/)
    await expect(page).toHaveURL(origin+'/#/file/'+file.fileId)
@@ -370,13 +384,22 @@ test('native PDF assistant and ribbon save separate page copies',{skip:!nativePd
     assert.deepEqual(text.match(/Source \d+/g),['Source 400','Source 500','Source 600'])
    }
   }
+  if(name==='confirm_pdf_copies'){
+   await expect(page.getByRole('tab',{name:'首页',exact:true})).toHaveAttribute('aria-selected','true')
+   await expect(page.locator('.home')).toContainText('Assistant parts')
+   await expect(page.getByRole('tab',{name:/^source-[12]\.pdf$/})).toHaveCount(0)
+   const parts=(await createWorkspaceService(f.transactions).listFiles(f.alice.token,{folderId:splitFolder.id})).files
+   assert.deepEqual(parts.map(part=>part.name).sort(),['source-1.pdf','source-2.pdf'])
+   await page.getByRole('tab',{name:'source.pdf',exact:true}).click()
+   continue
+  }
   await expect(page).toHaveURL(origin+'/#/file/'+last)
   await expect(page.frameLocator(`iframe[data-document-id="${last}"]`).locator('html')).toHaveAttribute('data-document-loading','ready')
   await page.getByText('source.pdf',{exact:true}).first().click()
  }
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,6)
  assert.equal(confirmationCount,3)
- assert.equal(copyPrompts.length,5)
+ assert.equal(copyPrompts.length,6)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
  for(const effect of ['extract_pages','confirm_pdf_copies','split_pages','merge_pages','crop_pages','set_page_size']){
   recordVerifiedOfficeEffect('pdf',effect)
@@ -529,7 +552,7 @@ test('native PDF assistant replaces only the confirmed page and splits the saved
   const result=last.role==='tool'?JSON.parse(last.content):undefined
   if(result){
    assert.ok(!result.isError,result.output)
-   assert.match(result.output,split?/Saved and opened 2 PDF file/:/Replaced the selected pages and saved a new revision/)
+   assert.match(result.output,split?/Saved 2 PDF file/:/Replaced the selected pages and saved a new revision/)
   }
   const delta=result?{content:split?'已保存两个副本':'已保存替换页'}:{tool_calls:[{index:0,id:action.name,type:'function',function:action}]}
   return Readable.from([Buffer.from('data: '+JSON.stringify({choices:[{delta,finish_reason:result?'stop':'tool_calls'}]})+'\n\ndata: [DONE]\n\n')])
@@ -595,6 +618,7 @@ test('native PDF assistant replaces only the confirmed page and splits the saved
  await page.reload({waitUntil:'commit'})
  page.once('dialog',dialog=>dialog.accept())
  await send('每两页另存为副本')
+ await frame.getByRole('dialog',{name:'保存拆分后的 PDF'}).getByRole('button',{name:'保存拆分文件',exact:true}).click()
  await expect(assistant.getByText('已保存两个副本',{exact:true})).toBeAttached({timeout:30000})
  const files=(await f.files.listFiles(f.alice.token)).files
  assert.equal(files.length,4)
