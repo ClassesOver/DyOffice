@@ -18,12 +18,13 @@ import {objectKey} from '../../server/src/modules/files/queries.ts'
 const request=JSON.stringify({version:1,action:'rotatePages',operations:[{page:1,degrees:90}]})
 async function fixture(t,options={}){
  const s3=await s3Fixture(t),f=await fileFixture(t,{buildApp:false,objectStore:s3.store,...options}),doc=await PDFDocument.create();doc.addPage([200,100]);
- const initial=(await importFile(f,f.alice.token,Buffer.from(await doc.save()),'sample.pdf')).file
+ const original=Buffer.from(await doc.save())
+ const initial=(await importFile(f,f.alice.token,original,'sample.pdf')).file
  const leases=createLeaseService({transactions:f.transactions}),revisions=createRevisionService({transactions:f.transactions,objects:f.objects,files:f.files}),editorId=randomUUID()
  const lease=await leases.acquireLease(f.alice.token,initial.fileId,{editorId})
  const input={token:f.alice.token,fileId:initial.fileId,baseRevision:initial.revision,editorId,leaseEpoch:lease.leaseEpoch,idempotencyKey:randomUUID(),request}
  const preparation=createPdfSavePreparation({files:f.files,leases,revisions,processor:createPdfRotationJob()})
- return {...f,s3,initial,leases,revisions,input,preparation}
+ return {...f,s3,original,initial,leases,revisions,input,preparation}
 }
 async function state(f){return f.transactions.withPrincipalTransaction({kind:'session',token:f.alice.token},async c=>(await c.query('SELECT (SELECT current_revision FROM files WHERE id=$1) head,(SELECT count(*)::int FROM file_revisions) versions,(SELECT count(*)::int FROM revision_commits) receipts,(SELECT count(*)::int FROM revision_outbox) events,(SELECT reserved_bytes::text FROM storage_accounts WHERE owner_id=$2) reserved',[f.initial.fileId,f.alice.user.id])).rows[0])}
 async function outputKey(f,uploadId){return f.transactions.withPrincipalTransaction({kind:'session',token:f.alice.token},async(c,p)=>objectKey(p,(await c.query('SELECT revision_id FROM uploads WHERE id=$1',[uploadId])).rows[0].revision_id))}
@@ -34,6 +35,7 @@ test('real PDF rotation persists through PostgreSQL T06 and RustFS with exact re
  assert.deepEqual(await f.revisions.commitRevision(f.alice.token,prepared.commitInput),saved)
  const bytes=await f.files.readFile(f.alice.token,saved.fileId,saved.revision),pdf=await PDFDocument.load(bytes)
  assert.equal(pdf.getPage(0).getRotation().angle,90);assert.equal(saved.sha256,prepared.sha256);assert.equal(bytes.length,prepared.size)
+ assert.deepEqual(await f.files.readFile(f.alice.token,f.initial.fileId,f.initial.revision),f.original)
  const after=await state(f);assert.equal(after.versions,before.versions+1);assert.equal(after.receipts,1);assert.equal(after.events,1);assert.equal(after.reserved,'0')
 })
 test('committed PDF save with lost client confirmation recovers using original commitInput without rerunning rotation',async t=>{

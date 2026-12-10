@@ -30,7 +30,8 @@ function textOf(slides){return slides.flatMap(s=>s.nodes.flatMap(n=>(n.text?.lin
 async function fixture(t){
  const s3=await s3Fixture(t),f=await fileFixture(t,{buildApp:false,objectStore:s3.store})
  const deck=new PptxGenJS();deck.addSlide().addText('Original text',{x:1,y:1,w:4,h:1})
- const initial=(await importFile(f,f.alice.token,Buffer.from(await deck.write({outputType:'nodebuffer'})),'real-edit.pptx')).file
+ const original=Buffer.from(await deck.write({outputType:'nodebuffer'}))
+ const initial=(await importFile(f,f.alice.token,original,'real-edit.pptx')).file
  const leases=createLeaseService({transactions:f.transactions}),revisions=createRevisionService({transactions:f.transactions,objects:f.objects,files:f.files}),editorId=randomUUID()
  const lease=await leases.acquireLease(f.alice.token,initial.fileId,{editorId})
  const authority={revision:initial.revision,generation:0,editorId,leaseEpoch:lease.leaseEpoch}
@@ -39,15 +40,15 @@ async function fixture(t){
  const preparation=createSlidesSaveService({files:f.files,leases,revisions,sessions:slides})
  const opened=await slides.open(f.alice.token,initial.fileId,authority)
  assert.equal(textOf(opened.slides),'Original text')
- return {...f,s3,initial,leases,revisions,authority,slides,preparation}
+ return {...f,s3,original,initial,leases,revisions,authority,slides,preparation}
 }
 async function edit(f){const result=await f.slides.apply(f.alice.token,f.initial.fileId,{...f.authority,ops:[{op:'findReplace',find:'Original text',replace:'Edited actual PPTX'}]});assert.equal(result.generation,1);assert.equal(result.dirty,true);return {...f.authority,generation:1}}
-async function prepare(f,authority){return f.preparation.prepare(f.alice.token,f.initial.fileId,{baseRevision:f.initial.revision,editorId:authority.editorId,leaseEpoch:authority.leaseEpoch,request:{revision:authority.revision,generation:authority.generation}})}
+async function prepare(f,authority){return f.preparation.prepare(f.alice.token,f.initial.fileId,{baseRevision:authority.revision,editorId:authority.editorId,leaseEpoch:authority.leaseEpoch,request:{revision:authority.revision,generation:authority.generation}})}
 function commitInput(f,p){return {fileId:f.initial.fileId,uploadId:p.uploadId,baseRevision:p.baseRevision,leaseEpoch:p.leaseEpoch,idempotencyKey:randomUUID()}}
 async function state(f){return f.transactions.withPrincipalTransaction({kind:'session',token:f.alice.token},async c=>(await c.query('SELECT (SELECT current_revision FROM files WHERE id=$1) head,(SELECT count(*)::int FROM file_revisions) versions,(SELECT count(*)::int FROM revision_commits) receipts,(SELECT count(*)::int FROM revision_outbox) events,(SELECT reserved_bytes::text FROM storage_accounts WHERE owner_id=$2) reserved',[f.initial.fileId,f.alice.user.id])).rows[0])}
-async function assertReopened(f,saved){const bytes=await f.files.readFile(f.alice.token,saved.fileId,saved.revision),session=await createPptxSession(bytes);try{assert.equal(textOf(await session.renderAll(0)),'Edited actual PPTX')}finally{session.close()}}
+async function assertReopened(f,saved,expectedText='Edited actual PPTX'){const bytes=await f.files.readFile(f.alice.token,saved.fileId,saved.revision),session=await createPptxSession(bytes);try{assert.equal(textOf(await session.renderAll(0)),expectedText)}finally{session.close()}}
 
-test('real PPTX edit exports through T06 and RustFS, reopens and adopts only its committed upload',async t=>{
+test('an adopted PPTX stays editable across a second save and replay preserves both revisions',async t=>{
  const f=await fixture(t),before=await state(f),authority=await edit(f),prepared=await prepare(f,authority),input=commitInput(f,prepared)
  assert.equal((await state(f)).head,before.head)
  const saved=await f.revisions.commitRevision(f.alice.token,input)
@@ -55,7 +56,21 @@ test('real PPTX edit exports through T06 and RustFS, reopens and adopts only its
  assert.equal(saved.sha256,prepared.sha256);await assertReopened(f,saved)
  const adopted=await f.slides.open(f.alice.token,f.initial.fileId,{...authority,revision:saved.revision})
  assert.equal(adopted.dirty,false);assert.equal(textOf(adopted.slides),'Edited actual PPTX')
- const end=await state(f);assert.equal(end.versions,before.versions+1);assert.equal(end.receipts,1);assert.equal(end.events,1);assert.equal(end.reserved,'0')
+ const nextAuthority={...authority,revision:saved.revision,generation:adopted.generation}
+ const edited=await f.slides.apply(f.alice.token,f.initial.fileId,{...nextAuthority,ops:[{op:'findReplace',find:'Edited actual PPTX',replace:'Second edit'}]})
+ assert.equal(edited.dirty,true)
+ const nextPrepared=await prepare(f,{...nextAuthority,generation:edited.generation})
+ const nextSaved=await f.revisions.commitRevision(f.alice.token,commitInput(f,nextPrepared))
+ await assertReopened(f,nextSaved,'Second edit')
+ assert.deepEqual(await f.revisions.commitRevision(f.alice.token,input),saved)
+ await assertReopened(f,saved)
+ assert.deepEqual(await f.files.readFile(f.alice.token,f.initial.fileId,f.initial.revision),f.original)
+ const end=await state(f)
+ assert.equal(end.head,nextSaved.revision)
+ assert.equal(end.versions,before.versions+2)
+ assert.equal(end.receipts,2)
+ assert.equal(end.events,2)
+ assert.equal(end.reserved,'0')
 })
 test('stale PPTX generation cannot stage a save after actual edit',async t=>{
  const f=await fixture(t);await edit(f);const before=await state(f)
