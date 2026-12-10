@@ -923,7 +923,32 @@ test('native Web PDF autosaves after a manual save and follows live workspace pr
  await Promise.all([page.waitForRequest(prepare,{timeout:10000}),blur()])
  await expect.poll(head,{timeout:12000}).not.toBe(auto)
  await uiDirty(false)
- assert.equal(await rotation(await head()),270)
+ const beforeRotation=await head()
+ assert.equal(await rotation(beforeRotation),270)
+
+ // Reverse a rotation after the server commits but before the editor receives the receipt.
+ await f.preferences.update(f.alice.token,{autoSave:false})
+ await rotate()
+ let releaseReceipt
+ const heldReceipt=new Promise(resolve=>{releaseReceipt=resolve})
+ await page.route(`**/api/v1/files/${file.fileId}/commits`,async route=>{
+  const response=await route.fetch()
+  await heldReceipt
+  await route.fulfill({response})
+ },{times:1})
+ let rotatedRevision
+ try{
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect.poll(head,{timeout:12000}).not.toBe(beforeRotation)
+  rotatedRevision=await head()
+  assert.equal(await rotation(rotatedRevision),0)
+  await button('Rotate left').click()
+ }finally{releaseReceipt()}
+ await uiDirty(true)
+ const restored=await saveManually(rotatedRevision)
+ assert.equal(await rotation(restored),270)
+ assert.equal(await rotation(rotatedRevision),0)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
 for(const embedded of [false,true])test('native Web PDF Save As recovers the same copy of unsaved page changes in '+(embedded?'the workspace':'a standalone editor'),{skip:!directory,timeout:60000},async t=>{

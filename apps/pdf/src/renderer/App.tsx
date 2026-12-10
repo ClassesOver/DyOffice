@@ -1812,10 +1812,11 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
         setSelectedFormFieldIds((prev) => prev.filter((id) => !saved.formFieldIds.has(id)))
         setFreshFormFieldId((prev) => (prev && saved.formFieldIds.has(prev) ? null : prev))
         const nextRotations = new Map<number, number>()
-        for (const [oldIdx, delta] of rotationsRef.current) {
+        // Rotating back to zero removes the live entry, even if this save wrote a rotation.
+        for (const [oldIdx, newIdx] of remap) {
+          const delta = rotationsRef.current.get(oldIdx) ?? 0
           const residual = (((delta - (saved.rotations.get(oldIdx) ?? 0)) % 360) + 360) % 360
-          const ni = remap.get(oldIdx)
-          if (residual !== 0 && ni !== undefined) nextRotations.set(ni, residual)
+          if (residual !== 0) nextRotations.set(newIdx, residual)
         }
         rotationsRef.current = nextRotations
         setRotations(nextRotations)
