@@ -4,6 +4,7 @@ const textTags = new Set('a b blockquote br div em font h1 h2 h3 h4 h5 h6 i li o
 const textStyles = ['color', 'font-family', 'font-size', 'font-style', 'font-weight', 'text-align',
   'text-decoration-line', 'vertical-align', 'white-space']
 const richTextAttributes = new Map([
+  ['td', ['colspan', 'rowspan']], ['th', ['colspan', 'rowspan']],
   ['font', ['face', 'color', 'size']], ['ul', ['type']],
   ['ol', ['type', 'start', 'reversed']], ['li', ['type', 'value']],
 ])

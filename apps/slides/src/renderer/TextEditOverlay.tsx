@@ -1158,6 +1158,8 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
   let curLevel = 0
   let curFmt: Partial<EditParagraph> = {}
   let listItem: {level: number; format: PastedListMarker; prefix?: string; paragraphs: number} | undefined
+  // Row spans apply only within their own thead/tbody/tfoot, including rowspan="0".
+  const tableGroups = new Map<Element, {row: number; spans: Map<number, {end: number; until: number}>}>()
   const pushPara = () => {
     if (listItem?.prefix && !listItem.paragraphs && cur.length) {
       cur[0] = { ...cur[0]!, text: listItem.prefix + cur[0]!.text }
@@ -1322,10 +1324,31 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
       }
     }
     if (el instanceof HTMLTableRowElement) {
-      for (const cell of Array.from(el.cells)) {
-        if (cell.cellIndex > 0) walk(el.ownerDocument.createTextNode('\t'), next)
-        walk(cell, next)
+      const parent = el.parentElement!
+      let group = tableGroups.get(parent)
+      if (!group) {
+        group = {row: 0, spans: new Map()}
+        tableGroups.set(parent, group)
       }
+      let column = 0
+      let previous = 0
+      const rowStart = paragraphs.length
+      for (const cell of Array.from(el.cells)) {
+        let span = group.spans.get(column)
+        while (span && span.until > group.row) {
+          column = span.end
+          span = group.spans.get(column)
+        }
+        if (column > previous) walk(el.ownerDocument.createTextNode('\t'.repeat(column - previous)), next)
+        walk(cell, next)
+        previous = column
+        column += cell.colSpan
+        if (cell.rowSpan !== 1) {
+          group.spans.set(previous, {end: column, until: cell.rowSpan ? group.row + cell.rowSpan : Infinity})
+        }
+      }
+      if (!cur.length && paragraphs.length === rowStart) pushPara()
+      group.row++
     } else if (el instanceof HTMLTableElement || el instanceof HTMLTableSectionElement) {
       // Whitespace between rows in clipboard HTML is markup, not cell content.
       for (const child of Array.from(el.children)) walk(child, next)

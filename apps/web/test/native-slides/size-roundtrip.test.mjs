@@ -2055,7 +2055,7 @@ test('PowerPoint keeps spreadsheet rows and empty cells when pasted into slide t
   await expect(editor).toBeFocused()
   await page.keyboard.press('Control+a')
   await page.evaluate(route=>navigator.clipboard.write([new ClipboardItem({
-   'text/html':new Blob(['<table><tr><th>Region</th><th>Q1</th><th>Q2</th></tr><tr><td>'+route+'</td><td></td><td><i>42</i></td></tr></table>'],{type:'text/html'}),
+   'text/html':new Blob(['<table><tr><th rowspan="2">Region</th><th colspan="2">Quarters</th><th>Total</th></tr><tr><th>Q1</th><th>Q2</th><th>Year</th></tr><tr><td>'+route+'</td><td></td><td><i>42</i></td></tr></table>'],{type:'text/html'}),
   })]),route)
   if(route==='menu')await page.getByRole('button',{name:'Paste',exact:true}).click()
   else await page.keyboard.press('Control+v')
@@ -2074,7 +2074,7 @@ test('PowerPoint keeps spreadsheet rows and empty cells when pasted into slide t
    return {rows:rows.map(row=>Array.from(row.getElementsByTagNameNS('*','t'),t=>t.textContent).join('')),
     italic:amount?.getElementsByTagNameNS('*','rPr')[0]?.getAttribute('i')}
   },await zip.file('ppt/slides/slide1.xml').async('string'))
-  assert.deepEqual(saved,{rows:['Region\tQ1\tQ2',route+'\t\t42'],italic:'1'})
+  assert.deepEqual(saved,{rows:['Region\tQuarters\t\tTotal','\tQ1\tQ2\tYear',route+'\t\t42'],italic:'1'})
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  }

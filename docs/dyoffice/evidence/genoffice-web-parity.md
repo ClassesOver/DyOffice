@@ -260,7 +260,7 @@ PowerPoint 文本框编辑时可用“开始 → 段落”分别设置各段的�
 
 PowerPoint 文本框通过“开始”菜单或 Ctrl+V 粘贴网页列表时，可保留项目符号、编号和嵌套层级。Chromium 用起始编号为 3 的大写字母列表复验两种入口。在列表前粘贴网页二级标题和块引用后，保存的 PPTX 中两段文字各自独立，标题仍为粗体且字号大于 20 磅的正文。其后的三个列表段落中，首尾为大写字母自动编号，中间的子项为一级缩进的项目符号。重开时外层显示 C、D，随后修改子项并再次保存、重开，另外两项的文字保留。原 PPTX 修订的字节已核对。[浏览器保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [文本段落提取](../../../apps/slides/tests/edit-fidelity.test.ts) [编号字段校验](../../../apps/web/test/native-slides/session-host.test.mjs)
 
-PowerPoint 文本框从剪贴板接收 HTML 表格时，每行保存为一个段落，列之间用制表符分隔。Chromium 通过“开始”菜单和 Ctrl+V 粘贴同一份两行三列表格，分别从保存的 PPTX 中读回三列表头，并检查第二行中间的空单元格和末列数字的斜体。[表格粘贴与保存](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
+PowerPoint 文本框从剪贴板接收 HTML 表格时，每行保存为一个段落，列之间用制表符分隔。Chromium 通过“开始”菜单和 Ctrl+V 粘贴含两层合并表头的 HTML 表格，并从保存的 PPTX 核对列位置。第一行“Quarters”横跨两列，“Total”保留在第四列；“Region”纵跨两行，第二行的“Q1”保留在第二列。数据行中间的空单元格和末列斜体数字也能读回。[表格粘贴与保存](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
 
 PowerPoint 文本框通过右键菜单粘贴旧式 HTML 字体时，保留字体、字号和颜色。Chromium 用同一段文字分别执行 Ctrl+V 和右键粘贴，检查两种方式都显示 24 像素的蓝色 Courier New 粗体。保存后的 PPTX 将该文字记录为 18 磅、颜色 `1268A3`，相邻文字的斜体和超链接也保留。重开后复核字体、颜色和字号，并核对工作区原修订的字节。[浏览器粘贴、保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
 

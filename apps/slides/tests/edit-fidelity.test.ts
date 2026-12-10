@@ -214,6 +214,14 @@ describe('run fragmentation: layout fragments merge back into original runs by s
   })
 })
 
+it('ends open-ended merged cells at the row group and keeps a fully covered row', () => {
+  const root = document.createElement('div')
+  root.innerHTML = '<table><thead><tr><th rowspan="0" colspan="2">Area</th><th>Q1</th></tr>' +
+    '<tr></tr><tr><th>Q2</th></tr></thead><tbody><tr><td>South</td><td>12</td></tr></tbody></table>'
+  const rows = extractParagraphs(root, 1).map(p => p.runs.map(run => run.text).join(''))
+  expect(rows).toEqual(['Area\t\tQ1', '', '\t\tQ2', 'South\t12'])
+})
+
 it('keeps HTML list restarts, continuation paragraphs and following plain text distinct', () => {
   const root = document.createElement('div')
   root.innerHTML = '<ol reversed><li><p>One</p><p>More</p></li><li value="0">Zero</li><li>Last</li></ol><p>After</p>'
