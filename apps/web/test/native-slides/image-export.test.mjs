@@ -3210,7 +3210,7 @@ test('Web custom shows round-trip in PPTX and keep the intended slides after reo
  const path='ppt/presentation.xml'
  const zip=await JSZip.loadAsync(await readFile(deckFixture))
  zip.file(path,(await zip.file(path).async('string')).replace('</p:presentation>',
-  '<p:custShowLst><p:custShow name="Imported reverse order" id="1"><p:sldLst><p:sld r:id="rId3"/><p:sld r:id="rId2"/></p:sldLst></p:custShow></p:custShowLst></p:presentation>'))
+  '<p:custShowLst><p:custShow name="Imported reverse order" id="1"><p:sldLst><!-- old order: <p:sld r:id="rId2"/> --><p:sld r:id="rId3"/><p:sld r:id="rId2"/></p:sldLst></p:custShow></p:custShowLst></p:presentation>'))
  const {file}=await importFile(f,f.alice.token,await zip.generateAsync({type:'nodebuffer'}),'Custom show links.pptx')
  const showDialog=async()=>{
   await page.getByText('Slide Show',{exact:true}).first().click()
@@ -3222,6 +3222,7 @@ test('Web custom shows round-trip in PPTX and keep the intended slides after reo
  const initial=await getPaths()
  const dialog=await showDialog()
  await expect(dialog.getByRole('option',{name:/Imported reverse order/})).toBeVisible()
+ await expect(dialog.locator('.csd-order-item > span:first-child')).toHaveText(['1. Slide 2','2. Slide 1'])
  await dialog.getByRole('button',{name:'New',exact:true}).click()
  await dialog.getByPlaceholder('Custom show name').fill('Second slide only')
  await dialog.getByRole('checkbox',{name:'Slide 2',exact:true}).check()
@@ -3234,6 +3235,7 @@ test('Web custom shows round-trip in PPTX and keep the intended slides after reo
  const current=(await f.files.openFile(f.alice.token,file.fileId)).file
  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,current.revision))
  const xml=await saved.file(path).async('string')
+ assert.ok(xml.includes('<!-- old order: <p:sld r:id="rId2"/> -->'))
  assert.match(xml,/<p:custShow name="Imported reverse order"/)
  assert.match(xml,/<p:custShow name="Second slide only"/)
  await page.evaluate(()=>localStorage.clear())

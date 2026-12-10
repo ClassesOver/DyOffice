@@ -1062,13 +1062,15 @@ export function topLevelChildren(
   to: number,
 ): Array<{ name: string; start: number; end: number }> {
   const out: Array<{ name: string; start: number; end: number }> = []
-  const re = /<(\/?)([a-zA-Z][\w:]*)((?:"[^"]*"|'[^']*'|[^"'>])*?)(\/?)>/g
+  // Skip non-element tokens as a whole so embedded tags cannot affect depth or offsets.
+  const re = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(\/?)([a-zA-Z][\w:]*)((?:"[^"]*"|'[^']*'|[^"'>])*?)(\/?)>/g
   re.lastIndex = from
   let depth = 0
   let curStart = -1
   let curName = ''
   let m: RegExpExecArray | null
   while ((m = re.exec(xml)) !== null && m.index < to) {
+    if (!m[2]) continue
     const closing = m[1] === '/'
     const selfClose = m[4] === '/'
     if (!closing && !selfClose) {

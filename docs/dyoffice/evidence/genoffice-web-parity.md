@@ -12,6 +12,10 @@
 
 ## 四格式核心保存与重开复验
 
+### PowerPoint 自定义放映的页序
+
+导入包含两张幻灯片的 PPTX，其中自定义放映按第二页、第一页播放，XML 注释另记了一条旧页序。Chromium 验证放映列表只显示两项，新增另一组放映并调整幻灯片顺序后，保存的文件仍保留原注释，重开后新放映仍指向选定的幻灯片。引擎测试另覆盖删除注释所指的幻灯片后保存与重开。[浏览器回归](../../../apps/web/test/native-slides/image-export.test.mjs) [原生文件回归](../../../packages/pptx-engine/tests/custom-shows.test.ts)
+
 ### PowerPoint 演讲者视图中的备注草稿
 
 修改本页备注后，若备注写入返回 503，演讲者视图仍显示刚输入的讲稿。退出放映后，备注编辑框保留同一份草稿。[浏览器回归](../../../apps/web/test/native-slides/image-export.test.mjs)
