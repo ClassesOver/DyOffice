@@ -1064,6 +1064,14 @@ test('editing print settings on a copied worksheet retains inherited breaks and 
  await expect(preview.getByText('Quarterly review',{exact:true}).first()).toBeVisible()
  await expect(preview.getByText('Internal copy',{exact:true}).first()).toBeVisible()
  await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
+ await page.getByRole('button',{name:'Insert',exact:true}).click()
+ await page.getByRole('button',{name:/^Header & Footer/}).click()
+ const editor=page.getByRole('dialog',{name:'Header & Footer',exact:true})
+ const centerHeader=editor.getByRole('textbox',{name:'Header · Center',exact:true})
+ await expect(centerHeader).toHaveValue('Quarterly review')
+ await expect(editor.getByRole('textbox',{name:'Footer · Left',exact:true})).toHaveValue('Internal copy')
+ await centerHeader.fill('Manager review')
+ await editor.getByRole('button',{name:'OK',exact:true}).click()
  await page.getByRole('button',{name:'Page Layout',exact:true}).click()
  await page.getByRole('button',{name:'Breaks',exact:true}).click()
  await page.getByRole('option',{name:'Insert Page Break',exact:true}).click()
@@ -1083,6 +1091,8 @@ test('editing print settings on a copied worksheet retains inherited breaks and 
  const cell={startRow:0,endRow:0,startColumn:0,endColumn:0}
  for(const [name,rows,cols] of [['Acceptance',[5],[3]],[copyName,[5,8],[3,5]]]){
   const range=await f.native.readRange(saved,name,cell)
+  assert.equal(range.pageSetup.oddHeader,name===copyName?'&CManager review':'&CQuarterly review')
+  assert.equal(range.pageSetup.oddFooter,'&LInternal copy')
   assert.deepEqual(range.rowBreaks,rows)
   assert.deepEqual(range.colBreaks,cols)
  }
