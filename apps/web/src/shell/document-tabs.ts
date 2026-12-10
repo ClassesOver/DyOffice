@@ -83,12 +83,18 @@ export function createDocumentTabs({displayedRevision=()=>undefined,isCitationEx
     for(const id of candidates){
       if(!enabled()||mounted.size<=policy.maxLiveTabs)break
       const guard=sleepGuards.get(id)
-      if(!guard||sleeping.has(id)||!canSleep(id))continue
+      if(!guard||sleeping.has(id))continue
+      // Another editor's release can span a visit to this tab, or a change in the live count.
+      const stillIdle=()=>{
+        const lastActiveAt=lastVisible.get(id)
+        return lastActiveAt!==undefined&&now()-lastActiveAt>=policy.idleMs&&
+          enabled()&&mounted.size>policy.maxLiveTabs&&canSleep(id)
+      }
       const work=Promise.resolve().then(async()=>{
-        if(!enabled()||!canSleep(id)||!await guard(()=>enabled()&&canSleep(id)))return false
+        if(!stillIdle()||!await guard(stillIdle))return false
         guards.delete(id);sleepGuards.delete(id)
         sleepGenerations.set(id,(sleepGenerations.get(id)??0)+1)
-        if(enabled()&&!mustStayMounted(id)){
+        if(stillIdle()){
           mounted.delete(id)
           lastVisible.delete(id)
         }
