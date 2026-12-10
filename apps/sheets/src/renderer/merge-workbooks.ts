@@ -13,7 +13,7 @@
  */
 import { CellValueType, ICommandService, RANGE_TYPE } from '@univerjs/core'
 import type { ICellData, IRange, Nullable } from '@univerjs/core'
-import { AddWorksheetMergeCommand, InsertSheetCommand, SetColHiddenCommand, SetRowHiddenCommand } from '@univerjs/sheets'
+import { AddWorksheetMergeCommand, InsertSheetCommand, SetColHiddenCommand, SetRowHiddenCommand, SetTabColorCommand } from '@univerjs/sheets'
 import type { ISetColWidthCommandParams } from '@univerjs/sheets'
 import type { WorkbookFile } from '../shared/desktop-api'
 import { t } from './i18n/locale'
@@ -248,6 +248,11 @@ export async function mergeSourcesIntoCurrent(
         // view so the editor and canvas do not lay out the import as it lands.
         if (workbook.getActiveSheet().getSheetId() === sheetId) {
           workbook.setActiveSheet(activeSheet)
+        }
+        if (sheetMeta.tabColor) {
+          await commandService.executeCommand(SetTabColorCommand.id, {
+            unitId, subUnitId: sheetId, value: sheetMeta.tabColor,
+          })
         }
         const bandRows = chunkRowsFor(Math.max(1, imported.columnCount))
         for (const band of matrixBands(imported.matrix, bandRows)) {

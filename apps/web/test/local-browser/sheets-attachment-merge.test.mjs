@@ -162,7 +162,7 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
  const initial=(await importFile(f,f.alice.token,base,'target.xlsx')).file
  const {macroWorkbook}=await import('../helpers/xlsm.mjs')
  const macroZip=await JSZip.loadAsync(await macroWorkbook(base))
- macroZip.file('xl/worksheets/sheet1.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:B2"/><cols><col min="1" max="1" width="14" customWidth="1"/><col min="2" max="2" width="19" customWidth="1" hidden="1"/></cols><sheetData><row r="2" ht="30" customHeight="1" hidden="1"><c r="A2" t="inlineStr"><is><t>Macro source</t></is></c><c r="B2"><f>40+3</f><v>43</v></c></row></sheetData></worksheet>')
+ macroZip.file('xl/worksheets/sheet1.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><tabColor rgb="FF385EA8"/></sheetPr><dimension ref="A1:B2"/><cols><col min="1" max="1" width="14" customWidth="1"/><col min="2" max="2" width="19" customWidth="1" hidden="1"/></cols><sheetData><row r="2" ht="30" customHeight="1" hidden="1"><c r="A2" t="inlineStr"><is><t>Macro source</t></is></c><c r="B2"><f>40+3</f><v>43</v></c></row></sheetData></worksheet>')
  const sources=[
   {name:'z-ledger.xlsm',format:'xlsm',bytes:await macroZip.generateAsync({type:'nodebuffer'})},
   {name:'a-workspace.csv',format:'csv',bytes:Buffer.from('Label,Total\nWorkspace source,44\n')},
@@ -261,6 +261,7 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
   }
  }
  assert.equal(imported[2].name,sheetStem+' (2)')
+ assert.deepEqual(imported.slice(0,3).map(sheet=>sheet.tabColor),[null,null,'#385EA8'])
  const visibleColumn=imported[2].columnWidths.find(col=>col.startColumn===0)
  assert.ok(visibleColumn && !visibleColumn.hidden && Math.abs(visibleColumn.width-14)<1,'the first column keeps its visible width')
  const hiddenColumn=imported[2].columnWidths.find(col=>col.startColumn<=1 && col.endColumn>=1)
@@ -280,4 +281,5 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
  }
  await page.reload()
  for(const sheet of imported)await expect(page.getByRole('tab',{name:sheet.name,exact:true})).toBeVisible({timeout:30000})
+ await expect(page.getByRole('tab',{name:imported[2].name,exact:true})).toHaveCSS('background-color','rgb(56, 94, 168)')
 })
