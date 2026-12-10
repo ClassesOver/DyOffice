@@ -1,3 +1,5 @@
+import {extractedPdfName} from '../../../pdf/src/shared/page-copy-name'
+import {fitExportStem} from '../../../../packages/ui/src/export-image-names'
 import {pdfWorkspaceCopyStrings} from './pdf-workspace-copy-strings'
 import type {SettingsRequest} from '../../../../packages/browser-host/src/preferences'
 import {isRevisionRef,type WorkspaceFileFormat,type RevisionRef} from '../../../../packages/web-contracts/src/api'
@@ -76,11 +78,14 @@ export function createPdfExtraction({fileId,name,language='zh',request,getRevisi
    const lease=await request<{leaseEpoch:number}>(`/api/v1/files/${fileId}/lease`,'POST',{editorId},signal)
    leaseEpoch=lease.leaseEpoch;signal?.throwIfAborted()
    stageStarted=true
+   const stem=name.replace(/\.pdf$/i,'')
+   const redactionSuffix=language==='en'?'-redacted.pdf':'-涂黑副本.pdf'
+   const pages=input as readonly number[]
    const operation=kind==='redact'
-    ?{...(input as PdfRedactedCopy),name:`${name.replace(/\.pdf$/i,'').slice(0,100)}-涂黑副本.pdf`}
+    ?{...(input as PdfRedactedCopy),name:fitExportStem(stem,redactionSuffix)+redactionSuffix}
     :kind==='layout'?{operation:input}
     :kind==='split'?{pagesPerFile:input}
-    :{pages:input,name:`${name.replace(/\.pdf$/i,'').slice(0,100)}-提取.pdf`}
+    :{pages,name:extractedPdfName(stem,pages[0]!,pages[pages.length-1]!)}
    const endpoint=kind==='split'?'split':kind==='layout'?'page-layout':kind==='redact'?'redacted-copy':'extract-pages'
    const result=await request<Prepared|{files:Prepared[]}>(`/api/v1/files/${fileId}/pdf/${endpoint}/uploads`,'POST',{
     baseRevision,editorId,leaseEpoch,...operation,...destination,

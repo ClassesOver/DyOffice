@@ -14,7 +14,7 @@ function fixture(overrides={}){
   if(path.endsWith('/finish'))return {format:'pdf',file:receipt}
   if(path.includes('/revisions/'))return receipt
  }
- const client=createPdfExtraction({fileId:'source',name:'Report.pdf',request:overrides.request??request,getRevision:()=> 'source-revision',onSaved:overrides.onSaved,onCreated:async value=>{opened.push(value);await overrides.onCreated?.(value)}})
+ const client=createPdfExtraction({fileId:'source',name:overrides.name??'Report.pdf',request:overrides.request??request,getRevision:()=> 'source-revision',onSaved:overrides.onSaved,onCreated:async value=>{opened.push(value);await overrides.onCreated?.(value)}})
  return {client,calls,opened,request}
 }
 test('PDF extraction stages current source revision, finishes a new PDF and verifies its receipt before opening',async()=>{
@@ -23,10 +23,18 @@ test('PDF extraction stages current source revision, finishes a new PDF and veri
  assert.equal(f.client.hasPending(),false)
  assert.deepEqual(f.opened,[receipt])
  const stage=f.calls.find(call=>call.path.endsWith('/extract-pages/uploads'))
- assert.deepEqual(stage.body.pages,[1,3]);assert.equal(stage.body.baseRevision,'source-revision')
+ assert.equal(stage.body.name,'Report-p1-3.pdf');assert.deepEqual(stage.body.pages,[1,3]);assert.equal(stage.body.baseRevision,'source-revision')
  assert.ok(f.calls.filter(call=>call.method==='POST').every(call=>call.signal===controller.signal))
  assert.equal(f.calls.some(call=>call.path.endsWith('/commits')),false)
  assert.ok(f.calls.findIndex(call=>call.path.includes('/revisions/'))>f.calls.findIndex(call=>call.path.endsWith('/finish')))
+})
+test('extracting one page reserves space for the page number after a multibyte source name',async()=>{
+ const stem='页'.repeat(81)+'📘'
+ const f=fixture({name:stem+'录.PDF'})
+ assert.equal(await f.client.extract([12]),true)
+ const stage=f.calls.find(call=>call.path.endsWith('/extract-pages/uploads'))
+ assert.equal(stage.body.name,stem+'-p12.pdf')
+ assert.equal(Buffer.byteLength(stage.body.name),255)
 })
 for(const [format,delivery] of [['pdf','open'],['pdf','save'],['docx','open']])test(`publishing ${format} with ${delivery} delivery verifies the original upload after a lost finish response`,async()=>{
  const bytes=new TextEncoder().encode('merged PDF fixture')

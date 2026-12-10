@@ -186,7 +186,7 @@ test('native PDF saves the print selection as editable pages and saves numbered 
 })
 
 const cases=[
- ['extract_pages',{pages:'3,1'},[['source-提取.pdf',[400,600]]]],
+ ['extract_pages',{pages:'3,1'},[['source-p1-3.pdf',[400,600]]]],
  ['split_pdf',{pages_per_file:2},[]],
  ['confirm_pdf_copies',{},[['source-part-1.pdf',[400,500]],['source-part-2.pdf',[600]]]],
  ['split_pages',{per_page:2},[['source-split-pages.pdf',[200,200,250,250,300,300]]]],
