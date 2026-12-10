@@ -1420,7 +1420,7 @@ test('workspace PowerPoint exports a named PDF to a folder and confirms a separa
  assert.deepEqual(await f.files.readFile(token,file.fileId,file.revision),original)
 })
 
-test('workspace file menus, shortcuts and tab recovery work across four native editors',{skip:!built,timeout:210000},async t=>{
+async function workspaceWithFourNativeEditors(t){
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)
  const origin='http://localhost:'+port
  const f=await fileFixture(t,{origin,buildApp:false})
@@ -1474,8 +1474,6 @@ test('workspace file menus, shortcuts and tab recovery work across four native e
   await upload.getByRole('button',{name:'取消',exact:true}).press('Enter')
   await expect(upload).toBeHidden()
  }
- await page.keyboard.press('ControlOrMeta+o')
- await cancelUpload()
  const editorFrame=({file})=>page.locator(`.workspace-document-frame[data-document-id="${file.fileId}"]`)
  const frame=document=>editorFrame(document).contentFrame()
  const tabFor=documentName=>page.getByRole('tab',{name:documentName,exact:true})
@@ -1491,14 +1489,24 @@ test('workspace file menus, shortcuts and tab recovery work across four native e
   await open.click()
   await expect(upload,document.name).toBeVisible()
  }
+ const openDocuments=async()=>{
+  for(const document of documents){
+   await page.evaluate(id=>{location.hash='#/file/'+id},document.file.fileId)
+   await expect(frame(document).locator('html'),document.name).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+  }
+ }
+ return {f,documents,page,upload,editorFrame,frame,tabFor,tabMenuItem,openFromFileMenu,cancelUpload,openDocuments}
+}
+
+test('workspace file menus and shortcuts target the active native editor',{skip:!built,timeout:210000},async t=>{
+ const {f,documents,page,editorFrame,frame,tabFor,tabMenuItem,openFromFileMenu,cancelUpload,openDocuments}=await workspaceWithFourNativeEditors(t)
+ await page.keyboard.press('ControlOrMeta+o')
+ await cancelUpload()
+ await openDocuments()
  const openFromEditor=async document=>{
   await frame(document).locator('button:enabled:visible').first().focus()
   await expect(editorFrame(document),document.name).toBeFocused()
   await page.keyboard.press('ControlOrMeta+o')
- }
- for(const document of documents){
-  await page.evaluate(id=>{location.hash='#/file/'+id},document.file.fileId)
-  await expect(frame(document).locator('html'),document.name).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  }
  for(const document of documents){
   const tab=page.getByRole('tab',{name:document.name,exact:true})
@@ -1526,7 +1534,7 @@ test('workspace file menus, shortcuts and tab recovery work across four native e
   }
   await page.keyboard.press('ControlOrMeta+p')
   const dialog=frame(document).locator(document.dialog)
-  await expect(dialog,document.name).toBeVisible()
+  await expect(dialog,document.name).toBeVisible({timeout:30000})
   for(const inactive of documents.filter(item=>item!==document)){
    await expect(frame(inactive).locator(inactive.dialog),inactive.name).toHaveCount(0)
   }
@@ -1561,6 +1569,11 @@ test('workspace file menus, shortcuts and tab recovery work across four native e
   assert.equal((await f.files.openFile(f.alice.token,document.file.fileId)).file.revision,document.file.revision)
  }
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,documents.length)
+})
+
+test('workspace saves four native formats and recovers tabs and drafts',{skip:!built,timeout:210000},async t=>{
+ const {f,documents,page,upload,editorFrame,frame,tabFor,tabMenuItem,openFromFileMenu,openDocuments}=await workspaceWithFourNativeEditors(t)
+ await openDocuments()
  const heads=new Map(documents.map(({file})=>[file.fileId,file.revision]))
  const revision=async id=>(await f.files.openFile(f.alice.token,id)).file.revision
  for(const document of documents){

@@ -12,6 +12,10 @@
 
 ## 四格式核心保存与重开复验
 
+### 四格式工作区的快捷键、保存与标签恢复
+
+Chromium 同时打开 Word、Excel、PowerPoint 和 PDF，依次从活动标签执行打印和另存为，并逐一检查其他编辑器没有打开对应对话框。保存与恢复使用另一组四份文档，逐次下载保存修订，核对 Word 新增段落、Excel 的 A2 数值 21.25、PowerPoint 的 4∶3 页面尺寸和 PDF 的 90 度旋转，同时核对其余文件的修订号。恢复流程覆盖关闭标签时取消放弃修改、刷新后重开、重命名标签时保留 Word 草稿。[四格式工作区浏览器回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
+
 ### 系统主题变化时的四格式工作区
 
 Chromium 同时打开 DOCX、XLSX、PPTX 和 PDF，另开独立 PDF 页面。在工作区将界面设为“跟随系统”、文档设为跟随界面后，独立 PDF 页收到系统主题设置。将浏览器配色从浅色切至深色再切回，Word 纸张和 Excel 网格随之切换。四份文档的修订号和下载字节均与打开时一致。[四格式主题回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
