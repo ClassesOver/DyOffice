@@ -1048,6 +1048,11 @@ test('editing print settings on a copied worksheet retains inherited breaks and 
  await page.goto(f.origin+'/native-xlsx/?fileId='+file.fileId)
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
  await expect(page.getByRole('tab',{name:'Acceptance',exact:true})).toBeVisible()
+ await page.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A1:A3').activate())
+ await page.getByRole('button',{name:'Page Layout',exact:true}).click()
+ await page.getByRole('button',{name:'Print Area',exact:true}).click()
+ await page.getByRole('option',{name:'Set Print Area',exact:true}).click()
+ await expect(page.locator('.workbook-status')).toContainText('A1:A3')
  const copyName="Manager's copy"
  await page.evaluate(async name=>{
   const api=window.__genofficeDebug.univerAPI,book=api.getActiveWorkbook(),source=book.getSheetByName('Acceptance')
@@ -1063,6 +1068,8 @@ test('editing print settings on a copied worksheet retains inherited breaks and 
  const preview=dialog.frameLocator('iframe[title="Print"]')
  await expect(preview.getByText('Quarterly review',{exact:true}).first()).toBeVisible()
  await expect(preview.getByText('Internal copy',{exact:true}).first()).toBeVisible()
+ await expect(preview.getByText('Revenue',{exact:true}).first()).toBeVisible()
+ await expect(preview.getByText('Named formula',{exact:true})).toHaveCount(0)
  await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
  await page.getByRole('button',{name:'Insert',exact:true}).click()
  await page.getByRole('button',{name:/^Header & Footer/}).click()
@@ -1087,7 +1094,7 @@ test('editing print settings on a copied worksheet retains inherited breaks and 
  const inspection=await f.native.inspect(saved)
  const copy=inspection.sheets.find(sheet=>sheet.name===copyName)
  assert.equal(copy.printArea,"'Manager''s copy'!$B$2:$F$9")
- assert.ok(!inspection.sheets.find(sheet=>sheet.name==='Acceptance').printArea)
+ assert.equal(inspection.sheets.find(sheet=>sheet.name==='Acceptance').printArea,"'Acceptance'!$A$1:$A$3")
  const cell={startRow:0,endRow:0,startColumn:0,endColumn:0}
  for(const [name,rows,cols] of [['Acceptance',[5],[3]],[copyName,[5,8],[3,5]]]){
   const range=await f.native.readRange(saved,name,cell)
