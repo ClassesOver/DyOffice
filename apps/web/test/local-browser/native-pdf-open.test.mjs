@@ -2959,7 +2959,8 @@ test('native Web PDF publishes and opens mixed workspace and local PDFs as one w
   return Buffer.from(await doc.save())
  }
  const original=await makePdf([240])
- const {file}=await importFile(f,f.alice.token,original,'merge-source.pdf')
+ const stem='合'.repeat(80)+'📁'
+ const {file}=await importFile(f,f.alice.token,original,stem+'季度.pdf')
  app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory,
   localShellDirectory:process.env.DYOFFICE_TEST_LOCAL_SHELL_DIRECTORY??fileURLToPath(new URL('../../dist-local-shell',import.meta.url))})
  f.cleanup.unshift(()=>app.close())
@@ -3007,12 +3008,14 @@ test('native Web PDF publishes and opens mixed workspace and local PDFs as one w
  const use=sources.getByRole('button',{name:'Use selected files',exact:true})
  await use.click()
  const destination=source.getByRole('dialog',{name:'Save a copy to your workspace'})
- await expect(destination.getByRole('textbox',{name:'File name'})).toHaveValue('merge-source-merged.pdf',{timeout:5000})
+ await expect(destination.getByRole('textbox',{name:'File name'})).toHaveValue(stem+'-merged.pdf',{timeout:5000})
  await destination.getByRole('button',{name:'Cancel',exact:true}).click()
  await expect(source.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty','true')
  assert.equal(await head(),file.revision)
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,1)
 
+ const occupied=(await importFile(f,f.alice.token,original,'Client packet.PDF')).file
+ await workspace.moveFile(f.alice.token,occupied.fileId,{folderId:folder.id})
  const donors=[]
  for(const input of inputs)donors.push((await importFile(f,f.alice.token,input.buffer,input.name)).file)
  await merge.click()
@@ -3038,7 +3041,7 @@ test('native Web PDF publishes and opens mixed workspace and local PDFs as one w
  await destination.getByRole('combobox',{name:'Folder',exact:true}).selectOption(folder.id)
  let copy
  const finishes=[]
- await page.route('**/api/v1/uploads/*/finish',async route=>{
+ await page.route(/\/api\/v1\/uploads\/[^/]+\/finish(?:\?.*)?$/,async route=>{
   finishes.push(route.request().url())
   if(finishes.length!==1)return route.continue()
   const committed=await route.fetch()
@@ -3054,8 +3057,12 @@ test('native Web PDF publishes and opens mixed workspace and local PDFs as one w
  await expect(page).toHaveURL(origin+'/#/file/'+copy.fileId)
  assert.deepEqual(finishes,[finishes[0],finishes[0]])
  const copies=(await workspace.listFiles(f.alice.token,{folderId:folder.id})).files
- assert.deepEqual(copies.map(item=>[item.id,item.name]),[[copy.fileId,'Client packet.pdf']])
- assert.equal((await f.files.listFiles(f.alice.token)).files.length,4)
+ assert.equal(copies.length,2)
+ assert.equal(copies.find(item=>item.id===copy.fileId)?.name,'Client packet-2.pdf')
+ assert.equal(copies.find(item=>item.id===occupied.fileId)?.name,'Client packet.PDF')
+ assert.equal((await f.files.openFile(f.alice.token,occupied.fileId)).file.revision,occupied.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,occupied.fileId,occupied.revision),original)
+ assert.equal((await f.files.listFiles(f.alice.token)).files.length,5)
  for(const [index,donor] of donors.entries()){
   assert.equal((await f.files.openFile(f.alice.token,donor.fileId)).file.revision,donor.revision)
   assert.deepEqual(await f.files.readFile(f.alice.token,donor.fileId,donor.revision),Buffer.from(inputs[index].buffer))
@@ -3125,9 +3132,9 @@ test('native Web PDF publishes and opens mixed workspace and local PDFs as one w
   standalone.waitForEvent('download'),
   standalonePicker.setFiles([inputs[1]]),
  ])
- assert.equal(directDownload.suggestedFilename(),'merge-source-merged.pdf')
+ assert.equal(directDownload.suggestedFilename(),stem+'-merged.pdf')
  assert.deepEqual((await PDFDocument.load(await readFile(await directDownload.path()))).getPages().map(page=>page.getWidth()),[240,270])
- assert.equal((await f.files.listFiles(f.alice.token)).files.length,4)
+ assert.equal((await f.files.listFiles(f.alice.token)).files.length,5)
 
 })
 

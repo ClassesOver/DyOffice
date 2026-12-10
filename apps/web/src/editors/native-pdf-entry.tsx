@@ -331,7 +331,7 @@ async function mount(){
     const filename=copyName(destination?.name??suggestedName,'merged')
     if(publisher&&destination){
      if(merged.byteLength<=MAX_WORKSPACE_COPY_BYTES){
-      const ok=await publisher.publish(merged,{name:filename,folderId:destination.folderId},unchanged,signal)
+      const ok=await publisher.publish(merged,{name:filename,folderId:destination.folderId,uniqueName:true},unchanged,signal)
       if(!ok)return fail(locale==='en'?'Could not save the merged PDF.':'无法保存合并后的 PDF。')
       return {ok:true,savedPath:publisher.getReceipts()[0]!.fileId,appendedCount:appended}
      }

@@ -1,4 +1,4 @@
-import { extractedPdfName, layoutPdfName } from '../shared/page-copy-name'
+import { extractedPdfName, layoutPdfName, pdfCopyName } from '../shared/page-copy-name'
 import { assistantHoldsKeyboard } from '@genoffice/ui'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { handlePdfControl, type ControlRequest } from './control'
@@ -7157,7 +7157,7 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
 
   const mergePdf = async () => {
     const base = baseName()
-    const request = { path: filePath, suggestedName: `${base}-merged.pdf` }
+    const request = { path: filePath, suggestedName: pdfCopyName(base, '-merged.pdf') }
     const result = hostMergePdf
       ? await hostMergePdf(request, async () => (await flushThen(async () => true)) === true)
       : await flushThen(() => window.pdfApi.mergePdf(request))
