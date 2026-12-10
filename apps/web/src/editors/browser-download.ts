@@ -2,6 +2,20 @@ export function browserFileName(value: string, fallback: string): string {
   return value.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').slice(0, 180).replace(/^[.\s]+|[.\s]+$/g, '') || fallback
 }
 
+// Limit the UTF-8 bytes of an export stem after the normal filename cleanup.
+export function browserExportStem(value: string, fallback: string, maxBytes: number): string {
+  const clean = browserFileName(value, fallback).replace(/[\p{Cs}\u202a-\u202e\u2066-\u2069]/gu, '_')
+  const encoder = new TextEncoder()
+  let used = 0
+  let result = ''
+  for (const point of clean) {
+    used += encoder.encode(point).length
+    if (used > maxBytes) break
+    result += point
+  }
+  return result
+}
+
 export type DownloadPlatform = {
   document: Pick<Document, 'createElement' | 'body'>
   url: Pick<typeof URL, 'createObjectURL' | 'revokeObjectURL'>
