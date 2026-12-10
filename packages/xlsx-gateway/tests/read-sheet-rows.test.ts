@@ -68,6 +68,18 @@ describe('readSheetRows', () => {
     expect(rows[2]).toEqual(['0x10', '', '1e999', '12:00:00'])
   })
 
+  it.each([
+    [false, [59, 60, 60.5, 61], ['1900-02-28', '1900-02-29', '1900-02-29 12:00:00', '1900-03-01']],
+    [true, [0, 0.5, 1, 60], ['1904-01-01', '1904-01-01 12:00:00', '1904-01-02', '1904-03-01']],
+  ] as const)('reads calendar dates around the Excel epoch (1904: %s)', async (date1904, values, expected) => {
+    const zip = await JSZip.loadAsync(await datedWorkbook())
+    const workbook = 'xl/workbook.xml', sheet = 'xl/worksheets/sheet1.xml'
+    zip.file(workbook, (await zip.file(workbook)!.async('string')).replace('<sheets>', `<workbookPr date1904="${Number(date1904)}"/><sheets>`))
+    const cells = values.map(value => `<c s="1"><v>${value}</v></c>`).join('')
+    zip.file(sheet, (await zip.file(sheet)!.async('string')).replace('</sheetData>', `<row r="4">${cells}</row></sheetData>`))
+    expect((await readSheetRows(await zip.generateAsync({ type: 'nodebuffer' })))[3]).toEqual(expected)
+  })
+
   it('keeps calendar days out of clock fields even for whole-day and custom time formats', async () => {
     const zip = await JSZip.loadAsync(await datedWorkbook())
     const styles = 'xl/styles.xml', sheet = 'xl/worksheets/sheet1.xml'

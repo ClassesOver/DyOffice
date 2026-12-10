@@ -97,13 +97,16 @@ export function dateStyleIndexes(stylesXml: string): Set<number> {
 /** an Excel serial as ISO text: the date, and the time when the serial carries one */
 export function serialDateText(serial: number, date1904: boolean): string {
   const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30)
-  const ms = Math.round((serial + (!date1904 && serial < 60 ? 1 : 0)) * 86_400_000)
-  const date = new Date(epoch + ms)
+  const ms = Math.round(serial * 86_400_000)
+  const day = Math.floor(ms / 86_400_000)
+  // Excel reserves day 60 in its 1900 calendar for the fictitious leap day.
+  const shift = !date1904 && day < 60 ? 86_400_000 : 0
+  const date = new Date(epoch + ms + shift)
   if (Number.isNaN(date.getTime())) return String(serial)
   const iso = date.toISOString()
-  const dayPart = iso.slice(0, 10)
+  const dayPart = !date1904 && day === 60 ? '1900-02-29' : iso.slice(0, 10)
   const timePart = iso.slice(11, 19)
-  if (serial < 1) return timePart
+  if (day < 0 || (!date1904 && day === 0)) return timePart
   return timePart === '00:00:00' ? dayPart : `${dayPart} ${timePart}`
 }
 
