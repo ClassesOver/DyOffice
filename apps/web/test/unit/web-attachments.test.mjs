@@ -144,3 +144,41 @@ test('closing an editor during a batch stops later uploads and discards late res
  assert.deepEqual(uploaded,['a.txt'])
  assert.deepEqual(result.accepted,[])
 })
+
+test('pasted images have distinguishable desktop-style names and keep their own bytes',async t=>{
+ const client=createWebAttachments(async()=>{throw new Error('pasted images should stay in the browser')})
+ t.after(()=>client.dispose())
+ const first=Uint8Array.of(10,20),second=Uint8Array.of(30,40)
+ const [one,two]=await Promise.all([first,second].map(bytes=>client.addPastedImage(bytes.buffer,'PNG')))
+ const images=[one,two].map(result=>{
+  assert.deepEqual(result.rejected,[])
+  assert.equal(result.accepted.length,1)
+  return result.accepted[0]
+ })
+ const names=images.map(image=>image.name)
+ for(const name of names)assert.match(name,/^pasted-\d{8}-\d{6}-\d+\.png$/)
+ assert.notEqual(names[0],names[1])
+ for(const [index,image] of images.entries()){
+  assert.deepEqual(await client.readAttachmentImage(image.path),{
+   ok:true,mime:'image/png',base64:Buffer.from([first,second][index]).toString('base64'),
+  })
+ }
+})
+
+test('assistant paste gives clipboard bitmaps unique names while preserving named files and drops',async t=>{
+ const client=createWebAttachments(async()=>{throw new Error('image bytes must stay local')})
+ t.after(()=>client.dispose())
+ const bitmap=(name,value)=>new File([Uint8Array.of(value)],name,{type:'image/png'})
+ const first=bitmap('image.png',1),second=bitmap('',2),named=bitmap('revenue.png',3),drop=bitmap('image.png',4)
+ const path=client.getPathForFile(first,'clipboard')
+ const nativePanel=await client.addAttachmentPaths([path])
+ const sharedPanel=await client.addFiles([second,named],'clipboard')
+ assert.deepEqual(sharedPanel.rejected,[])
+ const names=[nativePanel.accepted[0].name,sharedPanel.accepted[0].name]
+ for(const name of names)assert.match(name,/^pasted-\d{8}-\d{6}-\d+\.png$/)
+ assert.notEqual(...names)
+ assert.equal(sharedPanel.accepted[1].name,'revenue.png')
+ assert.equal((await client.addFiles([drop])).accepted[0].name,'image.png')
+ assert.equal((await client.readAttachmentImage(path)).base64,'AQ==')
+ assert.equal((await client.readAttachmentImage(sharedPanel.accepted[0].path)).base64,'Ag==')
+})

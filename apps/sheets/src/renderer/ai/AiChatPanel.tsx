@@ -375,7 +375,7 @@ export function AiChatPanel({
   const onPasteFiles = (files: File[]): void => {
     const paths: string[] = []
     for (const f of files) {
-      const p = window.desktopApi.getPathForFile(f)
+      const p = window.desktopApi.getPathForFile(f, 'clipboard')
       if (p) {
         paths.push(p)
         continue

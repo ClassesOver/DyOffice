@@ -1594,7 +1594,7 @@ export function AiPanel({
   const onPasteFiles = async (files: File[]) => {
     const paths: string[] = []
     for (const f of files) {
-      const p = window.desktop.getPathForFile(f)
+      const p = window.desktop.getPathForFile(f, 'clipboard')
       if (p) {
         paths.push(p)
         continue

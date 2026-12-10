@@ -3660,7 +3660,7 @@ export interface DesktopApi {
   /// Reads an image attachment as base64 for multimodal input (≤5MB)
   readAttachmentImage(path: string): Promise<AttachmentImageResult>
   /// Absolute path of a File dropped onto the window (Electron webUtils)
-  getPathForFile(file: File): string
+  getPathForFile(file: File, source?: 'clipboard'): string
 }
 
 export type MenuAction =

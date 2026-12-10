@@ -15,12 +15,21 @@ type Request=<T=unknown>(path:string,method?:string,body?:unknown,signal?:AbortS
 export function createWebAttachments(request:Request,format?:string){
  const pending=new Map<string,Promise<WebAttachment>>(),filePaths=new WeakMap<File,string>()
  const lifetime=new AbortController()
- function register(file:File){
+ let pastedImageSequence=0
+ function pastedImageName(ext:string){
+  const stamp=new Date().toISOString().slice(0,19).replace(/[-:]/g,'').replace('T','-')
+  return `pasted-${stamp}-${++pastedImageSequence}.${ext}`
+ }
+ function register(file:File,source?:'clipboard'){
   if(lifetime.signal.aborted)return ''
   const known=filePaths.get(file);if(known&&pending.has(known))return known
-  const ext=file.name.split('.').at(-1)?.toLowerCase()??''
   const path='web-attachment:'+crypto.randomUUID()
   filePaths.set(file,path)
+  if(source==='clipboard'&&(!file.name||/^image\.(?:png|jpe?g|gif|webp)$/i.test(file.name))){
+   const imageExt=Object.keys(IMAGE_MIME).find(ext=>IMAGE_MIME[ext]===file.type)
+   if(imageExt)file=new File([file],pastedImageName(imageExt),{type:file.type,lastModified:file.lastModified})
+  }
+  const ext=file.name.split('.').at(-1)?.toLowerCase()??''
   const metadata={path,name:file.name,ext,sizeBytes:file.size}
   const result=(async()=>{
    if(!SUPPORTED.has(ext))throw new Error(`${file.name}: unsupported file type`)
@@ -66,7 +75,7 @@ export function createWebAttachments(request:Request,format?:string){
   }
   return lifetime.signal.aborted?{accepted:[],rejected:[]}:{accepted,rejected}
  }
- const addFiles=(files:readonly File[])=>collect(files,register)
+ const addFiles=(files:readonly File[],source?:'clipboard')=>collect(files,file=>register(file,source))
  const addAttachmentPaths=(paths:readonly string[])=>collect(paths,path=>path)
  function pickAttachments():Promise<AddResult>{
   return new Promise(resolve=>{
@@ -98,7 +107,8 @@ export function createWebAttachments(request:Request,format?:string){
  async function addPastedImage(data:ArrayBuffer,ext:string){
   const normalized=ext.toLowerCase(),mime=IMAGE_MIME[normalized]
   if(!mime)return {accepted:[],rejected:[`Unsupported image type: ${ext}`]}
-  return addFiles([new File([data],`pasted.${normalized}`,{type:mime})])
+  const name=pastedImageName(normalized)
+  return addFiles([new File([data],name,{type:mime})])
  }
- return {pickAttachments,addFiles,getPathForFile(file:File){return file instanceof File?register(file):''},async getFileForPath(path:string){const attachment=await pending.get(path);return attachment?.file??null},addAttachmentPaths,addPastedImage,readAttachment,readAttachmentImage,dispose(){lifetime.abort();pending.clear()}}
+ return {pickAttachments,addFiles,getPathForFile(file:File,source?:'clipboard'){return file instanceof File?register(file,source):''},async getFileForPath(path:string){const attachment=await pending.get(path);return attachment?.file??null},addAttachmentPaths,addPastedImage,readAttachment,readAttachmentImage,dispose(){lifetime.abort();pending.clear()}}
 }

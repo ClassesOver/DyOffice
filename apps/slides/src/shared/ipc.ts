@@ -155,7 +155,7 @@ export interface DesktopFilesApi {
   /** Read an image attachment as base64 for multimodal (≤5MB) */
   readAttachmentImage(path: string): Promise<AttachmentImageResult>
   /** Absolute path of a File dropped on the window (Electron webUtils) */
-  getPathForFile(file: File): string
+  getPathForFile(file: File, source?: 'clipboard'): string
 }
 
 /** A raw op transaction from the AI batch surface (ops are validated by the registry; coordinates are document-space EMU). */

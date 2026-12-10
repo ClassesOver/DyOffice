@@ -477,7 +477,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
    </div>}
    </>}
    footerStart={<>{assistant.modelPicker}{sessionUsage&&<AiUsageChip usage={sessionUsage} session lang={lang}/>}<AiSkillsMenu lang={lang} listSkills={assistant.api.skillsList} selected={skills} onToggle={toggleSkill} onAddFile={()=>void attach(assistant.api.pickAttachments)} onManage={()=>void assistant.api.openSkillsSettings()}/></>}
-   onPasteFiles={incoming=>void attach(()=>assistant.api.addAttachmentFiles(incoming))} onChange={value=>{draftVersion.current++;setDraft(value)}} onSend={()=>void send()} onStop={stop}/>
+   onPasteFiles={incoming=>void attach(()=>assistant.api.addAttachmentFiles(incoming,'clipboard'))} onChange={value=>{draftVersion.current++;setDraft(value)}} onSend={()=>void send()} onStop={stop}/>
   </div>
   {widthKey&&!collapsed&&<div {...handle}/>}
  </section></div>
