@@ -18,6 +18,20 @@ test('only an explicit download click offers an inert attachment',async()=>{
  ;(globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true
  try {await act(async()=>root.render(h(AnalysisDeliveryPanel,{client:fake as never,lang:'en'})));expect(fake.download).not.toHaveBeenCalled();expect(offer).not.toHaveBeenCalled();await act(async()=>host.querySelector('button')!.click());expect(fake.download).toHaveBeenCalledWith('command','artifact');expect(offer).toHaveBeenCalledTimes(1);expect((URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls[0]![0].type).toBe('application/octet-stream')}finally{await act(async()=>root.unmount());host.remove()}
 })
+test('a valid explicit download checks the session before object URL allocation and before dispatch',async()=>{
+ const current=vi.fn(()=>true)
+ const fake=client(),offer=spyDownload(),host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+ fake.download.mockResolvedValue({name:'report.html',bytes:new Uint8Array([1]),current})
+ const checkpoints:string[]=[]
+ current.mockImplementation(()=>{checkpoints.push('current');return true})
+ URL.createObjectURL=vi.fn(()=>{checkpoints.push('url');return 'blob:current-download'})
+ try{
+  await act(async()=>root.render(h(AnalysisDeliveryPanel,{client:fake as never,lang:'en'})))
+  await act(async()=>host.querySelector('button')!.click())
+  expect(offer).toHaveBeenCalledTimes(1)
+  expect(checkpoints).toEqual(['current','url','current'])
+ }finally{await act(async()=>root.unmount());host.remove()}
+})
 test('revocation during object URL setup prevents the download and releases the URL',async()=>{
  let current=true
  const fake=client(),offer=spyDownload(),host=document.createElement('div');document.body.append(host);const root=createRoot(host)

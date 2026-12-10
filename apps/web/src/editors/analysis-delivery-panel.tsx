@@ -25,7 +25,7 @@ export function AnalysisDeliveryPanel({client,lang,documents}:{client:Client;lan
  const begin=(id:string)=>{if(busyRef.current)return;const token=Symbol();busyRef.current=token;setBusy(id);return token}
  const finish=(token:symbol)=>{if(busyRef.current===token){busyRef.current=null;setBusy('')}}
  const active=(stamp:number)=>generation.current===stamp&&currentClient.current===client&&currentDocuments.current===documents
- async function download(commandId:string,artifactId:string){const token=begin(artifactId);if(!token)return;const stamp=generation.current;try{const file=await client.download(commandId,artifactId);if(active(stamp)&&file.current())offerDownload(file)}catch{if(active(stamp))setError(en?'Download could not be confirmed. Reopen the assistant.':'无法确认下载，请重新打开助手。')}finally{if(active(stamp))finish(token)}}
+ async function download(commandId:string,artifactId:string){const token=begin(artifactId);if(!token)return;const stamp=generation.current;try{const file=await client.download(commandId,artifactId);if(active(stamp))offerDownload(file)}catch{if(active(stamp))setError(en?'Download could not be confirmed. Reopen the assistant.':'无法确认下载，请重新打开助手。')}finally{if(active(stamp))finish(token)}}
  async function insert(commandId:string,artifactId:string){
   const id=key(commandId,artifactId),selected=documents?.current();if(!selected||applied[id]||blocked.has(id))return
   const token=begin(artifactId);if(!token)return;const stamp=generation.current
