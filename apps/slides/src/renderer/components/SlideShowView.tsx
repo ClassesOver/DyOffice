@@ -337,10 +337,11 @@ export function SlideShowView({
     goTo(p, false, 'history')
   }, [goTo])
 
+  const loop = !!pageData?.loop && !recordMode && !rehearseMode
   const turnPage = useSlideAdvance(
     pos, order.length,
-    pageReady && !ended && !grid && !recordMode && !rehearseMode ? pageData?.advanceMs ?? null : null,
-    !!pageData?.loop && !recordMode && !rehearseMode, entry,
+    pageReady && !ended && !menu && !grid && !recordMode && !rehearseMode ? pageData?.advanceMs ?? null : null,
+    loop, entry,
     goTo, setEnded,
   )
   const next = useCallback(() => {
@@ -510,6 +511,7 @@ export function SlideShowView({
         {
           pos,
           count: order.length,
+          loop,
           ended,
           pending: player.pending,
           hasLastViewed: visitedRef.current.length > 0,

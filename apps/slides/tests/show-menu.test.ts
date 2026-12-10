@@ -19,6 +19,7 @@ const actions = {
 const base: ShowMenuState = {
   pos: 1,
   count: 3,
+  loop: false,
   ended: false,
   pending: false,
   hasLastViewed: true,
@@ -50,7 +51,8 @@ describe('slide show context menu items', () => {
     expect(find({ pos: 1 }, 'paneShowMenuNext')?.disabled).toBe(false)
   })
 
-  it('keeps Next enabled on the last slide while animation steps remain', () => {
+  it('keeps Next enabled on the last slide while looping or while animation steps remain', () => {
+    expect(find({ pos: 2, loop: true }, 'paneShowMenuNext')?.disabled).toBe(false)
     expect(find({ pos: 2, pending: true }, 'paneShowMenuNext')?.disabled).toBe(false)
   })
 
