@@ -1740,6 +1740,50 @@ test('PowerPoint PDF links cover text rotated within a vertical text frame',{tim
   }
   const {file}=await importFile(f,f.alice.token,await deck.write({outputType:'nodebuffer'}),'Vertical links.pptx')
   await openDeck(f,file.fileId,'light',1)
+  const stage=await page.locator('.stage-rel').boundingBox()
+  const [layout]=await page.evaluate(()=>window.slidesApi.getRenderSlides())
+  const editor=page.locator('.slide-text-editor')
+  let release
+  const hold=new Promise(resolve=>{release=resolve})
+  let firstReceipt
+  await page.route('**/slides/slide',async route=>{
+    const response=await route.fetch()
+    firstReceipt=response.status()
+    await hold
+    await route.fulfill({response})
+  },{times:1})
+  t.after(()=>release())
+  for(const [i,label] of labels.entries()){
+    const {box}=layout.nodes.find(node=>node.text?.lines.some(line=>line.runs.some(run=>run.text===label)))
+    await page.mouse.dblclick(stage.x+stage.width*(box.x+box.w/2)/layout.widthPx,
+      stage.y+stage.height*(box.y+box.h/2)/layout.heightPx)
+    await expect(editor).toBeFocused()
+    await expect(editor).toHaveCSS('writing-mode',i?'sideways-lr':'vertical-rl')
+    await editor.press('Control+End')
+    await page.keyboard.insertText('X')
+    await expect(editor).toHaveText(label+'X')
+    if(i===1){
+      const received=page.waitForResponse(response=>response.url().endsWith('/slides/slide'))
+      release()
+      await received
+      await expect(editor).toBeFocused()
+      await page.keyboard.insertText('Y')
+      await expect(editor).toHaveText(label+'XY')
+    }
+    await page.locator('.notes-pane textarea').click()
+    if(i===0)await expect.poll(()=>firstReceipt).toBe(200)
+  }
+  await page.keyboard.press('Control+s')
+  const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  await expect.poll(revision,{timeout:20000}).not.toBe(file.revision)
+  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+  const savedSlide=await saved.file('ppt/slides/slide1.xml').async('string')
+  const edited=['ClockwiseX','CounterclockwiseXY']
+  const shapeTexts=Array.from(savedSlide.matchAll(/<p:sp>[^]*?<\/p:sp>/g),([shape])=>
+    Array.from(shape.matchAll(/<a:t>([^<]*)<\/a:t>/g),match=>match[1]).join(''))
+  assert.deepEqual(shapeTexts,edited)
+  await page.reload()
+  await expect(page.locator('.app-main')).toBeVisible({timeout:45000})
   await page.locator('.ribbon-tab-file').click()
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
@@ -1747,9 +1791,10 @@ test('PowerPoint PDF links cover text rotated within a vertical text frame',{tim
   try{
     const first=await (await task.promise).getPage(1)
     const links=await first.getAnnotations(),{items}=await first.getTextContent()
+    assert.equal(items.map(item=>item.str).join('').replaceAll(' ',''),edited.join(''))
     for(const label of labels){
-      const text=items.find(item=>item.str===label)
-      assert.ok(text,label+' must be selectable')
+      const text=items.find(item=>item.str?.startsWith(label))
+      assert.ok(text,JSON.stringify(items.map(item=>item.str)))
       const [,b,c,,x,y]=text.transform
       assert.ok(Math.abs(b)>1 && Math.abs(c)>1,label+' must be vertical')
       const inkX=x+c/3

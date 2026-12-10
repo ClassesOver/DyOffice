@@ -38,7 +38,11 @@ describe('failed edit receipts retain draft ownership', () => {
     a.editTableCell.mockResolvedValue(updated)
     await commitCellEdit(ctx, paragraphs)
     expect(ctx.applySlide).toHaveBeenCalledWith(0, updated)
-    expect(ctx.setEditingCell).toHaveBeenCalledWith(null)
+    const closeCommittedCell = vi.mocked(ctx.setEditingCell).mock.calls[0]?.[0]
+    if (typeof closeCommittedCell !== 'function') throw Error('Expected a conditional close')
+    expect(closeCommittedCell(ctx.editingCell)).toBeNull()
+    const nextCell = { sourceId: 'table', row: 0, col: 1 }
+    expect(closeCommittedCell(nextCell)).toBe(nextCell)
   })
   it.each([0, 1])('does not navigate or add a row after rejected cell %i', async col => {
     const ctx = context(); ctx.editingCell!.col = col; const a = api(null)

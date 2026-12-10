@@ -101,7 +101,7 @@ export async function commitCellEdit(ctx: ActionCtx, paragraphs: EditParagraph[]
   })
   if (!updated) return false
   ctx.applySlide(ctx.current, updated)
-  ctx.setEditingCell(null)
+  ctx.setEditingCell(active => active === ctx.editingCell ? null : active)
   return true
 }
 

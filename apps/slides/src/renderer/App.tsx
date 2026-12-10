@@ -3102,8 +3102,10 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       if (!updated) return false
       setSlides((s) => s.map((sl, i) => (i === current ? updated : sl)))
       setDirty(true)
-      setEditing(null)
-      setSelectedIds([editing.sourceId]) // Back to shape-selected state after committing
+      if (ctxRef.current.editing === editing) {
+        setEditing(null)
+        setSelectedIds([editing.sourceId])
+      }
       return true
     },
     [editing, current, discardEmptyTextBox],
