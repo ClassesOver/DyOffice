@@ -1769,7 +1769,22 @@ test('master view saves edits to the last selected thumbnail during a pending la
   await failed
   await expect(editor).toHaveText('Master selection proof')
   await page.unroute('**/slides/master-edit')
+  const deckRead=response=>response.url().endsWith('/slides/slides')
+  await page.route('**/slides/slides',route=>route.fulfill({status:503,body:''}),{times:1})
+  const interrupted=page.waitForResponse(response=>deckRead(response)&&response.status()===503)
   await view.getByRole('button',{name:'Close Master View'}).click()
+  await interrupted
+  await expect(view.locator('.master-tools')).not.toHaveAttribute('inert','')
+  const [refreshed]=await Promise.all([
+    page.waitForResponse(response=>deckRead(response)&&response.status()===200,{timeout:8000}),
+    view.getByRole('button',{name:'Close Master View'}).click(),
+  ])
+  const {slides}=await refreshed.json()
+  assert.equal(slides.length,2)
+  for(const slide of slides){
+    const inherited=slide.nodes.filter(node=>node.decoration&&node.text)
+    assert.ok(inherited.some(node=>node.text.lines.flatMap(line=>line.runs).map(run=>run.text).join('')==='Master selection proof'))
+  }
   await expect(view).toHaveCount(0)
   await page.keyboard.press('Control+s')
   const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision

@@ -14,6 +14,8 @@
 
 ### PowerPoint 母版与版式的编辑目标
 
+母版文字写入成功后，退出时读取普通幻灯片返回 503。旧构建再次关闭母版时没有重发读取请求。修复后重试读取成功，返回的两张幻灯片均包含继承的母版文字，保存的 PPTX 也保留了修改。[关闭母版重试回归](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 Chromium 在版式读取期间点回母版，随后插入文本框。保存后的 PPTX 中，新增文字位于母版，版式中未出现该文字。第一次关闭母版时模拟文字写入返回 503，编辑框保留草稿，重试后成功保存。[母版切换与保存回归](../../../apps/web/test/native-slides/image-export.test.mjs)
 
 ### PowerPoint 编辑响应延迟时的文字保存

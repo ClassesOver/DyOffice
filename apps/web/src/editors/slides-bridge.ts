@@ -1743,8 +1743,11 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
     },
     async masterClose() {
       const previous = master
+      if (!previous || previous.session !== session || disposed) return null
+      const {slides} = await fetchDeck()
+      if (master !== previous || previous.session !== session || disposed) return null
       master = null
-      return previous?.session === session && !disposed ? (await fetchDeck()).slides : null
+      return slides
     },
     async masterEditText(input) {
       return (await editMaster(op('setText', {target:{el:input.sourceId},paragraphs:input.paragraphs})))?.slide ?? null
