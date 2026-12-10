@@ -162,7 +162,7 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
  const initial=(await importFile(f,f.alice.token,base,'target.xlsx')).file
  const {macroWorkbook}=await import('../helpers/xlsm.mjs')
  const macroZip=await JSZip.loadAsync(await macroWorkbook(base))
- macroZip.file('xl/worksheets/sheet1.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:B2"/><sheetData><row r="2"><c r="A2" t="inlineStr"><is><t>Macro source</t></is></c><c r="B2"><f>40+3</f><v>43</v></c></row></sheetData></worksheet>')
+ macroZip.file('xl/worksheets/sheet1.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:B2"/><cols><col min="1" max="1" width="14" customWidth="1"/><col min="2" max="2" width="19" customWidth="1" hidden="1"/></cols><sheetData><row r="2" ht="30" customHeight="1" hidden="1"><c r="A2" t="inlineStr"><is><t>Macro source</t></is></c><c r="B2"><f>40+3</f><v>43</v></c></row></sheetData></worksheet>')
  const sources=[
   {name:'z-ledger.xlsm',format:'xlsm',bytes:await macroZip.generateAsync({type:'nodebuffer'})},
   {name:'a-workspace.csv',format:'csv',bytes:Buffer.from('Label,Total\nWorkspace source,44\n')},
@@ -261,6 +261,14 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
   }
  }
  assert.equal(imported[2].name,sheetStem+' (2)')
+ const visibleColumn=imported[2].columnWidths.find(col=>col.startColumn===0)
+ assert.ok(visibleColumn && !visibleColumn.hidden && Math.abs(visibleColumn.width-14)<1,'the first column keeps its visible width')
+ const hiddenColumn=imported[2].columnWidths.find(col=>col.startColumn<=1 && col.endColumn>=1)
+ assert.equal(hiddenColumn?.hidden,true,'the source column must stay hidden')
+ assert.ok(Math.abs(hiddenColumn.width-19)<1,'unhiding restores the source column width')
+ const hiddenRow=(await runtime.sheetsNative.readRange(saved,imported[2].name,{startRow:1,endRow:1,startColumn:0,endColumn:1})).rows.find(row=>row.row===1)
+ assert.equal(hiddenRow?.hidden,true,'the source row must stay hidden')
+ assert.equal(hiddenRow.height,30)
  for (const [index,values] of [['Parity',42],['Workspace source',44],['Macro source',43]].entries()){
   const range=await runtime.sheetsNative.readRange(saved,imported[index].name,{startRow:1,endRow:1,startColumn:0,endColumn:1})
   assert.deepEqual(range.cells.map(cell=>cell.value),values)

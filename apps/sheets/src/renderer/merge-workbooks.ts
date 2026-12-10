@@ -11,9 +11,10 @@
  * sheets/files that don't exist here, and cross-file reference resolution is
  * its own feature.
  */
-import { CellValueType, ICommandService } from '@univerjs/core'
+import { CellValueType, ICommandService, RANGE_TYPE } from '@univerjs/core'
 import type { ICellData, IRange, Nullable } from '@univerjs/core'
-import { AddWorksheetMergeCommand, InsertSheetCommand } from '@univerjs/sheets'
+import { AddWorksheetMergeCommand, InsertSheetCommand, SetColHiddenCommand, SetRowHiddenCommand } from '@univerjs/sheets'
+import type { ISetColWidthCommandParams } from '@univerjs/sheets'
 import type { WorkbookFile } from '../shared/desktop-api'
 import { t } from './i18n/locale'
 import type { LazyWorkbookState, UniverRuntime } from './univer-state'
@@ -66,6 +67,7 @@ interface ImportedSheet {
   readonly matrix: CellMatrix
   readonly cellCount: number
   readonly merges: IRange[]
+  readonly hiddenRows: IRange[]
   readonly rowHeights: { row: number; height: number }[]
   readonly columnWidths: { startColumn: number; endColumn: number; width: number }[]
 }
@@ -77,6 +79,7 @@ async function readSourceSheet(
   const matrix: CellMatrix = {}
   const merges: IRange[] = []
   const mergeKeys = new Set<string>()
+  const hiddenRows: IRange[] = []
   const rowHeights: { row: number; height: number }[] = []
   let cellCount = 0
   const columns = Math.max(1, sheet.columnCount)
@@ -131,7 +134,15 @@ async function readSourceSheet(
         endColumn: merge.endColumn,
       })
     }
+    let hiddenRun: IRange | undefined
     for (const row of result.rows) {
+      if (row.hidden) {
+        if (hiddenRun && hiddenRun.endRow + 1 === row.row) hiddenRun.endRow = row.row
+        else {
+          hiddenRun = { startRow: row.row, endRow: row.row, startColumn: 0, endColumn: columns - 1, rangeType: RANGE_TYPE.ROW }
+          hiddenRows.push(hiddenRun)
+        }
+      }
       if (row.height !== undefined && row.customHeight === true) {
         rowHeights.push({ row: row.row, height: Math.round((row.height * 96) / 72) })
       }
@@ -142,7 +153,7 @@ async function readSourceSheet(
   const columnWidths = (sheet.columnWidths ?? [])
     .filter(
       (width): width is typeof width & { width: number } =>
-        typeof width.width === 'number' && !width.hidden,
+        typeof width.width === 'number',
     )
     .map((width) => ({
       startColumn: width.startColumn,
@@ -156,6 +167,7 @@ async function readSourceSheet(
     matrix,
     cellCount,
     merges,
+    hiddenRows,
     rowHeights,
     columnWidths,
   }
@@ -261,8 +273,8 @@ export async function mergeSourcesIntoCurrent(
                 rangeType: 2,
               },
             ],
-            width: width.width,
-          })
+            value: width.width,
+          } satisfies ISetColWidthCommandParams)
         }
         for (const rowHeight of imported.rowHeights) {
           await commandService.executeCommand(SET_ROW_HEIGHT_COMMAND, {
@@ -279,6 +291,16 @@ export async function mergeSourcesIntoCurrent(
             ],
             value: rowHeight.height,
           })
+        }
+        const hiddenColumns = (sheetMeta.columnWidths ?? []).filter(column => column.hidden).map(column => ({
+          startColumn: column.startColumn, endColumn: column.endColumn,
+          startRow: 0, endRow: Math.max(0, imported.rowCount - 1), rangeType: RANGE_TYPE.COLUMN,
+        }))
+        if (hiddenColumns.length) {
+          await commandService.executeCommand(SetColHiddenCommand.id, {unitId, subUnitId: sheetId, ranges: hiddenColumns})
+        }
+        if (imported.hiddenRows.length) {
+          await commandService.executeCommand(SetRowHiddenCommand.id, {unitId, subUnitId: sheetId, ranges: imported.hiddenRows})
         }
         if (imported.merges.length > 0) {
           await commandService.executeCommand(AddWorksheetMergeCommand.id, {
