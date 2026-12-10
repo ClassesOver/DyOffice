@@ -9,6 +9,7 @@ export function wordPreview(document:Document|null){
  const ns=root?.namespaceURI??null
  if(root?.localName!=='document'||!ns||!wordNamespaces.includes(ns))throw Error('Word 正文无效。')
  const child=(node:Element|undefined,name:string)=>Array.from(node?.children??[]).find(el=>el.namespaceURI===ns&&el.localName===name)
+ const enabled=(property:Element|undefined)=>!!property&&!['false','0','off'].includes(property.getAttributeNS(ns,'val')??'')
  const body=child(root,'body')
  if(!body)throw Error('Word 正文缺失。')
  let count=0
@@ -85,12 +86,14 @@ export function wordPreview(document:Document|null){
    case 'tbl':return table(node,depth)
    case 'r':{
     const props=child(node,'rPr')
-    if(props&&Array.from(props.children).some(el=>el.namespaceURI===ns&&hiddenProperties.has(el.localName)&&
-     !['false','0','off'].includes(el.getAttributeNS(ns,'val')??'')))return null
+    if(props&&Array.from(props.children).some(el=>el.namespaceURI===ns&&hiddenProperties.has(el.localName)&&enabled(el)))return null
+    let content:ReactNode=children()
+    const doubleStrike=enabled(child(props,'dstrike'))
+    if(doubleStrike||enabled(child(props,'strike')))content=<s style={doubleStrike?{textDecorationStyle:'double'}:undefined}>{content}</s>
     const alignment=child(props,'vertAlign')?.getAttributeNS(ns,'val')
-    if(alignment==='subscript')return <sub>{children()}</sub>
-    if(alignment==='superscript')return <sup>{children()}</sup>
-    return children()
+    if(alignment==='subscript')return <sub>{content}</sub>
+    if(alignment==='superscript')return <sup>{content}</sup>
+    return content
    }
    case 't':return node.textContent
    case 'br':case 'cr':return '\n'
