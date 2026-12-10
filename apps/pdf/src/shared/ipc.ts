@@ -693,6 +693,8 @@ export interface ImageEditFailure {
 export interface FormValueInput {
   name: string
   kind: 'text' | 'checkbox' | 'radio' | 'choice'
+  /** Complete selection for a multiple-choice list. */
+  values?: readonly string[]
   /** For radio: selected exportValue; for choice: selected option; empty string clears selection */
   value?: string
   checked?: boolean

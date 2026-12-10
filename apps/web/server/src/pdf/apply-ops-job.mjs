@@ -1,3 +1,4 @@
+import {setMultipleChoices} from '../../../../pdf/src/main/multi-choice.ts'
 import {PDFDocument,PDFName,PDFDict,PDFNumber,PDFRef,PDFHexString,PDFString} from '../../../../pdf/src/shared/pdf-lib.ts'
 import {openPdfForPendingEdits as open} from './pending-document.mjs'
 import {pdfInsertFormState,assertPdfInsertFormPreserved} from './insert-form-integrity.mjs'
@@ -160,9 +161,10 @@ function verifyFormTargets(doc,planned,s,surviving){
  const fields=doc.catalog.has(n('AcroForm'))?pdfFormValueFields(doc):new Map(),pageMap=new Map(planned.order.map((page,index)=>[page,index])),types={text:'PDFTextField',checkbox:'PDFCheckBox',radio:'PDFRadioGroup',choice:'PDFDropdown',signature:'PDFSignature'}
  for(const value of planned.values){
   if(!surviving.has(value.name))continue
-  const field=fields.get(value.name);if(!field||field.constructor.name!==types[value.kind])fail('PDF_APPLY_OPS_VERIFY_FAILED')
+  const field=fields.get(value.name)
+  if(!field||(field.constructor.name!==types[value.kind]&&!(value.kind==='choice'&&field.constructor.name==='PDFOptionList')))fail('PDF_APPLY_OPS_VERIFY_FAILED')
   const selectedNew=planned.fields.find(f=>f.name===value.name&&f.kind==='radio'&&f.checked)
-  const actual=value.kind==='text'?field.getText()??'':value.kind==='checkbox'?field.isChecked():value.kind==='radio'?field.getSelected()??'':field.getSelected(),expected=selectedNew?.exportValue??(value.kind==='checkbox'?value.checked&&!planned.clearedValues.has(value.name):value.kind==='radio'&&planned.clearedValues.has(value.name)?'':value.kind==='choice'?(value.value?[value.value]:[]):value.value)
+  const actual=value.kind==='text'?field.getText()??'':value.kind==='checkbox'?field.isChecked():value.kind==='radio'?field.getSelected()??'':field.getSelected(),expected=selectedNew?.exportValue??(value.kind==='checkbox'?value.checked&&!planned.clearedValues.has(value.name):value.kind==='radio'&&planned.clearedValues.has(value.name)?'':value.kind==='choice'?value.values??(value.value?[value.value]:[]):value.value)
   if(JSON.stringify(actual)!==JSON.stringify(expected))fail('PDF_APPLY_OPS_VERIFY_FAILED')
   for(const widget of field.acroField.getWidgets())if(!widget.dict.lookupMaybe(n('AP'),PDFDict)?.has(n('N')))fail('PDF_APPLY_OPS_VERIFY_FAILED')
  }
@@ -285,7 +287,14 @@ export function createPdfApplyOpsJob(){
      widgetEdits.push(...resolvedWidgetEdits.filter(edit=>!edit.remove).map(({ref,...edit})=>edit))
      currentPageRefs=doc.getPages().map(p=>String(p.ref))
      originalAnnots=doc.getPages().map(page=>(page.node.Annots()?.asArray()??[]).map(ref=>({ref:String(ref),dict:doc.context.lookup(ref)})).filter(e=>String(e.dict?.get?.(n('Subtype')))!=='/Widget').map(e=>({ref:e.ref,value:String(e.dict)})))
-     for(const value of planned.values){const field=doc.getForm().getField(value.name);if(value.kind==='text')field.setText(value.value);else if(value.kind==='checkbox')value.checked?field.check():field.uncheck();else value.value?field.select(value.value):field.clear()}
+     for(const value of planned.values){
+      const field=doc.getForm().getField(value.name)
+      if(value.kind==='text')field.setText(value.value)
+      else if(value.kind==='checkbox')value.checked?field.check():field.uncheck()
+      else if(value.values)setMultipleChoices(field,value.values)
+      else if(value.value)field.select(value.value)
+      else field.clear()
+     }
     },
     applyFormFields:doc=>{
      const defaults=new Map((doc.catalog.has(n('AcroForm'))?doc.getForm().getFields():[]).filter(f=>f.constructor.name==='PDFRadioGroup'&&planned.fields.some(op=>op.name===f.getName())).map(f=>[f.getName(),f.acroField.dict.get(n('DA'))]))

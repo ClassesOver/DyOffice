@@ -3280,7 +3280,7 @@ async function collectFields(
     fields.set(field.name, {
       kind: field.kind,
       page: field.pageIndex + 1,
-      value: field.kind === 'checkbox' ? String(field.checked) : field.value,
+      value: field.kind === 'checkbox' ? String(field.checked) : field.selectedValues?.join(', ') ?? field.value,
       options: field.options,
     })
   }
@@ -3297,7 +3297,7 @@ export async function listFormFields(deps: Pick<PdfAiDeps, 'doc' | 'formEdits'>)
     const value = edit
       ? edit.kind === 'checkbox'
         ? String(!!edit.checked)
-        : (edit.value ?? '')
+        : (edit.values?.join(', ') ?? edit.value ?? '')
       : f.value
     const opts = f.options.length > 0 ? ` options[${f.options.join(', ')}]` : ''
     return `${name} (${f.kind}, page ${f.page})${opts} current value: ${value || '(empty)'}`

@@ -12,7 +12,7 @@ export interface FormWidget {
   rect: [number, number, number, number]
   value: string
   checked: boolean
-  multipleValues?: boolean
+  selectedValues?: string[]
   multiLine: boolean
   /** text: AFDate format the field validates against (Acrobat date field) */
   dateFormat: string | null
@@ -36,7 +36,7 @@ export interface FormField {
   pageIndex: number
   value: string
   checked: boolean
-  multipleValues?: boolean
+  selectedValues?: string[]
   required: boolean
   readOnly: boolean
   options: string[]
@@ -72,6 +72,7 @@ export interface RawFormAnnotation {
   subtype?: string
   fieldType?: string
   fieldName?: string
+  multiSelect?: boolean
   fieldValue?: unknown
   exportValue?: string
   buttonValue?: string
@@ -165,7 +166,9 @@ export function widgetsFromAnnotations(annots: RawFormAnnotation[], pageIndex = 
       out.push({
         ...base,
         kind: 'choice',
-        multipleValues: Array.isArray(annotation.fieldValue) && annotation.fieldValue.length > 1,
+        selectedValues: annotation.multiSelect
+          ? (Array.isArray(annotation.fieldValue) ? annotation.fieldValue.filter((v): v is string => typeof v === 'string') : typeof annotation.fieldValue === 'string' ? [annotation.fieldValue] : [])
+          : undefined,
         value: fieldValueStr(annotation.fieldValue),
         options: (annotation.options ?? [])
           .filter(
@@ -253,7 +256,7 @@ export async function buildFormCatalog(doc: PDFDocumentProxy): Promise<FormCatal
         pageIndex,
         value: widget.value,
         checked: widget.checked,
-        multipleValues: widget.multipleValues,
+        selectedValues: widget.selectedValues,
         required: widget.required,
         readOnly: widget.readOnly,
         options:

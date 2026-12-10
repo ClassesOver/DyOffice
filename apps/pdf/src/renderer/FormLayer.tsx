@@ -125,6 +125,18 @@ export function FormLayer({
             />
           )
         }
+        if (w.kind === 'choice' && w.selectedValues) {
+          const selected = edit ? edit.values ?? (edit.value ? [edit.value] : []) : w.selectedValues
+          return (
+            <select key={w.id} multiple className={`pdf-form-input pdf-form-select${active}`} style={style}
+              ref={(element) => registerControl?.(w.id, element)}
+              aria-label={w.fieldName} required={w.required} disabled={readOnly || w.readOnly}
+              value={selected} onFocus={() => onFocus?.(w)}
+              onChange={event => onEdit({ name: w.fieldName, kind: 'choice', values: Array.from(event.currentTarget.selectedOptions, option => option.value) })}>
+              {w.options.map(option => <option key={option.exportValue} value={option.exportValue}>{option.displayValue}</option>)}
+            </select>
+          )
+        }
         if (w.kind === 'choice') {
           const known = w.options.some((o) => o.exportValue === value)
           const missing = w.required && !value

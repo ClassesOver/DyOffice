@@ -2343,6 +2343,7 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
     // does not verify certificate signatures. A visual Ink/Stamp signature must
     // therefore remain distinct from completion of a required digital-signature field.
     if (field.kind === 'signature') return false
+    if (field.selectedValues) return edit ? !!(edit.values?.length ?? edit.value?.length) : field.selectedValues.length > 0
     const value = edit && edit.kind !== 'checkbox' ? (edit.value ?? '') : field.value
     return value.trim().length > 0
   }
@@ -4957,7 +4958,13 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
       if (!field || field.kind !== edit.kind) continue
       if (field.kind === 'checkbox') {
         if (field.checked !== !!edit.checked) originalFormValues.set(name, { name, kind: 'checkbox', checked: field.checked })
-      } else if (!field.multipleValues) {
+      } else if (field.kind === 'choice' && field.selectedValues) {
+        const selected = edit.values ?? (edit.value ? [edit.value] : [])
+        const original = new Set(field.selectedValues)
+        if (selected.length !== original.size || selected.some(value => !original.has(value))) {
+          originalFormValues.set(name, { name, kind: 'choice', values: field.selectedValues })
+        }
+      } else {
         // PDF uses the Off appearance state for a radio group with no selection.
         const value = field.kind === 'radio' && field.value === 'Off' ? '' : field.value
         if (value !== (edit.value ?? '')) originalFormValues.set(name, { name, kind: field.kind, value })
