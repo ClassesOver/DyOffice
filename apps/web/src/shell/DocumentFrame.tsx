@@ -46,16 +46,25 @@ export function DocumentFrame({file,registerGuard,registerSleepGuard,sessionActi
    if(event.defaultPrevented||event.altKey||event.isComposing||
       !(event.ctrlKey||event.metaKey)||!session.current())return
    const key=event.key.toLowerCase()
+   const editor=frame.current?.contentWindow
+   if(!editor)return
+   // Let the native PDF viewer handle Find and its own zoom steps, including
+   // fit-to-width. Only consume the tab-bar shortcut when the viewer accepts it.
+   if(file.format==='pdf'&&(event.key==='+'||(!event.shiftKey&&['f','=','-','0'].includes(key)))){
+    const forwarded=new KeyboardEvent('keydown',{key:event.key,code:event.code,ctrlKey:event.ctrlKey,
+     metaKey:event.metaKey,shiftKey:event.shiftKey,repeat:event.repeat,cancelable:true})
+    if(!editor.dispatchEvent(forwarded))event.preventDefault()
+    return
+   }
    const command=key==='s'?(event.shiftKey?'save-as':'save'):key==='p'&&!event.shiftKey?'print':undefined
    if(!command)return
-   const editor=frame.current?.contentWindow
-   if(editor&&(event.repeat||dispatchBrowserDocumentCommand(editor,command)))event.preventDefault()
+   if(event.repeat||dispatchBrowserDocumentCommand(editor,command))event.preventDefault()
   }
   window.addEventListener('keydown',handleShortcut)
   return()=>window.removeEventListener('keydown',handleShortcut)
- },[failed,loadingState,documentShortcutsActive])
+ },[failed,loadingState,documentShortcutsActive,file.format])
  useEffect(()=>{
-  if((file.format!=='docx'&&file.format!=='pptx'&&file.format!=='pdf')||failed||loadingState!=='ready'||
+  if((file.format!=='docx'&&file.format!=='pptx')||failed||loadingState!=='ready'||
      (!documentShortcutsActive&&!onPaneInteraction))return
   const editor=frame.current?.contentDocument?.defaultView
   if(!editor)return
@@ -67,19 +76,13 @@ export function DocumentFrame({file,registerGuard,registerSleepGuard,sessionActi
    else if(event.key==='-'&&!event.shiftKey)command='zoom-out'
    else if(event.key==='0'&&!event.shiftKey)command='zoom-reset'
    else return
-   // PDF owns its keyboard zoom, including fit-to-width on Ctrl+0. Forward
-   // a tab-bar shortcut to that handler and honor its decision to consume it.
-   const handled=file.format==='pdf'
-    ? !editor.dispatchEvent(new KeyboardEvent('keydown',{key:event.key,code:event.code,ctrlKey:event.ctrlKey,
-       metaKey:event.metaKey,shiftKey:event.shiftKey,repeat:event.repeat,cancelable:true}))
-    : dispatchBrowserDocumentCommand(editor,command)
-   if(handled)event.preventDefault()
+   if(dispatchBrowserDocumentCommand(editor,command))event.preventDefault()
   }
   if(documentShortcutsActive)window.addEventListener('keydown',zoom)
-  if(file.format!=='pdf')editor.addEventListener('keydown',zoom,true)
+  editor.addEventListener('keydown',zoom,true)
   return()=>{
    window.removeEventListener('keydown',zoom)
-   if(file.format!=='pdf')editor.removeEventListener('keydown',zoom,true)
+   editor.removeEventListener('keydown',zoom,true)
   }
  },[documentShortcutsActive,failed,file.format,loadingState,onPaneInteraction])
  useEffect(()=>{
