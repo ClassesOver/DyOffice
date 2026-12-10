@@ -46,7 +46,7 @@ export function dedupeSheetName(name: string, taken: ReadonlySet<string>): strin
   for (let n = 2; ; n += 1) {
     const suffix = ` (${n})`
     // the cut may expose trailing whitespace or an apostrophe (illegal at a sheet name's end)
-    const base = name.slice(0, SHEET_NAME_MAX - suffix.length).replace(/[\s']+$/, '')
+    const base = name.slice(0, SHEET_NAME_MAX - suffix.length).replace(/[\s'\uD800-\uDBFF]+$/u, '')
     const candidate = `${base}${suffix}`
     if (!lower.has(candidate.toLowerCase())) return candidate
   }

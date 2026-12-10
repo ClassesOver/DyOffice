@@ -28,6 +28,14 @@ describe('dedupeSheetName', () => {
     expect(tenth).toHaveLength(31)
   })
 
+  it('keeps Unicode characters intact when making room for a suffix', () => {
+    const stem = '表'.repeat(26)
+    const name = stem + '📊汇总'
+    expect(dedupeSheetName(name, new Set([name]))).toBe(stem + ' (2)')
+    const fits = '表'.repeat(25) + '📊'
+    expect(dedupeSheetName(fits + '汇总', new Set([fits + '汇总']))).toBe(fits + ' (2)')
+  })
+
   it('drops whitespace or an apostrophe exposed at the cut', () => {
     const spaceAtCut = 'Quarterly Budget Review 26 ABCD' // 31 chars, the cut lands after a space
     expect(spaceAtCut).toHaveLength(31)

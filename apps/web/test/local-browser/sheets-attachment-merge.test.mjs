@@ -152,7 +152,12 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
   DYOFFICE_NATIVE_XLSX_DIRECTORY:sheetsDirectory,
  },{enabled:true})
  f.cleanup.unshift(()=>runtime.close())
- const base=await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url))
+ const sheetStem='表'.repeat(26)
+ const sheetName=sheetStem+'📊汇总'
+ const workbook=await JSZip.loadAsync(await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url)))
+ const workbookXml=await workbook.file('xl/workbook.xml').async('string')
+ workbook.file('xl/workbook.xml',workbookXml.replaceAll('Acceptance',sheetName))
+ const base=await workbook.generateAsync({type:'nodebuffer'})
  const initial=(await importFile(f,f.alice.token,base,'target.xlsx')).file
  const {macroWorkbook}=await import('../helpers/xlsm.mjs')
  const macroZip=await JSZip.loadAsync(await macroWorkbook(base))
@@ -199,6 +204,13 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
   }
  }
  await expect(chosenFiles).toHaveText([/^z-ledger\.xlsm/, /^Local \/ local\.csv/, /^a-workspace\.csv/])
+ const moveLocalUp=picker.getByRole('button',{name:'Move Local / local.csv up',exact:true})
+ await moveLocalUp.focus()
+ await page.keyboard.press('Enter')
+ await expect(moveLocalUp).toBeDisabled()
+ await expect(picker.getByRole('button',{name:'Move Local / local.csv down',exact:true})).toBeFocused()
+ await picker.getByRole('button',{name:'Move a-workspace.csv up',exact:true}).click()
+ await expect(chosenFiles).toHaveText([/^Local \/ local\.csv/, /^a-workspace\.csv/, /^z-ledger\.xlsm/])
  await picker.getByRole('button',{name:'Use selected files',exact:true}).click()
  await expect(page.locator('.workbook-status')).toContainText(/merged.*from 3 files/i,{timeout:25000})
  const save=page.locator('.ribbon-tabs .qa-btn').first()
@@ -211,7 +223,8 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
  const before=await runtime.sheetsNative.inspect(base),after=await runtime.sheetsNative.inspect(saved)
  const imported=after.sheets.filter(sheet=>!before.sheets.some(old=>old.name===sheet.name))
  assert.equal(imported.length,3)
- for (const [index,values] of [['Macro source',43],['Parity',42],['Workspace source',44]].entries()){
+ assert.equal(imported[2].name,sheetStem+' (2)')
+ for (const [index,values] of [['Parity',42],['Workspace source',44],['Macro source',43]].entries()){
   const range=await runtime.sheetsNative.readRange(saved,imported[index].name,{startRow:1,endRow:1,startColumn:0,endColumn:1})
   assert.deepEqual(range.cells.map(cell=>cell.value),values)
   assert.ok(range.cells.every(cell=>!cell.formula))
