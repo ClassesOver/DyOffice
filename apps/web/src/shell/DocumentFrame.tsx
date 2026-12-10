@@ -3,7 +3,7 @@ import type {DocumentLoadingState} from '../editors/document-loading-state'
 import type {DraftCopyFrame} from '../editors/draft-copy-authority'
 import {dispatchBrowserDocumentCommand,type BrowserDocumentCommand,type WorkspaceOpenFrame} from '../editors/browser-document-command'
 import {useI18n} from '../../../shell/src/renderer/src/locale'
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import type {DocumentTab,DocumentCloseGuard} from './document-tabs'
 import {isWorkspaceFileName,type WorkspaceImportFormat} from './workspace-file-formats'
 
@@ -40,7 +40,7 @@ export function DocumentFrame({file,registerGuard,registerSleepGuard,sessionActi
   })
  }
  const retrying=useRef(false)
- useEffect(()=>{
+ useLayoutEffect(()=>{
   if(!documentShortcutsActive||failed||loadingState!=='ready')return
   const handleShortcut=(event:KeyboardEvent)=>{
    if(event.defaultPrevented||event.altKey||event.isComposing||
