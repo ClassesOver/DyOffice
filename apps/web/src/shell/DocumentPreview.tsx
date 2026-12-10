@@ -45,13 +45,29 @@ function directChildren(parent:Element,name:string){
  return Array.from(parent.children).filter(child=>child.namespaceURI===parent.namespaceURI&&child.localName===name)
 }
 
+type ColumnWidth={chars:number;padding:number}
+function validColumnWidth(raw:string|null|undefined){
+ const value=finiteDecimalCellValue(raw??'')
+ return value!==undefined&&value!==null&&value>=0&&value<=255?value:undefined
+}
+function columnSize({chars,padding}:ColumnWidth){
+ return padding?`calc(${chars}ch + ${padding}px)`:`${chars}ch`
+}
+
 function previewColumns(worksheet:Element){
+ const format=directChildren(worksheet,'sheetFormatPr')[0]
+ const defaultWidth=validColumnWidth(format?.getAttribute('defaultColWidth'))
+ const baseWidth=validColumnWidth(format?.getAttribute('baseColWidth'))
+ const fallback={chars:defaultWidth??baseWidth??8,padding:defaultWidth===undefined?5:0}
+ const overrides:{first:number;last:number;width:number}[]=[]
  const ranges=new Map<number,number>()
  for(const group of directChildren(worksheet,'cols')){
   for(const col of directChildren(group,'col')){
-   if(booleanCellValue(col.getAttribute('hidden')??'')!==true)continue
    const first=Number(col.getAttribute('min')),last=Number(col.getAttribute('max'))
    if(!Number.isInteger(first)||!Number.isInteger(last)||first<1||last<first)continue
+   const width=validColumnWidth(col.getAttribute('width'))
+   if(width!==undefined)overrides.push({first:first-1,last:last-1,width})
+   if(booleanCellValue(col.getAttribute('hidden')??'')!==true)continue
    ranges.set(first-1,(ranges.get(first-1)??0)+1)
    ranges.set(last,(ranges.get(last)??0)-1)
   }
@@ -62,7 +78,13 @@ function previewColumns(worksheet:Element){
   hidden+=ranges.get(column)??0
   if(!hidden)columns.push(column)
  }
- return columns
+ const widths=columns.map(()=>fallback)
+ for(const {first,last,width} of overrides){
+  for(let index=0;index<columns.length&&columns[index]<=last;index++){
+   if(columns[index]>=first)widths[index]={chars:width,padding:0}
+  }
+ }
+ return {columns,widths}
 }
 
 function worksheetString(container:Element){
@@ -151,7 +173,7 @@ function applyWorksheetMerges(worksheet:Element,rows:PreviewRow[],columns:number
  }
  return used
 }
-type PreviewPage={name:string;rows:PreviewRow[];word?:ReturnType<typeof wordPreview>;columns?:number[];zoomScale?:number;direction?:'rtl'|'ltr';showGridLines?:boolean;showRowColHeaders?:boolean;headers?:string[];caption?:string;notice?:string}
+type PreviewPage={name:string;rows:PreviewRow[];word?:ReturnType<typeof wordPreview>;columns?:number[];widths?:ColumnWidth[];zoomScale?:number;direction?:'rtl'|'ltr';showGridLines?:boolean;showRowColHeaders?:boolean;headers?:string[];caption?:string;notice?:string}
 function indexedPoints(cache:Element,date1904=false){
  const numeric=cache.localName==='numCache'||cache.localName==='numLit'
  const cacheFormat=numeric?directChildren(cache,'formatCode')[0]?.textContent:undefined
@@ -323,6 +345,7 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
   }
   const rows:PreviewRow[]=[]
   let columns:number[]|undefined
+  let widths:ColumnWidth[]|undefined
   let zoomScale:number|undefined
   let showGridLines=true,showRowColHeaders=true
   let direction:'rtl'|'ltr'|undefined
@@ -335,7 +358,9 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
    showGridLines=booleanCellValue(view?.getAttribute('showGridLines')??'')!==false
    showRowColHeaders=booleanCellValue(view?.getAttribute('showRowColHeaders')??'')!==false
    direction=booleanCellValue(view?.getAttribute('rightToLeft')??'')===true?'rtl':'ltr'
-   columns=previewColumns(worksheet)
+   const layout=previewColumns(worksheet)
+   columns=layout.columns
+   widths=layout.widths
    const showFormulas=booleanCellValue(view?.getAttribute('showFormulas')??'')===true
    const masters=new Map<string,{text:string;row:number;column:number}>()
    const followers:{group:string;row:number;column:number;values:string[];position:number}[]=[]
@@ -401,7 +426,7 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
   const slide=doc.documentElement
   const slideName=format==='pptx'&&slide.localName==='sld'&&previewNamespaces.presentation.includes(slide.namespaceURI??'')
    ?directChildren(slide,'cSld')[0]?.getAttribute('name')?.trim():undefined
-  pages.push({name:path.name||slideName||(format==='xlsx'?`工作表 ${pages.length+1}`:`幻灯片 ${pages.length+1}`),rows,...(columns&&direction?{columns,direction,zoomScale,showGridLines,showRowColHeaders}:{})})
+  pages.push({name:path.name||slideName||(format==='xlsx'?`工作表 ${pages.length+1}`:`幻灯片 ${pages.length+1}`),rows,...(columns&&direction?{columns,widths,direction,zoomScale,showGridLines,showRowColHeaders}:{})})
  }
  if(!pages.length)throw Error('此文档没有可预览的内容，请下载原件。')
  return pages
@@ -464,16 +489,22 @@ export function DocumentPreview({fileId,name,format,request,sourceRevision}:{fil
       {id:'preview-mode',level:'info',title:'只读预览',message:format==='docx'?'显示正文段落和表格中的文字。': '仅提取文本与缓存数值，不执行公式或外部连接，不保证原始排版。每张工作表最多显示 200 行、200 列。'},
       ...(error?[{id:'preview-error',level:'error' as const,title:'预览未完成',message:error,actions:!citationExpired&&<Button disabled={busy} onClick={retry}>重新加载预览</Button>}]:[]),
      ]}/>
-     {pages.map((page,index)=><Card key={index} title={page.name} style={{marginTop:16}}>
-      <div dir={page.direction} style={{overflow:'auto'}}>{page.word??(page.notice?<p>{page.notice}</p>:<table style={page.zoomScale?{zoom:page.zoomScale/100}:undefined}>
+     {pages.map((page,index)=>{
+      const columnCount=Math.max(0,...page.rows.map(row=>row.values.length))
+      const widths=page.widths?.slice(0,columnCount)
+      if(widths?.length&&page.showRowColHeaders!==false)widths.unshift({chars:5,padding:0})
+      const total=widths?.reduce((sum,width)=>({chars:sum.chars+width.chars,padding:sum.padding+width.padding}),{chars:0,padding:0})
+      return <Card key={index} title={page.name} style={{marginTop:16}}>
+      <div dir={page.direction} style={{overflow:'auto'}}>{page.word??(page.notice?<p>{page.notice}</p>:<table style={{zoom:page.zoomScale?page.zoomScale/100:undefined,...(total&&widths?.length?{tableLayout:'fixed',borderSpacing:0,width:columnSize(total)}:{})}}>
        {page.caption&&<caption>{page.caption}</caption>}
-       {page.headers?<thead><tr>{page.headers.map(header=><th key={header} scope="col">{header}</th>)}</tr></thead>:format==='xlsx'&&page.showRowColHeaders!==false&&<thead><tr><th aria-hidden="true"/>{Array.from({length:Math.max(0,...page.rows.map(row=>row.values.length))},(_,column)=><th key={column} scope="col">{columnLabel(page.columns?.[column]??column)}</th>)}</tr></thead>}
+       {!!widths?.length&&<colgroup>{widths.map((width,index)=><col key={index} style={{width:columnSize(width)}}/>)}</colgroup>}
+       {page.headers?<thead><tr>{page.headers.map(header=><th key={header} scope="col">{header}</th>)}</tr></thead>:format==='xlsx'&&page.showRowColHeaders!==false&&<thead><tr><th aria-hidden="true"/>{Array.from({length:columnCount},(_,column)=><th key={column} scope="col">{columnLabel(page.columns?.[column]??column)}</th>)}</tr></thead>}
        <tbody>{page.rows.map((row,rowIndex)=><tr key={rowIndex}>
         {row.number!==undefined&&page.showRowColHeaders!==false&&<th scope="row">{row.number}</th>}
-        {row.values.map((value,column)=>row.spans?.get(column)===null?null:<td {...row.spans?.get(column)} dir={page.direction?'auto':undefined} key={column} style={{borderWidth:'1px',borderStyle:page.showGridLines===false?'none':'solid',borderColor:'var(--border)',padding:'6px 10px',whiteSpace:'pre-wrap'}}>{value}</td>)}
+        {row.values.map((value,column)=>row.spans?.get(column)===null?null:<td {...row.spans?.get(column)} dir={page.direction?'auto':undefined} key={column} style={{borderWidth:'1px',borderStyle:page.showGridLines===false?'none':'solid',borderColor:'var(--border)',overflowWrap:widths?'anywhere':undefined,padding:widths?'6px 2px':'6px 10px',whiteSpace:'pre-wrap'}}>{value}</td>)}
        </tr>)}</tbody>
       </table>)}</div>
-     </Card>)}
+     </Card>})}
     </Card>
    </section>
    </div>

@@ -312,6 +312,8 @@ Excel 只读预览可打开同时包含图表工作表和普通工作表的 XLSX
 
 Excel 只读预览和 Web 编辑器按工作表读取普通视图的缩放比例。样本以页面布局视图保存，该视图为 75%，普通视图为 130%。Chromium 在公式和值两种显示模式下测得预览表格均按 130% 显示。组件回归另覆盖分页预览、缺省值、无效值及 10% 至 400% 的范围。[预览缩放实测](../../../apps/web/test/local-browser/workspace-print.test.mjs) [普通视图回归](../../../apps/web/test/shell/document-preview-retry.test.ts)
 
+Excel 只读预览按可见列的原始位置读取工作表默认列宽和自定义列宽，以预览字体的数字宽度换算。样本隐藏 G 至 Z 列，A 和 AA 列分别设为 18 和 36 个字符宽。在从右向左排列且缩放为 130% 的工作表中，Chromium 测得 AA 与 A 的宽度比为 2（容差 0.02），公式和值两种模式均通过。[列宽实测](../../../apps/web/test/local-browser/workspace-print.test.mjs)
+
 Excel 只读预览按工作簿顺序展示可见工作表，省略隐藏行列，保留原单元格坐标。Chromium 验证下载重试后标记为 `veryHidden` 的工作表、第 99 行和 G 至 Z 列均未显示，AA100 仍显示 27。在同一张从右向左的工作表上，Chromium 测得 A 列位于 AA 列右侧，AC100 的布尔文本仍按从左向右显示。关闭网格线后，AA100 的边框消失，行列标题仍可见。组件回归也验证了反向组合，即保留网格线并隐藏行列标题。相同的 B2 单元格在公式视图中显示 `=A2*2`，在值视图中显示文件保存的缓存值 `999`。组件回归另覆盖从隐藏行推导共享公式、绝对引用和无缓存公式。组件回归覆盖普通隐藏工作表、隐式行列坐标，以及前 200 行和列都隐藏时的 GS201。[工作区只读预览](../../../apps/web/test/local-browser/workspace-print.test.mjs) [可见范围与坐标](../../../apps/web/test/shell/document-preview-retry.test.ts)
 
 Chromium 在浅色和深色主题下打开两页 PPTX，其中第二页使用单引号和布尔值 `show = 'false'` 标记隐藏。放映计数均为 `1 / 1`，下载的 PNG 和 JPEG 压缩包均只含第一页。引擎回归同时核对取消隐藏和重复设置时的 XML 属性。[浏览器放映与图片导出](../../../apps/web/test/native-slides/image-export.test.mjs) [引擎可见性测试](../../../packages/pptx-engine/tests/hidden-slide.test.ts)

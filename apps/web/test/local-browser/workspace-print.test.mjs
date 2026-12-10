@@ -434,7 +434,7 @@ for(const showFormulas of [false,true])test(`read-only workbook preview retains 
  zip.file('[Content_Types].xml',(await zip.file('[Content_Types].xml').async('string')).replace('</Types>','<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'))
  zip.file(hiddenSheet,'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c t="str"><v>Internal ledger total</v></c></row></sheetData></worksheet>')
  const rowXml='<row r="99" hidden="1"><c t="str"><v>Hidden detail</v></c></row><row r="100"><c r="G100" t="str"><v>Hidden column value</v></c><c r="AA100"><v>27</v></c><c r="AB100" t="inlineStr">'+rich+'</c><c r="AC100" t="b"><v>1</v></c></row>'
- zip.file(sheet,(await zip.file(sheet).async('string')).replace('<sheetView workbookViewId="0"','<sheetView workbookViewId="0" rightToLeft="1" view="pageLayout" zoomScale="75" zoomScaleNormal="130" showGridLines="0" showFormulas="'+Number(showFormulas)+'"').replace('</cols>','<col min="7" max="26" hidden="true"/></cols>').replace('</sheetData>',rowXml+'</sheetData><mergeCells count="1"><mergeCell ref="AC100:AE102"/></mergeCells>'))
+ zip.file(sheet,(await zip.file(sheet).async('string')).replace('<sheetView workbookViewId="0"','<sheetView workbookViewId="0" rightToLeft="1" view="pageLayout" zoomScale="75" zoomScaleNormal="130" showGridLines="0" showFormulas="'+Number(showFormulas)+'"').replace('</cols>','<col min="7" max="26" hidden="true"/><col min="27" max="27" width="36" customWidth="1"/></cols>').replace('</sheetData>',rowXml+'</sheetData><mergeCells count="1"><mergeCell ref="AC100:AE102"/></mergeCells>'))
  const rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
  zip.file('xl/workbook.xml',(await zip.file('xl/workbook.xml').async('string')).replace('<sheets>','<sheets><sheet name="Revenue chart" sheetId="3" r:id="chartTab"/>'))
  zip.file('xl/_rels/workbook.xml.rels',(await zip.file('xl/_rels/workbook.xml.rels').async('string')).replace('</Relationships>',`<Relationship Id="chartTab" Type="${rel}/chartsheet" Target="chartsheets/sheet3.xml"/></Relationships>`))
@@ -472,6 +472,7 @@ for(const showFormulas of [false,true])test(`read-only workbook preview retains 
  const a=await grid.getByRole('columnheader',{name:'A',exact:true}).boundingBox()
  const aa=await grid.getByRole('columnheader',{name:'AA',exact:true}).boundingBox()
  assert.ok(a&&aa&&a.x>aa.x)
+ assert.ok(Math.abs(aa.width/a.width-2)<0.02,'AA should be twice as wide as A')
  await expect(grid.getByRole('rowheader',{name:'99',exact:true})).toHaveCount(0)
  await expect(page.locator('.document-preview-main')).not.toContainText(/Internal ledger|Hidden detail|Hidden column value/)
  const data=grid.getByRole('row').filter({has:page.getByRole('rowheader',{name:'2',exact:true})})
