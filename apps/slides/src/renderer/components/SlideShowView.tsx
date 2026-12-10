@@ -43,6 +43,7 @@ import {
   startRehearse,
   switchRehearsePage,
   type RehearseTiming,
+  type PresenterPlayback,
 } from '../slideshow-utils'
 import { liftShowCurtain } from '../show-actions'
 import { useSlideAdvance } from '../use-slide-advance'
@@ -81,6 +82,7 @@ export function SlideShowView({
   slides,
   images,
   startAt,
+  playback,
   onExit,
   customOrder,
   rehearseMode,
@@ -92,6 +94,7 @@ export function SlideShowView({
   images: Map<string, HTMLImageElement>
   /** Start page (original index) */
   startAt: number
+  playback?: PresenterPlayback
   /** Exit the show; lastIndex is the original index of the page dwelt on (for locating back in the edit view) */
   onExit: (lastIndex: number) => void
   /** Custom show: a specified playback sequence (original indexes), replacing the default full order when non-empty */
@@ -112,7 +115,7 @@ export function SlideShowView({
     [slides, startAt, customOrder],
   )
   const [{ pos, entry }, setPosition] = useState(() => ({ pos: Math.max(0, order.indexOf(startAt)), entry: 0 }))
-  const [ended, setEnded] = useState(false)
+  const [ended, setEnded] = useState(playback?.ended ?? false)
   /** Current transition animation: kind + replay nonce (key change re-triggers the CSS animation) */
   const [anim, setAnim] = useState<{ kind: TransitionKind; nonce: number }>({
     kind: 'none',
@@ -135,10 +138,10 @@ export function SlideShowView({
   /** Morph tween in progress: previous/target page original indexes + replay nonce */
   const [morph, setMorph] = useState<{ fromIdx: number; toIdx: number; nonce: number } | null>(null)
   /** How the current page was entered: forward = initial state playing step by step, others = all-finished state */
-  const navModeRef = useRef<'fresh' | 'all'>('fresh')
+  const navModeRef = useRef<'fresh' | 'all'>(playback?.mode ?? 'fresh')
   /** Key state (blackout + typed digits); the screen part mirrored into state for rendering */
-  const showKeysRef = useRef<ShowKeyState>(INITIAL_SHOW_KEYS)
-  const [blank, setBlank] = useState<ShowScreen>('none')
+  const showKeysRef = useRef<ShowKeyState>({ digits: '', screen: playback?.screen ?? 'none' })
+  const [blank, setBlank] = useState<ShowScreen>(showKeysRef.current.screen)
   const setKeys = useCallback((k: ShowKeyState) => {
     showKeysRef.current = k
     setBlank(k.screen)
@@ -189,8 +192,11 @@ export function SlideShowView({
 
   // Load the page's animations when the page changes/prefetch completes (forward = initial state, back/jump = finished state)
   useLayoutEffect(() => {
-    if (pageData) player.load(pageData.animations, navModeRef.current)
-  }, [pageData, pos, entry, player.load])
+    if (!pageData) return
+    const cursor = entry === 0 ? playback?.cursor : undefined
+    if (cursor) player.seek(pageData.animations, cursor.played, cursor.elapsedMs !== null, 'all', cursor.elapsedMs ?? 0)
+    else player.load(pageData.animations, navModeRef.current)
+  }, [pageData, pos, entry, playback, player.load, player.seek])
 
   const recording = useNarrationRecording(!!recordMode, curIdx, ended)
 

@@ -5,6 +5,7 @@
  * exposes each extracted action as a stable `useCallback(() => impl(ctxRef.current, ...))`
  * wrapper, so module functions always see the latest state without stale closures.
  */
+import type { PresenterPlayback } from './slideshow-utils'
 import type { NarrationTake } from './narration/use-recording'
 import type { PathCmd } from './edit-points'
 import type React from 'react'
@@ -52,6 +53,7 @@ export interface EditingCellState {
 }
 
 export interface SlideShowState {
+  playback?: PresenterPlayback
   startAt: number
   customOrder?: number[]
   rehearse?: boolean

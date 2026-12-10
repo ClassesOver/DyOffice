@@ -7,7 +7,7 @@ import { mergeSlideUpdate } from '../shared/slide-update'
 import type { ActionCtx } from './action-context'
 import { recordedSlides } from './narration/encode'
 import type { NarrationTake } from './narration/use-recording'
-import type { CustomShow } from './slideshow-utils'
+import type { CustomShow, PresenterPlayback } from './slideshow-utils'
 import { t } from './i18n/locale'
 
 /** Instant black curtain under the upcoming show (body::after overlay): painted on the
@@ -145,10 +145,10 @@ export function exitPresenterView(ctx: ActionCtx, lastIndex: number): void {
 }
 
 /** "Switch to normal show" inside presenter view: seamlessly turns into a full-screen show in this window */
-export function switchPresenterToShow(ctx: ActionCtx, lastIndex: number): void {
+export function switchPresenterToShow(ctx: ActionCtx, lastIndex: number, playback: PresenterPlayback): void {
   ctx.setPresenter(null)
   ctx.setCurrent(lastIndex)
-  ctx.setSlideShow({ startAt: lastIndex })
+  ctx.setSlideShow({ startAt: lastIndex, playback })
 }
 
 /** Hide/unhide a thumbnail selection as one undo step; the selection stays put */

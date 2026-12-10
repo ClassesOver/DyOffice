@@ -17,6 +17,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RenderSlide } from '@genoffice/pptx-render'
 import type { ShowSyncState } from '../../shared/ipc'
+import type { PresenterPlayback } from '../slideshow-utils'
 import type { BrowserAudienceDeck } from './AudienceView'
 import { AnimatedSlideStage, useAnimPlayer } from './AnimatedSlide'
 import { ShowMediaLayer } from './ShowMediaLayer'
@@ -85,7 +86,7 @@ export function PresenterView({
   /** Exit presenter view; lastIndex is the original index of the page dwelt on (for locating back in the edit view) */
   onExit: (lastIndex: number) => void
   /** "Switch to normal show": exit this view and start a normal show from lastIndex */
-  onUseSlideShow?: (lastIndex: number) => void
+  onUseSlideShow?: (index: number, playback: PresenterPlayback) => void
   audienceAvailable?: boolean
   browserAudience?: PresenterBrowserAudience
 }) {
@@ -432,7 +433,12 @@ export function PresenterView({
 
   const useShow = () => {
     keepFsRef.current = true
-    onUseSlideShow?.(order[Math.min(pos, order.length - 1)] ?? startAt)
+    const loaded = loadedRef.current
+    const ready = loaded?.idx === currentSlideIndex && loaded.entry === entry && loaded.previousEpoch !== player.epoch
+    onUseSlideShow?.(currentSlideIndex, {
+      screen: blank, ended, mode: navModeRef.current,
+      cursor: ready ? { played: player.played, elapsedMs: player.elapsedMs } : undefined,
+    })
   }
 
   return (

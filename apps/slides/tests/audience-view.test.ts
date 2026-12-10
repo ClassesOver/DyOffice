@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { RenderSlide } from '@genoffice/pptx-render'
 import type { AnimationItem, ShowInkEvent, ShowSyncState } from '../src/shared/ipc'
 import type { ShowInkState } from '../src/renderer/components/ShowInk'
-import type { AnimPlayer } from '../src/renderer/components/AnimatedSlide'
+import { useAnimPlayer, type AnimPlayer } from '../src/renderer/components/AnimatedSlide'
 
 vi.mock('react-konva', () => {
   const stub = () => null
@@ -28,6 +28,29 @@ import { readShowPlayback } from '../src/renderer/use-show-page-data'
 import { AudienceView } from '../src/renderer/components/AudienceView'
 
 afterEach(() => { vi.unstubAllGlobals() })
+
+it('restores an active animation at its elapsed time without firing earlier media cues again', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const fade: AnimationItem = { sourceId: 'title', targetName: 'Title', effect: 'fade', trigger: 'onClick', durationMs: 1000, delayMs: 0 }
+  const audio: AnimationItem = { ...fade, sourceId: 'audio', effect: 'mediaPlay', trigger: 'withPrev', delayMs: 200 }
+  let player!: AnimPlayer
+  function Player() {
+    player = useAnimPlayer(540, 960)
+    return null
+  }
+  const root = createRoot(document.createElement('div'))
+  try {
+    act(() => root.render(createElement(Player)))
+    act(() => player.seek([fade, audio], 0, true, 'all', 500))
+    expect(player.playing).toBe(true)
+    // The fade uses quadratic ease-out, reaching 75% opacity halfway through.
+    expect(player.states.get('title')?.opacity).toBeCloseTo(0.75)
+    expect(player.mediaCmds).toEqual([{ sourceId: 'audio', effect: 'mediaPlay' }])
+    expect(player.mediaBase).toBe(1)
+  } finally {
+    act(() => root.unmount())
+  }
+})
 
 it('loads the synced desktop audience slide first and reapplies edits at the same playback position', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)

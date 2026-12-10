@@ -77,7 +77,7 @@ import { CustomShowDialog } from './components/CustomShowDialog'
 import { PrintDialog } from './components/PrintDialog'
 import { ExportVideoDialog } from './components/ExportVideoDialog'
 import { FindReplaceDialog } from './components/FindReplaceDialog'
-import { formatClock, type CustomShow } from './slideshow-utils'
+import { formatClock, type CustomShow, type PresenterPlayback } from './slideshow-utils'
 import { customShowPaths, customShowIndexes, readLegacyShows, type LegacyShows } from './custom-shows'
 import type { CustomShowInfo } from '../shared/ipc'
 import { ContextMenu } from './components/ContextMenu'
@@ -2492,7 +2492,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     [],
   )
   const switchPresenterToShow = useCallback(
-    (lastIndex: number) => showActions.switchPresenterToShow(ctxRef.current, lastIndex),
+    (lastIndex: number, playback: PresenterPlayback) => showActions.switchPresenterToShow(ctxRef.current, lastIndex, playback),
     [],
   )
   const toggleHidden = useCallback(
@@ -5152,6 +5152,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
           slides={slides}
           images={images}
           startAt={slideShow.startAt}
+          playback={slideShow.playback}
           customOrder={slideShow.customOrder}
           rehearseMode={slideShow.rehearse}
           onRehearseDone={onRehearseDone}
