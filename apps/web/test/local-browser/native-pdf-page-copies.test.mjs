@@ -188,9 +188,9 @@ test('native PDF saves the print selection as editable pages and saves numbered 
 const cases=[
  ['extract_pages',{pages:'3,1'},[['source-p1-3.pdf',[400,600]]]],
  ['split_pdf',{pages_per_file:2},[]],
- ['confirm_pdf_copies',{},[['source-part-1.pdf',[400,500]],['source-part-2.pdf',[600]]]],
- ['split_pages',{per_page:2},[['source-split-pages.pdf',[200,200,250,250,300,300]]]],
- ['merge_pages',{per_sheet:2},[['source-merged-pages.pdf',2]]],
+ ['confirm_pdf_copies',{},[['source-1.pdf',[400,500]],['source-2.pdf',[600]]]],
+ ['split_pages',{per_page:2},[['source-split.pdf',[200,200,250,250,300,300]]]],
+ ['merge_pages',{per_sheet:2},[['source-2in1.pdf',2]]],
  ['crop_pages',{pages:'1',left:.1,top:.1,right:.9,bottom:.9},[]],
  ['crop_pages',{pages:'2',left:.1,top:.1,right:.9,bottom:.9},[]],
  ['set_page_size',{width:420,height:595},[]],
@@ -535,7 +535,7 @@ test('native PDF assistant replaces only the confirmed page and splits the saved
  const files=(await f.files.listFiles(f.alice.token)).files
  assert.equal(files.length,4)
  for(const [part,widths] of [[1,[400,710]],[2,[600]]]){
-  const copy=files.find(entry=>entry.name===`replace-source-part-${part}.pdf`)
+  const copy=files.find(entry=>entry.name===`replace-source-${part}.pdf`)
   assert.ok(copy)
   const saved=(await f.files.openFile(f.alice.token,copy.id)).file
   const document=await PDFDocument.load(await f.files.readFile(f.alice.token,copy.id,saved.revision))

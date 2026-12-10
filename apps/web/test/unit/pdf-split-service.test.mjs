@@ -23,7 +23,7 @@ async function fixture(){
 test('PDF split stages ordered import receipts without publishing or revising its source',async()=>{
  const f=await fixture(),result=await f.service.stageSplit('session',f.fileId,f.input)
  assert.equal(result.files.length,3);assert.deepEqual(f.calls.map(call=>call[0]),['stage','receive','stage','receive','stage','receive'])
- assert.deepEqual(f.calls.filter(call=>call[0]==='stage').map(call=>call[1].name),['Source-part-1.pdf','Source-part-2.pdf','Source-part-3.pdf'])
+ assert.deepEqual(f.calls.filter(call=>call[0]==='stage').map(call=>call[1].name),['Source-1.pdf','Source-2.pdf','Source-3.pdf'])
  for(let i=0;i<3;i++){
   const output=f.calls.filter(call=>call[0]==='receive')[i][2]
   assert.equal(result.files[i].uploadId,'upload-'+(i+1));assert.notEqual(result.files[i].fileId,f.fileId);assert.equal(result.files[i].sha256,hash(output));assert.equal(result.files[i].size,output.length)

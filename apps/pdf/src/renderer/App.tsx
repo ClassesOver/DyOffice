@@ -1,4 +1,4 @@
-import { extractedPdfName } from '../shared/page-copy-name'
+import { extractedPdfName, layoutPdfName } from '../shared/page-copy-name'
 import { assistantHoldsKeyboard } from '@genoffice/ui'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { handlePdfControl, type ControlRequest } from './control'
@@ -6998,7 +6998,7 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
         perSheet,
         direction,
         separator,
-        suggestedName: `${baseName()}-${perSheet}in1.pdf`,
+        suggestedName: layoutPdfName(baseName(), { kind: 'merge', perSheet }),
       }),
     )
   const replacePagesOnDisk = (visIdxs: number[]) =>
@@ -7010,7 +7010,7 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
       window.pdfApi.splitPages({
         path: filePath,
         perPage,
-        suggestedName: `${baseName()}-split.pdf`,
+        suggestedName: layoutPdfName(baseName(), { kind: 'split' }),
       }),
     )
   const cropPagesOnDisk = (visIdxs: number[], rect: CropRect) =>

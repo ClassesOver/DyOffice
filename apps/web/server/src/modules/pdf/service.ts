@@ -5,6 +5,7 @@ import {createIsolatedPdfImagePreviewQueryJob,imagePreviewSafetyCodes} from '../
 import {createIsolatedPdfFontCoverageJob} from '../../pdf/font-coverage-job.mjs'
 import {listEditFonts} from '../../../../../pdf/src/main/edit-fonts.ts'
 import type {TextEditValidation} from '../../../../../pdf/src/shared/ipc.ts'
+import {layoutPdfName} from '../../../../../pdf/src/shared/page-copy-name.ts'
 import {sanitizeAutoRenameBase} from '../../../../../pdf/src/shared/auto-name.ts'
 import {createIsolatedPdfApplyOpsJob} from '../../pdf/apply-ops-isolated.mjs'
 import {validatePdfPendingImageInsert,validatePdfDraftInserts,pdfDraftInsertsSafetyCodes,type PdfPendingImageInsert,type PdfImageInsertsQueryReport,type PdfDraftInserts} from '../../pdf/draft-inserts-job.mjs'
@@ -253,7 +254,7 @@ export function createPdfService({
         if(after.file.sha256!==inputSha256)throw authError(409)
         const prepared=[]
         for(let index=0;index<result.files.length;index++){
-          const output=result.files[index]!,name=appendPdfCopySuffix(input.name??source.name,`-${input.name===undefined?'part-':''}${index+1}.pdf`)
+          const output=result.files[index]!,name=appendPdfCopySuffix(input.name??source.name,`-${index+1}.pdf`)
           check()
           const upload=await files.stageUpload(token,{name,size:output.size,...(input.folderId===undefined?{}:{folderId:input.folderId})});uploads.push(upload);check()
           const received=await files.receiveUpload(token,upload.uploadId,output.bytes);check()
@@ -299,7 +300,7 @@ export function createPdfService({
         if(!Buffer.isBuffer(result.bytes)||result.bytes.length<1||result.bytes.length>64*1024*1024||result.inputSha256!==inputSha256||result.size!==result.bytes.length||result.sha256!==createHash('sha256').update(result.bytes).digest('hex'))throw new Error('PDF_OUTPUT_BINDING')
         const after=await authorize()
         if(after.file.sha256!==inputSha256)throw authError(409)
-        const name=input.name??appendPdfCopySuffix(source.name,operation.kind==='split'?'-split-pages.pdf':'-merged-pages.pdf')
+        const name=input.name??layoutPdfName(source.name.replace(/\.pdf$/i,''),operation)
         upload=await files.stageUpload(token,{name,size:result.size,...(input.folderId===undefined?{}:{folderId:input.folderId})});check()
         const received=await files.receiveUpload(token,upload.uploadId,result.bytes);check()
         verifyPdfUploadReceipt(received,upload.uploadId,result.sha256,result.size)
