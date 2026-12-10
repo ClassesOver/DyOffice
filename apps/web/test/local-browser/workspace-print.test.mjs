@@ -1518,8 +1518,8 @@ async function workspaceWithFourNativeEditors(t){
   await open.click()
   await expect(upload,document.name).toBeVisible()
  }
- const openDocuments=async()=>{
-  for(const document of documents){
+ const openDocuments=async(selected=documents)=>{
+  for(const document of selected){
    await page.evaluate(id=>{location.hash='#/file/'+id},document.file.fileId)
    await expect(frame(document).locator('html'),document.name).toHaveAttribute('data-document-loading','ready',{timeout:30000})
   }
@@ -1652,6 +1652,37 @@ test('workspace file menus and shortcuts target the active native editor',{skip:
   assert.equal((await f.files.openFile(f.alice.token,document.file.fileId)).file.revision,document.file.revision)
  }
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,documents.length)
+})
+
+test('workspace Replace updates and reopens Word and Excel revisions',{skip:!built,timeout:150000},async t=>{
+ const {f,documents,page,frame,tabFor,openDocuments}=await workspaceWithFourNativeEditors(t)
+ const [word,sheet]=documents
+ await openDocuments([word,sheet])
+ for(const doc of [word,sheet]){
+  const isWord=doc===word,editor=frame(doc),tab=tabFor(doc.name)
+  await tab.click()
+  await tab.focus()
+  await page.keyboard.press('Control+h')
+  const panel=editor.locator(isWord?'.find-panel':'.find-replace-panel')
+  await expect(panel.getByRole('tab',{name:'Replace',exact:true})).toHaveAttribute('aria-selected','true')
+  const fields=panel.getByRole('textbox').or(panel.getByRole('combobox'))
+  await fields.first().fill(isWord?'A filler 18':'Revenue')
+  await fields.nth(1).fill(isWord?'Reviewed paragraph':'Reviewed revenue')
+  await panel.getByRole('button',{name:'Replace All',exact:true}).click()
+  if(isWord)await expect(editor.locator('.tiptap.doc-page').filter({hasText:'Reviewed paragraph'}).first()).toBeVisible()
+  else await expect(panel.getByRole('status')).toHaveText('Replaced 1 occurrence(s)')
+  await fields.first().press('Escape')
+  await expect(panel).toHaveCount(0)
+  const head=async()=>(await f.files.openFile(f.alice.token,doc.file.fileId)).file.revision
+  assert.equal(await head(),doc.file.revision)
+  await tab.focus()
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect.poll(head,{timeout:30000}).not.toBe(doc.file.revision)
+ }
+ await page.reload()
+ await openDocuments([word,sheet])
+ await expect(frame(word).locator('.tiptap.doc-page').filter({hasText:'Reviewed paragraph'}).first()).toHaveCount(1)
+ await expect.poll(()=>frame(sheet).locator('html').evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A1').getValue())).toBe('Reviewed revenue')
 })
 
 test('workspace saves four native formats and recovers tabs and drafts',{skip:!built,timeout:210000},async t=>{

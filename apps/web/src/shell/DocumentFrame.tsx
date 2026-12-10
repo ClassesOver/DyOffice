@@ -49,8 +49,9 @@ export function DocumentFrame({file,registerGuard,registerSleepGuard,sessionActi
    const editor=frame.current?.contentWindow
    if(!editor)return
    const find=key==='f'&&!event.shiftKey
+   const replace=key==='h'&&event.ctrlKey&&!event.metaKey&&!event.shiftKey&&(file.format==='docx'||file.format==='xlsx')
    const pdfZoom=file.format==='pdf'&&(event.key==='+'||(!event.shiftKey&&['=','-','0'].includes(key)))
-   if(find||pdfZoom){
+   if(find||replace||pdfZoom){
     // Univer resolves shortcuts in the grid's event path using the native keyCode.
     const target=file.format==='xlsx'?frame.current?.contentDocument?.querySelector('#univer-container canvas'):editor
     if(!target)return
