@@ -682,6 +682,24 @@ test('PowerPoint Save As confirms the original upload and keeps later notes in t
 
 const assistantCatalog={entries:[{id:'fixture',label:'Editor fixture'}],defaultId:'fixture'}
 
+test('PowerPoint assistant controls stay anchored while the dock expands',{timeout:60_000},async t=>{
+ const {page}=await openPresentation(t,undefined,{assistantCatalog})
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30_000})
+ const rail=page.getByRole('button',{name:'Expand AI assistant',exact:true})
+ await expect(page.locator('.ai-panel textarea').or(rail)).toBeVisible()
+ if(await rail.isVisible())await rail.click()
+ const composer=page.locator('.ai-panel textarea')
+ await composer.fill('Inspect the open presentation')
+ // Hold the dock at an intermediate width so scroll-into-view runs during expansion.
+ await page.addStyleTag({content:'.app-main > .ai-dock {width:220px;transition:none}'})
+ const positions=await page.getByRole('button',{name:'Send',exact:true}).evaluate(button=>{
+  const before=button.getBoundingClientRect().left
+  button.scrollIntoView({inline:'nearest',block:'nearest',behavior:'instant'})
+  return [before,button.getBoundingClientRect().left]
+ })
+ assert.equal(positions[1],positions[0])
+})
+
 test('PowerPoint assistant remembers resized widths separately for accounts in the same browser',{timeout:120_000},async t=>{
  const {page,f,id,original}=await openPresentation(t,undefined,{assistantCatalog})
  const bobFile=await importFile(f,f.bob.token,original,'bob.pptx')
