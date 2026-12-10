@@ -434,7 +434,7 @@ test('read-only workbook preview retains sparse cell coordinates after a downloa
  zip.file('[Content_Types].xml',(await zip.file('[Content_Types].xml').async('string')).replace('</Types>','<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'))
  zip.file(hiddenSheet,'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c t="str"><v>Internal ledger total</v></c></row></sheetData></worksheet>')
  const rowXml='<row r="99" hidden="1"><c t="str"><v>Hidden detail</v></c></row><row r="100"><c r="G100" t="str"><v>Hidden column value</v></c><c r="AA100"><v>27</v></c><c r="AB100" t="inlineStr">'+rich+'</c><c r="AC100" t="b"><v>1</v></c></row>'
- zip.file(sheet,(await zip.file(sheet).async('string')).replace('<sheetView workbookViewId="0"','<sheetView workbookViewId="0" rightToLeft="1"').replace('</cols>','<col min="7" max="26" hidden="true"/></cols>').replace('</sheetData>',rowXml+'</sheetData><mergeCells count="1"><mergeCell ref="AC100:AE102"/></mergeCells>'))
+ zip.file(sheet,(await zip.file(sheet).async('string')).replace('<sheetView workbookViewId="0"','<sheetView workbookViewId="0" rightToLeft="1" showGridLines="0"').replace('</cols>','<col min="7" max="26" hidden="true"/></cols>').replace('</sheetData>',rowXml+'</sheetData><mergeCells count="1"><mergeCell ref="AC100:AE102"/></mergeCells>'))
  const rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
  zip.file('xl/workbook.xml',(await zip.file('xl/workbook.xml').async('string')).replace('<sheets>','<sheets><sheet name="Revenue chart" sheetId="3" r:id="chartTab"/>'))
  zip.file('xl/_rels/workbook.xml.rels',(await zip.file('xl/_rels/workbook.xml.rels').async('string')).replace('</Relationships>',`<Relationship Id="chartTab" Type="${rel}/chartsheet" Target="chartsheets/sheet3.xml"/></Relationships>`))
@@ -479,6 +479,7 @@ test('read-only workbook preview retains sparse cell coordinates after a downloa
  await expect(data.getByRole('cell').nth(4)).toHaveText('1234.57 kg')
  await expect(grid.getByRole('columnheader').nth(6)).toHaveText('AA')
  const row=grid.getByRole('row').filter({has:page.getByRole('rowheader',{name:'100',exact:true})})
+ await expect(row.getByRole('cell').nth(6)).toHaveCSS('border-top-style','none')
  await expect(row.getByRole('cell').nth(6)).toHaveText('27')
  await expect(row.getByRole('cell').nth(7)).toHaveText('北京 市')
  await expect(row.getByRole('cell').nth(8)).toHaveText('TRUE')

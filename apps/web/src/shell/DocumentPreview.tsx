@@ -150,7 +150,7 @@ function applyWorksheetMerges(worksheet:Element,rows:PreviewRow[],columns:number
  }
  return used
 }
-type PreviewPage={name:string;rows:PreviewRow[];word?:ReturnType<typeof wordPreview>;columns?:number[];direction?:'rtl'|'ltr';headers?:string[];caption?:string;notice?:string}
+type PreviewPage={name:string;rows:PreviewRow[];word?:ReturnType<typeof wordPreview>;columns?:number[];direction?:'rtl'|'ltr';showGridLines?:boolean;showRowColHeaders?:boolean;headers?:string[];caption?:string;notice?:string}
 function indexedPoints(cache:Element,date1904=false){
  const numeric=cache.localName==='numCache'||cache.localName==='numLit'
  const cacheFormat=numeric?directChildren(cache,'formatCode')[0]?.textContent:undefined
@@ -321,12 +321,15 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
   }
   const rows:PreviewRow[]=[]
   let columns:number[]|undefined
+  let showGridLines=true,showRowColHeaders=true
   let direction:'rtl'|'ltr'|undefined
   if(format==='xlsx'){
    const worksheet=doc.documentElement
    const views=directChildren(worksheet,'sheetViews')[0]
    const sheetViews=views?directChildren(views,'sheetView'):[]
    const view=sheetViews.find(view=>view.getAttribute('workbookViewId')==='0')??sheetViews[0]
+   showGridLines=booleanCellValue(view?.getAttribute('showGridLines')??'')!==false
+   showRowColHeaders=booleanCellValue(view?.getAttribute('showRowColHeaders')??'')!==false
    direction=booleanCellValue(view?.getAttribute('rightToLeft')??'')===true?'rtl':'ltr'
    columns=previewColumns(worksheet)
    const positions=new Map(columns.map((column,index)=>[column,index]))
@@ -380,7 +383,7 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
   const slide=doc.documentElement
   const slideName=format==='pptx'&&slide.localName==='sld'&&previewNamespaces.presentation.includes(slide.namespaceURI??'')
    ?directChildren(slide,'cSld')[0]?.getAttribute('name')?.trim():undefined
-  pages.push({name:path.name||slideName||(format==='xlsx'?`工作表 ${pages.length+1}`:`幻灯片 ${pages.length+1}`),rows,...(columns&&direction?{columns,direction}:{})})
+  pages.push({name:path.name||slideName||(format==='xlsx'?`工作表 ${pages.length+1}`:`幻灯片 ${pages.length+1}`),rows,...(columns&&direction?{columns,direction,showGridLines,showRowColHeaders}:{})})
  }
  if(!pages.length)throw Error('此文档没有可预览的内容，请下载原件。')
  return pages
@@ -446,10 +449,10 @@ export function DocumentPreview({fileId,name,format,request,sourceRevision}:{fil
      {pages.map((page,index)=><Card key={index} title={page.name} style={{marginTop:16}}>
       <div dir={page.direction} style={{overflow:'auto'}}>{page.word??(page.notice?<p>{page.notice}</p>:<table>
        {page.caption&&<caption>{page.caption}</caption>}
-       {page.headers?<thead><tr>{page.headers.map(header=><th key={header} scope="col">{header}</th>)}</tr></thead>:format==='xlsx'&&<thead><tr><th aria-hidden="true"/>{Array.from({length:Math.max(0,...page.rows.map(row=>row.values.length))},(_,column)=><th key={column} scope="col">{columnLabel(page.columns?.[column]??column)}</th>)}</tr></thead>}
+       {page.headers?<thead><tr>{page.headers.map(header=><th key={header} scope="col">{header}</th>)}</tr></thead>:format==='xlsx'&&page.showRowColHeaders!==false&&<thead><tr><th aria-hidden="true"/>{Array.from({length:Math.max(0,...page.rows.map(row=>row.values.length))},(_,column)=><th key={column} scope="col">{columnLabel(page.columns?.[column]??column)}</th>)}</tr></thead>}
        <tbody>{page.rows.map((row,rowIndex)=><tr key={rowIndex}>
-        {row.number!==undefined&&<th scope="row">{row.number}</th>}
-        {row.values.map((value,column)=>row.spans?.get(column)===null?null:<td {...row.spans?.get(column)} dir={page.direction?'auto':undefined} key={column} style={{border:'1px solid var(--border)',padding:'6px 10px',whiteSpace:'pre-wrap'}}>{value}</td>)}
+        {row.number!==undefined&&page.showRowColHeaders!==false&&<th scope="row">{row.number}</th>}
+        {row.values.map((value,column)=>row.spans?.get(column)===null?null:<td {...row.spans?.get(column)} dir={page.direction?'auto':undefined} key={column} style={{borderWidth:'1px',borderStyle:page.showGridLines===false?'none':'solid',borderColor:'var(--border)',padding:'6px 10px',whiteSpace:'pre-wrap'}}>{value}</td>)}
        </tr>)}</tbody>
       </table>)}</div>
      </Card>)}

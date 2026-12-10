@@ -126,7 +126,7 @@ test('workbook previews keep visible sheet order and original coordinates across
  const sheets=[['4','hidden'],['3','visible'],['2','veryHidden'],['1','visible']]
  zip.file('xl/workbook.xml',`<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets>${sheets.map(([id,state])=>`<sheet name="Page ${id}" state="${state}" r:id="r${id}"/>`).join('')}</sheets></workbook>`)
  zip.file('xl/_rels/workbook.xml.rels',`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map(([id])=>`<Relationship Id="r${id}" Type="${rel}/worksheet" Target="worksheets/sheet${id}.xml"/>`).join('')}</Relationships>`)
- for(const [id] of sheets)zip.file(`xl/worksheets/sheet${id}.xml`,`<worksheet xmlns="${ns}"><sheetViews><sheetView workbookViewId="1" rightToLeft="1"/><sheetView workbookViewId="0" rightToLeft="${id==='3'?'true':'0'}"/></sheetViews><cols><col min="2" max="3" hidden="1"/></cols><sheetData>
+ for(const [id] of sheets)zip.file(`xl/worksheets/sheet${id}.xml`,`<worksheet xmlns="${ns}"><sheetViews><sheetView workbookViewId="1" rightToLeft="1" showRowColHeaders="0" showGridLines="0"/><sheetView workbookViewId="0" rightToLeft="${id==='3'?'true':'0'}" ${id==='3'?'showGridLines="false"':'showRowColHeaders="0"'}/></sheetViews><cols><col min="2" max="3" hidden="1"/></cols><sheetData>
   <row hidden="true"><c r="A12"><v>hidden row</v></c></row><row><c><v>${id}</v></c><c><v>hidden B</v></c><c><v>hidden C</v></c><c><v>D13</v></c></row>
  </sheetData></worksheet>`)
  vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
@@ -136,10 +136,11 @@ test('workbook previews keep visible sheet order and original coordinates across
  expect(grids.map(grid=>grid.parentElement?.dir)).toEqual(['rtl','ltr'])
  expect(grids[0].querySelector('td')?.dir).toBe('auto')
  expect(grids.map(grid=>[...grid.querySelectorAll('td')].map(cell=>cell.textContent))).toEqual([['3','D13'],['1','D13']])
- for(const grid of grids){
-  expect([...grid.querySelectorAll('th[scope=col]')].map(header=>header.textContent)).toEqual(['A','D'])
-  expect([...grid.querySelectorAll('th[scope=row]')].map(header=>header.textContent)).toEqual(['13'])
- }
+ expect(grids[0].querySelector('td')?.style.borderStyle).not.toBe('solid')
+ expect(grids[1].querySelector('td')?.style.borderStyle).toBe('solid')
+ expect(grids[1].querySelector('th')).toBeNull()
+ expect([...grids[0].querySelectorAll('th[scope=col]')].map(header=>header.textContent)).toEqual(['A','D'])
+ expect([...grids[0].querySelectorAll('th[scope=row]')].map(header=>header.textContent)).toEqual(['13'])
  expect(host.textContent).not.toContain('Page 4')
  expect(host.textContent).not.toContain('Page 2')
 })
