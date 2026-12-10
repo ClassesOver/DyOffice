@@ -54,7 +54,7 @@ export function createDocumentEditGrants(){
         }
         sessionGrants++
       }
-      if(sessionGrants>=8||grants.size>=32)throw authError(429)
+      if(sessionGrants>=8||grants.size>=256)throw authError(429)
       const id=randomUUID()
       const grant:Grant={sessionHash,editorId:editor,fileId:file.id,revision:file.current_revision,sha256:file.sha256,password,prepared:new Set(),passwordChanges:new Set(),expiresAt:0}
       grants.set(id,grant);touch(id,grant)
@@ -75,9 +75,10 @@ export function createDocumentEditGrants(){
       candidates.add(sha256)
     },
     close(token:string,fileId:string,id:string){
-      const grant=grants.get(uuid(id))
+      const grantId=uuid(id)
+      const grant=grants.get(grantId)
       if(grant?.sessionHash!==tokenHash(token)||grant.fileId!==uuid(fileId))throw authError(404)
-      remove(id)
+      remove(grantId)
     },
   }
 }

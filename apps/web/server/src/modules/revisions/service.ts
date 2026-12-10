@@ -94,8 +94,13 @@ export function createRevisionService({ transactions, objects, files, quotaBytes
         return objects.readVerified({ key: row.object_key, sha256: row.sha256, size: row.size })
       })
       const upload = await reserve(token,id,{ size: bytes.length, baseRevision: input.baseRevision, leaseEpoch: input.leaseEpoch, editorId: input.editorId },historical)
-      await files.receiveUpload(token,upload.uploadId,bytes)
-      return upload
+      try {
+        await files.receiveUpload(token,upload.uploadId,bytes)
+        return upload
+      } catch (error) {
+        await files.cancelUpload(token,upload.uploadId).catch(()=>{})
+        throw error
+      }
     },
     async commitRevision(token: FileCredential, input: SaveInput): Promise<RevisionRef> {
       shape(input,['fileId','uploadId','baseRevision','idempotencyKey','leaseEpoch','sourceCommandId','wordVersion'])

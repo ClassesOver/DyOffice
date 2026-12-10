@@ -1075,18 +1075,22 @@ export function createSlidesBridge(host: SessionFileHost, fileId: string, prefs:
       return await fetchSlide(raw.changed[0]!)
     },
     async setElementFont(input: SetElementFontOp) {
+      const ids = [...new Set(input.sourceIds)].filter(Boolean)
+      if (!ids.length) return null
       const font = {...(input.fontFamily !== undefined ? {fontFamily: input.fontFamily} : {}), ...(input.fontSizePt !== undefined ? {fontSizePt: input.fontSizePt} : {}), ...(input.fontSizeStep !== undefined ? {fontSizeStep: input.fontSizeStep} : {}), ...(input.bold !== undefined ? {bold: input.bold} : {}), ...(input.italic !== undefined ? {italic: input.italic} : {}), ...(input.underline !== undefined ? {underline: input.underline} : {}), ...(input.strike !== undefined ? {strike: input.strike} : {}), ...(input.color !== undefined ? {color: input.color} : {})}
-      const raw = await applyOps([op('setFont', {target: {slide: input.slideIndex, el: input.sourceIds[0] ?? ''}, font, ...(input.groupId ? {group: input.groupId} : {})})])
+      const raw = await applyOps(ids.map(el => op('setFont', {target: {slide: input.slideIndex, el}, font, ...(input.groupId ? {group: input.groupId} : {})})))
       if (!raw?.changed?.length) return null
       return await fetchSlide(raw.changed[0]!)
     },
     async setElementParagraphFormat(input: SetElementParagraphFormatOp) {
+      const ids = [...new Set(input.sourceIds)].filter(Boolean)
+      if (!ids.length) return null
       const format: Record<string, unknown> = {}
       for (const [key, value] of Object.entries(input) as [keyof SetElementParagraphFormatOp, unknown][]) {
         if (['slideIndex', 'sourceIds', 'groupId'].includes(key)) continue
         if (value !== undefined) format[key] = value
       }
-      const raw = await applyOps([op('setParagraphFormat', {target: {slide: input.slideIndex, el: input.sourceIds[0] ?? ''}, format, ...(input.groupId ? {group: input.groupId} : {})})])
+      const raw = await applyOps(ids.map(el => op('setParagraphFormat', {target: {slide: input.slideIndex, el}, format, ...(input.groupId ? {group: input.groupId} : {})})))
       if (!raw?.changed?.length) return null
       return await fetchSlide(raw.changed[0]!)
     },

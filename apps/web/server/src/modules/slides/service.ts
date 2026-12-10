@@ -710,7 +710,7 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
       else busy.set(fileId,{method,count:1})
       const binding=signedRead?'signed:'+input.revision:editorBinding(token,input)
       let entered=false,completed=false
-      const discard=()=>{if(bindings.get(fileId)===binding){registry.get(fileId)?.handle.close();registry.delete(fileId);bindings.delete(fileId)}}
+      const discard=async()=>{if(bindings.get(fileId)===binding){const entry=registry.get(fileId);if(entry)await retainDraft(entry,binding).catch(()=>{});entry?.handle.close();registry.delete(fileId);bindings.delete(fileId)}}
       try{
         signal?.throwIfAborted()
         await authorize()
@@ -739,8 +739,10 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
         return value
       }catch(error){
         if(entered){
-          if(completed)discard()
-          else try{signal?.throwIfAborted();await authorize()}catch{discard()}
+          try{
+            await authorize()
+            if(completed)await pinned(token,fileId,input.revision)
+          }catch{await discard()}
         }
         throw error
       }

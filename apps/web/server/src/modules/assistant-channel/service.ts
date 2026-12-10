@@ -128,9 +128,9 @@ export function createAssistantChannelService({transactions,credentialKey,backgr
   if(!member)throw fail(401)
   return member
  }
- async function withCreatedDocument<T>(token:string,fileId:string,proof:unknown,read:(c:PoolClient,p:BusinessPrincipal,id:string)=>Promise<T>) {
+ async function withCreatedDocument<T>(token:string,fileId:string,proof:unknown,read:(c:PoolClient,p:BusinessPrincipal,id:string)=>Promise<T>,requireEdit=false) {
   const sealed=unseal(token,'member'),id=uuid(fileId)
-  if(sealed.allowCreate!==true||typeof proof!=='string'||!(/^[a-f0-9]{64}$/u.test(proof))||
+  if(sealed.allowCreate!==true||(requireEdit&&sealed.allowEdit!==true)||typeof proof!=='string'||!(/^[a-f0-9]{64}$/u.test(proof))||
      !timingSafeEqual(Buffer.from(proof,'hex'),documentPreviewProof(token,id)))throw fail(403)
   return owner(sealed.session,async(c,p)=>{
    const ch=await channel(c,p,sealed.conversationId)
@@ -194,7 +194,8 @@ export function createAssistantChannelService({transactions,credentialKey,backgr
  }
  async function cancelTree(c:PoolClient,p:BusinessPrincipal,id:string,row:Record<string,any>) {
   const rows=(await c.query('WITH RECURSIVE tree AS (SELECT task_id FROM task_runtime_channel WHERE task_id=$4 AND deployment_id=$1 AND owner_id=$2 AND conversation_id=$3 UNION ALL SELECT t.task_id FROM task_runtime_channel t JOIN tree ON t.parent_task_id=tree.task_id WHERE t.deployment_id=$1 AND t.owner_id=$2 AND t.conversation_id=$3) SELECT t.* FROM task_runtime_channel t JOIN tree USING(task_id)',[...scope(p),id,row.task_id])).rows
-  for(const item of rows)if(!terminal(item.state)&&item.state!=='unknown_outcome')await state(c,p,id,item,item.state==='queued'?'cancelled':'cancel_requested')
+  for(const item of rows)if(!terminal(item.state)&&item.state!=='unknown_outcome')await state(c,p,id,item,item.state==='queued'||item.state==='waiting_peer'?'cancelled':'cancel_requested')
+  await wake(c,p,id,row.parent_task_id)
  }
  async function wake(c:PoolClient,p:BusinessPrincipal,id:string,parentId:string|null) {
   if(!parentId)return
@@ -483,7 +484,7 @@ export function createAssistantChannelService({transactions,credentialKey,backgr
     if(!isBackgroundFormat(file.format)||(file.format==='docx'&&file.office_password_protected))throw fail(403)
     const expires=Date.now()+60000
     return {ticket:expires+'.'+draftSignature(p,id,origin,expires,write)}
-   })
+   },write)
   },
   async verifyDraftSync(token:string,fileId:string,originValue:unknown,ticket:unknown) {
    const origin=draftOrigin(originValue), id=uuid(fileId)
