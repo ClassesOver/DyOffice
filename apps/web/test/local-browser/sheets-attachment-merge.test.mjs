@@ -314,4 +314,21 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
  await page.reload()
  for(const sheet of imported)await expect(page.getByRole('tab',{name:sheet.name,exact:true})).toBeVisible({timeout:30000})
  await expect(page.getByRole('tab',{name:imported[2].name,exact:true})).toHaveCSS('background-color','rgb(56, 94, 168)')
+ // Move an imported tab, undo back to the saved order, then redo and persist it.
+ const mergedRevision=await head()
+ const moved=imported.at(-1).name
+ assert.equal(await page.evaluate(name=>{
+  const api=window.__genofficeDebug.univerAPI,book=api.getActiveWorkbook()
+  return api.executeCommand('sheet.command.set-worksheet-order',{unitId:book.getId(),subUnitId:book.getSheetByName(name).getSheetId(),order:0})
+ },moved),true)
+ await expect(save).toBeEnabled()
+ assert.equal(await page.evaluate(()=>window.__genofficeDebug.univerAPI.undo()),true)
+ await expect(save).toBeDisabled()
+ assert.equal(await head(),mergedRevision)
+ assert.equal(await page.evaluate(()=>window.__genofficeDebug.univerAPI.redo()),true)
+ await expect(save).toBeEnabled()
+ await save.click()
+ await expect.poll(head,{timeout:30000}).not.toBe(mergedRevision)
+ const reordered=await runtime.sheetsNative.inspect(await f.files.readFile(f.alice.token,initial.fileId,await head()))
+ assert.deepEqual(reordered.sheets.map(sheet=>sheet.name),[moved,...after.sheets.filter(sheet=>sheet.name!==moved).map(sheet=>sheet.name)])
 })

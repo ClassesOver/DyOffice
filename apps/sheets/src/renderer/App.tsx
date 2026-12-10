@@ -3392,8 +3392,6 @@ export function App({
               recordSheetRemove(state.editJournal, params.subUnitId)
               threadStore.removeSheet(params.subUnitId)
             }
-          } else if (event.id === 'sheet.mutation.set-worksheet-order') {
-            recordSheetOrderChange(state.editJournal)
           } else if (event.id === 'sheet.mutation.set-worksheet-hidden') {
             const hidden = (params as { hidden?: number | boolean }).hidden
             if (typeof params.subUnitId === 'string' && hidden !== undefined) {
@@ -3429,6 +3427,13 @@ export function App({
             recordSheetRename(state.editJournal, params.subUnitId, params.name, originalName)
             if (previousName !== undefined && previousName !== params.name) {
               renameChartRefsForSheet(state, previousName, params.name)
+            }
+          }
+          if (event.id === 'sheet.mutation.set-worksheet-order' ||
+              event.id === 'sheet.mutation.insert-sheet' || event.id === 'sheet.mutation.remove-sheet') {
+            const current = runtime.univerAPI.getActiveWorkbook()
+            if (current && current.getId() === state.unitId) {
+              recordSheetOrderChange(state.editJournal, state.file.sheets.map(sheet => sheet.id), current.getWorkbook().getSheetOrders())
             }
           }
           setPendingEdits(journalSize(state.editJournal))

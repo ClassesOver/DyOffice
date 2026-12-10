@@ -679,9 +679,23 @@ export function isSheetRemoved(journal: EditJournal, sheetId: string): boolean {
   return journal.sheets.removed.has(sheetId)
 }
 
-export function recordSheetOrderChange(journal: EditJournal): void {
+export function recordSheetOrderChange(
+  journal: EditJournal,
+  savedOrder: readonly string[],
+  currentOrder: readonly string[],
+): void {
   mutationAdmission(journal).assertWritable()
-  journal.sheets.orderDirty = true
+  // Add/remove operations already send the full tab order. A separate reorder
+  // is needed only when the surviving original sheets changed relative order.
+  const positions = new Map(savedOrder.map((id, i) => [id, i]))
+  let previous = -1
+  journal.sheets.orderDirty = currentOrder.some(id => {
+    const position = positions.get(id)
+    if (position === undefined) return false
+    if (position < previous) return true
+    previous = position
+    return false
+  })
 }
 
 export function recordSheetHidden(
