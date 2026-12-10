@@ -987,6 +987,19 @@ describe('sheet lifecycle journal', () => {
 })
 
 describe('sheet duplicate journal', () => {
+  it('copies the pending view and print settings as they stand at duplication', () => {
+    const journal = createEditJournal()
+    const settings = { frozenRows: 2, showGridlines: false, printArea: 'A1:F12', rowBreaks: [5] }
+    recordPageSetup(journal, 'source', settings)
+    recordSheetDuplicate(journal, 'copy', 'Copy', 'source')
+    recordSheetRename(journal, 'copy', 'Archive', undefined)
+    recordPageSetup(journal, 'source', { frozenRows: 0, showGridlines: true, rowBreaks: [9] })
+    expect(toSavePageSetupStates(journal)).toEqual([
+      { sheetId: 'source', ...settings, frozenRows: 0, showGridlines: true, rowBreaks: [9] },
+      { sheetId: 'copy', ...settings },
+    ])
+  })
+
   it('copies pending edits and structural ops into the duplicate at copy time', () => {
     const journal = createEditJournal()
     recordSetRangeValues(journal, 'sheet-1', { 0: { 0: { v: 1 } } })

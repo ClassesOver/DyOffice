@@ -583,6 +583,8 @@ export function recordSheetDuplicate(
   if (sourceOps && sourceOps.length > 0) {
     journal.structuralOps.set(sheetId, [...sourceOps])
   }
+  const sourceSetup = journal.pageSetup.get(sourceSheetId)
+  if (sourceSetup) journal.pageSetup.set(sheetId, structuredClone(sourceSetup))
   const sourceTabColor = journal.sheets.tabColor.get(sourceSheetId)
   if (sourceTabColor !== undefined) journal.sheets.tabColor.set(sheetId, sourceTabColor)
 }
