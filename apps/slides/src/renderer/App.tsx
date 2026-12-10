@@ -390,6 +390,7 @@ export interface SlidesEditorHandle {
   waitForSave(): Promise<void> | undefined
   /** True when the session or the local speaker notes have unsaved changes. */
   isDirty(): boolean
+  isPresenting(): boolean
   /** A background continuation may use this saved deck without flushing any local drafts. */
   canContinueAssistant(): boolean
   /** Re-fetch the deck from the session (takeover/refresh path); false when the session is unreachable. */
@@ -1316,6 +1317,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
         if(!ctx.slide||generation==null||(!forSave&&(hostRef.current?.readOnly||analysisSaving.current>0))||ctx.editingActiveRef.current||notesDraftsRef.current.size||ctx.masterItems||effectsInFlight.current||mouseDownRef.current)return null
         return {identity:ctx.slides,slideId:ctx.slide.partPath??'',index:ctx.current,selection:JSON.stringify(ctx.selectedIds),generation,width:ctx.slide.widthPx,height:ctx.slide.heightPx,scale:ctx.slide.scale}
       },hold:()=>analysisConsent.current.hold(),run:async(ops,check)=>{analysisApplying.current=true;try{return await (hostRef.current?.runAnalysis?.(ops,check,all=>flushSync(()=>ctxRef.current.applyDeck(all,ctxRef.current.current)))??false)}finally{analysisApplying.current=false}}})},
+      isPresenting: () => !!(ctxRef.current.slideShow || ctxRef.current.presenter),
       isDirty: () => dirtyRef.current || notesDraftsRef.current.size > 0 || !!customShowDraftRef.current?.changed,
       canContinueAssistant: () => !dirtyRef.current && !editingActiveRef.current && !notesDraftsRef.current.size &&
         !ctxRef.current.masterItems && !effectsInFlight.current && !mouseDownRef.current &&
