@@ -6,7 +6,7 @@
  * setup (paper, margins, orientation, scale) against current row heights and
  * column widths — the same pt math the PDF export uses.
  */
-import type { PageSetupJournalState } from './edit-journal'
+import { resolveDuplicateSource, type PageSetupJournalState } from './edit-journal'
 import { t } from './i18n/locale'
 import type { LazyWorkbookState, UniverRuntime, UniverWorksheet } from './univer-state'
 import { fileToScreen } from './view-transform'
@@ -105,9 +105,9 @@ export function effectivePageBreaks(
   sheetId: string,
 ): { rowBreaks: number[]; colBreaks: number[] } | null {
   const journal = state.editJournal.pageSetup.get(sheetId)
-  const file = state.sheetPageBreaks.get(sheetId)
-  const isAdded = state.editJournal.sheets.added.has(sheetId)
-  if (journal?.rowBreaks === undefined && journal?.colBreaks === undefined && !file && !isAdded) {
+  const sourceId = resolveDuplicateSource(state.editJournal, sheetId)
+  const file = state.sheetPageBreaks.get(sheetId) ?? (sourceId ? state.sheetPageBreaks.get(sourceId) : undefined)
+  if (sourceId && !file && (journal?.rowBreaks === undefined || journal.colBreaks === undefined)) {
     return null
   }
   const ops = state.editJournal.structuralOps.get(sheetId) ?? []

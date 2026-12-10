@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import {
   createEditJournal,
   recordPageSetup,
+  recordSheetDuplicate,
+  recordSheetInsert,
   recordStructuralOp,
 } from '../src/renderer/edit-journal'
 import {
@@ -78,6 +80,28 @@ describe('effectivePageBreaks', () => {
       recordPageSetup(current.editJournal, 'sheet-1', { rowBreaks: [9] })
     })
     expect(effectivePageBreaks(state, 'sheet-1')).toEqual({ rowBreaks: [9], colBreaks: [2] })
+  })
+
+  it('inherits file breaks through copy chains and uses each copy’s own edits', () => {
+    const state = stateWith(current => {
+      current.sheetPageBreaks.set('source', { rowBreaks: [5], colBreaks: [3] })
+      recordSheetDuplicate(current.editJournal, 'copy', 'Copy', 'source')
+      recordSheetDuplicate(current.editJournal, 'archive', 'Archive', 'copy')
+      recordPageSetup(current.editJournal, 'source', { rowBreaks: [] })
+      recordStructuralOp(current.editJournal, 'archive', { kind: 'insert-rows', index: 2, count: 2 })
+    })
+    expect(effectivePageBreaks(state, 'copy')).toEqual({ rowBreaks: [5], colBreaks: [3] })
+    expect(effectivePageBreaks(state, 'archive')).toEqual({ rowBreaks: [7], colBreaks: [3] })
+  })
+
+  it('distinguishes an unindexed source from an unsaved blank sheet', () => {
+    const state = stateWith(current => {
+      recordSheetDuplicate(current.editJournal, 'copy', 'Copy', 'source')
+      recordSheetInsert(current.editJournal, 'new', 'New')
+      recordSheetDuplicate(current.editJournal, 'blank-copy', 'Blank Copy', 'new')
+    })
+    expect(effectivePageBreaks(state, 'copy')).toBeNull()
+    expect(effectivePageBreaks(state, 'blank-copy')).toEqual({ rowBreaks: [], colBreaks: [] })
   })
 
   it('shifts file breaks through structural ops and drops deleted ones', () => {

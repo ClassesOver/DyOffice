@@ -72,7 +72,7 @@ async function fixture(t,{nodeEngine=false,sheetsQueryFetcher,workspaceShell=fal
   },password)
   assert.equal(status,200)
   errors.length=0
-  return { ...f, original, opened, browser, context, page, origin, errors, planner }
+  return { ...f, original, opened, browser, context, page, origin, errors, planner, native }
 }
 
 test('native Sheets keeps the AutoSave override with its original workbook and account',{timeout:120000},async t=>{
@@ -1034,6 +1034,50 @@ test('Web XLSX saves whole-row and whole-column ribbon print areas and reopens e
   await checkPreview('active',inside,outside)
  }
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),f.original)
+})
+
+test('editing print settings on a copied worksheet retains inherited breaks and scopes its print area',{timeout:150000},async t=>{
+ const f=await fixture(t,{nodeEngine:true}),{page}=f
+ const zip=await JSZip.loadAsync(f.original)
+ const part='xl/worksheets/sheet1.xml'
+ const breaks='<rowBreaks count="1" manualBreakCount="1"><brk id="5" max="16383" man="1"/></rowBreaks>'+
+  '<colBreaks count="1" manualBreakCount="1"><brk id="3" max="1048575" man="1"/></colBreaks>'
+ zip.file(part,(await zip.file(part).async('string')).replace(/<drawing [^>]*\/>/,breaks))
+ const {file}=await importFile(f,f.alice.token,await zip.generateAsync({type:'nodebuffer'}),'Page breaks.xlsx')
+ await page.goto(f.origin+'/native-xlsx/?fileId='+file.fileId)
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+ await expect(page.getByRole('tab',{name:'Acceptance',exact:true})).toBeVisible()
+ const copyName="Manager's copy"
+ await page.evaluate(async name=>{
+  const api=window.__genofficeDebug.univerAPI,book=api.getActiveWorkbook(),source=book.getSheetByName('Acceptance')
+  if(!await api.executeCommand('sheet.command.copy-sheet',{unitId:book.getId(),subUnitId:source.getSheetId()}))throw Error('copy failed')
+  const copy=book.getSheets().find(sheet=>sheet.getSheetId()!==source.getSheetId())
+  copy.setName(name)
+  book.setActiveSheet(copy)
+  copy.getRange('F9').activate()
+ },copyName)
+ await page.getByRole('button',{name:'Page Layout',exact:true}).click()
+ await page.getByRole('button',{name:'Breaks',exact:true}).click()
+ await page.getByRole('option',{name:'Insert Page Break',exact:true}).click()
+ await expect(page.locator('.workbook-status')).toContainText(/break inserted/i)
+ await page.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('B2:F9').activate())
+ await page.getByRole('button',{name:'Print Area',exact:true}).click()
+ await page.getByRole('option',{name:'Set Print Area',exact:true}).click()
+ await expect(page.locator('.workbook-status')).toContainText('B2:F9')
+ await page.getByRole('button',{name:/^Save \(/}).click()
+ const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await expect.poll(head,{timeout:30000}).not.toBe(file.revision)
+ const saved=await f.files.readFile(f.alice.token,file.fileId,await head())
+ const inspection=await f.native.inspect(saved)
+ const copy=inspection.sheets.find(sheet=>sheet.name===copyName)
+ assert.equal(copy.printArea,"'Manager''s copy'!$B$2:$F$9")
+ assert.ok(!inspection.sheets.find(sheet=>sheet.name==='Acceptance').printArea)
+ const cell={startRow:0,endRow:0,startColumn:0,endColumn:0}
+ for(const [name,rows,cols] of [['Acceptance',[5],[3]],[copyName,[5,8],[3,5]]]){
+  const range=await f.native.readRange(saved,name,cell)
+  assert.deepEqual(range.rowBreaks,rows)
+  assert.deepEqual(range.colBreaks,cols)
+ }
 })
 
 test('Web XLSX preview and PDF honor saved whole-column, whole-row and cell print areas',{timeout:120000},async t=>{
