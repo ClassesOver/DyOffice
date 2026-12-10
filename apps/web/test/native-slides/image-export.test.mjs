@@ -1683,9 +1683,14 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
   // A temporary outage on one hyperlink read must preserve annotations on every page.
   let temporaryFailures=0
   const unavailable=route=>{temporaryFailures++;return route.fulfill({status:503,body:''})}
+  await expect(page.locator('.thumb')).toHaveCount(3)
   await page.route('**/slides/links',unavailable,{times:1})
   await page.locator('.ribbon-tab-file').click()
-  const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
+  const downloadEvent=page.waitForEvent('download').catch(async error=>{
+    const status=await page.locator('.status-msg').allTextContents()
+    throw new Error('Rotated-link PDF download failed. Editor status: '+status.join(' '),{cause:error})
+  })
+  const [download]=await Promise.all([downloadEvent,page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
   assert.equal(download.suggestedFilename(),title+'.pdf')
   await verify(await readFile(await download.path()))
   assert.equal(temporaryFailures,1)
@@ -2506,7 +2511,8 @@ test('Web presenter plays the current slide while later notes and animations loa
   await audience.keyboard.press('ArrowRight')
   await expect(audience.locator('.ss-white')).toHaveCount(0)
   await expect(label).toHaveText('Slide 1 of 2')
-  await audience.keyboard.press('Escape')
+  // Escape closes the popup on keydown. The popup cannot receive the matching keyup.
+  await Promise.all([audience.waitForEvent('close'),audience.keyboard.down('Escape')])
   await expect(page.locator('.presenter')).toHaveCount(0)
   await page.getByRole('button',{name:'Presenter View',exact:true}).click()
   await expect(page.locator('.pv-notes')).toHaveText('Opening remarks')
