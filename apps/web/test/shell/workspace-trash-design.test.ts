@@ -13,7 +13,7 @@ test('batch purge confirms the filtered selection, keeps conflicts and refreshes
  const writes:string[]=[];let reads=0
  let files=[row,{...row,id:'file-b',name:'report.pdf'},{...row,id:'file-c',name:'notes.pdf'}]
  await mount(async(path:string,method?:string)=>{
-  if(method!=='POST'){reads++;return {files,total:files.length}}
+  if(method!=='POST'){reads++;return {files,total:files.length,totalAll:files.length}}
   writes.push(path)
   if(path.includes('file-a'))throw Object.assign(Error('冲突'),{status:409})
   files=files.filter(file=>file.id!=='file-b')
@@ -39,7 +39,7 @@ test('batch purge stops on an unconfirmed result and requires a reload',async()=
  const writes:string[]=[]
  await mount(async(path:string,method?:string)=>{
   if(method==='POST'){writes.push(path);throw Error('lost response')}
-  return {files:[row,{...row,id:'file-b'}],total:2}
+  return {files:[row,{...row,id:'file-b'}],total:2,totalAll:2}
  })
  await act(async()=>document.querySelector<HTMLInputElement>('[aria-label="全选当前筛选结果"]')!.click())
  await act(async()=>button('批量永久删除').click())
@@ -56,7 +56,7 @@ test('batch purging the last page returns to the previous page and clears the se
   if(method==='POST'){files=files.filter(file=>!path.includes(`/${file.id}/`));return {state:'purged'}}
   const offset=Number(new URL(path,'http://local').searchParams.get('offset'))
   offsets.push(offset)
-  return {files:files.slice(offset,offset+10),total:files.length}
+  return {files:files.slice(offset,offset+10),total:files.length,totalAll:files.length}
  })
  await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="下一页回收站"]')!.click())
  await act(async()=>document.querySelector<HTMLInputElement>('[aria-label="全选当前筛选结果"]')!.click())
@@ -67,7 +67,7 @@ test('batch purging the last page returns to the previous page and clears the se
  expect(button('批量永久删除').disabled).toBe(true)
 })
 test('trash page renders one server page, honest metadata and local search without duplicate modal header',async()=>{
- const paths:string[]=[];await mount(async(path:string)=>{paths.push(path);return {files:[row],total:21}})
+ const paths:string[]=[];await mount(async(path:string)=>{paths.push(path);return {files:[row],total:21,totalAll:21}})
  expect(paths).toEqual(['/api/v1/workspace/files?view=trash&limit=10&offset=0'])
  expect(document.querySelector('.management-list-heading h3')?.textContent).toBe('已删除文件')
  expect(document.querySelector('.workspace-panel-header')).toBeNull()
@@ -88,7 +88,7 @@ test('permanent deletion is confirmed once, uses real purge API and reports defe
   if(method==='POST'){writes++;expect(path).toBe('/api/v1/files/file-a/purge');return {state:'pending'}}
   reads++
   // The workspace list excludes files as soon as their purge starts.
-  return writes?{files:[],total:0}:{files:[row],total:1}
+  return writes?{files:[],total:0,totalAll:0}:{files:[row],total:1,totalAll:1}
  })
  await mount(request);await act(async()=>button('永久删除').click());expect(writes).toBe(0)
  expect(document.body.textContent).toContain('无法恢复')
@@ -99,7 +99,7 @@ test('permanent deletion is confirmed once, uses real purge API and reports defe
 test('unknown purge preserves the row and blocks repeat writes and close until reloading',async()=>{
  let guard:(()=>boolean)|null=null,writes=0
  document.body.innerHTML='<div id="trash"></div>';root=createRoot(document.getElementById('trash')!)
- const request=async(_path:string,method?:string)=>{if(method==='POST'){writes++;throw Error('lost response')}return {files:[row],total:1}}
+ const request=async(_path:string,method?:string)=>{if(method==='POST'){writes++;throw Error('lost response')}return {files:[row],total:1,totalAll:1}}
  await act(async()=>root.render(h(WorkspaceTrash,{request:request as never,presentation:'page',onClose(){},onChanged(){},onCloseGuardChange:value=>{guard=value}})))
  await act(async()=>button('永久删除').click());await act(async()=>button('确认永久删除').click())
  expect(writes).toBe(1);expect(button('永久删除').disabled).toBe(true)
@@ -112,7 +112,7 @@ test('unknown purge preserves the row and blocks repeat writes and close until r
 })
 test('purge 409 explains unfinished work while retaining the row and existing retry semantics',async()=>{
  let writes=0
- await mount(async(_path:string,method?:string)=>{if(method==='POST'){writes++;throw Object.assign(Error('请求无效'),{status:409})}return {files:[row],total:1}})
+ await mount(async(_path:string,method?:string)=>{if(method==='POST'){writes++;throw Object.assign(Error('请求无效'),{status:409})}return {files:[row],total:1,totalAll:1}})
  await act(async()=>button('永久删除').click());await act(async()=>button('确认永久删除').click())
  const alert=document.querySelector('[role="alert"]')?.textContent??''
  expect(alert).toContain('进行中任务或未确认的上传')
@@ -125,7 +125,7 @@ test('purge 409 explains unfinished work while retaining the row and existing re
  await act(async()=>button('永久删除').click());expect(writes).toBe(1)
 })
 test('restore 409 retains the server explanation without a purge-specific upload diagnosis',async()=>{
- await mount(async(_path:string,method?:string)=>{if(method==='POST')throw Object.assign(Error('恢复位置冲突'),{status:409});return {files:[row],total:1}})
+ await mount(async(_path:string,method?:string)=>{if(method==='POST')throw Object.assign(Error('恢复位置冲突'),{status:409});return {files:[row],total:1,totalAll:1}})
  await act(async()=>button('恢复').click())
  expect(document.querySelector('[role="alert"]')?.textContent).toContain('恢复位置冲突')
  expect(document.body.textContent).not.toContain('未确认的上传')
@@ -134,7 +134,7 @@ test('restore 409 retains the server explanation without a purge-specific upload
 for(const action of ['restore','purge'] as const)test(`successful ${action} of the only file on page two returns to an existing page`,async()=>{
  const rows=Array.from({length:11},(_,index)=>({...row,id:`file-${index}`,name:`report-${index}.docx`}))
  let current=rows;const offsets:number[]=[],writes:string[]=[]
- await mount(async(path:string,method?:string)=>{if(method==='POST'){writes.push(path);current=current.filter(file=>file.id!=='file-10');return action==='purge'?{state:'purged'}:undefined}const offset=Number(new URL(path,'http://local').searchParams.get('offset'));offsets.push(offset);return {files:current.slice(offset,offset+10),total:current.length}})
+ await mount(async(path:string,method?:string)=>{if(method==='POST'){writes.push(path);current=current.filter(file=>file.id!=='file-10');return action==='purge'?{state:'purged'}:undefined}const offset=Number(new URL(path,'http://local').searchParams.get('offset'));offsets.push(offset);return {files:current.slice(offset,offset+10),total:current.length,totalAll:current.length}})
  await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="下一页回收站"]')!.click())
  expect(document.querySelector('[data-row-key="file-10"]')).not.toBeNull()
  if(action==='purge')await act(async()=>button('永久删除').click())
@@ -148,7 +148,7 @@ for(const action of ['restore','purge'] as const)test(`successful ${action} of t
 })
 test('an empty server page with a positive total loads a valid page instead of showing an empty recycle bin',async()=>{
  const offsets:number[]=[]
- await mount(async(path:string)=>{const offset=Number(new URL(path,'http://local').searchParams.get('offset'));offsets.push(offset);return offset===0?{files:[row],total:11}:{files:[],total:10}})
+ await mount(async(path:string)=>{const offset=Number(new URL(path,'http://local').searchParams.get('offset'));offsets.push(offset);return offset===0?{files:[row],total:11,totalAll:11}:{files:[],total:10,totalAll:10}})
  await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="下一页回收站"]')!.click())
  expect(offsets).toEqual([0,10,0])
  expect(document.querySelector('[data-row-key="file-a"]')).not.toBeNull()
@@ -158,7 +158,7 @@ test('an empty server page with a positive total loads a valid page instead of s
 
 test('a confirmed restore followed by a page read failure stays confirmed and can be explicitly refreshed',async()=>{
  let written=false,readFails=true,writes=0
- await mount(async(path:string,method?:string)=>{if(method==='POST'){written=true;writes++;return undefined}if(written&&readFails)throw Error('read failed');const offset=Number(new URL(path,'http://local').searchParams.get('offset'));return {files:offset?[{...row,id:'last-file'}]:[row],total:written?10:11}})
+ await mount(async(path:string,method?:string)=>{if(method==='POST'){written=true;writes++;return undefined}if(written&&readFails)throw Error('read failed');const offset=Number(new URL(path,'http://local').searchParams.get('offset'));return {files:offset?[{...row,id:'last-file'}]:[row],total:written?10:11,totalAll:written?10:11}})
  await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="下一页回收站"]')!.click())
  await act(async()=>button('恢复').click())
  expect(document.body.textContent).toContain('已恢复')
@@ -168,7 +168,7 @@ test('a confirmed restore followed by a page read failure stays confirmed and ca
  expect(document.querySelector('[data-row-key="file-a"]')).not.toBeNull();expect(button('恢复').disabled).toBe(false);expect(writes).toBe(1)
 })
 test('a contradictory empty first page with a positive total reports a read error without looping',async()=>{
- const request=vi.fn(async()=>({files:[],total:1}));await mount(request)
+ const request=vi.fn(async()=>({files:[],total:1,totalAll:1}));await mount(request)
  expect(request).toHaveBeenCalledOnce()
  expect(document.body.textContent).toContain('回收站列表已变化，请重新加载核对。')
  expect(document.body.textContent).not.toContain('回收站为空。')
@@ -176,7 +176,7 @@ test('a contradictory empty first page with a positive total reports a read erro
 
 test('shared trash pager keeps the current server page on a failed read and retries the same offset',async()=>{
  let fail=true;const offsets:number[]=[]
- await mount(async(path:string)=>{const offset=Number(new URL(path,'http://local').searchParams.get('offset'));offsets.push(offset);if(offset&&fail)throw Error('page unavailable');return {files:[{...row,id:offset?'page-two':'page-one'}],total:21}})
+ await mount(async(path:string)=>{const offset=Number(new URL(path,'http://local').searchParams.get('offset'));offsets.push(offset);if(offset&&fail)throw Error('page unavailable');return {files:[{...row,id:offset?'page-two':'page-one'}],total:21,totalAll:21}})
  const next=()=>document.querySelector<HTMLButtonElement>('[aria-label="下一页回收站"]')!
  expect(document.querySelector('nav[aria-label="回收站分页"]')).not.toBeNull()
  expect(document.querySelector('.ant-pagination')).toBeNull()
@@ -194,11 +194,11 @@ test('shared trash pager keeps the current server page on a failed read and retr
 
 test('shared trash pager blocks duplicate navigation and dangerous actions while a page is pending',async()=>{
  let release!:(value:unknown)=>void;const offsets:number[]=[]
- await mount(async(path:string)=>{const offset=Number(new URL(path,'http://local').searchParams.get('offset'));offsets.push(offset);if(offset)return new Promise(resolve=>{release=resolve});return {files:[row],total:21}})
+ await mount(async(path:string)=>{const offset=Number(new URL(path,'http://local').searchParams.get('offset'));offsets.push(offset);if(offset)return new Promise(resolve=>{release=resolve});return {files:[row],total:21,totalAll:21}})
  const next=()=>document.querySelector<HTMLButtonElement>('[aria-label="下一页回收站"]')!
  await act(async()=>{next().click();next().click()})
  expect(offsets).toEqual([0,10]);expect(next().disabled).toBe(true)
  expect(button('恢复').disabled).toBe(true);expect(button('永久删除').disabled).toBe(true)
- await act(async()=>release({files:[{...row,id:'two'}],total:21}))
+ await act(async()=>release({files:[{...row,id:'two'}],total:21,totalAll:21}))
  expect(document.querySelector('.settings-list-page-status')?.textContent).toBe('11–20 / 21')
 })

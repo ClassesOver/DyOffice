@@ -2,6 +2,7 @@ import type {HomeApi, RecentEntry, RecentQuery, MoveResult} from '../../../shell
 import type {WorkspaceFile, WorkspaceFileList, WorkspaceFileQuery, WorkspaceFolder, WorkspaceFolderList, WorkspaceStarredGroups, WorkspaceView} from '../../../../packages/web-contracts/src/workspace.ts'
 import type {createPreferencesClient, SettingsRequest} from '../../../../packages/browser-host/src/preferences.ts'
 import {notifyRevealWorkspaceFolder} from '../../../shell/src/renderer/src/file-events.ts'
+import {isWorkspaceFilePage} from './workspace-file-page.ts'
 import {createWebHomeBridge} from './web-home-bridge.ts'
 
 interface Dependencies {
@@ -41,7 +42,7 @@ export function createLocalHomeBridge(deps: Dependencies): HomeApi {
     if (query.ext === 'xlsx') params.set('family', 'spreadsheet')
     else if (query.ext !== undefined) params.set('ext', query.ext)
     const page = await deps.request<WorkspaceFileList>(`/api/v1/workspace/files?${params}`)
-    if (!page || !Array.isArray(page.files) || !Number.isSafeInteger(page.total) || page.total < 0 || !Number.isSafeInteger(page.totalAll) || page.totalAll < page.total || page.files.length > (query.limit ?? 50)) throw new Error('无法读取个人文件列表。')
+    if (!isWorkspaceFilePage(page, query.limit ?? 50)) throw new Error('无法读取个人文件列表。')
     return page
   }
   // FolderListing has no paging contract. Fail visibly above a bounded size rather than silently omit files.

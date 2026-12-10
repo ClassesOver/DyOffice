@@ -8,7 +8,7 @@ test('recycle bin retains failed restoration and prevents duplicate clicks until
  document.body.innerHTML='<div id="trash-test"></div>'
  let writes=0;let finish:(v:unknown)=>void=()=>{};let reject:(error:Error)=>void=()=>{}
  const row={id:'file-a',name:'report.docx',format:'docx',size:12,updatedAt:'2026-01-01',starred:true,folderId:null,lastOpenedAt:null}
- const request=vi.fn(async(_path:string,method?:string)=>method==='POST'?(writes++,new Promise((resolve,fail)=>{finish=resolve;reject=fail})):{files:[row],total:1})
+ const request=vi.fn(async(_path:string,method?:string)=>method==='POST'?(writes++,new Promise((resolve,fail)=>{finish=resolve;reject=fail})):{files:[row],total:1,totalAll:1})
  const root=createRoot(document.querySelector('#trash-test')!)
  root.render(h(WorkspaceTrash,{request:request as never,onClose(){},onChanged(){}}))
  await vi.waitFor(()=>expect(document.body.textContent).toContain('report.docx'),{timeout:3000})
@@ -26,7 +26,7 @@ test('recycle bin retains failed restoration and prevents duplicate clicks until
 test('permanent deletion uses the compact native dialog and cancel never mutates',async()=>{
  const host=document.createElement('div');document.body.append(host)
  const row={id:'file-a',name:'report.docx',format:'docx',size:12,updatedAt:'2026-01-01',starred:false,folderId:null,lastOpenedAt:null}
- const request=vi.fn(async()=>({files:[row],total:1})),root=createRoot(host)
+ const request=vi.fn(async()=>({files:[row],total:1,totalAll:1})),root=createRoot(host)
  try{
   root.render(h(WorkspaceTrash,{request:request as never,presentation:'page',onClose(){},onChanged(){}}))
   await vi.waitFor(()=>expect(host.textContent).toContain('report.docx'))
