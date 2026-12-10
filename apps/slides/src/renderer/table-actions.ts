@@ -90,7 +90,11 @@ export async function onTableRowResize(
   if (updated) ctx.applySlide(ctx.current, updated)
 }
 
-export async function commitCellEdit(ctx: ActionCtx, paragraphs: EditParagraph[]): Promise<boolean> {
+export async function commitCellEdit(
+  ctx: Pick<ActionCtx, 'current' | 'editingCell' | 'applySlide' | 'setEditingCell'>,
+  paragraphs: EditParagraph[],
+  acceptSnapshot: () => boolean = () => true,
+): Promise<boolean> {
   if (!ctx.editingCell) return false
   const updated = await window.slidesApi.editTableCell({
     slideIndex: ctx.current,
@@ -101,7 +105,7 @@ export async function commitCellEdit(ctx: ActionCtx, paragraphs: EditParagraph[]
   })
   if (!updated) return false
   ctx.applySlide(ctx.current, updated)
-  ctx.setEditingCell(active => active === ctx.editingCell ? null : active)
+  if (acceptSnapshot()) ctx.setEditingCell(active => active === ctx.editingCell ? null : active)
   return true
 }
 
@@ -111,6 +115,7 @@ export async function navigateCell(
   getCtx: () => ActionCtx,
   paragraphs: EditParagraph[] | null,
   dir: 1 | -1,
+  acceptSnapshot: () => boolean = () => true,
 ): Promise<void> {
   const ctx = getCtx()
   const { editingCell, slide, current } = ctx
@@ -127,7 +132,7 @@ export async function navigateCell(
     })
     if (!updated) return
     ctx.applySlide(current, updated)
-    if (getCtx().editingCell !== editingCell) return
+    if (getCtx().editingCell !== editingCell || !acceptSnapshot()) return
   }
   const cells = [...tbl.cells].sort((a, b) => a.row - b.row || a.col - b.col)
   const idx = cells.findIndex((c) => c.row === editingCell.row && c.col === editingCell.col)
@@ -147,7 +152,7 @@ export async function navigateCell(
     })
     if (r) {
       ctx.applySlide(current, r.slide)
-      if (getCtx().editingCell !== editingCell) return
+      if (getCtx().editingCell !== editingCell || !acceptSnapshot()) return
       ctx.setSelectedIds([r.sourceId])
       const firstCol = Math.min(...cells.filter((c) => c.row === lastRow).map((c) => c.col))
       ctx.setEditingCell({ sourceId: r.sourceId, row: lastRow + 1, col: firstCol })

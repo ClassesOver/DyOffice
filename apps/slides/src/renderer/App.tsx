@@ -3060,17 +3060,18 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     [],
   )
   const commitCellEdit = useCallback(
-    (paragraphs: EditParagraph[]) => tableActions.commitCellEdit(ctxRef.current, paragraphs),
-    [],
+    (paragraphs: EditParagraph[], acceptSnapshot: () => boolean) =>
+      tableActions.commitCellEdit({current, editingCell, applySlide, setEditingCell}, paragraphs, acceptSnapshot),
+    [current, editingCell, applySlide],
   )
   const navigateCell = useCallback(
-    (paragraphs: EditParagraph[] | null, dir: 1 | -1) =>
-      tableActions.navigateCell(() => ctxRef.current, paragraphs, dir),
+    (paragraphs: EditParagraph[] | null, dir: 1 | -1, acceptSnapshot: () => boolean) =>
+      tableActions.navigateCell(() => ctxRef.current, paragraphs, dir, acceptSnapshot),
     [],
   )
   const nextPlaceholder = useCallback(
-    (paragraphs: EditParagraph[] | null) =>
-      placeholderNav.nextPlaceholder(() => ctxRef.current, paragraphs),
+    (paragraphs: EditParagraph[] | null, acceptSnapshot: () => boolean) =>
+      placeholderNav.nextPlaceholder(() => ctxRef.current, paragraphs, acceptSnapshot),
     [],
   )
 
@@ -3089,7 +3090,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   }, [editing, current, applySlide])
 
   const commitEdit = useCallback(
-    async (paragraphs: EditParagraph[]) => {
+    async (paragraphs: EditParagraph[], acceptSnapshot: () => boolean = () => true) => {
       if (!editing) return false
       if (editing.discardIfEmpty && paragraphsBlank(paragraphs)) return discardEmptyTextBox()
       const updated = await window.slidesApi.editText({
@@ -3103,7 +3104,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       if (!updated) return false
       setSlides((s) => s.map((sl, i) => (i === current ? updated : sl)))
       setDirty(true)
-      if (ctxRef.current.editing === editing) {
+      if (ctxRef.current.editing === editing && acceptSnapshot()) {
         setEditing(null)
         setSelectedIds([editing.sourceId])
       }

@@ -33,15 +33,15 @@ interface Props {
   node: ShapeRenderNode
   /** Viewport scale (RenderSlide.scale) — editing renders in viewport px; divided back out when committing to pt */
   scale: number
-  onCommit: (paragraphs: EditParagraph[]) => CommitResult
+  onCommit: (paragraphs: EditParagraph[], acceptSnapshot: () => boolean) => CommitResult
   onCancel: () => CommitResult
   flushRef?: { current: FlushCanvasEdit | null }
   /** Tab/Shift+Tab (for table cell editing): commit current content and jump to the next/previous cell.
    * paragraphs=null means content unchanged (the host may skip committing and only jump). */
-  onTabNav?: (paragraphs: EditParagraph[] | null, dir: 1 | -1) => CommitResult
+  onTabNav?: (paragraphs: EditParagraph[] | null, dir: 1 | -1, acceptSnapshot: () => boolean) => CommitResult
   /** Ctrl+Enter (PowerPoint for Windows): commit and move to the next placeholder; the host
    * only passes it on non-mac platforms, where Ctrl+Enter falls back to a plain commit. */
-  onNextPlaceholder?: (paragraphs: EditParagraph[] | null) => CommitResult
+  onNextPlaceholder?: (paragraphs: EditParagraph[] | null, acceptSnapshot: () => boolean) => CommitResult
   /** Viewport coordinates of the double-click: select the word there when entering editing; defaults to caret at end */
   caretPoint?: EditCaret
   /** Entered by typing directly on a selected shape: select all, then replace the whole content with that character */
@@ -796,7 +796,7 @@ export function TextEditOverlay({
   }, [node, norm, caretPoint, replaceWith, selectAll])
 
   const pendingCommit = useRef<{ id: string; snapshot: string; receipt: Promise<void | boolean> } | null>(null)
-  const commit = (navigate?: (paragraphs: EditParagraph[] | null) => CommitResult): CommitResult => {
+  const commit = (navigate?: Props['onNextPlaceholder']): CommitResult => {
     savedSel = null
     const div = ref.current
     if (!div) return navigate ? undefined : onCancel()
@@ -804,8 +804,22 @@ export function TextEditOverlay({
     const snapshot = JSON.stringify(paras)
     const pending = pendingCommit.current
     if (pending && pending.id === node.id && pending.snapshot === snapshot) return pending.receipt
-    const changed = snapshot !== initialRef.current
-    const receipt = navigate ? navigate(changed ? paras : null) : changed ? onCommit(paras) : onCancel()
+    const sameTarget = () => ref.current === div && initialNode.current?.id === node.id
+    const acceptSnapshot = () => {
+      if (!sameTarget()) return false
+      initialRef.current = snapshot
+      return JSON.stringify(extractParagraphs(div, norm)) === snapshot
+    }
+    const write = () => {
+      if (navigate && sameTarget()) return navigate(paras, acceptSnapshot)
+      return onCommit(paras, acceptSnapshot)
+    }
+    // A second blur/save may arrive before the previous edit has advanced the
+    // server generation. Send its captured text after the first write settles.
+    let receipt: CommitResult
+    if (pending && pending.id === node.id) receipt = pending.receipt.then(write, write)
+    else if (snapshot !== initialRef.current) receipt = write()
+    else receipt = navigate ? navigate(null, acceptSnapshot) : onCancel()
     if (receipt instanceof Promise) {
       pendingCommit.current = { id: node.id, snapshot, receipt }
       const clear = () => {
@@ -949,7 +963,7 @@ export function TextEditOverlay({
             // Table cells: Tab commits and jumps to the next cell / Shift+Tab previous;
             // block the default focus move (otherwise blur falsely triggers commit-and-exit)
             e.preventDefault()
-            commit(paragraphs => onTabNav(paragraphs, e.shiftKey ? -1 : 1))
+            commit((paragraphs, acceptSnapshot) => onTabNav(paragraphs, e.shiftKey ? -1 : 1, acceptSnapshot))
           } else if (e.key === 'Tab') {
             // Multi-level lists: Tab/⇧Tab adjust the caret paragraph's indent level (lvl written on commit;
             // editing only shows a marginLeft visual hint, real indentation is laid out by the canvas per master styles)

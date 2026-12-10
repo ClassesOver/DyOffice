@@ -30,6 +30,7 @@ export function nextPlaceholderId(nodes: RenderNode[], currentId: string): strin
 export async function nextPlaceholder(
   getCtx: () => ActionCtx,
   paragraphs: EditParagraph[] | null,
+  acceptSnapshot: () => boolean = () => true,
 ): Promise<void> {
   const ctx = getCtx()
   const { editing, slide, current } = ctx
@@ -51,7 +52,7 @@ export async function nextPlaceholder(
     if (!updated) return
     ctx.applySlide(current, updated)
   }
-  if (getCtx().editing !== editing) return
+  if (getCtx().editing !== editing || !acceptSnapshot()) return
   const next = nextPlaceholderId(slide.nodes, editing.groupId ?? editing.sourceId)
   if (next) {
     ctx.setSelectedIds([next])
@@ -60,7 +61,7 @@ export async function nextPlaceholder(
   }
   const r = await window.slidesApi.addBlankSlide({ sourceIndex: current, fitWidthPx: FIT_WIDTH })
   if (!r) {
-    if (getCtx().editing === editing) {
+    if (getCtx().editing === editing && acceptSnapshot()) {
       ctx.setEditing(null)
       ctx.setSelectedIds([editing.sourceId])
     }
@@ -72,7 +73,7 @@ export async function nextPlaceholder(
   ctx.setSlides((slides) => mergeSlideUpdate(slides, r))
   ctx.setDirty(true)
   const active = getCtx()
-  if (active.editing !== editing) {
+  if (active.editing !== editing || !acceptSnapshot()) {
     // The user may now be editing a later slide whose index shifted on insertion.
     const newIndex = (index: number) => r.order.indexOf(active.slides[index]?.partPath ?? '')
     const currentIndex = newIndex(active.current)

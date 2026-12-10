@@ -119,13 +119,16 @@ export function MasterView({ initialItems, onClose }: Props) {
   )
 
   const commitEdit = useCallback(
-    async (paragraphs: EditParagraph[]) => {
-      if (!editing) return
-      applyCurrent(
-        await window.slidesApi.masterEditText({ sourceId: editing.sourceId, paragraphs }),
-      )
-      setEditing(null)
-      setSelectedIds([editing.sourceId])
+    async (paragraphs: EditParagraph[], acceptSnapshot: () => boolean) => {
+      if (!editing) return false
+      const updated = await window.slidesApi.masterEditText({ sourceId: editing.sourceId, paragraphs })
+      if (!updated) return false
+      applyCurrent(updated)
+      if (acceptSnapshot()) {
+        setEditing(null)
+        setSelectedIds([editing.sourceId])
+      }
+      return true
     },
     [editing, applyCurrent],
   )

@@ -1728,6 +1728,49 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
+test('typing in a text box while its F2 commit is pending survives save',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const original=await readFile(deckFixture)
+  const {file}=await importFile(f,f.alice.token,original,'Pending text.pptx')
+  await openDeck(f,file.fileId,'light')
+  const [slide]=await page.evaluate(()=>window.slidesApi.getRenderSlides())
+  const {box}=slide.nodes.find(node=>node.text?.lines.some(line=>line.runs.some(run=>run.text.includes('Acceptance'))))
+  const stage=await page.locator('.stage-rel').boundingBox()
+  await page.mouse.dblclick(stage.x+stage.width*(box.x+box.w/2)/slide.widthPx,
+    stage.y+stage.height*(box.y+box.h/2)/slide.heightPx)
+  const editor=page.locator('.slide-text-editor')
+  await expect(editor).toBeFocused()
+  await editor.press('Control+End')
+  await page.keyboard.insertText(' first')
+  let release,pending=false
+  const hold=new Promise(resolve=>{release=resolve})
+  await page.route('**/slides/slide',async route=>{
+    const response=await route.fetch()
+    pending=true
+    await hold
+    await route.fulfill({response})
+  },{times:1})
+  t.after(()=>release())
+  await editor.press('F2')
+  await expect.poll(()=>pending).toBe(true)
+  await page.keyboard.insertText(' second')
+  await expect(editor).toContainText(' first second')
+  const received=page.waitForResponse(response=>response.url().endsWith('/slides/slide'))
+  release()
+  await received
+  await editor.press('End',{timeout:5000})
+  await page.keyboard.insertText(' third')
+  await expect(editor).toContainText(' first second third')
+  await page.locator('.notes-pane textarea').click()
+  await page.keyboard.press('Control+s')
+  const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  await expect.poll(revision,{timeout:20000}).not.toBe(file.revision)
+  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+  const xml=await saved.file('ppt/slides/slide1.xml').async('string')
+  assert.ok(xml.replace(/<[^>]*>/g,'').includes(' first second third'))
+})
+
 test('Tab from a modified final table cell respects a subsequent text box selection',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light'})
