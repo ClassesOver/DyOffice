@@ -13,12 +13,15 @@
  */
 import { CellValueType, ICommandService, RANGE_TYPE } from '@univerjs/core'
 import type { ICellData, IRange, Nullable } from '@univerjs/core'
-import { AddWorksheetMergeCommand, InsertSheetCommand, SetColHiddenCommand, SetRowHiddenCommand, SetTabColorCommand } from '@univerjs/sheets'
+import {
+  AddWorksheetMergeCommand, InsertSheetCommand, SetColHiddenCommand, SetFrozenCommand,
+  SetRowHiddenCommand, SetTabColorCommand, ToggleGridlinesCommand,
+} from '@univerjs/sheets'
 import type { ISetColWidthCommandParams } from '@univerjs/sheets'
 import type { WorkbookFile } from '../shared/desktop-api'
 import { t } from './i18n/locale'
 import type { LazyWorkbookState, UniverRuntime } from './univer-state'
-import { characterWidthToPixels, toUniverStyle, workbookStructureLocked } from './univer-sync'
+import { characterWidthToPixels, toUniverFreeze, toUniverStyle, workbookStructureLocked } from './univer-sync'
 
 /// Stay under the Web native reader's 20k-cell limit with protocol headroom.
 const READ_CHUNK_CELLS = 16_000
@@ -233,14 +236,15 @@ export async function mergeSourcesIntoCurrent(
         sheetNames.push(name)
         const sheetId = `merge-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e9).toString(36)}`
         const activeSheet = workbook.getActiveSheet()
+        const { freeze } = toUniverFreeze(sheetMeta.freeze)
         const inserted = commandService.syncExecuteCommand(InsertSheetCommand.id, {
           unitId,
           index: workbook.getSheets().length,
           sheet: {
             id: sheetId,
             name,
-            rowCount: Math.max(1000, imported.rowCount + 100),
-            columnCount: Math.max(26, imported.columnCount + 5),
+            rowCount: Math.max(1000, imported.rowCount + 100, (freeze?.ySplit ?? 0) + 1),
+            columnCount: Math.max(26, imported.columnCount + 5, (freeze?.xSplit ?? 0) + 1),
           },
         })
         if (!inserted) throw new Error(t('appMergeWorkbooksInsertFailed', { sheet: name }))
@@ -248,6 +252,12 @@ export async function mergeSourcesIntoCurrent(
         // view so the editor and canvas do not lay out the import as it lands.
         if (workbook.getActiveSheet().getSheetId() === sheetId) {
           workbook.setActiveSheet(activeSheet)
+        }
+        if (freeze) {
+          await commandService.executeCommand(SetFrozenCommand.id, { unitId, subUnitId: sheetId, ...freeze })
+        }
+        if (sheetMeta.showGridLines === false) {
+          await commandService.executeCommand(ToggleGridlinesCommand.id, { unitId, subUnitId: sheetId, showGridlines: 0 })
         }
         if (sheetMeta.tabColor) {
           await commandService.executeCommand(SetTabColorCommand.id, {
