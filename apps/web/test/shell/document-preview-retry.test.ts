@@ -264,3 +264,22 @@ test('a merged title spans unstored worksheet rows within the visible preview wi
  expect(rows[4].querySelectorAll('td')[2].textContent).toBe('12')
  expect(rows[5].querySelectorAll('td')[3].rowSpan).toBe(195)
 })
+
+test('Word preview resolves paragraph alignment and table order in bidirectional documents',async()=>{
+ const zip=new JSZip()
+ const paragraph=(props:string,text:string)=>`<w:p><w:pPr>${props}</w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`
+ const cells=['ألف','Revenue 2026'].map(text=>'<w:tc>'+paragraph('',text)+'</w:tc>').join('')
+ zip.file('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+
+  paragraph('<w:bidi/><w:jc w:val="left"/>','2026 إجمالي')+paragraph('<w:bidi/><w:jc w:val="end"/>','المبيعات')+
+  paragraph('<w:bidi w:val="0"/><w:jc w:val="right"/>','Revenue')+
+  paragraph('<w:jc w:val="distribute"/>','分散对齐')+
+  '<w:tbl><w:tblPr><w:bidiVisual/></w:tblPr><w:tr>'+cells+'</w:tr></w:tbl></w:body></w:document>')
+ vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
+ await mount(async()=>metadata(),undefined,'docx')
+ await vi.waitFor(()=>expect(host.querySelector('article table')).not.toBeNull())
+ const paragraphs=[...host.querySelectorAll<HTMLParagraphElement>('article > p')]
+ expect(paragraphs.map(p=>[p.dir,p.style.textAlign])).toEqual([['rtl','right'],['rtl','left'],['ltr','right'],['auto','justify']])
+ expect(paragraphs[3].style.textAlignLast).toBe('justify')
+ expect(host.querySelector('article table')?.getAttribute('dir')).toBe('rtl')
+ expect([...host.querySelectorAll<HTMLParagraphElement>('td p')].map(p=>p.dir)).toEqual(['auto','auto'])
+})

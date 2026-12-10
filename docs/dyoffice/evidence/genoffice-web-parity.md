@@ -304,7 +304,7 @@ Chromium 从 Excel 标签页的“下载已保存文件”取得 CSV 和 XLSM。
 
 Word 只读预览保留 DOCX 中正文与注音的关联。Chromium 实测“银行”的拼音“yín háng”位于汉字上方，并保留中文语言标记。组件回归还核对了“東京”的两段日文读音和注音中的隐藏文字。[注音布局回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
 
-Word 只读预览按正文文字的直接格式显示上下标。Chromium 打开含 H₂O 和 cm³ 的 DOCX，核对数字 2 位于下标、数字 3 位于上标，并测量两者的垂直位置。同一文件里的作废报价显示单删除线，上标数字 3 保留双删除线，修订中已删除的旧估算不会出现在正文。Chromium 检查实际文字装饰，组件回归覆盖 Transitional、Strict 和显式关闭删除线。Word 只读预览也保留表格跨行、跨列关系。Chromium 从 DOCX 打开跨两行两列的 Q4 total 单元格，核对 HTML 跨度，并测量右侧 Budget 和 Actual 单元格的左边缘一致。组件回归另覆盖旧式横向合并、行首尾空列、修订内的行及嵌套表格。[浏览器布局回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [表格结构回归](../../../apps/web/test/shell/document-preview-retry.test.ts)
+Word 只读预览按正文文字的直接格式显示上下标。Chromium 打开含 H₂O 和 cm³ 的 DOCX，核对数字 2 位于下标、数字 3 位于上标，并测量两者的垂直位置。同一文件里的作废报价显示单删除线，上标数字 3 保留双删除线，修订中已删除的旧估算不会出现在正文。Chromium 检查实际文字装饰，组件回归覆盖 Transitional、Strict 和显式关闭删除线。Word 只读预览也保留表格跨行、跨列关系。Chromium 从 DOCX 打开跨两行两列的 Q4 total 单元格，核对 HTML 跨度，并测量从右向左排列表格时，Q4 total 位于右侧，左侧 Budget 和 الفعلي 两行仍对齐。英文和阿拉伯文单元格分别按各自文字方向显示。对于显式从右向左的段落，Chromium 核对了以数字开头的“2026 إجمالي”采用从右向左的方向，起始对齐落在右侧。组件回归另覆盖旧式横向合并、行首尾空列、修订内的行及嵌套表格。[浏览器布局回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [表格结构回归](../../../apps/web/test/shell/document-preview-retry.test.ts)
 
 未启用原生 Word 编辑器时，Chromium 打开带修订和表格的 DOCX，预览中可见新增段落及单元格文字，已删除的旧值未出现。下载链接指向所打开的修订，原件字节一致。组件回归另覆盖两种 OOXML 命名空间、自定义正文部件路径、移入和移出文字、直接隐藏的文字及已删除表格行。[工作区浏览器回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [正文与修订用例](../../../apps/web/test/shell/document-preview-retry.test.ts)
 

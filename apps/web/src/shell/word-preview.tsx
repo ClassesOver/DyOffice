@@ -1,4 +1,5 @@
 import {Fragment,type ReactNode} from 'react'
+import {JC_ALIGN} from '../../../../packages/docx-engine/src/paragraph-alignment'
 
 const wordNamespaces=['http://schemas.openxmlformats.org/wordprocessingml/2006/main','http://purl.oclc.org/ooxml/wordprocessingml/main']
 const containers=new Set(['body','ins','moveTo','sdtContent','customXml','smartTag','hyperlink','fldSimple','rubyBase'])
@@ -64,7 +65,8 @@ export function wordPreview(document:Document|null){
    rows.push({before,after,cells:visible})
    previous=active
   }
-  return <table style={{borderCollapse:'collapse'}}><tbody>{rows.map((row,i)=><tr key={i}>
+  const rtl=enabled(child(child(node,'tblPr'),'bidiVisual'))
+  return <table dir={rtl?'rtl':'ltr'} style={{borderCollapse:'collapse'}}><tbody>{rows.map((row,i)=><tr key={i}>
    {row.before>0&&<td colSpan={row.before} aria-hidden="true"/>}
    {row.cells.map((cell,j)=><td key={j} colSpan={cell.colSpan} rowSpan={cell.rowSpan} style={{border:'1px solid var(--border)',padding:'0 8px',verticalAlign:'top'}}>
     {Array.from(cell.node.children,(el,k)=><Fragment key={k}>{render(el,depth+3)}</Fragment>)}
@@ -90,7 +92,14 @@ export function wordPreview(document:Document|null){
     const lang=child(child(node,'rubyPr'),'lid')?.getAttributeNS(ns,'val')??undefined
     return <ruby>{text}<rt lang={lang}>{Array.from(annotation.children,(el,i)=><Fragment key={i}>{render(el,depth+2)}</Fragment>)}</rt></ruby>
    }
-   case 'p':return <p style={{minHeight:'1em',whiteSpace:'pre-wrap'}}>{children()}</p>
+   case 'p':{
+    const props=child(node,'pPr'),bidi=child(props,'bidi')
+    const dir=bidi?(enabled(bidi)?'rtl':'ltr'):'auto'
+    const jc=child(props,'jc')?.getAttributeNS(ns,'val')??''
+    let align=Object.hasOwn(JC_ALIGN,jc)?JC_ALIGN[jc]:undefined
+    if(dir==='rtl'&&(align==='left'||align==='right'))align=align==='left'?'right':'left'
+    return <p dir={dir} style={{minHeight:'1em',whiteSpace:'pre-wrap',textAlign:align==='distribute'?'justify':align,textAlignLast:align==='distribute'?'justify':undefined}}>{children()}</p>
+   }
    case 'tbl':return table(node,depth)
    case 'r':{
     const props=child(node,'rPr')
