@@ -123,9 +123,11 @@ export async function pasteHtmlWithRemoteImages(
       remaining -= picture.dataUrl.length
       const declaredWidth = Number(img.getAttribute('width'))
       const declaredHeight = Number(img.getAttribute('height'))
-      const width = Number.isFinite(declaredWidth) && declaredWidth > 0 ? declaredWidth : picture.width
-      const height = Number.isFinite(declaredHeight) && declaredHeight > 0
-        ? declaredHeight : picture.height * width / picture.width
+      const hasWidth = Number.isFinite(declaredWidth) && declaredWidth > 0
+      const hasHeight = Number.isFinite(declaredHeight) && declaredHeight > 0
+      const aspectRatio = picture.width / picture.height
+      const width = hasWidth ? declaredWidth : hasHeight ? declaredHeight * aspectRatio : picture.width
+      const height = hasHeight ? declaredHeight : width / aspectRatio
       const scale = Math.min(1, MAX_IMAGE_WIDTH_PX / width)
       img.removeAttribute('srcset')
       img.setAttribute('src', picture.dataUrl)

@@ -121,7 +121,8 @@ async function testLocalPictures(t,method){
   await page.keyboard.press('ControlOrMeta+End')
   await editor.evaluate((node,{urls,mixed})=>{
    const clipboardData=new DataTransfer()
-   const pictures=urls.map(src=>'<img src="'+src+'">').join('')
+   const sizes=['height="20"','','width="40"','width="24" height="12"']
+   const pictures=urls.map((src,i)=>'<img src="'+src+'" '+(mixed?sizes[i]:'')+'>').join('')
    clipboardData.setData('text/html',mixed
     ? '<p><strong>Before the pictures</strong></p>'+pictures+'<p>After the pictures</p>'
     : pictures)
@@ -256,6 +257,8 @@ async function testLocalPictures(t,method){
  }
  if(method==='mixed-paste'){
   const xml=await doc.file('word/document.xml').async('string')
+  const sizes=[...xml.matchAll(/<wp:extent\b[^>]* cx="(\d+)" cy="(\d+)"/g)].map(match=>[Number(match[1])/9525,Number(match[2])/9525])
+  assert.deepEqual(sizes,[[30,20],[40,30],[24,12]])
   const before=xml.indexOf('Before the pictures')
   assert.match(xml.slice(xml.lastIndexOf('<w:p',before),before),/<w:b\b[^>]*\/>/)
   assert.match(xml.slice(before),/Before the pictures[^]*<w:drawing>[^]*After the pictures/)
@@ -264,6 +267,10 @@ async function testLocalPictures(t,method){
  }
  await page.reload()
  await expect(images).toHaveCount(3,{timeout:18000})
+ if(method==='mixed-paste'){
+  const reopened=await images.evaluateAll(nodes=>nodes.map(img=>[img.width,img.height]))
+  assert.deepEqual(reopened,[[30,20],[40,30],[24,12]])
+ }
  if(method==='file-paste'){
   const xml=await doc.file('word/document.xml').async('string')
   assert.doesNotMatch(xml,/ReplacePictures/)
