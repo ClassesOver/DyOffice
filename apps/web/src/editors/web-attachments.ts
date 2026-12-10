@@ -1,6 +1,7 @@
 import { decodeTextBytes } from '../../../../packages/file-parse/src/decode-text'
 import { TEXT_ATTACHMENT_EXTENSIONS } from '../../../../packages/file-parse/src/text-extensions'
 import { SPREADSHEET_ATTACHMENT_EXTS } from '../../../sheets/src/shared/attachment-formats'
+import { pickLocalFiles } from './pick-local-files'
 
 const MAX_BYTES=50*1024*1024
 const MAX_IMAGE_BYTES=5*1024*1024
@@ -77,13 +78,10 @@ export function createWebAttachments(request:Request,format?:string){
  }
  const addFiles=(files:readonly File[],source?:'clipboard')=>collect(files,file=>register(file,source))
  const addAttachmentPaths=(paths:readonly string[])=>collect(paths,path=>path)
- function pickAttachments():Promise<AddResult>{
-  return new Promise(resolve=>{
-   const input=document.createElement('input');input.type='file';input.multiple=true;input.accept=[...SUPPORTED].map(ext=>'.'+ext).join(',');input.hidden=true
-   const finish=async()=>{input.remove();resolve(await addFiles([...(input.files??[])]))}
-   input.addEventListener('change',()=>void finish(),{once:true});input.addEventListener('cancel',()=>{input.remove();resolve({accepted:[],rejected:[]})},{once:true})
-   document.body.append(input);input.click()
-  })
+ async function pickAttachments():Promise<AddResult>{
+  if(lifetime.signal.aborted)return {accepted:[],rejected:[]}
+  const accept=[...SUPPORTED].map(ext=>'.'+ext).join(',')
+  return addFiles(await pickLocalFiles(accept,lifetime.signal,true))
  }
  async function readAttachment(path:string,offset=0,maxChars=24_000){
   try{const attachment=await pending.get(path);if(!attachment)throw new Error('Attachment is no longer available.')

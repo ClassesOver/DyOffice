@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {JSDOM} from 'jsdom'
 import {createWebAttachments} from '../../src/editors/web-attachments.ts'
 
 test('Web attachments parse text through GenOffice and provide the same paged read contract',async()=>{
@@ -181,4 +182,40 @@ test('assistant paste gives clipboard bitmaps unique names while preserving name
  assert.equal((await client.addFiles([drop])).accepted[0].name,'image.png')
  assert.equal((await client.readAttachmentImage(path)).base64,'AQ==')
  assert.equal((await client.readAttachmentImage(sharedPanel.accepted[0].path)).base64,'Ag==')
+})
+
+test('closing the assistant settles its open picker and ignores a late file selection',async t=>{
+ const dom=new JSDOM('')
+ const previous=globalThis.document
+ globalThis.document=dom.window.document
+ t.after(()=>{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;dom.window.close()})
+ const uploads=[]
+ const client=createWebAttachments(async(_path,_method,file)=>{
+  uploads.push(file.name)
+  return {ok:true,kind:'text',text:await file.text()}
+ })
+ const pick=()=>document.querySelector('input[type=file]')
+ const select=(input,names)=>{
+  Object.defineProperty(input,'files',{value:names.map(name=>new File([name],name))})
+  input.dispatchEvent(new dom.window.Event('change'))
+ }
+ const selection=client.pickAttachments()
+ assert.equal(pick().multiple,true)
+ assert.match(pick().accept,/\.xlsx\b/)
+ select(pick(),['first.txt','second.txt'])
+ assert.deepEqual((await selection).accepted.map(file=>file.name),['first.txt','second.txt'])
+ assert.equal(pick(),null)
+
+ const cancelled=client.pickAttachments()
+ pick().dispatchEvent(new dom.window.Event('cancel'))
+ assert.deepEqual(await cancelled,{accepted:[],rejected:[]})
+
+ const pending=client.pickAttachments(),oldInput=pick()
+ client.dispose()
+ assert.equal(pick(),null)
+ assert.deepEqual(await pending,{accepted:[],rejected:[]})
+ select(oldInput,['late.txt'])
+ assert.deepEqual(await client.pickAttachments(),{accepted:[],rejected:[]})
+ assert.equal(pick(),null)
+ assert.deepEqual(uploads,['first.txt','second.txt'])
 })
