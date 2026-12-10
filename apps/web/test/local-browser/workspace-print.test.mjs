@@ -1545,6 +1545,23 @@ test('workspace file menus and shortcuts target the active native editor',{skip:
   await tab.focus()
   await expect(tab).toBeFocused()
   if(document.format==='docx'||document.format==='pptx'){
+   const find=frame(document).locator('.find-panel input:visible').first()
+   await page.keyboard.press('ControlOrMeta+f')
+   await expect(find,document.name).toBeFocused()
+   if(document.format==='docx'){
+    await find.fill('A filler 18')
+    await expect(frame(document).locator('.find-count')).toHaveText('1/1')
+   }else{
+    await find.fill('Acceptance title')
+    await find.press('Enter')
+    const position=frame(document).locator('.find-panel-status')
+    await expect(position).toHaveText('1 of 2')
+    await find.press('Enter')
+    await expect(position).toHaveText('2 of 2')
+   }
+   await find.press('Escape')
+   await expect(find).toHaveCount(0)
+   await tab.focus()
    const zoom=frame(document).locator('.zoom-value:visible')
    await page.keyboard.press('ControlOrMeta+0')
    await expect(zoom).toHaveText('100%')

@@ -48,9 +48,9 @@ export function DocumentFrame({file,registerGuard,registerSleepGuard,sessionActi
    const key=event.key.toLowerCase()
    const editor=frame.current?.contentWindow
    if(!editor)return
-   // Let the native PDF viewer handle Find and its own zoom steps, including
-   // fit-to-width. Only consume the tab-bar shortcut when the viewer accepts it.
-   if(file.format==='pdf'&&(event.key==='+'||(!event.shiftKey&&['f','=','-','0'].includes(key)))){
+   const find=key==='f'&&!event.shiftKey&&file.format!=='xlsx'
+   const pdfZoom=file.format==='pdf'&&(event.key==='+'||(!event.shiftKey&&['=','-','0'].includes(key)))
+   if(find||pdfZoom){
     const forwarded=new KeyboardEvent('keydown',{key:event.key,code:event.code,ctrlKey:event.ctrlKey,
      metaKey:event.metaKey,shiftKey:event.shiftKey,repeat:event.repeat,cancelable:true})
     if(!editor.dispatchEvent(forwarded))event.preventDefault()
