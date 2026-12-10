@@ -1728,6 +1728,40 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
+test('PowerPoint PDF links cover text rotated within a vertical text frame',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+  const deck=new PptxGenJS(),slide=deck.addSlide()
+  const labels=['Clockwise','Counterclockwise']
+  for(const [i,label] of labels.entries()){
+    slide.addText([{text:label,options:{hyperlink:{url:'https://example.com/'+label}}}],
+      {x:1+i*4,y:1,w:2,h:4,vert:i?'vert270':'vert',fontSize:20,fontFace:'Arial'})
+  }
+  const {file}=await importFile(f,f.alice.token,await deck.write({outputType:'nodebuffer'}),'Vertical links.pptx')
+  await openDeck(f,file.fileId,'light',1)
+  await page.locator('.ribbon-tab-file').click()
+  const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const task=getDocument({data:Uint8Array.from(await readFile(await download.path()))})
+  try{
+    const first=await (await task.promise).getPage(1)
+    const links=await first.getAnnotations(),{items}=await first.getTextContent()
+    for(const label of labels){
+      const text=items.find(item=>item.str===label)
+      assert.ok(text,label+' must be selectable')
+      const [,b,c,,x,y]=text.transform
+      assert.ok(Math.abs(b)>1 && Math.abs(c)>1,label+' must be vertical')
+      const inkX=x+c/3
+      for(const fraction of [0.15,0.85]){
+        const inkY=y+Math.sign(b)*text.width*fraction
+        assert.ok(links.some(({url,rect:[left,bottom,right,top]})=>url==='https://example.com/'+label &&
+          inkX>=left-1 && inkX<=right+1 && inkY>=bottom-1 && inkY<=top+1),label+' hyperlink misses the text')
+      }
+    }
+  }finally{await task.destroy()}
+})
+
 test('PPTX downloads a PDF and pastes system clipboard text in the Web editor',{timeout:120000},async t=>{
   const f=await fixture(t),{page,origin}=f
   const archive=await JSZip.loadAsync(await readFile(deckFixture))

@@ -29,6 +29,23 @@ it('prefers a run link in readable text inside a rotated and mirrored group', ()
   expect(hitShowLink([group], { x: 162, y: 265 }, links, runs, new Map())).toEqual(shapeLink)
 })
 
+it('follows a vertical run only along the painted word', () => {
+  const text = {
+    type: 'text', sourceId: 'text', box: { x: 0, y: 0, w: 120, h: 160, rotationDeg: 0 },
+    text: {
+      vert: 'vert', insets: { l: 8, t: 8, r: 8, b: 8 },
+      lines: [{ top: 0, height: 20, runs: [{
+        srcRunIdx: 0, text: 'Vertical', x: 60, baselineY: 38, widthPx: 80, rotate90: true,
+        fontSizePx: 20, fontFamily: 'Arial', color: '#000000',
+      }] }],
+    },
+  } as unknown as RenderNode
+  const links = new Map([['text', shapeLink]])
+  const runs = new Map([['text:0:0', runLink]])
+  expect(hitShowLink([text], { x: 58, y: 90 }, links, runs, new Map())).toEqual(runLink)
+  expect(hitShowLink([text], { x: 90, y: 18 }, links, runs, new Map())).toEqual(shapeLink)
+})
+
 it('matches the visible portion of a linked paragraph during a wipe', () => {
   const text = {
     type: 'text',

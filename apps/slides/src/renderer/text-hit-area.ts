@@ -1,4 +1,14 @@
-import type { ShapeRenderNode } from '@genoffice/pptx-render'
+import type { GlyphRun, RenderTextLayout, ShapeRenderNode, TextLine } from '@genoffice/pptx-render'
+import { glyphToDraw } from './konva-adapter'
+
+/** Link bounds relative to the text content origin, before the shape transform. */
+export function textRunLinkBounds(text: RenderTextLayout, line: TextLine, run: GlyphRun) {
+  if (!text.vert) return { x: run.x, y: line.top, w: run.widthPx, h: line.height }
+  const { x, y, fontSize, rotation } = glyphToDraw(run)
+  if (rotation === 90) return { x: x - fontSize, y, w: fontSize, h: run.widthPx }
+  if (rotation === -90) return { x, y: y - run.widthPx, w: fontSize, h: run.widthPx }
+  return { x, y, w: run.widthPx, h: fontSize }
+}
 
 /** Text frames need a full-box hit target because their glyph runs do not cover spacing/insets. */
 export function needsTextFrameHitArea(shape: ShapeRenderNode): boolean {

@@ -12,6 +12,10 @@
 
 ## 四格式核心保存与重开复验
 
+### PowerPoint 竖排文字的 PDF 超链接
+
+Chromium 打开含顺时针和逆时针竖排超链接的 PPTX，从文件菜单下载 PDF。修复前，顺时针文字可以选中，但对应链接未覆盖文字。修复后的 Vite 生产构建中，PDF 解析器能提取两个方向的文字，并在每个词靠近两端的位置找到指向正确网址的链接注释。放映点击另通过单元测试验证，点击竖排文字会跟随文字链接，点击同一形状的空白处会跟随形状链接。[PDF 下载回归](../../../apps/web/test/native-slides/image-export.test.mjs) [放映点击回归](../../../apps/slides/tests/show-link-hit-test.test.ts)
+
 ### Excel 候选 `4b16a2041` 的生产构建复验
 
 从同一提交构建 Excel 前端和 Node 网关，使用 Chromium 151.0.7922.34、PostgreSQL 16.16 与 Node 26.14.0。前端使用仓库默认的 Vite 生产配置，产物的 `.vite/manifest.json` SHA-256 为 `798de64b63d06fdb697336d2574372941014dd2eab67c29f35e2e699afd965b1`。在 3.8 GiB 内存的宿主上，构建进程使用 `NODE_OPTIONS="--max-old-space-size=2220 --max-semi-space-size=4"`、`MALLOC_ARENA_MAX=2`、`MALLOC_TRIM_THRESHOLD_=32768`、`GOMEMLIMIT=180MiB` 和 `GOMAXPROCS=1`。

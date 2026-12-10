@@ -5,6 +5,7 @@
  */
 import { Transform } from 'konva/lib/Util'
 import { boxPivotProps } from './konva-adapter'
+import { textRunLinkBounds } from './text-hit-area'
 import type { RenderNode, RenderSlide } from '@genoffice/pptx-render'
 import type { ExportPdfLink, LinkTargetOp } from '../shared/ipc'
 import { safeExternalUrl } from '@genoffice/electron-utils/safe-external-url'
@@ -80,15 +81,8 @@ export function collectSlideLinkRects(
           if (run.srcRunIdx == null) continue
           const link = runLinks.get(`${node.sourceId}:${para}:${run.srcRunIdx}`)
           if (!link) continue
-          const rect = clipRect(
-            {
-              x: text.insets.l + run.x,
-              y: text.insets.t + line.top,
-              w: run.widthPx,
-              h: line.height,
-            },
-            local,
-          )
+          const bounds = textRunLinkBounds(text, line, run)
+          const rect = clipRect({ ...bounds, x: text.insets.l + bounds.x, y: text.insets.t + bounds.y }, local)
           if (!rect) continue
           // The renderer counter-flips text so it remains readable in mirrored shapes/groups.
           if (mirroredX) rect.x = box.w - rect.x - rect.w
