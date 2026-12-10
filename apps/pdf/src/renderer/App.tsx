@@ -1830,8 +1830,9 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
           return next
         })
         setOrder((prev) => {
-          if (!prev) return null
-          const mapped = prev.flatMap((o) => {
+          // Undo can restore the original order while the save is writing a reordered file.
+          const liveOrder = prev ?? [...remap.keys()].sort((a, b) => a - b)
+          const mapped = liveOrder.flatMap((o) => {
             const ni = remap.get(o)
             return ni === undefined ? [] : [ni]
           })

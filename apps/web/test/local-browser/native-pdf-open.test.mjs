@@ -857,6 +857,7 @@ test('native Web PDF autosaves after a manual save and follows live workspace pr
  await f.preferences.update(f.alice.token,{language:'en',autoSave:true,showAssistant:false})
  const pdf=await PDFDocument.create()
  pdf.addPage([240,300]).drawText('Review original')
+ pdf.addPage([360,400]).drawText('Review appendix')
  const original=Buffer.from(await pdf.save())
  const {file}=await importFile(f,f.alice.token,original,'Autosave review.pdf')
  app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
@@ -929,25 +930,37 @@ test('native Web PDF autosaves after a manual save and follows live workspace pr
  // Reverse a rotation after the server commits but before the editor receives the receipt.
  await f.preferences.update(f.alice.token,{autoSave:false})
  await rotate()
- let releaseReceipt
- const heldReceipt=new Promise(resolve=>{releaseReceipt=resolve})
- await page.route(`**/api/v1/files/${file.fileId}/commits`,async route=>{
-  const response=await route.fetch()
-  await heldReceipt
-  await route.fulfill({response})
- },{times:1})
- let rotatedRevision
- try{
-  await page.keyboard.press('ControlOrMeta+s')
-  await expect.poll(head,{timeout:12000}).not.toBe(beforeRotation)
-  rotatedRevision=await head()
-  assert.equal(await rotation(rotatedRevision),0)
-  await button('Rotate left').click()
- }finally{releaseReceipt()}
+ async function editBeforeReceipt(previous,edit){
+  let releaseReceipt
+  const heldReceipt=new Promise(resolve=>{releaseReceipt=resolve})
+  await page.route(`**/api/v1/files/${file.fileId}/commits`,async route=>{
+   const response=await route.fetch()
+   await heldReceipt
+   await route.fulfill({response})
+  },{times:1})
+  try{
+   await page.keyboard.press('ControlOrMeta+s')
+   await expect.poll(head,{timeout:12000}).not.toBe(previous)
+   const revision=await head()
+   await edit()
+   return revision
+  }finally{releaseReceipt()}
+ }
+ const rotatedRevision=await editBeforeReceipt(beforeRotation,()=>button('Rotate left').click())
+ assert.equal(await rotation(rotatedRevision),0)
  await uiDirty(true)
  const restored=await saveManually(rotatedRevision)
  assert.equal(await rotation(restored),270)
  assert.equal(await rotation(rotatedRevision),0)
+
+ const pageWidths=async revision=>(await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,revision))).getPages().map(p=>p.getWidth())
+ await button('Reverse order').click()
+ const reversed=await editBeforeReceipt(restored,()=>page.keyboard.press('ControlOrMeta+z'))
+ assert.deepEqual(await pageWidths(reversed),[360,240])
+ await uiDirty(true)
+ const ordered=await saveManually(reversed)
+ assert.deepEqual(await pageWidths(ordered),[240,360])
+ assert.deepEqual(await pageWidths(reversed),[360,240])
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
