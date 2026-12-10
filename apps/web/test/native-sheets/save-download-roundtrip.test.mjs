@@ -536,6 +536,35 @@ test('bulk 10001 cells over the UTF-8 limit remain unsaved without a download or
   assert.deepEqual(await f.files.readFile(f.alice.token, head.fileId, head.revision), f.original)
 })
 
+test('a failed Excel calculation keeps the edit available for a save shortcut retry', {timeout:120000}, async t => {
+  const {page, files, alice, opened, original} = await fixture(t, false, false, undefined, undefined, false, true)
+  const {fileId, revision} = opened.file
+  let commits = 0
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/files/' + fileId + '/commits') commits++
+  })
+  await page.evaluate(() => {
+    const api = window.__genofficeDebug.univerAPI
+    api.getActiveWorkbook().getActiveSheet().getRange('A2').setValue(21.25)
+    const facade = Object.getPrototypeOf(api.getFormula())
+    const applied = facade.onCalculationResultApplied
+    facade.onCalculationResultApplied = function () {
+      facade.onCalculationResultApplied = applied
+      return Promise.reject(new Error('Calculation result unavailable'))
+    }
+  })
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect(page.locator('.status-msg')).toHaveText('Calculation result unavailable')
+  const head = async () => (await files.openFile(alice.token, fileId)).file.revision
+  assert.equal(await head(), revision)
+  assert.equal(commits, 0)
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect.poll(head, {timeout:30000}).not.toBe(revision)
+  await assertWorkbook(await files.readFile(alice.token, fileId, await head()), 21.25)
+  assert.equal(commits, 1)
+  assert.deepEqual(await files.readFile(alice.token, fileId, revision), original)
+})
+
 test('an in-place XLSX download settles formulas once and saves the updated values', {timeout:120000}, async t => {
   const {page} = await fixture(t, false, false, undefined, undefined, false, true)
   await page.evaluate(() => {
