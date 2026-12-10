@@ -24,11 +24,13 @@ Chromium 同时打开 DOCX、XLSX、PPTX 和 PDF，另开独立 PDF 页面。在
 
 使用 Node.js 22.23.5、PostgreSQL 16.16 与 MinIO（服务版本 2025-07-23），针对候选 `56bbdb15` 的保存实现复验。PowerPoint 原生会话接续第一次保存的修订，再编辑同一文本框并第二次保存。重放第一次提交得到原回执，当前版本仍指向第二次保存。两个成品分别在新的原生会话中读出各自的文本，导入原件逐字节一致，数据库有两份保存回执和两个事件，预留空间归零。Excel 保存公式和样式、PDF 保存页面旋转后，也逐字节核对了各自的历史原件。三项定向集成测试均通过。[PowerPoint](../../../apps/web/test/local-integration/pptx-save-s3.test.mjs) · [Excel](../../../apps/web/test/local-integration/xlsx-save-t06.test.mjs) · [PDF](../../../apps/web/test/local-integration/pdf-save-s3.test.mjs)
 
-### PDF 保存回执返回前修改旋转与页序（F09）
+### PDF 保存回执返回前修改旋转、页序与表单（F09）
 
 Chromium 在页面角度为 270° 时向右旋转并保存。服务器已生成 0° 的修订，浏览器暂缓接收回执，此时再向左旋转。旧版收到回执后显示已保存。修复后，反向旋转仍标为未保存，再次保存后下载的 PDF 为 270°。重新读取第一次保存的修订仍为 0°，导入原件的字节也保持一致。[PDF 保存回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
 
 在同一用例中，将两页 PDF 倒序保存，服务器提交后、回执返回前按撤销。旧版会丢失撤销操作。修复后，回执返回时仍显示有未保存修改。第一次保存的两页宽度依次为 360、240 点，再次保存后为 240、360 点。
+
+表单回归将文本框从 `Pending` 改为 `Approved` 并勾选复选框，在回执返回前连续撤销两次。第一次保存的 PDF 保留 `Approved` 和勾选状态。修复后，界面显示未保存，再次保存的 PDF 读回 `Pending` 和未勾选状态，导入原件逐字节一致。[表单撤销回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
 
 ### PDF 的全角页码与选页副本
 

@@ -847,6 +847,23 @@ test('native Web PDF opens an internal link at its explicit destination',{skip:!
  ))).toBeLessThan(60)
 })
 
+async function editBeforePdfReceipt(page,file,head,previous,edit){
+ let releaseReceipt
+ const heldReceipt=new Promise(resolve=>{releaseReceipt=resolve})
+ await page.route(`**/api/v1/files/${file.fileId}/commits`,async route=>{
+  const response=await route.fetch()
+  await heldReceipt
+  await route.fulfill({response})
+ },{times:1})
+ try{
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect.poll(head,{timeout:12000}).not.toBe(previous)
+  const revision=await head()
+  await edit()
+  return revision
+ }finally{releaseReceipt()}
+}
+
 test('native Web PDF autosaves after a manual save and follows live workspace preferences',{skip:!directory,timeout:90000},async t=>{
  let app
  const server=createServer((req,res)=>app.routing(req,res))
@@ -930,23 +947,7 @@ test('native Web PDF autosaves after a manual save and follows live workspace pr
  // Reverse a rotation after the server commits but before the editor receives the receipt.
  await f.preferences.update(f.alice.token,{autoSave:false})
  await rotate()
- async function editBeforeReceipt(previous,edit){
-  let releaseReceipt
-  const heldReceipt=new Promise(resolve=>{releaseReceipt=resolve})
-  await page.route(`**/api/v1/files/${file.fileId}/commits`,async route=>{
-   const response=await route.fetch()
-   await heldReceipt
-   await route.fulfill({response})
-  },{times:1})
-  try{
-   await page.keyboard.press('ControlOrMeta+s')
-   await expect.poll(head,{timeout:12000}).not.toBe(previous)
-   const revision=await head()
-   await edit()
-   return revision
-  }finally{releaseReceipt()}
- }
- const rotatedRevision=await editBeforeReceipt(beforeRotation,()=>button('Rotate left').click())
+ const rotatedRevision=await editBeforePdfReceipt(page,file,head,beforeRotation,()=>button('Rotate left').click())
  assert.equal(await rotation(rotatedRevision),0)
  await uiDirty(true)
  const restored=await saveManually(rotatedRevision)
@@ -955,12 +956,68 @@ test('native Web PDF autosaves after a manual save and follows live workspace pr
 
  const pageWidths=async revision=>(await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,revision))).getPages().map(p=>p.getWidth())
  await button('Reverse order').click()
- const reversed=await editBeforeReceipt(restored,()=>page.keyboard.press('ControlOrMeta+z'))
+ const reversed=await editBeforePdfReceipt(page,file,head,restored,()=>page.keyboard.press('ControlOrMeta+z'))
  assert.deepEqual(await pageWidths(reversed),[360,240])
  await uiDirty(true)
  const ordered=await saveManually(reversed)
  assert.deepEqual(await pageWidths(ordered),[240,360])
  assert.deepEqual(await pageWidths(reversed),[360,240])
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
+})
+
+test('PDF restores form values undone while the save receipt is pending',{skip:!directory,timeout:90000},async t=>{
+ let app
+ const server=createServer((req,res)=>app.routing(req,res))
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+ t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve))})
+ const origin='http://localhost:'+server.address().port
+ const f=await fileFixture(t,{origin,buildApp:false})
+ await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:false})
+ const pdf=await PDFDocument.create()
+ const first=pdf.addPage([240,300])
+ first.drawText('Review original')
+ const status=pdf.getForm().createTextField('Review status')
+ status.setText('Pending')
+ status.addToPage(first,{x:20,y:60,width:180,height:25})
+ const verified=pdf.getForm().createCheckBox('Verified')
+ verified.addToPage(first,{x:20,y:100,width:16,height:16})
+ const original=Buffer.from(await pdf.save())
+ const {file}=await importFile(f,f.alice.token,original,'Review form.pdf')
+ app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
+ f.cleanup.unshift(()=>app.close())
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage({viewport:{width:1440,height:1000}})
+ const csrf=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
+ assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrf.csrfToken},data:{username:'alice',password}})).status(),200)
+ await page.goto(origin+'/native-pdf/?fileId='+file.fileId)
+ const ready=()=>expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
+ const uiDirty=value=>expect(page.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty',String(value))
+ const head=async()=> (await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await ready()
+ const field=page.locator('.pdf-form-layer input[title="Review status"]')
+ const checkbox=page.locator('.pdf-form-layer input[title="Verified"]')
+ const formValues=async revision=>{
+  const form=(await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,revision))).getForm()
+  return [form.getTextField('Review status').getText(),form.getCheckBox('Verified').isChecked()]
+ }
+ await expect(field).toHaveValue('Pending')
+ await field.fill('Approved')
+ await checkbox.check()
+ const undo=page.getByRole('button',{name:/^Undo \(/})
+ const approved=await editBeforePdfReceipt(page,file,head,file.revision,async()=>{
+  await undo.click()
+  await undo.click()
+ })
+ assert.deepEqual(await formValues(approved),['Approved',true])
+ await uiDirty(true)
+ await expect(field).toHaveValue('Pending')
+ await expect(checkbox).not.toBeChecked()
+ await page.keyboard.press('ControlOrMeta+s')
+ await expect.poll(head,{timeout:12000}).not.toBe(approved)
+ await uiDirty(false)
+ const undone=await head()
+ assert.deepEqual(await formValues(undone),['Pending',false])
+ assert.deepEqual(await formValues(approved),['Approved',true])
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 

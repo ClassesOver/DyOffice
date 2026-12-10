@@ -1800,6 +1800,10 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
         setFormEdits((prev) => {
           const next = new Map<string, FormValueInput>()
           for (const [k, v] of prev) if (saved.formEdits.get(k) !== v) next.set(k, v)
+          // An undo may remove the pending edit while the file is being written.
+          for (const [name, original] of saved.originalFormValues) {
+            if (!prev.has(name)) next.set(name, original)
+          }
           return next
         })
         setFormWidgetEdits((prev) => {
@@ -4947,6 +4951,15 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
     if (!hostSave && !autosave) savedOnceRef.current = true
     // What this save writes — the post-save reload subtracts exactly this, keeping
     // any edits the user makes while the write is in flight
+    const originalFormValues = new Map<string, FormValueInput>()
+    for (const [name, edit] of formEdits) {
+      const field = formCatalog?.fields.get(name)
+      if (field?.kind === 'text' && edit.kind === 'text' && field.value !== (edit.value ?? '')) {
+        originalFormValues.set(name, { name, kind: 'text', value: field.value })
+      } else if (field?.kind === 'checkbox' && edit.kind === 'checkbox' && field.checked !== !!edit.checked) {
+        originalFormValues.set(name, { name, kind: 'checkbox', checked: field.checked })
+      }
+    }
     const snapshot: SavedSnapshot = {
       markupIds: new Set(markups.map((mk) => mk.id)),
       annotDeleteIds: new Set(annotDeletes.map((d) => d.id)),
@@ -4958,6 +4971,7 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
       imageEditIds: new Set(imageEdits.map((ie) => ie.id)),
       stampCfg,
       formEdits,
+      originalFormValues,
       formFieldIds: new Set(fields.map((f) => f.id)),
       blankPageIds: new Set(blankPages.map((b) => b.id)),
       formWidgetEdits,
