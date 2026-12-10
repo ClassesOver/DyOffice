@@ -38,10 +38,10 @@ interface Props {
   flushRef?: { current: FlushCanvasEdit | null }
   /** Tab/Shift+Tab (for table cell editing): commit current content and jump to the next/previous cell.
    * paragraphs=null means content unchanged (the host may skip committing and only jump). */
-  onTabNav?: (paragraphs: EditParagraph[] | null, dir: 1 | -1) => void
+  onTabNav?: (paragraphs: EditParagraph[] | null, dir: 1 | -1) => CommitResult
   /** Ctrl+Enter (PowerPoint for Windows): commit and move to the next placeholder; the host
    * only passes it on non-mac platforms, where Ctrl+Enter falls back to a plain commit. */
-  onNextPlaceholder?: (paragraphs: EditParagraph[] | null) => void
+  onNextPlaceholder?: (paragraphs: EditParagraph[] | null) => CommitResult
   /** Viewport coordinates of the double-click: select the word there when entering editing; defaults to caret at end */
   caretPoint?: EditCaret
   /** Entered by typing directly on a selected shape: select all, then replace the whole content with that character */
@@ -740,7 +740,7 @@ export function TextEditOverlay({
     if (!div) return
     // Committing another shape refreshes the whole slide. Keep the live DOM
     // and caret if this text body is still being edited.
-    if (initialNode.current !== node && initialNode.current?.id === node.id &&
+    if (initialNode.current && initialNode.current !== node && initialNode.current.id === node.id &&
         JSON.stringify(extractParagraphs(div, norm)) !== initialRef.current) return
     initialNode.current = node
     div.dataset.norm = String(norm) // The ribbon helpers for font size increase/decrease/set take the conversion factor from here
@@ -796,15 +796,16 @@ export function TextEditOverlay({
   }, [node, norm, caretPoint, replaceWith, selectAll])
 
   const pendingCommit = useRef<{ id: string; snapshot: string; receipt: Promise<void | boolean> } | null>(null)
-  const commit = (): CommitResult => {
+  const commit = (navigate?: (paragraphs: EditParagraph[] | null) => CommitResult): CommitResult => {
     savedSel = null
     const div = ref.current
-    if (!div) return onCancel()
+    if (!div) return navigate ? undefined : onCancel()
     const paras = extractParagraphs(div, norm)
     const snapshot = JSON.stringify(paras)
     const pending = pendingCommit.current
     if (pending && pending.id === node.id && pending.snapshot === snapshot) return pending.receipt
-    const receipt = snapshot === initialRef.current ? onCancel() : onCommit(paras)
+    const changed = snapshot !== initialRef.current
+    const receipt = navigate ? navigate(changed ? paras : null) : changed ? onCommit(paras) : onCancel()
     if (receipt instanceof Promise) {
       pendingCommit.current = { id: node.id, snapshot, receipt }
       const clear = () => {
@@ -813,14 +814,6 @@ export function TextEditOverlay({
       void receipt.then(clear, clear)
     }
     return receipt
-  }
-
-  /** Current content for a navigate-away hand-off; null when unchanged so the host can skip the commit */
-  const changedParagraphs = (): EditParagraph[] | null | undefined => {
-    const div = ref.current
-    if (!div) return undefined
-    const paras = extractParagraphs(div, norm)
-    return JSON.stringify(paras) === initialRef.current ? null : paras
   }
 
   // Targeted layout release (native listeners: React's onBeforeInput synthetic event does
@@ -948,8 +941,7 @@ export function TextEditOverlay({
             commit()
           } else if (e.key === 'Enter' && e.ctrlKey && onNextPlaceholder) {
             e.preventDefault()
-            const paras = changedParagraphs()
-            if (paras !== undefined) onNextPlaceholder(paras)
+            commit(onNextPlaceholder)
           } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
             e.preventDefault()
             commit()
@@ -957,8 +949,7 @@ export function TextEditOverlay({
             // Table cells: Tab commits and jumps to the next cell / Shift+Tab previous;
             // block the default focus move (otherwise blur falsely triggers commit-and-exit)
             e.preventDefault()
-            const paras = changedParagraphs()
-            if (paras !== undefined) onTabNav(paras, e.shiftKey ? -1 : 1)
+            commit(paragraphs => onTabNav(paragraphs, e.shiftKey ? -1 : 1))
           } else if (e.key === 'Tab') {
             // Multi-level lists: Tab/⇧Tab adjust the caret paragraph's indent level (lvl written on commit;
             // editing only shows a marginLeft visual hint, real indentation is laid out by the canvas per master styles)

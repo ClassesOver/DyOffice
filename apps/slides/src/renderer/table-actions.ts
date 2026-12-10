@@ -108,10 +108,11 @@ export async function commitCellEdit(ctx: ActionCtx, paragraphs: EditParagraph[]
 /** Cell Tab/Shift+Tab: commit the current cell (if content changed) and jump to the next/previous cell;
  * Tab on the last cell auto-adds a row and enters its first cell. */
 export async function navigateCell(
-  ctx: ActionCtx,
+  getCtx: () => ActionCtx,
   paragraphs: EditParagraph[] | null,
   dir: 1 | -1,
 ): Promise<void> {
+  const ctx = getCtx()
   const { editingCell, slide, current } = ctx
   if (!editingCell || !slide) return
   const tbl = slide.nodes.find((n) => n.sourceId === editingCell.sourceId)
@@ -126,6 +127,7 @@ export async function navigateCell(
     })
     if (!updated) return
     ctx.applySlide(current, updated)
+    if (getCtx().editingCell !== editingCell) return
   }
   const cells = [...tbl.cells].sort((a, b) => a.row - b.row || a.col - b.col)
   const idx = cells.findIndex((c) => c.row === editingCell.row && c.col === editingCell.col)
@@ -145,6 +147,7 @@ export async function navigateCell(
     })
     if (r) {
       ctx.applySlide(current, r.slide)
+      if (getCtx().editingCell !== editingCell) return
       ctx.setSelectedIds([r.sourceId])
       const firstCol = Math.min(...cells.filter((c) => c.row === lastRow).map((c) => c.col))
       ctx.setEditingCell({ sourceId: r.sourceId, row: lastRow + 1, col: firstCol })

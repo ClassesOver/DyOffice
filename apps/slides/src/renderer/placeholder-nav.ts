@@ -28,9 +28,10 @@ export function nextPlaceholderId(nodes: RenderNode[], currentId: string): strin
 }
 
 export async function nextPlaceholder(
-  ctx: ActionCtx,
+  getCtx: () => ActionCtx,
   paragraphs: EditParagraph[] | null,
 ): Promise<void> {
+  const ctx = getCtx()
   const { editing, slide, current } = ctx
   if (!editing || !slide) return
   if (editing.discardIfEmpty && (!paragraphs || paragraphsBlank(paragraphs))) {
@@ -50,6 +51,7 @@ export async function nextPlaceholder(
     if (!updated) return
     ctx.applySlide(current, updated)
   }
+  if (getCtx().editing !== editing) return
   const next = nextPlaceholderId(slide.nodes, editing.groupId ?? editing.sourceId)
   if (next) {
     ctx.setSelectedIds([next])
@@ -58,17 +60,31 @@ export async function nextPlaceholder(
   }
   const r = await window.slidesApi.addBlankSlide({ sourceIndex: current, fitWidthPx: FIT_WIDTH })
   if (!r) {
-    ctx.setEditing(null)
-    ctx.setSelectedIds([editing.sourceId])
+    if (getCtx().editing === editing) {
+      ctx.setEditing(null)
+      ctx.setSelectedIds([editing.sourceId])
+    }
     return
   }
   const first = firstPlaceholderId(
     r.slides.find((s) => s.partPath === r.order[r.index])?.nodes ?? [],
   )
   ctx.setSlides((slides) => mergeSlideUpdate(slides, r))
+  ctx.setDirty(true)
+  const active = getCtx()
+  if (active.editing !== editing) {
+    // The user may now be editing a later slide whose index shifted on insertion.
+    const newIndex = (index: number) => r.order.indexOf(active.slides[index]?.partPath ?? '')
+    const currentIndex = newIndex(active.current)
+    if (currentIndex >= 0 && currentIndex !== active.current) ctx.setCurrent(currentIndex)
+    const selected = active.selectedSlides.map(newIndex)
+    if (selected.every(index => index >= 0) && selected.some((index, i) => index !== active.selectedSlides[i])) {
+      ctx.setSelectedSlides(selected)
+    }
+    return
+  }
   ctx.setCurrent(r.index)
   ctx.setSelectedSlides([r.index])
   ctx.setSelectedIds(first ? [first] : [])
   ctx.setEditing(first ? { sourceId: first } : null)
-  ctx.setDirty(true)
 }

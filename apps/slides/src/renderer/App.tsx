@@ -2984,6 +2984,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       if (brushMode) return // the click already applied the format brush
       if (hostRef.current?.readOnly) return // read-only host: the API layer fences mutations anyway
       const isChild = enteredGroupNode?.children.some((c) => c.sourceId === sourceId)
+      setEditingCell(null)
       setEditing({ sourceId, caret, ...(isChild ? { groupId: enteredGroupNode!.sourceId } : {}) })
     },
     [enteredGroupNode, brushMode],
@@ -3064,12 +3065,12 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   )
   const navigateCell = useCallback(
     (paragraphs: EditParagraph[] | null, dir: 1 | -1) =>
-      tableActions.navigateCell(ctxRef.current, paragraphs, dir),
+      tableActions.navigateCell(() => ctxRef.current, paragraphs, dir),
     [],
   )
   const nextPlaceholder = useCallback(
     (paragraphs: EditParagraph[] | null) =>
-      placeholderNav.nextPlaceholder(ctxRef.current, paragraphs),
+      placeholderNav.nextPlaceholder(() => ctxRef.current, paragraphs),
     [],
   )
 
@@ -4824,7 +4825,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
                                 onNextPlaceholder={
                                   isMac
                                     ? undefined
-                                    : (paragraphs) => void nextPlaceholder(paragraphs)
+                                    : nextPlaceholder
                                 }
                                 onFollowLink={followRunLink}
                                 frameColor={selectionChromeColor(slide, images, editNode.box)}
@@ -4844,7 +4845,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
                                 flushRef={flushCanvasEdit}
                                 onCommit={commitCellEdit}
                                 onCancel={() => setEditingCell(null)}
-                                onTabNav={(paragraphs, dir) => void navigateCell(paragraphs, dir)}
+                                onTabNav={navigateCell}
                                 onFollowLink={followRunLink}
                                 frameColor={selectionChromeColor(slide, images, cellEditNode.box)}
                                 zoom={zoom}

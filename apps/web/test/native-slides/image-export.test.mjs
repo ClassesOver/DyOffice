@@ -1728,6 +1728,59 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
+test('Tab from a modified final table cell respects a subsequent text box selection',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+  const deck=new PptxGenJS(),slide=deck.addSlide()
+  slide.addTable([['Final cell']],{x:1,y:1,w:3,h:1})
+  slide.addText('Next draft',{x:5,y:1,w:3,h:1})
+  const {file}=await importFile(f,f.alice.token,await deck.write({outputType:'nodebuffer'}),'Table navigation.pptx')
+  await openDeck(f,file.fileId,'light',1)
+  const stage=await page.locator('.stage-rel').boundingBox()
+  const [layout]=await page.evaluate(()=>window.slidesApi.getRenderSlides())
+  const enter=box=>page.mouse.dblclick(stage.x+stage.width*(box.x+box.w/2)/layout.widthPx,
+    stage.y+stage.height*(box.y+box.h/2)/layout.heightPx)
+  await enter(layout.nodes.find(node=>node.type==='table').box)
+  let cellWrites=0
+  page.on('request',request=>{
+    if(request.url().endsWith('/slides/apply') && request.postDataJSON()?.ops?.some(op=>op.op==='setTableCell'))cellWrites++
+  })
+  const editor=page.locator('.slide-text-editor')
+  await expect(editor).toHaveText('Final cell')
+  await editor.press('Control+End')
+  await page.keyboard.insertText(' A')
+  let release
+  const hold=new Promise(resolve=>{release=resolve})
+  let pending=false
+  await page.route('**/slides/slide',async route=>{
+    const response=await route.fetch()
+    pending=true
+    await hold
+    await route.fulfill({response})
+  },{times:1})
+  t.after(()=>release())
+  await editor.press('Tab')
+  await expect.poll(()=>pending).toBe(true)
+  await enter(layout.nodes.find(node=>node.text).box)
+  await expect(editor).toHaveText('Next draft')
+  await editor.press('Control+End')
+  await page.keyboard.insertText(' B')
+  const received=page.waitForResponse(response=>response.url().endsWith('/slides/slide'))
+  release()
+  await received
+  await page.locator('.notes-pane textarea').click()
+  await page.keyboard.press('Control+s')
+  const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  await expect.poll(revision,{timeout:20000}).not.toBe(file.revision)
+  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+  const xml=await saved.file('ppt/slides/slide1.xml').async('string')
+  assert.equal(cellWrites,1)
+  assert.equal(Array.from(xml.matchAll(/<a:tr\b/g)).length,1)
+  assert.ok(xml.replace(/<[^>]*>/g,'').includes('Final cell A'))
+  assert.ok(xml.replace(/<[^>]*>/g,'').includes('Next draft B'))
+})
+
 test('PowerPoint PDF links cover text rotated within a vertical text frame',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light'})
