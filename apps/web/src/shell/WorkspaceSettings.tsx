@@ -29,19 +29,19 @@ export function WorkspaceSettings({user,load,save,security,skills,onLogout,onClo
  const [sessionVersion,setSessionVersion]=useState(0)
  const [operation,setOperation]=useState<'load'|'save'|null>('load')
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[saved,setSaved]=useState(false)
- const lock=useRef(false),alive=useRef(true)
+ const pending=useRef<'load'|'save'|null>(null),alive=useRef(true)
  const securityGuards=useRef<{password:(()=>boolean)|null;sessions:(()=>boolean)|null;skills:(()=>boolean)|null}>({password:null,sessions:null,skills:null})
  const passwordGuard=useCallback((guard:(()=>boolean)|null)=>{securityGuards.current.password=guard},[])
  const sessionsGuard=useCallback((guard:(()=>boolean)|null)=>{securityGuards.current.sessions=guard},[])
  const skillsGuard=useCallback((guard:(()=>boolean)|null)=>{securityGuards.current.skills=guard},[])
  const dirty=!!draft&&JSON.stringify(draft)!==JSON.stringify(baseline)
- function guard(){if(lock.current)return false;for(const check of Object.values(securityGuards.current))if(check?.()===false)return false;return !dirty||window.confirm('个人偏好尚未保存，是否放弃更改并关闭？')}
+ function guard(){if(pending.current==='save')return false;for(const check of Object.values(securityGuards.current))if(check?.()===false)return false;return !dirty||window.confirm('个人偏好尚未保存，是否放弃更改并关闭？')}
  useEffect(()=>{onCloseGuardChange(guard);return()=>onCloseGuardChange(null)},[onCloseGuardChange,dirty])
- async function refresh(){if(lock.current)return;if(dirty&&!window.confirm('重新读取会放弃未保存的个人偏好，是否继续？'))return;lock.current=true;setBusy(true);setOperation('load');setError('');try{const next=await load();if(alive.current){setBaseline(next);setDraft(next);setSaved(false)}}catch(e){if(alive.current)setError((e as Error).message)}finally{lock.current=false;if(alive.current){setBusy(false);setOperation(null)}}}
+ async function refresh(){if(pending.current)return;if(dirty&&!window.confirm('重新读取会放弃未保存的个人偏好，是否继续？'))return;pending.current='load';setBusy(true);setOperation('load');setError('');try{const next=await load();if(alive.current){setBaseline(next);setDraft(next);setSaved(false)}}catch(e){if(alive.current)setError((e as Error).message)}finally{pending.current=null;if(alive.current){setBusy(false);setOperation(null)}}}
  useEffect(()=>{alive.current=true;void refresh();return()=>{alive.current=false}},[])
  function edit(patch:Partial<PersonalPreferences>){setDraft(current=>current?{...current,...patch}:current);setSaved(false);setError('')}
  function revert(){if(busy||!baseline)return;setDraft(baseline);setSaved(false);setError('')}
- async function commit(){if(lock.current||!draft||!baseline||!dirty)return;const patch=Object.fromEntries(Object.entries(draft).filter(([key,value])=>value!==baseline[key as keyof PersonalPreferences])) as Partial<PersonalPreferences>;lock.current=true;setBusy(true);setOperation('save');setError('');try{const next=await save(patch);if(!alive.current)return;setBaseline(next);setDraft(next);setSaved(true);if(next.theme==='system')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=next.theme}catch(e){if(alive.current)setError((e as Error).message)}finally{lock.current=false;if(alive.current){setBusy(false);setOperation(null)}}}
+ async function commit(){if(pending.current||!draft||!baseline||!dirty)return;const patch=Object.fromEntries(Object.entries(draft).filter(([key,value])=>value!==baseline[key as keyof PersonalPreferences])) as Partial<PersonalPreferences>;pending.current='save';setBusy(true);setOperation('save');setError('');try{const next=await save(patch);if(!alive.current)return;setBaseline(next);setDraft(next);setSaved(true);if(next.theme==='system')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=next.theme}catch(e){if(alive.current)setError((e as Error).message)}finally{pending.current=null;if(alive.current){setBusy(false);setOperation(null)}}}
  useEffect(()=>{if(!dirty)return;const prevent=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''};window.addEventListener('beforeunload',prevent);return()=>window.removeEventListener('beforeunload',prevent)},[dirty])
  const account=<div className="personal-page-account-grid">
   <div className="personal-page-account-summary">
