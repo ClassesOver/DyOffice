@@ -14,7 +14,7 @@
 import { CellValueType, ICommandService, RANGE_TYPE } from '@univerjs/core'
 import type { ICellData, IRange, Nullable } from '@univerjs/core'
 import {
-  AddWorksheetMergeCommand, InsertSheetCommand, SetColHiddenCommand, SetFrozenCommand,
+  AddWorksheetMergeCommand, InsertSheetCommand, RemoveSheetCommand, SetColHiddenCommand, SetFrozenCommand,
   SetRowHiddenCommand, SetTabColorCommand, ToggleGridlinesCommand,
 } from '@univerjs/sheets'
 import type { ISetColWidthCommandParams } from '@univerjs/sheets'
@@ -219,6 +219,7 @@ export async function mergeSourcesIntoCurrent(
   sources: WorkbookFile[],
 ): Promise<MergeSourcesResult> {
   const { runtime, setMessage } = deps
+  const insertedSheets: { name: string; remove: () => Promise<boolean> }[] = []
   try {
     const workbook = runtime.univerAPI.getActiveWorkbook()
     if (!workbook) throw new Error(t('appMergeWorkbooksFailed'))
@@ -248,19 +249,28 @@ export async function mergeSourcesIntoCurrent(
           },
         })
         if (!inserted) throw new Error(t('appMergeWorkbooksInsertFailed', { sheet: name }))
+        insertedSheets.push({
+          name,
+          remove: () => commandService.executeCommand(RemoveSheetCommand.id, { unitId, subUnitId: sheetId }),
+        })
+        async function apply(id: string, params: object) {
+          if (!(await commandService.executeCommand(id, params))) {
+            throw new Error(t('appMergeWorkbooksFailed') + ' ' + name)
+          }
+        }
         // Univer activates a new tab on insertion. Keep the current sheet in
         // view so the editor and canvas do not lay out the import as it lands.
         if (workbook.getActiveSheet().getSheetId() === sheetId) {
           workbook.setActiveSheet(activeSheet)
         }
         if (freeze) {
-          await commandService.executeCommand(SetFrozenCommand.id, { unitId, subUnitId: sheetId, ...freeze })
+          await apply(SetFrozenCommand.id, { unitId, subUnitId: sheetId, ...freeze })
         }
         if (sheetMeta.showGridLines === false) {
-          await commandService.executeCommand(ToggleGridlinesCommand.id, { unitId, subUnitId: sheetId, showGridlines: 0 })
+          await apply(ToggleGridlinesCommand.id, { unitId, subUnitId: sheetId, showGridlines: 0 })
         }
         if (sheetMeta.tabColor) {
-          await commandService.executeCommand(SetTabColorCommand.id, {
+          await apply(SetTabColorCommand.id, {
             unitId, subUnitId: sheetId, value: sheetMeta.tabColor,
           })
         }
@@ -268,7 +278,7 @@ export async function mergeSourcesIntoCurrent(
         for (const band of matrixBands(imported.matrix, bandRows)) {
           const bounds = boundsOf(band)
           if (!bounds) continue
-          await commandService.executeCommand(SET_RANGE_VALUES_COMMAND, {
+          await apply(SET_RANGE_VALUES_COMMAND, {
             unitId,
             subUnitId: sheetId,
             range: bounds,
@@ -276,7 +286,7 @@ export async function mergeSourcesIntoCurrent(
           })
         }
         for (const width of imported.columnWidths) {
-          await commandService.executeCommand(SET_COL_WIDTH_COMMAND, {
+          await apply(SET_COL_WIDTH_COMMAND, {
             unitId,
             subUnitId: sheetId,
             ranges: [
@@ -292,7 +302,7 @@ export async function mergeSourcesIntoCurrent(
           } satisfies ISetColWidthCommandParams)
         }
         for (const rowHeight of imported.rowHeights) {
-          await commandService.executeCommand(SET_ROW_HEIGHT_COMMAND, {
+          await apply(SET_ROW_HEIGHT_COMMAND, {
             unitId,
             subUnitId: sheetId,
             ranges: [
@@ -312,13 +322,13 @@ export async function mergeSourcesIntoCurrent(
           startRow: 0, endRow: Math.max(0, imported.rowCount - 1), rangeType: RANGE_TYPE.COLUMN,
         }))
         if (hiddenColumns.length) {
-          await commandService.executeCommand(SetColHiddenCommand.id, {unitId, subUnitId: sheetId, ranges: hiddenColumns})
+          await apply(SetColHiddenCommand.id, {unitId, subUnitId: sheetId, ranges: hiddenColumns})
         }
         if (imported.hiddenRows.length) {
-          await commandService.executeCommand(SetRowHiddenCommand.id, {unitId, subUnitId: sheetId, ranges: imported.hiddenRows})
+          await apply(SetRowHiddenCommand.id, {unitId, subUnitId: sheetId, ranges: imported.hiddenRows})
         }
         if (imported.merges.length > 0) {
-          await commandService.executeCommand(AddWorksheetMergeCommand.id, {
+          await apply(AddWorksheetMergeCommand.id, {
             unitId,
             subUnitId: sheetId,
             selections: imported.merges,
@@ -330,6 +340,17 @@ export async function mergeSourcesIntoCurrent(
     }
     setMessage(t('appMergeWorkbooksDone', { sheets: importedSheets, files: sources.length }))
     return { importedSheets, files: sources.length, sheetNames }
+  } catch (error) {
+    const remaining: string[] = []
+    for (const sheet of insertedSheets.reverse()) {
+      try {
+        if (!(await sheet.remove())) remaining.push(sheet.name)
+      } catch {
+        remaining.push(sheet.name)
+      }
+    }
+    if (remaining.length) throw new Error(t('appMergeWorkbooksFailed') + ' (' + remaining.join(', ') + ')', { cause: error })
+    throw error
   } finally {
     for (const file of sources) {
       void window.desktopApi.closeWorkbook(file.sessionId).catch(() => {})

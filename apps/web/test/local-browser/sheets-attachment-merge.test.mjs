@@ -199,6 +199,24 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
  await expect(page.locator('.workbook-status')).toContainText('damaged.xlsx')
  await expect(page.locator('.ribbon-tabs .qa-btn').first()).toBeDisabled()
  assert.equal((await f.files.openFile(f.alice.token,initial.fileId)).file.revision,initial.revision)
+ // Fail the second source after the first sheet's cells have reached the editor.
+ // The successful retry below saves and reopens the workbook and counts all added tabs.
+ await merge.click()
+ const interrupted=await pickLocal()
+ await interrupted.setFiles(['first','second'].map(name=>({
+  name:name+'.csv',mimeType:'text/csv',buffer:Buffer.from('Name\n'+name+'\n'),
+ })))
+ const rangeRoute='**/sheets/merge-sources/range'
+ let rangeReads=0
+ await page.route(rangeRoute,route=>++rangeReads===2
+  ? route.fulfill({status:503,contentType:'application/json',body:'{}'})
+  : route.continue())
+ const sourceClosed=page.waitForResponse(response=>response.url().endsWith('/merge-sources/close') && response.status()===200)
+ await picker.getByRole('button',{name:'Use selected files',exact:true}).click()
+ await sourceClosed
+ assert.equal(rangeReads,2)
+ await page.unroute(rangeRoute)
+ assert.equal((await f.files.openFile(f.alice.token,initial.fileId)).file.revision,initial.revision)
  await merge.click()
  for(const [index,source] of sources.entries()){
   await picker.getByRole('combobox',{name:'File type',exact:true}).selectOption(source.format)
