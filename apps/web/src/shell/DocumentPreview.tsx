@@ -9,6 +9,7 @@ import {resolveWorkbookSheetTarget,workbookPartPath} from '../../../../packages/
 import {formatWorkbookNumber} from '../../../../packages/xlsx-gateway/src/shared/format-workbook-number'
 import {finiteDecimalCellValue} from '../../../../packages/xlsx-gateway/src/shared/decimal-cell-value'
 import {MAX_GRID_COLUMNS,MAX_GRID_ROWS} from '../../../../packages/xlsx-gateway/src/shared/grid-bounds'
+import {offsetFormulaRefs} from '../../../../packages/xlsx-gateway/src/domain/formula-references'
 import {columnLabel,parseAddress,parseRange} from '../../../../packages/xlsx-gateway/src/domain/cell-address'
 import type {SettingsRequest} from '../../../../packages/browser-host/src/preferences'
 import {CitedRevisionChanged} from '../../../../packages/browser-host/src/session-files'
@@ -306,6 +307,7 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
  const strings=format==='xlsx'?await xml(workbookPartPath(relsXml??'','sharedStrings')):null
  const table=strings?.documentElement
  const shared=table?.localName==='sst'&&previewNamespaces.spreadsheet.includes(table.namespaceURI??'')?directChildren(table,'si').map(worksheetString):[]
+ let expandedFormulaCharacters=0
  let mergeBudget=60000
  let cells=0
  for(const path of paths){const doc=await xml(path.path);if(!doc)continue
@@ -332,6 +334,9 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
    showRowColHeaders=booleanCellValue(view?.getAttribute('showRowColHeaders')??'')!==false
    direction=booleanCellValue(view?.getAttribute('rightToLeft')??'')===true?'rtl':'ltr'
    columns=previewColumns(worksheet)
+   const showFormulas=booleanCellValue(view?.getAttribute('showFormulas')??'')===true
+   const masters=new Map<string,{text:string;row:number;column:number}>()
+   const followers:{group:string;row:number;column:number;values:string[];position:number}[]=[]
    const positions=new Map(columns.map((column,index)=>[column,index]))
    const defaultHidden=booleanCellValue(directChildren(worksheet,'sheetFormatPr')[0]?.getAttribute('zeroHeight')??'')===true
    const data=directChildren(worksheet,'sheetData')[0]
@@ -340,29 +345,40 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
    for(const row of data&&previewNamespaces.spreadsheet.includes(worksheet.namespaceURI??'')?directChildren(data,'row'):[]){
     if(rows.length===200)break
     const values:string[]=[]
-    let rowNumber=row.hasAttribute('r')?Number(row.getAttribute('r')):undefined
+    const rowCells=directChildren(row,'c')
+    const firstRef=row.hasAttribute('r')?null:rowCells.find(cell=>cell.hasAttribute('r'))?.getAttribute('r')
+    const rowNumber=row.hasAttribute('r')?Number(row.getAttribute('r')):firstRef?parseAddress(firstRef).row+1:previousRow+1
     const rowHidden=booleanCellValue(row.getAttribute('hidden')??'')??defaultHidden
     let nextColumn=0
-    for(const cell of directChildren(row,'c')){
+    for(const cell of rowCells){
      if(++cells>20000)throw Error('单元格数量超过预览限制。')
      const ref=cell.getAttribute('r')
      const address=ref?parseAddress(ref):undefined
-     if(address){
-      rowNumber??=address.row+1
-      if(address.row+1!==rowNumber)throw Error('单元格行号与工作表不一致。')
-     }
+     if(address&&address.row+1!==rowNumber)throw Error('单元格行号与工作表不一致。')
      const index=address?.column??nextColumn
      nextColumn=index+1
      const position=positions.get(index)
+     const formula=showFormulas?directChildren(cell,'f')[0]:undefined
+     const expression=formula?.textContent
+     const group=formula?.getAttribute('t')==='shared'?formula.getAttribute('si'):null
+     if(group!==null&&expression)masters.set(group,{text:expression,row:rowNumber,column:index})
      if(rowHidden||position===undefined)continue
+     if(group!==null&&!expression)followers.push({group,row:rowNumber,column:index,values,position})
      while(values.length<position)values.push('')
-     values[position]=previewCellValue(cell,shared,formats,date1904)
+     values[position]=expression?'='+expression:previewCellValue(cell,shared,formats,date1904)
     }
-    rowNumber??=previousRow+1
     if(!Number.isInteger(rowNumber)||rowNumber<1||rowNumber>MAX_GRID_ROWS)throw Error('工作表行号无效。')
     previousRow=rowNumber
     if(rowHidden)hiddenRows.add(rowNumber)
     else rows.push({number:rowNumber,values})
+   }
+   for(const follower of followers){
+    const master=masters.get(follower.group)
+    if(!master)continue
+    const expression=offsetFormulaRefs(master.text,follower.row-master.row,follower.column-master.column)
+    expandedFormulaCharacters+=expression.length
+    if(expandedFormulaCharacters>8*1024*1024)throw Error('共享公式文本超过预览限制。')
+    follower.values[follower.position]='='+expression
    }
    mergeBudget-=applyWorksheetMerges(worksheet,rows,columns,hiddenRows,defaultHidden,mergeBudget)
   }

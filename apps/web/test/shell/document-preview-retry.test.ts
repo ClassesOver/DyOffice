@@ -120,6 +120,17 @@ test('a sparse sheet displays the original row numbers and column letters',async
  expect(rows[1].querySelectorAll('td')[27].textContent).toBe('28')
 })
 
+test.each([true,false])('formula view %s preserves shared references and cached value mode',async(enabled)=>{
+ const zip=new JSZip()
+ zip.file('xl/worksheets/sheet1.xml',`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0" showFormulas="${enabled?1:0}"/></sheetViews>
+ <sheetData><row r="4" hidden="1"><c r="A4"><f t="shared" si="0" ref="A4:B5">B2+$C$1</f><v>4</v></c></row>
+ <row r="5"><c r="B5"><f t="shared" si="0"/><v>7</v></c><c t="str"><f>"done"</f><v>done</v></c><c><f>SUM(A1:A2)</f></c><c t="b"><v>1</v></c></row></sheetData></worksheet>`)
+ vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
+ await mount(async()=>metadata())
+ await vi.waitFor(()=>expect(host.querySelector('table')).not.toBeNull())
+ expect([...host.querySelectorAll('td')].map(cell=>cell.textContent)).toEqual(enabled?['','=C3+$C$1','="done"','=SUM(A1:A2)','TRUE']:['','7','done','','TRUE'])
+})
+
 test('workbook previews keep visible sheet order and original coordinates across hidden rows and columns',async()=>{
  const zip=new JSZip()
  const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
