@@ -12,6 +12,10 @@
 
 ## 四格式核心保存与重开复验
 
+### 系统主题变化时的四格式工作区
+
+Chromium 同时打开 DOCX、XLSX、PPTX 和 PDF，另开独立 PDF 页面。在工作区将界面设为“跟随系统”、文档设为跟随界面后，独立 PDF 页收到系统主题设置。将浏览器配色从浅色切至深色再切回，Word 纸张和 Excel 网格随之切换。四份文档的修订号和下载字节均与打开时一致。[四格式主题回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
+
 ### 保存后继续编辑与历史回执
 
 使用 Node.js 22.23.5、PostgreSQL 16.16 与 MinIO（服务版本 2025-07-23），针对候选 `56bbdb15` 的保存实现复验。PowerPoint 原生会话接续第一次保存的修订，再编辑同一文本框并第二次保存。重放第一次提交得到原回执，当前版本仍指向第二次保存。两个成品分别在新的原生会话中读出各自的文本，导入原件逐字节一致，数据库有两份保存回执和两个事件，预留空间归零。Excel 保存公式和样式、PDF 保存页面旋转后，也逐字节核对了各自的历史原件。三项定向集成测试均通过。[PowerPoint](../../../apps/web/test/local-integration/pptx-save-s3.test.mjs) · [Excel](../../../apps/web/test/local-integration/xlsx-save-t06.test.mjs) · [PDF](../../../apps/web/test/local-integration/pdf-save-s3.test.mjs)

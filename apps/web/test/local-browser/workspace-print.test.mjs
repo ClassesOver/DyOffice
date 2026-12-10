@@ -982,15 +982,15 @@ test('workspace interface theme updates four open editors and document theme upd
  const word=frame(files[0].fileId).locator('.workspace').first(),excel=frame(files[1].fileId).locator('html')
  await expect(word).not.toHaveClass(/page-dark/)
  await expect(excel).not.toHaveClass(/univer-dark/)
- async function setTheme(documentTheme,lightUi=false){
+ async function setTheme(documentTheme,interfaceLabel){
   await page.getByRole('tab',{name:'首页',exact:true}).click()
   await accountAction(page,'个人设置')
   const settings=page.getByRole('dialog',{name:'个人设置',exact:true})
   await settingsTab(settings,'通用偏好')
-  if(lightUi){
-   const light=settings.getByRole('radio',{name:'浅色',exact:true})
-   await light.press('Space')
-   await expect(light).toBeChecked()
+  if(interfaceLabel){
+   const option=settings.getByRole('radio',{name:interfaceLabel,exact:true})
+   await option.press('Space')
+   await expect(option).toBeChecked()
   }
   await settings.getByLabel('文档主题',{exact:true}).selectOption(documentTheme)
   await settings.getByRole('button',{name:'保存个人偏好',exact:true}).click()
@@ -1004,7 +1004,7 @@ test('workspace interface theme updates four open editors and document theme upd
  await expect(standaloneRoot).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  await expect(standaloneRoot).toHaveAttribute('data-theme','dark')
  await standalone.evaluate(()=>window.pdfApi.onThemeChanged(theme=>{document.documentElement.dataset.observedTheme=theme}))
- await setTheme('dark',true)
+ await setTheme('dark','浅色')
  await expect(standaloneRoot).toHaveAttribute('data-observed-theme','light')
  await expect(page.locator('html')).toHaveAttribute('data-theme','light')
  for(const file of files)await expect(frame(file.fileId).locator('html')).toHaveAttribute('data-theme','light')
@@ -1012,7 +1012,14 @@ test('workspace interface theme updates four open editors and document theme upd
  assert.equal(await frame(files[3].fileId).locator('html').evaluate(()=>window.pdfApi.getTheme()),'light')
  await expect(word).toHaveClass(/page-dark/)
  await expect(excel).toHaveClass(/univer-dark/)
- await setTheme('follow')
+ await setTheme('follow','跟随系统')
+ await expect(standaloneRoot).toHaveAttribute('data-observed-theme','system')
+ await expect(word).not.toHaveClass(/page-dark/)
+ await expect(excel).not.toHaveClass(/univer-dark/)
+ await page.emulateMedia({colorScheme:'dark'})
+ await expect(word).toHaveClass(/page-dark/)
+ await expect(excel).toHaveClass(/univer-dark/)
+ await page.emulateMedia({colorScheme:'light'})
  await expect(word).not.toHaveClass(/page-dark/)
  await expect(excel).not.toHaveClass(/univer-dark/)
  for(const [index,file] of files.entries()){
