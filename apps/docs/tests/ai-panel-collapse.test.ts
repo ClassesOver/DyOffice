@@ -1,5 +1,6 @@
 // The AI panel stays mounted while collapsed (rail only),
 // so the conversation, draft, and in-flight runs survive collapse/expand.
+import { assistantHasPendingWork } from '../../../packages/ui/src/assistant-pending-work'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -95,12 +96,16 @@ describe('AiPanel collapse', () => {
     expect(container.querySelector('.ai-input-box textarea')).toBeNull()
     expect(container.querySelector('.ai-rail')).not.toBeNull()
 
+    expect(assistantHasPendingWork()).toBe(true)
+
     // expand: the draft is still there
     act(() => root.render(createElement(AiPanel, panelProps(editor, { open: true }))))
     const restored = container.querySelector<HTMLTextAreaElement>('.ai-input-box textarea')
     expect(restored).not.toBeNull()
     expect(restored!.value).toBe('unsent draft')
 
+    typeInto(restored!, '')
+    expect(assistantHasPendingWork()).toBe(false)
     cleanup()
     editor.destroy()
   })

@@ -1,6 +1,6 @@
 import {DRAFT_META} from './doc-writer'
 import type { OfficeHandoffFailure, OfficeHandoffRunner } from '../file-actions'
-import { AssistantConversation, useAssistantFileHistory, useAssistantThreadChange, useAssistantFocusRoot, useAiPanelResize } from '@genoffice/ui'
+import { AssistantConversation, useAssistantFileHistory, useAssistantThreadChange, useAssistantFocusRoot, useAssistantPendingWork, useAiPanelResize } from '@genoffice/ui'
 import { AssistantParticipants, DelegatedAgentResultCard, delegatedAgentResult, compactDelegatedTranscript, type AssistantParticipant, type DelegatedAgentResult } from '@genoffice/ui'
 import { showToast } from '../components/toast-bus'
 import {
@@ -1626,6 +1626,7 @@ export function AiPanel({
     )
   }
 
+  useAssistantPendingWork(busy || !!input || !!attachments.length || !!attachedSkills.length || !!msgQueue.queued.length || !!editQueue.length)
   // collapsed: rail only — after all hooks, so the instance and its state survive
   if (!open) {
     // the sidebar setting is off: nothing to show until an explicit AI action opens the panel

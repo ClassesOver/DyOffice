@@ -232,6 +232,21 @@ async function openAssistantPdf(t,language='zh'){
 }
 
 
+test('PDF assistant keeps an unsent draft awake when collapsed',{skip:!nativePdfDirectory,timeout:90000},async t=>{
+ const {frame,assistant,page}=await openAssistantPdf(t,'en')
+ const canSleep=()=>frame.locator('html').evaluate(()=>window.dyofficeEditorCanSleep?.()??true)
+ const message=assistant.getByRole('textbox',{name:'Message',exact:true})
+ await message.fill('Compare these two pages')
+ await assistant.getByRole('button',{name:'Collapse AI assistant'}).click()
+ await page.getByRole('tab',{name:'首页',exact:true}).click()
+ assert.equal(await canSleep(),false)
+ await page.getByRole('tab',{name:'source.pdf',exact:true}).click()
+ await frame.getByRole('button',{name:'Expand AI assistant'}).click()
+ await expect(message).toHaveValue('Compare these two pages')
+ await message.fill('')
+ await expect.poll(canSleep).toBe(true)
+})
+
 test('English PDF assistant confirms the crop bounds and paper preset before saving',{skip:!nativePdfDirectory,timeout:90000},async t=>{
  const {f,file,page,assistant}=await openAssistantPdf(t,'en')
  const operations=[

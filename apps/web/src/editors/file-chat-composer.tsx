@@ -1,6 +1,6 @@
 import {useLayoutEffect,useMemo,useState,useSyncExternalStore} from 'react'
 import {AgentLoop,type AgentTransport} from '@genoffice/agent-core'
-import {AiComposer,type AssistantWorkspace} from '@genoffice/ui'
+import {AiComposer, useAssistantPendingWork,type AssistantWorkspace} from '@genoffice/ui'
 import type {createFileChat} from './file-chat'
 
 /** A device without the document's edit lease can still reply in its Office thread. */
@@ -11,6 +11,7 @@ export function FileChatComposer({chat,transport,workspace,getLanguage}:{
   getLanguage:()=>'en'|'zh'
 }){
   const [draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
+  useAssistantPendingWork(busy || !!draft)
   const view=useSyncExternalStore(chat.subscribe,chat.viewKey)
   const loop=useMemo(()=>new AgentLoop({
     transport,

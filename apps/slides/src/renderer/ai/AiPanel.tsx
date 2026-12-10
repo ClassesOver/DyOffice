@@ -1,5 +1,5 @@
 import {bindDocumentHandoff} from '@genoffice/agent-core'
-import { AssistantSendButton, useAssistantFocusRoot, useAiPanelResize } from '@genoffice/ui'
+import { AssistantSendButton, useAssistantFocusRoot, useAssistantPendingWork, useAiPanelResize } from '@genoffice/ui'
 import {
   AssistantConversation,
   useAssistantFileHistory, useAssistantThreadChange,
@@ -2327,6 +2327,7 @@ export function AiPanel({
   const removeAttachment = (path: string) =>
     setAttachments((prev) => prev.filter((a) => a.path !== path))
 
+  useAssistantPendingWork(busy || !!input || !!attachments.length || !!attachedSkills.length || !!msgQueue.queued.length || !!editQueue?.length || !!activeClarify)
   // collapsed: rail only — after all hooks, so the instance and its state survive
   if (!open) {
     if (hideRail) return null

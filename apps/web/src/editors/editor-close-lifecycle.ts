@@ -1,3 +1,5 @@
+import {assistantHasPendingWork} from '../../../../packages/ui/src/assistant-pending-work'
+
 /** Use the workspace tab title when the editor is embedded, including after a rename. */
 export function editorDocumentName(stage:Window,fallback:()=>string){
  return stage.frameElement?.getAttribute('title')||fallback()
@@ -67,6 +69,5 @@ export function installEditorCloseLifecycle(stage:Window,lifecycle:{canClose:()=
  const view=stage as unknown as {dyofficeEditorCanClose?:()=>boolean|Promise<boolean>;dyofficeEditorDispose?:()=>Promise<boolean>;dyofficeEditorCanSleep?:()=>boolean}
  view.dyofficeEditorCanClose=lifecycle.canClose
  view.dyofficeEditorDispose=lifecycle.dispose
- if(lifecycle.canSleep)view.dyofficeEditorCanSleep=lifecycle.canSleep
- else delete view.dyofficeEditorCanSleep
+ view.dyofficeEditorCanSleep=()=>!assistantHasPendingWork()&&(lifecycle.canSleep?.()??true)
 }

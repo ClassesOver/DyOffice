@@ -179,5 +179,6 @@ export type { AssistantControl } from './assistant-control'
 export type { AssistantWorkspace } from './assistant-workspace'
 
 export { AssistantConversation, useAssistantFileHistory, useAssistantThreadChange } from './assistant-workspace'
+export { useAssistantPendingWork } from './assistant-pending-work'
 export { assistantHoldsKeyboard, registerAssistantFocusRoot, useAssistantFocusRoot } from './assistant-focus'
 export { exportImageArchiveName, exportImageNames } from './export-image-names'

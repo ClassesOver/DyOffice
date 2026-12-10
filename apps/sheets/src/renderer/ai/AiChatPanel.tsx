@@ -1,4 +1,4 @@
-import { AssistantConversation, useAssistantFileHistory, useAssistantThreadChange, useAiPanelResize, useAssistantFocusRoot } from '@genoffice/ui'
+import { AssistantConversation, useAssistantFileHistory, useAssistantThreadChange, useAiPanelResize, useAssistantFocusRoot, useAssistantPendingWork } from '@genoffice/ui'
 import { AssistantParticipants, DelegatedAgentResultCard, type AssistantParticipant, type DelegatedAgentResult } from '@genoffice/ui'
 import {
   AiPanelSideButton,
@@ -310,6 +310,7 @@ export function AiChatPanel({
 
   useAssistantThreadChange(assistantWorkspace, msgQueue.clear)
 
+  useAssistantPendingWork(aiBusy || !!prompt || !!attachments.length || !!attachedSkills.length || !!msgQueue.queued.length)
   if (!isOpen) {
     // the sidebar setting is off: nothing to show until an explicit AI action opens the panel
     if (hideRail) return <></>

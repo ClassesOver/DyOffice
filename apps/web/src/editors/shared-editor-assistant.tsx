@@ -2,7 +2,7 @@ import {addTokenUsage,type AgentTokenUsage,type AgentRunResult,bindDocumentHando
 import {useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
 import {AgentLoop,composeSkills} from '../../../../packages/agent-core/src/index'
 import type {AiPanelPrefs,AiPanelSide} from '@genoffice/ui/ai-panel-prefs'
-import {AI_QUEUE_LABELS,AiQueueStrip,AiUsageChip,AiTypingIndicator,useChatRunQueue,AiComposer,AiScopeQuote,type AiScopeQuoteData,AiPanelSideButton,AiSkillChips,AiSkillsMenu,Markdown,SentAttachments,useAiPanelResize,useAiPanelPrefs,useAssistantFileHistory,useAssistantThreadChange,useAssistantFocusRoot,type MarkdownNav,type AiAttachmentLike} from '@genoffice/ui'
+import {AI_QUEUE_LABELS,AiQueueStrip,AiUsageChip,AiTypingIndicator,useChatRunQueue,AiComposer,AiScopeQuote,type AiScopeQuoteData,AiPanelSideButton,AiSkillChips,AiSkillsMenu,Markdown,SentAttachments,useAiPanelResize,useAiPanelPrefs,useAssistantFileHistory,useAssistantThreadChange,useAssistantFocusRoot, useAssistantPendingWork,type MarkdownNav,type AiAttachmentLike} from '@genoffice/ui'
 import {GensparkMark,IconNewChat} from '../../../docs/src/renderer/components/icons'
 import {strings as pdfStrings} from '../../../pdf/src/renderer/i18n/strings'
 import {ToolChipList,type ToolActivity} from '../../../pdf/src/renderer/ai/AiPanel'
@@ -411,6 +411,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,emptyActio
   setRestored(undefined);setItems([]);setBusy(false);setError('')
   if(local)inputRef.current?.focus()
  }
+ useAssistantPendingWork(busy || readingSkills || attaching || !!draft || !!files.length || !!skills.length || !!queue.queued.length)
  useAssistantThreadChange(assistant.workspace,()=>newChat(false))
  const newChatLabel=lang==='zh'?'新对话':'New chat'
  const conversation=assistant.workspace.conversation
