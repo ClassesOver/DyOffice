@@ -277,7 +277,7 @@ export function createSheetsService({ files, native, readPackage, leases, fetchQ
     readRange: (token: string, fileId: string, revision: string, sheetName: string, range: SheetRange, signal?: AbortSignal, unlockId?:string) => read(token, fileId, revision, bytes => native.readRange(bytes, sheetName, range, signal), signal,unlockId),
     async openMergeWorkbook(token:string,fileId:string,revision:string,input:Uint8Array,name:string,signal?:AbortSignal){
       pruneMergeSessions()
-      if(!input||input.byteLength<1||input.byteLength>maxMergeBytes||typeof name!=='string'||name.length<1||name.length>255||/[\\/\x00-\x1f\x7f]/.test(name)||!/\.(xlsx|xlsm|xls|csv|tsv)$/i.test(name))throw authError(400)
+      if(!input||input.byteLength<1||input.byteLength>maxMergeBytes||typeof name!=='string'||name.length<1||name.length>255||/[\\/\x00-\x1f\x7f]/.test(name)||!/\.(xlsx|xlsm|xls|csv|tsv|ods|ots)$/i.test(name))throw authError(400)
       const format=name.split('.').at(-1)?.toLowerCase()
       if(mergeSessions.size>=maxMergeSessions||active>=maxConcurrent)throw Object.assign(authError(429),{retryAfter:1})
       active++
@@ -286,7 +286,10 @@ export function createSheetsService({ files, native, readPackage, leases, fetchQ
         await assertMergeContext(token,fileId,revision)
         const source=Buffer.from(input)
         let bytes:Buffer=source
-        if(format==='csv'||format==='tsv'||format==='xls'){
+        if(format==='ods'||format==='ots'){
+          if(!native.convertOdfSpreadsheet)throw authError(501)
+          bytes=await native.convertOdfSpreadsheet(source,signal)
+        }else if(format==='csv'||format==='tsv'||format==='xls'){
           if(!native.convertMergeSource)throw authError(501)
           bytes=await native.convertMergeSource(source,format,signal)
         }

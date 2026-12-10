@@ -135,7 +135,7 @@ for(const legacy of [true,false])test(legacy?'browser assistant merges BIFF XLS,
  recordVerifiedOfficeEffect('xlsx','merge_attached_workbooks')
 })
 
-test('browser Data ribbon merges local and workspace workbooks and reopens their values',{skip:!sheetsDirectory,timeout:120000},async t=>{
+test('browser Data ribbon merges local and workspace workbooks and reopens their values',{skip:!sheetsDirectory,timeout:240000},async t=>{
  let app
  const server=createServer((req,res)=>app.routing(req,res))
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
@@ -146,10 +146,11 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
  const directory=await mkdtemp(join(tmpdir(),'dyoffice-sheets-ribbon-merge-'))
  f.cleanup.push(()=>rm(directory,{recursive:true,force:true}))
  await buildSheetsGateway(join(directory,'gateway.mjs'))
+ const wasiRunner=process.env.DYOFFICE_TEST_XLSX_WASI_REFRESH_RUNNER
  const runtime=await configuredSheetsRuntime({
   DYOFFICE_AUTH_MODE:'local',DYOFFICE_SANDBOX_MODE:'subprocess',DYOFFICE_DEPLOYMENT_ID:f.deploymentId,
   DYOFFICE_XLSX_NODE_ENGINE:join(directory,'xlsx-node-engine.mjs'),DYOFFICE_XLSX_GATEWAY_RUNNER:join(directory,'gateway-process.mjs'),
-  DYOFFICE_NATIVE_XLSX_DIRECTORY:sheetsDirectory,
+  DYOFFICE_NATIVE_XLSX_DIRECTORY:sheetsDirectory,DYOFFICE_XLSX_WASI_REFRESH_RUNNER:wasiRunner,
  },{enabled:true})
  f.cleanup.unshift(()=>runtime.close())
  const sheetStem='表'.repeat(26)
@@ -200,6 +201,8 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
    await expect(chosenFiles).toHaveCount(1)
    const chooser=await pickLocal()
    assert.equal(chooser.isMultiple(),true)
+   const accept=(await chooser.element().getAttribute('accept')).split(',')
+   for(const ext of ['.ods','.ots'])assert.equal(accept.includes(ext),!!wasiRunner)
    await chooser.setFiles({name:'local.csv',mimeType:'text/csv',buffer:Buffer.from('Label,Total\nParity,42\n')})
   }
  }
@@ -211,8 +214,21 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
  await expect(picker.getByRole('button',{name:'Move Local / local.csv down',exact:true})).toBeFocused()
  await picker.getByRole('button',{name:'Move a-workspace.csv up',exact:true}).click()
  await expect(chosenFiles).toHaveText([/^Local \/ local\.csv/, /^a-workspace\.csv/, /^z-ledger\.xlsm/])
+ if(wasiRunner){
+  const ods=await readFile(new URL('../../../sheets/native/xlsx-engine/tests/fixtures/cross-sheet-references.ods',import.meta.url))
+  const mimeType='application/vnd.oasis.opendocument.spreadsheet'
+  const template=await JSZip.loadAsync(ods)
+  template.file('mimetype',mimeType+'-template')
+  const manifest=await template.file('META-INF/manifest.xml').async('string')
+  template.file('META-INF/manifest.xml',manifest.replace(mimeType,mimeType+'-template'))
+  const localChooser=await pickLocal()
+  await localChooser.setFiles([
+   {name:'budget.ods',mimeType,buffer:ods},
+   {name:'template.ots',mimeType:mimeType+'-template',buffer:await template.generateAsync({type:'nodebuffer'})},
+  ])
+ }
  await picker.getByRole('button',{name:'Use selected files',exact:true}).click()
- await expect(page.locator('.workbook-status')).toContainText(/merged.*from 3 files/i,{timeout:25000})
+ await expect(page.locator('.workbook-status')).toContainText(wasiRunner?/merged.*from 5 files/i:/merged.*from 3 files/i,{timeout:wasiRunner?90000:25000})
  const save=page.locator('.ribbon-tabs .qa-btn').first()
  const head=async()=>(await f.files.openFile(f.alice.token,initial.fileId)).file.revision
  assert.equal(await head(),initial.revision)
@@ -222,7 +238,16 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
  assert.equal((await JSZip.loadAsync(saved)).file('xl/vbaProject.bin'),null)
  const before=await runtime.sheetsNative.inspect(base),after=await runtime.sheetsNative.inspect(saved)
  const imported=after.sheets.filter(sheet=>!before.sheets.some(old=>old.name===sheet.name))
- assert.equal(imported.length,3)
+ assert.equal(imported.length,wasiRunner?11:3)
+ if(wasiRunner){
+  const names=['Probe','Other','My Sheet','Data']
+  assert.deepEqual(imported.slice(3).map(sheet=>sheet.name),[...names,...names.map(name=>name+' (2)')])
+  for(const sheet of ['Probe','Probe (2)']){
+   const range=await runtime.sheetsNative.readRange(saved,sheet,{startRow:0,endRow:0,startColumn:2,endColumn:2})
+   assert.deepEqual(range.cells.map(cell=>cell.value),[200])
+   assert.ok(range.cells.every(cell=>!cell.formula))
+  }
+ }
  assert.equal(imported[2].name,sheetStem+' (2)')
  for (const [index,values] of [['Parity',42],['Workspace source',44],['Macro source',43]].entries()){
   const range=await runtime.sheetsNative.readRange(saved,imported[index].name,{startRow:1,endRow:1,startColumn:0,endColumn:1})

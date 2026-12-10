@@ -47,7 +47,6 @@ type Session = {openingViewport?:OpeningViewport; revision: string; file: Workbo
 type WorkspaceWorkbook = {id:string;name:string;revision:string}
 const mergeExtensions = ['xlsx','xlsm','xls','csv','tsv'] as const
 const mergeMaxFiles=8
-const localMergeAccept=mergeExtensions.map(ext=>'.'+ext).join(',')
 const workbookId=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 type SheetsBridgeOptions = {
   fetchImpl?: typeof fetch
@@ -57,13 +56,16 @@ type SheetsBridgeOptions = {
   isCsv?: boolean
   confirmCsvSave?: ()=>Promise<'csv'|'xlsx'|'cancel'>
   getExportLayout?: (sheetName:string)=>import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout
+  odfMergeAvailable?: boolean
   pickMergeFiles?: (signal:AbortSignal)=>Promise<File[]>
   workspaceSources?: WorkspaceSourceAccess & {proof: string}
 }
 export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs: Preferences, {
   fetchImpl = fetch, onChange = () => {},getAttachmentFile,getExportLayout,docxCreationAvailable=false,
-  isCsv=false,confirmCsvSave=async()=>'cancel',pickMergeFiles,workspaceSources,
+  isCsv=false,confirmCsvSave=async()=>'cancel',odfMergeAvailable=false,pickMergeFiles,workspaceSources,
 }: SheetsBridgeOptions = {}) {
+  const ribbonMergeExtensions:readonly string[] = odfMergeAvailable ? [...mergeExtensions,'ods','ots'] : mergeExtensions
+  const localMergeAccept = ribbonMergeExtensions.map(ext=>'.'+ext).join(',')
   let saveFence:(()=>boolean)|null=null
   async function guardedSave(check:()=>boolean,action:()=>Promise<boolean>){
     if(saveFence||!check())return false
@@ -217,8 +219,7 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
     }finally{controllers.delete(controller)}
   }
   async function openMergeFiles(files:File[],revision:string,check=()=>true,sessionProof?:string){
-    const supported:readonly string[]=mergeExtensions
-    if(files.length>mergeMaxFiles||files.some(file=>!file.size||file.size>50*1024*1024||!supported.includes(file.name.split('.').at(-1)?.toLowerCase()??''))){
+    if(files.length>mergeMaxFiles||files.some(file=>!file.size||file.size>50*1024*1024||!ribbonMergeExtensions.includes(file.name.split('.').at(-1)?.toLowerCase()??''))){
       throw new Error(prefs.language==='zh'?'请选择最多 8 个工作簿，每个最多 50 MiB。':'Choose up to 8 supported workbooks, each at most 50 MiB.')
     }
     const opened:WorkbookFile[]=[]

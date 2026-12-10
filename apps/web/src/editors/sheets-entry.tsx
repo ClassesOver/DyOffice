@@ -74,7 +74,11 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   const assistant = assistantResult.assistant
   const readOnlyAssistant=assistant && {...assistant,workspace:assistant.readOnlyWorkspace}
   const workbookImages = assistant && createWorkbookImageApi(assistant.mediaApi)
-  const prefs = await host.getPreferences(), locale = prefs.language === 'en' ? 'en' : 'zh', text = messages[locale]
+  const [prefs, importCapabilities] = await Promise.all([
+    host.getPreferences(),
+    request?.<Record<string,string>>('/api/v1/capabilities','GET').catch(()=>undefined),
+  ])
+  const locale = prefs.language === 'en' ? 'en' : 'zh', text = messages[locale]
   const exportCsvLabel = locale === 'en' ? 'Export active sheet as CSV' : '导出当前工作表为 CSV'
   setModuleLang(locale); document.documentElement.lang = locale
   applyBrowserEditorTheme(document.documentElement, prefs)
@@ -91,6 +95,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
     return new File([decodeBrowserBase64(picture.base64)],`Clipboard picture.${ext}`,{type:picture.mime})
   }:undefined
   const bridge = createSheetsBridge(host,fileId,prefs,{
+    odfMergeAvailable:importCapabilities?.odsImport==='editable' && importCapabilities.otsImport==='editable',
     isCsv,confirmCsvSave:()=>confirmWebCsvSave(locale,canStartCopy(),copyLifetime.signal),
     getExportLayout:name=>{if(!editor)throw new Error(text.unavailable);return editor.getExportLayout(name)},
     docxCreationAvailable:opened.capabilities?.docx==='editable',onChange:()=>changed(),
