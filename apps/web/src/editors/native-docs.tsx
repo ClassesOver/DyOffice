@@ -1,3 +1,4 @@
+import {downloadSavedRevision} from './browser-download'
 import {BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES} from '../../../docs/src/shared/merge-data'
 import {takeOfficeImportUnlock,workspaceOpenAction} from './browser-document-command'
 import {applyBrowserEditorTheme} from './browser-editor-theme'
@@ -458,10 +459,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
       if (disposed || editorHandle !== editor) return
       const current = host.getState(fileId), local = bridge.getState()
       if (editor.isDirty() || local.dirty || local.status !== 'idle' || local.nativeSaveOutcome !== 'accepted' || current.status !== 'idle' || !current.lease || current.revision.fileId !== receipt.fileId || current.revision.revision !== receipt.revision || current.revision.sha256 !== receipt.sha256 || current.revision.size !== receipt.size) throw new Error(text.saveFailed)
-      const anchor = document.createElement('a')
-      anchor.href = `/api/v1/files/${fileId}/content?revision=${receipt.revision}&download=1`
-      anchor.download = host.getState(fileId).name
-      anchor.hidden = true; element.append(anchor); anchor.click(); anchor.remove()
+      downloadSavedRevision(element,fileId,receipt.revision,host.getState(fileId).name)
     } catch { if (!disposed) actionError = text.saveFailed }
     finally { downloading = false; if (!disposed) changed() }
   }

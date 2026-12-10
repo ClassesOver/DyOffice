@@ -46,7 +46,7 @@ import './ai-dock-theme.css'
 import {loadEditorAssistant,editorAssistantNotice} from './editor-assistant-status'
 import {createWebAiMediaApi,createWorkbookImageApi} from './web-ai-media-api'
 import {fetchClipboardImage} from './docs-image-clipboard'
-import {decodeBrowserBase64} from './browser-download'
+import {decodeBrowserBase64,downloadSavedRevision} from './browser-download'
 import {confirmWebCsvSave,createWebWorkbookDocumentApi,downloadWebCsv} from './web-ai-document-api'
 import {confirmWorkspaceCopy,suggestWebFileName} from './web-ai-naming'
 
@@ -145,10 +145,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
       if(disposed)return
       // Pin the confirmed receipt once. The main action never uses a render's
       // old head or a fallback link while there are unsaved/unknown changes.
-      const anchor=document.createElement('a')
-      anchor.href=`/api/v1/files/${fileId}/content?revision=${receipt.revision}&download=1`
-      anchor.download=host.getState(fileId).name
-      anchor.hidden=true;container.append(anchor);anchor.click();anchor.remove()
+      downloadSavedRevision(container,fileId,receipt.revision,host.getState(fileId).name)
     } catch {if(!disposed)actionError=text.saveFailed}
     finally {downloading=false;if(!disposed)changed()}
   }

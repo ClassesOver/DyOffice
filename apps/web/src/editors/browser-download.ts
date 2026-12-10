@@ -31,6 +31,20 @@ export function downloadBrowserFile(
   }
 }
 
+/** Offer the exact server-confirmed revision; save/receipt checks belong to callers. */
+export function downloadSavedRevision(mount: HTMLElement, fileId: string, revision: string, name: string): void {
+  const anchor = mount.ownerDocument.createElement('a')
+  anchor.href = `/api/v1/files/${fileId}/content?revision=${revision}&download=1`
+  anchor.download = name
+  anchor.hidden = true
+  try {
+    mount.append(anchor)
+    anchor.click()
+  } finally {
+    anchor.remove()
+  }
+}
+
 export function decodeBrowserBase64(value: string): Uint8Array<ArrayBuffer> {
   const binary = atob(value)
   return Uint8Array.from(binary, char => char.charCodeAt(0))

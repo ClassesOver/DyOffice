@@ -176,3 +176,13 @@ test('Word entry offers knowledge tools in its actual native assistant inventory
  assert.equal(args[3].has('search_knowledge_base'),true)
  assert.equal(args[3].has('not_a_native_tool'),false)
 })
+
+test('a failed browser download dispatch removes its temporary anchor',async t=>{
+ const f=await fixture(t)
+ let dispatched
+ window.HTMLAnchorElement.prototype.click=function(){dispatched=this.href;throw Error('synthetic download dispatch failure')}
+ await act(async()=>{f.button.click()})
+ assert.equal(new URL(dispatched).searchParams.get('revision'),f.after.revision)
+ assert.equal(f.counts().saves,1)
+ assert.equal(f.element.querySelector('a[hidden][download]'),null)
+})
