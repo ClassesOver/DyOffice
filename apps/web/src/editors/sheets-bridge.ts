@@ -224,7 +224,19 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
       }
     }finally{controllers.delete(controller)}
   }
-  async function openMergeFiles(files:File[],revision:string,check=()=>true,sessionProof?:string){
+  function mergeTarget() {
+    const state=host.getState(fileId)
+    return {revision:state.revision.revision,lease:state.lease && {editorId:state.lease.editorId,leaseEpoch:state.lease.leaseEpoch}}
+  }
+  async function openMergeFiles(files:File[],target:ReturnType<typeof mergeTarget>,sessionProof?:string){
+    const {revision}=target
+    function checkTarget(){
+      const current=host.getState(fileId)
+      if(disposed||!target.lease||!current.lease||current.revision.revision!==revision||
+          current.lease.editorId!==target.lease.editorId||current.lease.leaseEpoch!==target.lease.leaseEpoch){
+        throw hostError('CONFLICT','merge source revision')
+      }
+    }
     const en=prefs.language==='en'
     if(files.length>mergeMaxFiles)throw new Error(en?'Choose up to 8 workbooks.':'最多选择 8 个工作簿。')
     for(const file of files){
@@ -237,13 +249,13 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
     const opened:WorkbookFile[]=[]
     try{
       for(const file of files){
-        if(!check()||host.getState(fileId).revision.revision!==revision)throw hostError('CONFLICT','merge source revision')
+        checkTarget()
         const raw=await requestAttachment(revision,file.name,file,sessionProof)
         const source=workbookFileSchema.parse({...raw,readOnly:true,needsSaveAs:false,automaticRecoveryDisabled:true})
         sessions.set(source.sessionId,{revision,file:source,attachment:true})
         opened.push(source)
       }
-      if(disposed||!check()||host.getState(fileId).revision.revision!==revision)throw hostError('CONFLICT','merge source revision')
+      checkTarget()
       return opened
     }catch(error){
       await Promise.allSettled(opened.map(async file=>{
@@ -575,22 +587,18 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
       }catch(error){return {ok:false,error:error&&typeof error==='object'&&'message'in error&&typeof error.message==='string'?error.message:text.unavailable}}
     },
     async selectWorkbooksForMerge(){
-      const base=host.getState(fileId)
+      const target=mergeTarget()
       const controller=new AbortController()
       controllers.add(controller)
       try{
         const files=await chooseMergeFiles(controller.signal)
         if(!files.length)return []
-        const stillCurrent=()=>{
-          const current=host.getState(fileId)
-          return !disposed&&!!base.lease&&!!current.lease&&base.revision.revision===current.revision.revision&&
-            base.lease.editorId===current.lease.editorId&&base.lease.leaseEpoch===current.lease.leaseEpoch
-        }
-        return await openMergeFiles(files,base.revision.revision,stillCurrent,workspaceSources?.proof)
+        return await openMergeFiles(files,target,workspaceSources?.proof)
       }finally{controllers.delete(controller)}
     },
     async openWorkbooksForMerge(paths:string[]){
       if(!getAttachmentFile||!Array.isArray(paths)||paths.length<1||paths.length>mergeMaxFiles)throw new Error(text.unavailable)
+      const target=mergeTarget()
       const files:File[]=[]
       for(const path of paths){
         if(typeof path!=='string'||!path.startsWith('web-attachment:'))throw new Error(text.unavailable)
@@ -598,7 +606,7 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
         if(!file)throw new Error(text.unavailable)
         files.push(file)
       }
-      return openMergeFiles(files,host.getState(fileId).revision.revision)
+      return openMergeFiles(files,target)
     },
     openEncryptedWorkbook:unavailable,reopenWorkbook:unavailable,
     async listExternalLinks(input){

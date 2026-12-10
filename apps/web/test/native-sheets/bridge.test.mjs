@@ -198,9 +198,11 @@ for(const mode of ['attachment','manual']) test(`Web XLSX ${mode} merge sessions
  const inspection={entryCount:1,sheets:[{id:'sheet-1',name:'Acceptance',rowCount:2,columnCount:6,columnWidths:[],defaultRowHeight:null,defaultColumnWidth:null,freeze:null,hidden:false,tabColor:null,showGridLines:true,tables:[],comments:[],pivotRanges:[]}],styles:[],dxfStyles:[],visuals:[],definedNames:[]}
  const rangeData={cells:[{row:1,column:0,value:12.5}],rows:[],merges:[],hyperlinks:[],conditionalRules:[],autoFilter:null,autoFilterColumns:[],dataValidations:[],sheetProtection:null,rowBreaks:[],colBreaks:[],pageSetup:null,protectedRanges:[],indexedThroughRow:1,indexingComplete:true}
  const calls=[],csrfToken='a'.repeat(43)
+ let leaseEpoch=1,takeoverDuringOpen=false
  const fetchImpl=async(path,init={})=>{
   calls.push({path,init})
   if(path==='/api/v1/auth/csrf')return new Response(JSON.stringify({csrfToken}),{headers:{'content-type':'application/json'}})
+  if(takeoverDuringOpen&&path.includes('/merge-sources/open?'))leaseEpoch++
   if(path.includes('/merge-sources/open?'))return new Response(JSON.stringify({...inspection,sessionId:sourceSession,name:'source.xlsx',sha256:'a'.repeat(64),fileBytes:bytes.length,readOnly:true,needsSaveAs:false,automaticRecoveryDisabled:true}),{headers:{'content-type':'application/json'}})
   if(path.endsWith('/merge-sources/range')){
    const {range}=JSON.parse(init.body)
@@ -213,7 +215,7 @@ for(const mode of ['attachment','manual']) test(`Web XLSX ${mode} merge sessions
   if(path.endsWith('/merge-sources/close'))return new Response('{}',{headers:{'content-type':'application/json'}})
   throw new Error(`Unexpected request: ${path}`)
  }
- const host={getState:()=>({revision:{revision:'current-revision',sha256:'b'.repeat(64),size:1},name:'current.xlsx',lease:{}})}
+ const host={getState:()=>({revision:{revision:'current-revision',sha256:'b'.repeat(64),size:1},name:'current.xlsx',lease:{editorId:'editor',leaseEpoch}})}
  const file=new File([bytes],'source.xlsx')
  const attachments=createWebAttachments(async()=>({ok:true,kind:'text',text:'partial workbook text',truncated:true}))
  t.after(()=>attachments.dispose())
@@ -238,6 +240,13 @@ for(const mode of ['attachment','manual']) test(`Web XLSX ${mode} merge sessions
  assert.equal(uploads[0].init.headers['x-csrf-token'],csrfToken)
  assert.ok(calls.some(call=>call.path.endsWith('/merge-sources/range')))
  assert.ok(calls.some(call=>call.path.endsWith('/merge-sources/close')))
+ calls.length=0
+ takeoverDuringOpen=true
+ const reopen=()=>mode==='manual'?bridge.api.selectWorkbooksForMerge():bridge.api.openWorkbooksForMerge([attachmentPath])
+ await assert.rejects(reopen,{code:'CONFLICT'})
+ const closes=calls.filter(call=>call.path.endsWith('/merge-sources/close'))
+ assert.equal(closes.length,1)
+ assert.equal(JSON.parse(closes[0].init.body).sessionId,sourceSession)
 })
 
 test('manual merge identifies the rejected source and validates the batch before opening files',async t=>{
@@ -265,4 +274,29 @@ test('manual merge identifies the rejected source and validates the batch before
  files=[good]
  await assert.rejects(()=>bridge.api.selectWorkbooksForMerge(),{code:'PAYLOAD_TOO_LARGE',message:'“good.csv”超过了合并大小限制。'})
  assert.equal(uploads,1)
+})
+
+test('assistant merge keeps the original revision and editor lease while resolving attachments',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'dyoffice-merge-takeover-'))
+ t.after(()=>rm(dir,{recursive:true,force:true}))
+ const outfile=join(dir,'bridge.mjs')
+ await build({entryPoints:[fileURLToPath(new URL('../../src/editors/sheets-bridge.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',outfile,logLevel:'silent'})
+ const {createSheetsBridge}=await import(pathToFileURL(outfile).href)
+ const original={revision:{revision:'r1'},lease:{editorId:'first',leaseEpoch:1}}
+ for(const changed of [
+  {...original,revision:{revision:'r2'}},
+  {...original,lease:{editorId:'second',leaseEpoch:1}},
+  {...original,lease:{editorId:'first',leaseEpoch:2}},
+  {...original,lease:null},
+ ]){
+  let state=original,requests=0
+  const bridge=createSheetsBridge({getState:()=>state},'current-file',{language:'en'},{
+   getAttachmentFile:async()=>{state=changed;return new File(['a,b'],'source.csv')},
+   fetchImpl:async()=>{requests++;return new Response(null,{status:503})},
+  })
+  try{
+   await assert.rejects(()=>bridge.api.openWorkbooksForMerge(['web-attachment:source']),{code:'CONFLICT'})
+   assert.equal(requests,0)
+  }finally{bridge.dispose()}
+ }
 })
