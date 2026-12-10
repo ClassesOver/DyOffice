@@ -64,12 +64,15 @@ test.each(['http://schemas.openxmlformats.org/wordprocessingml/2006/main','http:
  <x:p><x:r><x:t>原文</x:t><x:tab/></x:r><x:del><x:r><x:delText>删除</x:delText></x:r></x:del><x:ins><x:r><x:t>新增</x:t></x:r></x:ins><x:moveFrom><x:r><x:t>移出</x:t></x:r></x:moveFrom>
  <x:hyperlink><x:r><x:br/><x:t>链接</x:t></x:r></x:hyperlink><x:r><x:rPr><x:vanish/></x:rPr><x:t>隐藏</x:t></x:r></x:p>
  <x:tbl><x:tr><x:trPr><x:del/></x:trPr><x:tc><x:p><x:r><x:t>删除行</x:t></x:r></x:p></x:tc></x:tr><x:tr><x:tc><x:p><x:r><x:instrText>指令</x:instrText><x:t>项目</x:t></x:r></x:p></x:tc><x:tc><x:p><x:r><x:t>金额</x:t></x:r></x:p></x:tc></x:tr></x:tbl>
+ <x:p><x:r><x:t>H</x:t></x:r><x:r><x:rPr><x:vertAlign x:val="subscript"/></x:rPr><x:t>2</x:t></x:r><x:r><x:t>O · cm</x:t></x:r><x:r><x:rPr><x:vertAlign x:val="superscript"/></x:rPr><x:t>3</x:t></x:r></x:p>
  <x:p><x:moveTo><x:r><x:t>结尾</x:t></x:r></x:moveTo></x:p></x:body></x:document>`)
  vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
  await mount(async()=>metadata(),undefined,'docx')
  await vi.waitFor(()=>expect(host.querySelector('article')).not.toBeNull())
- expect([...host.querySelectorAll('article > p')].map(p=>p.textContent)).toEqual(['原文\t新增\n链接','结尾'])
+ expect([...host.querySelectorAll('article > p')].map(p=>p.textContent)).toEqual(['原文\t新增\n链接','H2O · cm3','结尾'])
  expect([...host.querySelectorAll('article td')].map(c=>c.textContent)).toEqual(['项目','金额'])
+ expect(host.querySelector('article sub')?.textContent).toBe('2')
+ expect(host.querySelector('article sup')?.textContent).toBe('3')
  expect(host.querySelector('article a')).toBeNull()
  expect(host.textContent).not.toMatch(/删除|移出|隐藏|指令/)
 })

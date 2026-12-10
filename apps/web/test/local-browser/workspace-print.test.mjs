@@ -522,7 +522,8 @@ test('read-only Word preview shows the current revision text and table without t
  const doc=await zip.file(part).async('string')
  assert.ok(doc.includes('<w:body>'))
  zip.file(part,doc.replace('<w:body>',`<w:body><w:p><w:del w:id="0" w:author="Editor"><w:r><w:delText>Previous estimate</w:delText></w:r></w:del>
-  <w:ins w:id="1" w:author="Editor"><w:r><w:t>Current forecast</w:t></w:r></w:ins></w:p><w:tbl><w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/></w:tblGrid>
+  <w:ins w:id="1" w:author="Editor"><w:r><w:t>Current forecast</w:t></w:r></w:ins></w:p>
+  <w:p><w:r><w:t>H</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r><w:r><w:t>O · cm</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>3</w:t></w:r></w:p><w:tbl><w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/></w:tblGrid>
   <w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>Q4 total</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Budget</w:t></w:r></w:p></w:tc></w:tr>
   <w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc><w:p><w:r><w:t>Actual</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`))
  const bytes=await zip.generateAsync({type:'nodebuffer'})
@@ -540,6 +541,10 @@ test('read-only Word preview shows the current revision text and table without t
  await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
  const article=page.getByRole('article',{name:'Word 正文'})
  await expect(article.getByText('Current forecast',{exact:true})).toBeVisible()
+ await expect(article.locator('sub')).toHaveText('2')
+ await expect(article.locator('sup')).toHaveText('3')
+ const lower=await article.locator('sub').boundingBox(),upper=await article.locator('sup').boundingBox()
+ assert.ok(lower&&upper&&lower.y>upper.y)
  const total=article.getByRole('cell',{name:'Q4 total'})
  await expect(total).toHaveAttribute('rowspan','2')
  await expect(total).toHaveAttribute('colspan','2')

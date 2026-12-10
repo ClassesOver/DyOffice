@@ -294,7 +294,7 @@ Chromium 从 Excel 标签页的“下载已保存文件”取得 CSV 和 XLSM。
 
 未启用原生 PDF 编辑器的工作区会提示从首页文件菜单下载原件。Chromium 从“个人文件”下载 PDF，核对请求携带保存修订、下载文件名与原始字节一致，工作区没有新增 PDF 页签。引用修订已过期时，入口先报告引用失效。[下载成品回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [引用版本回归](../../../apps/web/test/shell/workspace-entry-navigation.test.ts)
 
-Word 只读预览保留表格跨行、跨列关系。Chromium 从 DOCX 打开跨两行两列的 Q4 total 单元格，核对 HTML 跨度，并测量右侧 Budget 和 Actual 单元格的左边缘一致。组件回归另覆盖旧式横向合并、行首尾空列、修订内的行及嵌套表格。[浏览器布局回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [表格结构回归](../../../apps/web/test/shell/document-preview-retry.test.ts)
+Word 只读预览按正文文字的直接格式显示上下标。Chromium 打开含 H₂O 和 cm³ 的 DOCX，核对数字 2 位于下标、数字 3 位于上标，并测量两者的垂直位置。组件回归覆盖 Transitional 和 Strict 两种命名空间。Word 只读预览也保留表格跨行、跨列关系。Chromium 从 DOCX 打开跨两行两列的 Q4 total 单元格，核对 HTML 跨度，并测量右侧 Budget 和 Actual 单元格的左边缘一致。组件回归另覆盖旧式横向合并、行首尾空列、修订内的行及嵌套表格。[浏览器布局回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [表格结构回归](../../../apps/web/test/shell/document-preview-retry.test.ts)
 
 未启用原生 Word 编辑器时，Chromium 打开带修订和表格的 DOCX，预览中可见新增段落及单元格文字，已删除的旧值未出现。下载链接指向所打开的修订，原件字节一致。组件回归另覆盖两种 OOXML 命名空间、自定义正文部件路径、移入和移出文字、直接隐藏的文字及已删除表格行。[工作区浏览器回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [正文与修订用例](../../../apps/web/test/shell/document-preview-retry.test.ts)
 

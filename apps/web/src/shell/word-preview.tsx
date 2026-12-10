@@ -87,6 +87,9 @@ export function wordPreview(document:Document|null){
     const props=child(node,'rPr')
     if(props&&Array.from(props.children).some(el=>el.namespaceURI===ns&&hiddenProperties.has(el.localName)&&
      !['false','0','off'].includes(el.getAttributeNS(ns,'val')??'')))return null
+    const alignment=child(props,'vertAlign')?.getAttributeNS(ns,'val')
+    if(alignment==='subscript')return <sub>{children()}</sub>
+    if(alignment==='superscript')return <sup>{children()}</sup>
     return children()
    }
    case 't':return node.textContent
