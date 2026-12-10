@@ -4954,10 +4954,13 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
     const originalFormValues = new Map<string, FormValueInput>()
     for (const [name, edit] of formEdits) {
       const field = formCatalog?.fields.get(name)
-      if (field?.kind === 'text' && edit.kind === 'text' && field.value !== (edit.value ?? '')) {
-        originalFormValues.set(name, { name, kind: 'text', value: field.value })
-      } else if (field?.kind === 'checkbox' && edit.kind === 'checkbox' && field.checked !== !!edit.checked) {
-        originalFormValues.set(name, { name, kind: 'checkbox', checked: field.checked })
+      if (!field || field.kind !== edit.kind) continue
+      if (field.kind === 'checkbox') {
+        if (field.checked !== !!edit.checked) originalFormValues.set(name, { name, kind: 'checkbox', checked: field.checked })
+      } else if (!field.multipleValues) {
+        // PDF uses the Off appearance state for a radio group with no selection.
+        const value = field.kind === 'radio' && field.value === 'Off' ? '' : field.value
+        if (value !== (edit.value ?? '')) originalFormValues.set(name, { name, kind: field.kind, value })
       }
     }
     const snapshot: SavedSnapshot = {

@@ -32,6 +32,8 @@ Chromium 在页面角度为 270° 时向右旋转并保存。服务器已生成 
 
 表单回归将文本框从 `Pending` 改为 `Approved` 并勾选复选框，在回执返回前连续撤销两次。第一次保存的 PDF 保留 `Approved` 和勾选状态。修复后，界面显示未保存，再次保存的 PDF 读回 `Pending` 和未勾选状态，导入原件逐字节一致。[表单撤销回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
 
+同一表单回归还修改单选组和下拉框，分别从已有选项和空值开始。回执返回后再次保存，下载文件恢复原选项；初始留空的字段也恢复为空。两次保存均可独立读回，第一次修订仍保留修改后的选项。
+
 ### PDF 的全角页码与选页副本
 
 打印范围输入“１－３”并选择奇数页后，Chromium 输出的 PDF 保留了原第 1、3 页各自的颜色和纸张尺寸。输入“１－２”并选偶数页另存副本，工作区只收到第 2 页，重开的副本保留了可编辑表单。抽取对话框也接受全角单页“２”。[打印回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) [选页副本回归](../../../apps/web/test/local-browser/native-pdf-page-copies.test.mjs)

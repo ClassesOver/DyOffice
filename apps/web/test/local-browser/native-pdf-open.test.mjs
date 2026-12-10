@@ -965,7 +965,7 @@ test('native Web PDF autosaves after a manual save and follows live workspace pr
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
-test('PDF restores form values undone while the save receipt is pending',{skip:!directory,timeout:90000},async t=>{
+for(const preselected of [true,false])test('PDF restores form values undone while the save receipt is pending with '+(preselected?'selected':'empty')+' options',{skip:!directory,timeout:90000},async t=>{
  let app
  const server=createServer((req,res)=>app.routing(req,res))
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
@@ -981,6 +981,14 @@ test('PDF restores form values undone while the save receipt is pending',{skip:!
  status.addToPage(first,{x:20,y:60,width:180,height:25})
  const verified=pdf.getForm().createCheckBox('Verified')
  verified.addToPage(first,{x:20,y:100,width:16,height:16})
+ const route=pdf.getForm().createRadioGroup('Review route')
+ route.addOptionToPage('Standard',first,{x:65,y:100,width:18,height:18})
+ route.addOptionToPage('Urgent',first,{x:100,y:100,width:18,height:18})
+ if(preselected)route.select('Standard')
+ const owner=pdf.getForm().createDropdown('Owner')
+ owner.addOptions(['Reviewer','Manager'])
+ if(preselected)owner.select('Reviewer')
+ owner.addToPage(first,{x:20,y:145,width:180,height:25})
  const original=Buffer.from(await pdf.save())
  const {file}=await importFile(f,f.alice.token,original,'Review form.pdf')
  app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
@@ -991,33 +999,41 @@ test('PDF restores form values undone while the save receipt is pending',{skip:!
  assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrf.csrfToken},data:{username:'alice',password}})).status(),200)
  await page.goto(origin+'/native-pdf/?fileId='+file.fileId)
  const ready=()=>expect(page.locator('html')).toHaveAttribute('data-document-loading','ready')
- const uiDirty=value=>expect(page.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty',String(value))
+ const uiDirty=value=>expect(page.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty',String(value),{timeout:15000})
  const head=async()=> (await f.files.openFile(f.alice.token,file.fileId)).file.revision
  await ready()
  const field=page.locator('.pdf-form-layer input[title="Review status"]')
  const checkbox=page.locator('.pdf-form-layer input[title="Verified"]')
+ const radios=page.getByRole('radio',{name:'Review route'})
+ const owners=page.getByRole('button',{name:'Owner',exact:true})
  const formValues=async revision=>{
   const form=(await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,revision))).getForm()
-  return [form.getTextField('Review status').getText(),form.getCheckBox('Verified').isChecked()]
+  return [form.getTextField('Review status').getText(),form.getCheckBox('Verified').isChecked(),form.getRadioGroup('Review route').getSelected(),form.getDropdown('Owner').getSelected()]
  }
  await expect(field).toHaveValue('Pending')
  await field.fill('Approved')
  await checkbox.check()
+ await expect(radios.first()).toBeChecked({checked:preselected})
+ await radios.last().check()
+ await owners.click()
+ await page.getByRole('option',{name:'Manager',exact:true}).click()
  const undo=page.getByRole('button',{name:/^Undo \(/})
  const approved=await editBeforePdfReceipt(page,file,head,file.revision,async()=>{
-  await undo.click()
-  await undo.click()
+  for(let edit=0;edit<4;edit++)await undo.click()
  })
- assert.deepEqual(await formValues(approved),['Approved',true])
+ assert.deepEqual(await formValues(approved),['Approved',true,'Urgent',['Manager']])
  await uiDirty(true)
  await expect(field).toHaveValue('Pending')
  await expect(checkbox).not.toBeChecked()
+ await expect(radios.first()).toBeChecked({checked:preselected})
+ await expect(radios.last()).not.toBeChecked()
+ await expect(owners).toHaveText(preselected?'Reviewer':'')
  await page.keyboard.press('ControlOrMeta+s')
  await expect.poll(head,{timeout:12000}).not.toBe(approved)
  await uiDirty(false)
  const undone=await head()
- assert.deepEqual(await formValues(undone),['Pending',false])
- assert.deepEqual(await formValues(approved),['Approved',true])
+ assert.deepEqual(await formValues(undone),['Pending',false,preselected?'Standard':undefined,preselected?['Reviewer']:[]])
+ assert.deepEqual(await formValues(approved),['Approved',true,'Urgent',['Manager']])
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
