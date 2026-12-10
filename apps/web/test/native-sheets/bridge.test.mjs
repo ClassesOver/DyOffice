@@ -239,3 +239,30 @@ for(const mode of ['attachment','manual']) test(`Web XLSX ${mode} merge sessions
  assert.ok(calls.some(call=>call.path.endsWith('/merge-sources/range')))
  assert.ok(calls.some(call=>call.path.endsWith('/merge-sources/close')))
 })
+
+test('manual merge identifies the rejected source and validates the batch before opening files',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'dyoffice-merge-errors-'))
+ t.after(()=>rm(dir,{recursive:true,force:true}))
+ const outfile=join(dir,'bridge.mjs')
+ await build({entryPoints:[fileURLToPath(new URL('../../src/editors/sheets-bridge.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',outfile,logLevel:'silent'})
+ const {createSheetsBridge}=await import(pathToFileURL(outfile).href)
+ const host={getState:()=>({revision:{revision:'current'},lease:{}})}
+ const good=new File(['a,b'],'good.csv')
+ let files=[],uploads=0
+ const fetchImpl=async path=>{
+  if(path==='/api/v1/auth/csrf')return Response.json({csrfToken:'a'.repeat(43)})
+  assert.ok(path.includes('/merge-sources/open?'))
+  uploads++
+  return new Response(null,{status:413})
+ }
+ const bridge=createSheetsBridge(host,'current-file',{language:'zh'},{fetchImpl,pickMergeFiles:async()=>files})
+ t.after(()=>bridge.dispose())
+ for(const [file,message] of [[new File([],'空表.xlsx'),'“空表.xlsx”是空文件。'],[new File(['abc'],'附件.pdf'),'合并不支持“附件.pdf”的文件类型。']]){
+  files=[good,file]
+  await assert.rejects(()=>bridge.api.selectWorkbooksForMerge(),{message})
+ }
+ assert.equal(uploads,0)
+ files=[good]
+ await assert.rejects(()=>bridge.api.selectWorkbooksForMerge(),{code:'PAYLOAD_TOO_LARGE',message:'“good.csv”超过了合并大小限制。'})
+ assert.equal(uploads,1)
+})

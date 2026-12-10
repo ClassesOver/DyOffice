@@ -188,6 +188,18 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
   page.waitForEvent('filechooser'),
   picker.getByRole('button',{name:'Choose local files…',exact:true}).click(),
  ]))[0]
+ const badBatch=await pickLocal()
+ await badBatch.setFiles([
+  {name:'first.csv',mimeType:'text/csv',buffer:Buffer.from('Name\nOriginal\n')},
+  {name:'damaged.xlsx',mimeType:'application/octet-stream',buffer:Buffer.from('invalid workbook bytes')},
+ ])
+ const closed=page.waitForResponse(response=>response.url().endsWith('/merge-sources/close') && response.status()===200)
+ await picker.getByRole('button',{name:'Use selected files',exact:true}).click()
+ await closed
+ await expect(page.locator('.workbook-status')).toContainText('damaged.xlsx')
+ await expect(page.locator('.ribbon-tabs .qa-btn').first()).toBeDisabled()
+ assert.equal((await f.files.openFile(f.alice.token,initial.fileId)).file.revision,initial.revision)
+ await merge.click()
  for(const [index,source] of sources.entries()){
   await picker.getByRole('combobox',{name:'File type',exact:true}).selectOption(source.format)
   await picker.getByRole('searchbox',{name:'Search files',exact:true}).fill(source.name)

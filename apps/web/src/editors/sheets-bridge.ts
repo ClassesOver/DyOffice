@@ -1,7 +1,7 @@
 import type {CreatedDocumentReceipt} from '../shell/pdf-create-document-skill'
 import type {SessionFileHost} from '../../../../packages/browser-host/src/files.ts'
 import {isSpreadsheetArchive} from '../../../../packages/web-contracts/src/api.ts'
-import {hostError} from '../../../../packages/web-contracts/src/errors.ts'
+import {HostError,hostError} from '../../../../packages/web-contracts/src/errors.ts'
 import {messages} from './messages.ts'
 import {browserEditorTheme} from './browser-editor-theme'
 import {browserEditorAuthor} from './browser-editor-author'
@@ -212,15 +212,27 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
         const proof=sessionProof??csrf,query=new URLSearchParams({revision,name})
         const response=await fetchImpl(`/api/v1/files/${fileId}/sheets/merge-sources/open?${query}`,{method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{'content-type':'application/octet-stream','x-csrf-token':proof!},body:file})
         if(!sessionProof&&response.status===403&&attempt===0){if(csrf===proof)csrf=undefined;continue}
-        if(!response.ok)throw hostError(response.status===401||response.status===403?'UNAUTHORIZED':response.status===409?'CONFLICT':'UNAVAILABLE','merge attachment')
+        if(response.status===401||response.status===403)throw hostError('UNAUTHORIZED','merge attachment')
+        if(response.status===409)throw hostError('CONFLICT','merge attachment')
+        if(!response.ok){
+          const en=prefs.language==='en'
+          if(response.status===413)throw new HostError('PAYLOAD_TOO_LARGE',en?`“${name}” exceeds the merge size limit.`:`“${name}”超过了合并大小限制。`)
+          throw new HostError('UNAVAILABLE',en?`Could not open “${name}” for merging.`:`无法打开“${name}”进行合并。`)
+        }
         if(!response.headers.get('content-type')?.includes('application/json'))throw hostError('INVALID_RESPONSE','merge attachment')
         return await response.json()
       }
     }finally{controllers.delete(controller)}
   }
   async function openMergeFiles(files:File[],revision:string,check=()=>true,sessionProof?:string){
-    if(files.length>mergeMaxFiles||files.some(file=>!file.size||file.size>50*1024*1024||!ribbonMergeExtensions.includes(file.name.split('.').at(-1)?.toLowerCase()??''))){
-      throw new Error(prefs.language==='zh'?'请选择最多 8 个工作簿，每个最多 50 MiB。':'Choose up to 8 supported workbooks, each at most 50 MiB.')
+    const en=prefs.language==='en'
+    if(files.length>mergeMaxFiles)throw new Error(en?'Choose up to 8 workbooks.':'最多选择 8 个工作簿。')
+    for(const file of files){
+      if(!file.size)throw new Error(en?`“${file.name}” is empty.`:`“${file.name}”是空文件。`)
+      if(file.size>50*1024*1024)throw new Error(en?`“${file.name}” exceeds the 50 MiB merge limit.`:`“${file.name}”超过了 50 MiB 的合并上限。`)
+      if(!ribbonMergeExtensions.includes(file.name.split('.').at(-1)?.toLowerCase()??'')){
+        throw new Error(en?`The file type of “${file.name}” is unsupported for merging.`:`合并不支持“${file.name}”的文件类型。`)
+      }
     }
     const opened:WorkbookFile[]=[]
     try{
