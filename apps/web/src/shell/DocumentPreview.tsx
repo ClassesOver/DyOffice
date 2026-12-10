@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {Button,Card} from 'antd'
-import {booleanCellValue,normalizeCellText,sharedStringAt} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-worksheet-xml'
+import {booleanCellValue,normalizeCellText,normalViewZoom,sharedStringAt} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-worksheet-xml'
 import JSZip from 'jszip'
 import {wordPreview} from './word-preview'
 import {readCellNumberFormatCodes} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-style-read'
@@ -151,7 +151,7 @@ function applyWorksheetMerges(worksheet:Element,rows:PreviewRow[],columns:number
  }
  return used
 }
-type PreviewPage={name:string;rows:PreviewRow[];word?:ReturnType<typeof wordPreview>;columns?:number[];direction?:'rtl'|'ltr';showGridLines?:boolean;showRowColHeaders?:boolean;headers?:string[];caption?:string;notice?:string}
+type PreviewPage={name:string;rows:PreviewRow[];word?:ReturnType<typeof wordPreview>;columns?:number[];zoomScale?:number;direction?:'rtl'|'ltr';showGridLines?:boolean;showRowColHeaders?:boolean;headers?:string[];caption?:string;notice?:string}
 function indexedPoints(cache:Element,date1904=false){
  const numeric=cache.localName==='numCache'||cache.localName==='numLit'
  const cacheFormat=numeric?directChildren(cache,'formatCode')[0]?.textContent:undefined
@@ -323,6 +323,7 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
   }
   const rows:PreviewRow[]=[]
   let columns:number[]|undefined
+  let zoomScale:number|undefined
   let showGridLines=true,showRowColHeaders=true
   let direction:'rtl'|'ltr'|undefined
   if(format==='xlsx'){
@@ -330,6 +331,7 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
    const views=directChildren(worksheet,'sheetViews')[0]
    const sheetViews=views?directChildren(views,'sheetView'):[]
    const view=sheetViews.find(view=>view.getAttribute('workbookViewId')==='0')??sheetViews[0]
+   zoomScale=normalViewZoom(view?.getAttribute('view'),view?.getAttribute('zoomScale'),view?.getAttribute('zoomScaleNormal'))
    showGridLines=booleanCellValue(view?.getAttribute('showGridLines')??'')!==false
    showRowColHeaders=booleanCellValue(view?.getAttribute('showRowColHeaders')??'')!==false
    direction=booleanCellValue(view?.getAttribute('rightToLeft')??'')===true?'rtl':'ltr'
@@ -399,7 +401,7 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
   const slide=doc.documentElement
   const slideName=format==='pptx'&&slide.localName==='sld'&&previewNamespaces.presentation.includes(slide.namespaceURI??'')
    ?directChildren(slide,'cSld')[0]?.getAttribute('name')?.trim():undefined
-  pages.push({name:path.name||slideName||(format==='xlsx'?`工作表 ${pages.length+1}`:`幻灯片 ${pages.length+1}`),rows,...(columns&&direction?{columns,direction,showGridLines,showRowColHeaders}:{})})
+  pages.push({name:path.name||slideName||(format==='xlsx'?`工作表 ${pages.length+1}`:`幻灯片 ${pages.length+1}`),rows,...(columns&&direction?{columns,direction,zoomScale,showGridLines,showRowColHeaders}:{})})
  }
  if(!pages.length)throw Error('此文档没有可预览的内容，请下载原件。')
  return pages
@@ -463,7 +465,7 @@ export function DocumentPreview({fileId,name,format,request,sourceRevision}:{fil
       ...(error?[{id:'preview-error',level:'error' as const,title:'预览未完成',message:error,actions:!citationExpired&&<Button disabled={busy} onClick={retry}>重新加载预览</Button>}]:[]),
      ]}/>
      {pages.map((page,index)=><Card key={index} title={page.name} style={{marginTop:16}}>
-      <div dir={page.direction} style={{overflow:'auto'}}>{page.word??(page.notice?<p>{page.notice}</p>:<table>
+      <div dir={page.direction} style={{overflow:'auto'}}>{page.word??(page.notice?<p>{page.notice}</p>:<table style={page.zoomScale?{zoom:page.zoomScale/100}:undefined}>
        {page.caption&&<caption>{page.caption}</caption>}
        {page.headers?<thead><tr>{page.headers.map(header=><th key={header} scope="col">{header}</th>)}</tr></thead>:format==='xlsx'&&page.showRowColHeaders!==false&&<thead><tr><th aria-hidden="true"/>{Array.from({length:Math.max(0,...page.rows.map(row=>row.values.length))},(_,column)=><th key={column} scope="col">{columnLabel(page.columns?.[column]??column)}</th>)}</tr></thead>}
        <tbody>{page.rows.map((row,rowIndex)=><tr key={rowIndex}>

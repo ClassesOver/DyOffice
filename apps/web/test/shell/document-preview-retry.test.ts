@@ -120,6 +120,24 @@ test('a sparse sheet displays the original row numbers and column letters',async
  expect(rows[1].querySelectorAll('td')[27].textContent).toBe('28')
 })
 
+test.each([
+ ['zoomScale="150" zoomScaleNormal="90"',150],
+ ['zoomScale="0" zoomScaleNormal="85"',85],
+ ['view="pageLayout" zoomScale="75" zoomScaleNormal="130"',130],
+ ['view="pageBreakPreview" zoomScale="75"',undefined],
+ ['zoomScale="900"',400],
+ ['zoomScale="3"',10],
+ ['zoomScale="bad"',undefined],
+ ['zoomScale="0x90" zoomScaleNormal="85"',85],
+] as const)('worksheet preview restores normal-view zoom for %s',async(attributes,expected)=>{
+ const zip=new JSZip()
+ zip.file('xl/worksheets/sheet1.xml',`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0" ${attributes}/></sheetViews><sheetData/></worksheet>`)
+ vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
+ await mount(async()=>metadata())
+ await vi.waitFor(()=>expect(host.querySelector('table')).not.toBeNull())
+ expect(host.querySelector('table')?.style.zoom||'1').toBe(String((expected??100)/100))
+})
+
 test.each([true,false])('formula view %s preserves shared references and cached value mode',async(enabled)=>{
  const zip=new JSZip()
  zip.file('xl/worksheets/sheet1.xml',`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0" showFormulas="${enabled?1:0}"/></sheetViews>
