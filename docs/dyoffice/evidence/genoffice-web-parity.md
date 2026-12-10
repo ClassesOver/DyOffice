@@ -12,6 +12,19 @@
 
 ## 四格式核心保存与重开复验
 
+### Excel 候选 `4b16a2041` 的生产构建复验
+
+从同一提交构建 Excel 前端和 Node 网关，使用 Chromium 151.0.7922.34、PostgreSQL 16.16 与 Node 26.14.0。前端使用仓库默认的 Vite 生产配置，产物的 `.vite/manifest.json` SHA-256 为 `798de64b63d06fdb697336d2574372941014dd2eab67c29f35e2e699afd965b1`。在 3.8 GiB 内存的宿主上，构建进程使用 `NODE_OPTIONS="--max-old-space-size=2220 --max-semi-space-size=4"`、`MALLOC_ARENA_MAX=2`、`MALLOC_TRIM_THRESHOLD_=32768`、`GOMEMLIMIT=180MiB` 和 `GOMAXPROCS=1`。
+
+| 操作 | 保存与重开结果 |
+| --- | --- |
+| 拆分共享公式，再次编辑 | 第二次保存并重开后，B2 为 `=A2+3`、值为 23，B3 为 `=A3*2`、值为 84。两次修订均收到对应的实时通知。 |
+| 选择性粘贴并转置 | 计算中断后重试成功。重新打开工作簿，转置后的值、目标单元格格式和选择性粘贴加法的结果均与保存前一致。 |
+| 填充含中文工作表名和定义名称的公式 | 保存包内含 `汇总!A2+库存A1` 与 `汇总!A3+库存A1`，重开后对应结果仍为 27 和 37。 |
+| 添加单元格批注 | 下载包中的旧批注保留富文本、显示尺寸和可见性设置。重开后 A2 原批注和 A3 新批注均可读。 |
+
+这四项 Chromium 用例在默认生产产物上全部通过，另用同一提交的 ESNext 非压缩产物独立复验了同一组操作。[Excel 浏览器回归](../../../apps/web/test/native-sheets/entry.test.mjs)
+
 ### 候选 `88a0f87bd` 的定向复验
 
 本次使用 Chromium 151.0.7922.34、PostgreSQL 16.16 和 Node 26.14.0。Word、PowerPoint 和 PDF 编辑器均从该提交构建。PDF 从已有工作区外壳进入，测试使用模拟模型响应，编辑工作进程加载当前 TypeScript 源码。
