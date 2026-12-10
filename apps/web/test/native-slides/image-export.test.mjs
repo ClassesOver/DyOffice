@@ -1728,6 +1728,57 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
+test('master view saves edits to the last selected thumbnail during a pending layout read',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const original=await readFile(deckFixture)
+  const {file}=await importFile(f,f.alice.token,original,'Master selection.pptx')
+  await openDeck(f,file.fileId,'light')
+  await page.getByRole('button',{name:'View',exact:true}).click()
+  await page.getByRole('button',{name:'Slide Master',exact:true}).click()
+  const view=page.locator('.master-view'),thumbs=view.locator('.master-thumb')
+  await expect(thumbs.first()).toHaveClass(/active/)
+  let release,pending=false
+  const hold=new Promise(resolve=>{release=resolve})
+  await page.route('**/slides/master-parts',async route=>{
+    const response=await route.fetch()
+    pending=true
+    await hold
+    await route.fulfill({response})
+  },{times:1})
+  t.after(()=>release())
+  await thumbs.nth(1).click()
+  await expect.poll(()=>pending).toBe(true)
+  await thumbs.first().click()
+  const received=page.waitForResponse(response=>response.url().endsWith('/slides/master-parts'))
+  release()
+  await received
+  await expect(view.locator('.master-tools')).not.toHaveAttribute('inert','')
+  await expect(thumbs.first()).toHaveClass(/active/)
+  await view.getByRole('button',{name:'Text Box',exact:true}).click()
+  const stage=await view.locator('.stage-rel').boundingBox()
+  await page.mouse.move(stage.x+35,stage.y+48)
+  await page.mouse.down()
+  await page.mouse.move(stage.x+410,stage.y+105,{steps:6})
+  await page.mouse.up()
+  const editor=view.locator('.slide-text-editor')
+  await editor.fill('Master selection proof')
+  await page.route('**/slides/master-edit',route=>route.fulfill({status:503,body:''}))
+  const failed=page.waitForResponse(response=>response.url().endsWith('/slides/master-edit')&&response.status()===503)
+  await view.getByRole('button',{name:'Close Master View'}).click()
+  await failed
+  await expect(editor).toHaveText('Master selection proof')
+  await page.unroute('**/slides/master-edit')
+  await view.getByRole('button',{name:'Close Master View'}).click()
+  await expect(view).toHaveCount(0)
+  await page.keyboard.press('Control+s')
+  const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  await expect.poll(revision,{timeout:20000}).not.toBe(file.revision)
+  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+  assert.match(await saved.file('ppt/slideMasters/slideMaster1.xml').async('string'),/Master selection proof/)
+  assert.doesNotMatch(await saved.file('ppt/slideLayouts/slideLayout1.xml').async('string'),/Master selection proof/)
+})
+
 test('typing in a text box while its F2 commit is pending survives save',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light'})

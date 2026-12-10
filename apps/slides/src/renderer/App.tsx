@@ -5127,7 +5127,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
         <MasterView
           key={masterItems[0]?.partPath}
           initialItems={masterItems}
-          onClose={() => void closeMasterView()}
+          onClose={closeMasterView}
         />
       )}
 

@@ -12,6 +12,10 @@
 
 ## 四格式核心保存与重开复验
 
+### PowerPoint 母版与版式的编辑目标
+
+Chromium 在版式读取期间点回母版，随后插入文本框。保存后的 PPTX 中，新增文字位于母版，版式中未出现该文字。第一次关闭母版时模拟文字写入返回 503，编辑框保留草稿，重试后成功保存。[母版切换与保存回归](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 ### PowerPoint 编辑响应延迟时的文字保存
 
 在同一文本框中按 F2 提交并继续输入。Chromium 延迟返回第一次提交的幻灯片读取响应，旧构建在响应到达时关闭编辑框。修复后的构建允许在响应到达前后继续输入，保存的 PPTX 包含三次输入的完整文字。[文本编辑回归](../../../apps/web/test/native-slides/image-export.test.mjs)
