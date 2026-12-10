@@ -80,6 +80,19 @@ describe('readSheetRows', () => {
     expect((await readSheetRows(await zip.generateAsync({ type: 'nodebuffer' })))[3]).toEqual(expected)
   })
 
+  it('classifies regional built-in calendars and minute-second clocks by their format patterns', async () => {
+    const zip = await JSZip.loadAsync(await datedWorkbook())
+    const styles = 'xl/styles.xml', sheet = 'xl/worksheets/sheet1.xml'
+    const ids = [71, 72, 73, 74, 77, 81, 45, 47, 78, 80, 67]
+    const formats = ids.map(id => `<xf numFmtId="${id}"/>`).join('')
+    zip.file(styles, (await zip.file(styles)!.async('string')).replace('<cellXfs count="5">', `<cellXfs count="${5 + ids.length}">`).replace('</cellXfs>', formats + '</cellXfs>'))
+    const cells = ids.map((_, index) => `<c s="${index + 5}"><v>45930.75</v></c>`).join('')
+    zip.file(sheet, (await zip.file(sheet)!.async('string')).replace('</sheetData>', `<row r="4">${cells}</row></sheetData>`))
+    expect((await readSheetRows(await zip.generateAsync({ type: 'nodebuffer' })))[3]).toEqual([
+      ...Array(6).fill('2025-09-30 18:00:00'), ...Array(4).fill('18:00:00'), '45930.75',
+    ])
+  })
+
   it('keeps calendar days out of clock fields even for whole-day and custom time formats', async () => {
     const zip = await JSZip.loadAsync(await datedWorkbook())
     const styles = 'xl/styles.xml', sheet = 'xl/worksheets/sheet1.xml'

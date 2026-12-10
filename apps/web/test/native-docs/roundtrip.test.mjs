@@ -930,19 +930,20 @@ test('Word merges early Excel calendar dates from both workbook epochs',{timeout
   await page.getByRole('button',{name:'Mailings',exact:true}).click()
   await page.getByRole('button',{name:'Start Mail Merge',exact:true}).click()
   const panel=page.locator('.modal-mailmerge')
-  for(const [epoch,serial,expected] of [[1900,60.5,'1900-02-29 12:00:00'],[1904,0.5,'1904-01-01 12:00:00']]){
+  const cases=[[1900,22,60.5,'1900-02-29 12:00:00'],[1904,77,0.5,'1904-01-01 12:00:00'],[1900,45,45930.75,'18:00:00']]
+  for(const [index,[epoch,format,serial,expected]] of cases.entries()){
     const book=await JSZip.loadAsync(await csvToXlsxBuffer('Date\n'+serial))
     const workbook='xl/workbook.xml',sheet='xl/worksheets/sheet1.xml',styles='xl/styles.xml'
     book.file(workbook,(await book.file(workbook).async('string')).replace('<sheets>',`<workbookPr date1904="${Number(epoch===1904)}"/><sheets>`))
-    book.file(styles,(await book.file(styles).async('string')).replace('<cellXfs count="1">','<cellXfs count="2">').replace('</cellXfs>','<xf numFmtId="22" applyNumberFormat="1"/></cellXfs>'))
+    book.file(styles,(await book.file(styles).async('string')).replace('<cellXfs count="1">','<cellXfs count="2">').replace('</cellXfs>',`<xf numFmtId="${format}" applyNumberFormat="1"/></cellXfs>`))
     book.file(sheet,(await book.file(sheet).async('string')).replace(/<c r="A2"[^>]*>/,'<c r="A2" s="1">'))
     await panel.getByRole('button',{name:/Select Recipient List/}).click()
     const picker=page.getByRole('dialog',{name:'Select a recipient list',exact:true})
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),picker.getByRole('button',{name:'Choose local file…',exact:true}).click()])
-    const name='calendar-'+epoch+'.xlsx'
+    const name=`calendar-${epoch}-${format}.xlsx`
     await chooser.setFiles({name,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:await book.generateAsync({type:'nodebuffer'})})
     await expect(panel.locator('.mailmerge-source-name')).toHaveText(name)
-    if(epoch===1900){
+    if(index===0){
       await panel.getByRole('button',{name:'Date',exact:true}).click()
       await panel.getByRole('radio',{name:'One document for all records'}).check()
     }
@@ -950,7 +951,9 @@ test('Word merges early Excel calendar dates from both workbook epochs',{timeout
     const output=page.getByRole('dialog',{name:'Save a copy to your workspace',exact:true})
     const [download]=await Promise.all([page.waitForEvent('download'),output.getByRole('button',{name:'Download merge output',exact:true}).click()])
     const letter=await JSZip.loadAsync(await readFile(await download.path()))
-    assert.ok((await letter.file('word/document.xml').async('string')).includes(expected))
+    const xml=await letter.file('word/document.xml').async('string')
+    assert.ok(xml.includes(expected))
+    if(format===45)assert.doesNotMatch(xml,/2025-09-30/)
   }
 })
 

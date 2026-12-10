@@ -1,4 +1,4 @@
-import { getFormatDateInfo } from 'numfmt'
+import { getFormatInfo } from 'numfmt'
 import type { ZipLimits } from '@genoffice/zip-gate'
 import { BUILTIN_NUMBER_FORMATS } from '../shared/builtin-number-formats.ts'
 import { formatWorkbookNumber } from '../shared/format-workbook-number.ts'
@@ -55,12 +55,6 @@ interface RowTextOptions {
   date1904: boolean
 }
 
-/** the built-in number formats that are dates or times (ECMA-376 18.8.30) */
-const BUILTIN_DATE_FORMATS = new Set([
-  14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51,
-  52, 53, 54, 55, 56, 57, 58,
-])
-
 /** a custom format code is a date when a date token survives the literals and the colour/condition brackets */
 export function isDateFormatCode(code: string): boolean {
   if (hasElapsedToken(code)) return true
@@ -82,9 +76,11 @@ function dateStyleFormats(stylesXml: string): Map<number, string | null> {
     const code = format.code ?? BUILTIN_NUMBER_FORMATS[format.id]
     if (code && hasElapsedToken(code)) formats.set(index, code)
     else if (code) {
-      const {year, month, day, hours, minutes, seconds} = getFormatDateInfo(code)
-      if (!year && !month && !day && (hours || minutes || seconds)) formats.set(index, 'hh:mm:ss')
-      else if (format.code !== undefined ? isDateFormatCode(code) : BUILTIN_DATE_FORMATS.has(format.id)) formats.set(index, null)
+      const { type } = getFormatInfo(code)
+      if (type === 'time') formats.set(index, 'hh:mm:ss')
+      else if (type === 'date' || type === 'datetime' || (format.code !== undefined && isDateFormatCode(code))) {
+        formats.set(index, null)
+      }
     }
   }
   return formats
