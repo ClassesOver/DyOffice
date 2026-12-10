@@ -84,7 +84,7 @@ export function createWebAttachments(request:Request,format?:string){
   return addFiles(await pickLocalFiles(accept,lifetime.signal,true))
  }
  async function readAttachment(path:string,offset=0,maxChars=24_000){
-  try{const attachment=await pending.get(path);if(!attachment)throw new Error('Attachment is no longer available.')
+  try{const attachment=await pending.get(path);if(!attachment||lifetime.signal.aborted)throw new Error('Attachment is no longer available.')
    if(attachment.truncated)return {ok:false,truncated:true,error:`${attachment.metadata.name}: only partial extracted text is available; the original spreadsheet remains available for merge. Reading the full attachment text is unavailable.`}
    if(IMAGE_MIME[attachment.metadata.ext])throw new Error('Image attachments are sent with the message.')
    const text=attachment.text??''
@@ -95,12 +95,23 @@ export function createWebAttachments(request:Request,format?:string){
  }
  async function readAttachmentImage(path:string){
   try{
-   const attachment=await pending.get(path);if(!attachment)throw new Error('Attachment is no longer available.')
+   const attachment=await pending.get(path);if(!attachment||lifetime.signal.aborted)throw new Error('Attachment is no longer available.')
    const mime=IMAGE_MIME[attachment.metadata.ext];if(!mime)throw new Error('Not an image attachment.')
-   const bytes=new Uint8Array(await attachment.file.arrayBuffer());let binary=''
+   const bytes=new Uint8Array(await attachment.file.arrayBuffer())
+   if(lifetime.signal.aborted)throw new Error('Attachment is no longer available.')
+   let binary=''
    for(let offset=0;offset<bytes.length;offset+=0x8000)binary+=String.fromCharCode(...bytes.subarray(offset,offset+0x8000))
    return {ok:true,base64:btoa(binary),mime}
   }catch(error){return {ok:false,error:error instanceof Error?error.message:String(error)}}
+ }
+ async function getFileForPath(path:string){
+  try{
+   const attachment=await pending.get(path)
+   return lifetime.signal.aborted?null:attachment?.file??null
+  }catch(error){
+   if(lifetime.signal.aborted)return null
+   throw error
+  }
  }
  async function addPastedImage(data:ArrayBuffer,ext:string){
   const normalized=ext.toLowerCase(),mime=IMAGE_MIME[normalized]
@@ -108,5 +119,5 @@ export function createWebAttachments(request:Request,format?:string){
   const name=pastedImageName(normalized)
   return addFiles([new File([data],name,{type:mime})])
  }
- return {pickAttachments,addFiles,getPathForFile(file:File,source?:'clipboard'){return file instanceof File?register(file,source):''},async getFileForPath(path:string){const attachment=await pending.get(path);return attachment?.file??null},addAttachmentPaths,addPastedImage,readAttachment,readAttachmentImage,dispose(){lifetime.abort();pending.clear()}}
+ return {pickAttachments,addFiles,getPathForFile(file:File,source?:'clipboard'){return file instanceof File?register(file,source):''},getFileForPath,addAttachmentPaths,addPastedImage,readAttachment,readAttachmentImage,dispose(){lifetime.abort();pending.clear()}}
 }

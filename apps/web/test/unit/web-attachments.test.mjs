@@ -219,3 +219,38 @@ test('closing the assistant settles its open picker and ignores a late file sele
  assert.equal(pick(),null)
  assert.deepEqual(uploads,['first.txt','second.txt'])
 })
+
+test('closing an editor invalidates text and original-file reads waiting for the parser',async()=>{
+ const parsing=Promise.withResolvers()
+ const client=createWebAttachments(()=>parsing.promise)
+ const file=new File(['Quarterly figures'],'notes.txt')
+ const path=client.getPathForFile(file)
+ const text=client.readAttachment(path),original=client.getFileForPath(path)
+ client.dispose()
+ parsing.resolve({ok:true,kind:'text',text:'Quarterly figures'})
+ assert.deepEqual(await text,{ok:false,error:'Attachment is no longer available.'})
+ assert.equal(await original,null)
+})
+
+test('closing an editor during an image read discards the late bytes',async()=>{
+ const started=Promise.withResolvers(),bytes=Promise.withResolvers()
+ const client=createWebAttachments(async()=>{throw new Error('image must stay local')})
+ const image=new File([Uint8Array.of(1,2,3)],'chart.png',{type:'image/png'})
+ image.arrayBuffer=()=>{started.resolve();return bytes.promise}
+ const {accepted}=await client.addFiles([image])
+ const reading=client.readAttachmentImage(accepted[0].path)
+ await started.promise
+ client.dispose()
+ bytes.resolve(Uint8Array.of(1,2,3).buffer)
+ assert.deepEqual(await reading,{ok:false,error:'Attachment is no longer available.'})
+})
+
+test('an aborted parser makes a pending original-file lookup unavailable',async()=>{
+ const client=createWebAttachments((_path,_method,_file,signal)=>new Promise((_resolve,reject)=>{
+  signal.addEventListener('abort',()=>reject(signal.reason),{once:true})
+ }))
+ const path=client.getPathForFile(new File(['x'],'table.csv'))
+ const original=client.getFileForPath(path)
+ client.dispose()
+ assert.equal(await original,null)
+})
