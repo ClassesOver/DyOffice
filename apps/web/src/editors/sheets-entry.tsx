@@ -122,9 +122,10 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   if(initialLease)try { await host.acquireLease(fileId) } catch { initialLease = false }
   const stop = host.startRenewal(fileId), unsubscribe = host.subscribe(()=>changed())
   const realtime = mountEditorRealtime(host, fileId, () => changed(),channels=>assistant?.channel?.observe(channels))
+  const saveAssistantChanges = (check:()=>boolean) => bridge.guardedSave(check,async()=>!!editor&&await editor.saveAndWait()&&!editor.isDirty()&&!bridge.needsConfirmation())
   const analysisTarget=createAnalysisDocumentTarget({fileId,format:'xlsx',state:()=>host.getState(fileId),verifyAuthority:async()=>{await host.renewLease(fileId)},
     editor:()=>editor?.analysis??null,receipt:()=>bridge.getReceipt(),
-    save:check=>bridge.guardedSave(check,async()=>!!editor&&await editor.saveAndWait()&&!editor.isDirty()&&!bridge.needsConfirmation())})
+    save:saveAssistantChanges})
   const unregisterAnalysis=assistant?.documents.register(analysisTarget)
   const dirty = () => (editor?.isDirty() ?? false) || bridge.isDirty()
   const harnessRecovery = assistant?.coding && assistant.fileChat ? {
@@ -134,7 +135,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   const closeHandoff=mountDocumentHandoff({fileId,format:'xlsx',assistant:()=>assistant??null,prepare:()=>editor!.prepareHandoff(),
     ready:()=>documentLoaded&&!disposed&&!closing&&!!editor&&!!host.getState(fileId).lease&&!takingOver&&!['unauthorized','conflict','unknown'].includes(host.getState(fileId).status),
     clean:()=>!dirty()&&!bridge.isDirty(),revision:()=>host.getState(fileId).revision.revision,
-    save:check=>bridge.guardedSave(check,async()=>!!editor&&await editor.saveAndWait()&&!editor.isDirty()&&!bridge.needsConfirmation()),
+    save:saveAssistantChanges,
   })
   async function saveAndDownload() {
     if(!editor || downloading || takingOver || disposed)return
