@@ -8,7 +8,7 @@
  *   going back/jumping shows the all-animations-finished state
  * - →/space/enter/PgDn/click next step/page; ←/PgUp previous page; Home/End first/last page;
  *   B/. black screen, W/, white screen (any key or click restores); digits + Enter jump to that
- *   slide number; Esc exits; advancing past the last page shows the "end of show" black screen
+ *   slide number; G opens the slide overview; Esc exits; advancing past the last page shows the "end of show" black screen
  * - Right-click opens PowerPoint's show menu (next/previous/last viewed/see all slides/screen/end)
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -147,6 +147,10 @@ export function SlideShowView({
   const menuRef = useRef(menu)
   menuRef.current = menu
   const [grid, setGrid] = useState(false)
+  const openGrid = useCallback(() => {
+    setKeys(INITIAL_SHOW_KEYS)
+    setGrid(true)
+  }, [setKeys])
   const gridRef = useRef(grid)
   gridRef.current = grid
   /** Left button went down outside the open menu: that click only closes the menu, it must not advance */
@@ -329,7 +333,7 @@ export function SlideShowView({
 
   const turnPage = useSlideAdvance(
     pos, order.length,
-    pageReady && !ended && !recordMode && !rehearseMode ? pageData?.advanceMs ?? null : null,
+    pageReady && !ended && !grid && !recordMode && !rehearseMode ? pageData?.advanceMs ?? null : null,
     !!pageData?.loop && !recordMode && !rehearseMode, entry,
     goTo, setEnded,
   )
@@ -429,6 +433,12 @@ export function SlideShowView({
         }
         return
       }
+      if (e.key.toLowerCase() === 'g' && !e.altKey && !e.ctrlKey && !e.metaKey &&
+          showKeysRef.current.screen === 'none') {
+        e.preventDefault()
+        openGrid()
+        return
+      }
       const r = reduceShowKey(showKeysRef.current, e.key)
       if (!r) return
       e.preventDefault()
@@ -462,7 +472,7 @@ export function SlideShowView({
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [next, prev, goTo, order, ended, setKeys])
+  }, [next, prev, goTo, order, ended, setKeys, openGrid])
 
   const onRootClick = (e: React.MouseEvent) => {
     if (!ended && !pageReady) return
@@ -503,7 +513,7 @@ export function SlideShowView({
           next,
           prev,
           lastViewed,
-          seeAll: () => setGrid(true),
+          seeAll: openGrid,
           setScreen: (sc) => {
             if (!ended) setKeys(toggleScreen(showKeysRef.current, sc))
           },
@@ -608,6 +618,19 @@ export function SlideShowView({
       {grid && (
         <div
           className="ss-grid"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('paneShowMenuSeeAll')}
+          onKeyDown={(e) => {
+            if (e.key !== 'Tab') return
+            const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>('button.ss-grid-item')
+            const first = buttons[0]
+            const last = buttons[buttons.length - 1]
+            if (e.target === (e.shiftKey ? first : last)) {
+              e.preventDefault()
+              ;(e.shiftKey ? last : first)?.focus()
+            }
+          }}
           onClick={(e) => {
             e.stopPropagation()
             setGrid(false)
@@ -616,6 +639,7 @@ export function SlideShowView({
           {order.map((idx, p) => (
             <button
               key={`${p}-${idx}`}
+              autoFocus={p === pos}
               className={`ss-grid-item${p === pos ? ' ss-grid-cur' : ''}`}
               onClick={(e) => {
                 e.stopPropagation()
