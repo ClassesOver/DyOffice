@@ -1428,8 +1428,8 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     if (await commitCustomShows()) await fileActions.nameWithAi(() => ctxRef.current, hostRef.current?.namedCopy)
   }, [commitCustomShows])
   const flushCanvasEdit = useRef<FlushCanvasEdit | null>(null)
-  const prepareCanvasOutput = useCallback(async (
-    failure: 'appPrintFailed' | 'appExportPdfFailed' | 'appExportImagesFailed' | 'appExportVideoFailed',
+  const finishCanvasEdit = useCallback(async (
+    failure: 'appEditCommitPending' | 'appPrintFailed' | 'appExportPdfFailed' | 'appExportImagesFailed' | 'appExportVideoFailed',
   ) => {
     const flush = flushCanvasEdit.current
     if (!flush) return true
@@ -1455,7 +1455,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     exportingImages.current = true
     const host = hostRef.current
     const render = async (write?: fileActions.SlideImageDownload) => {
-      if (await prepareCanvasOutput('appExportImagesFailed')) {
+      if (await finishCanvasEdit('appExportImagesFailed')) {
         await fileActions.exportImages(ctxRef.current, format, write, host?.imageExportSignal)
       }
     }
@@ -1465,13 +1465,13 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     } catch (error) {
       setStatus(t('appExportImagesFailed', {error: String(error)}))
     } finally { exportingImages.current = false }
-  }, [prepareCanvasOutput])
+  }, [finishCanvasEdit])
   const exportingPdf = useRef(false)
   const exportPdf = useCallback(async (searchable = false) => {
     if (exportingPdf.current) return
     exportingPdf.current = true
     try {
-      if (!await prepareCanvasOutput(searchable ? 'appPrintFailed' : 'appExportPdfFailed')) return
+      if (!await finishCanvasEdit(searchable ? 'appPrintFailed' : 'appExportPdfFailed')) return
       const host = hostRef.current
       if (searchable) {
         if (host?.searchablePdf) await fileActions.printSearchablePdf(ctxRef.current,host.searchablePdf.print)
@@ -1480,11 +1480,11 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       }
     }
     finally { exportingPdf.current = false }
-  }, [prepareCanvasOutput])
+  }, [finishCanvasEdit])
   const [videoDlgOpen, setVideoDlgOpen] = useState(false)
   const openVideoExport = useCallback(async () => {
-    if (await prepareCanvasOutput('appExportVideoFailed')) setVideoDlgOpen(true)
-  }, [prepareCanvasOutput])
+    if (await finishCanvasEdit('appExportVideoFailed')) setVideoDlgOpen(true)
+  }, [finishCanvasEdit])
 
   // Headless export mode (--headless-export): this renderer lives in a hidden
   // window whose only job is to run the File menu's PDF export against a path
@@ -1518,8 +1518,8 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
   const [printDlgOpen, setPrintDlgOpen] = useState(false)
   const openPrint = useCallback(async () => {
-    if (await prepareCanvasOutput('appPrintFailed')) setPrintDlgOpen(true)
-  }, [prepareCanvasOutput])
+    if (await finishCanvasEdit('appPrintFailed')) setPrintDlgOpen(true)
+  }, [finishCanvasEdit])
   const readPrintNotes = useCallback(async (index: number, page: RenderSlide) => {
     const draft = notesDraftsRef.current.get(page.partPath ?? index)
     return draft ? draft.text : window.slidesApi.getNotes(index)
@@ -2646,15 +2646,23 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   }, [])
 
   // ── Master editing view (full-screen overlay; edits go through slides:master-* IPC) ────────────
+  const enteringMaster = useRef(false)
   const enterMasterView = useCallback(async () => {
-    if (!hasDoc) return
-    setEditing(null)
-    setEditingCell(null)
-    setSelectedIds([])
-    setCtxMenu(null)
-    const r = await window.slidesApi.masterEnter(FIT_WIDTH)
-    if (r?.items.length) setMasterItems(r.items)
-  }, [hasDoc])
+    if (!hasDoc || enteringMaster.current) return
+    enteringMaster.current = true
+    try {
+      if (!await finishCanvasEdit('appEditCommitPending')) return
+      const r = await window.slidesApi.masterEnter(FIT_WIDTH)
+      if (!r?.items.length || flushCanvasEdit.current) return
+      setSelectedIds([])
+      setCtxMenu(null)
+      setMasterItems(r.items)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), 'error')
+    } finally {
+      enteringMaster.current = false
+    }
+  }, [hasDoc, finishCanvasEdit])
 
   const closeMasterView = useCallback(async () => {
     const all = await window.slidesApi.masterClose()

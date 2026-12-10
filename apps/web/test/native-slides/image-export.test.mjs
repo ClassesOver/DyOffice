@@ -1728,6 +1728,59 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
+test('entering master view preserves the current slide text draft',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const original=await readFile(deckFixture)
+  const {file}=await importFile(f,f.alice.token,original,'Enter master.pptx')
+  await openDeck(f,file.fileId,'light')
+  await page.getByRole('button',{name:'View',exact:true}).click()
+  const [firstSlide]=await page.evaluate(()=>window.slidesApi.getRenderSlides())
+  const title=firstSlide.nodes.find(node=>node.text?.lines.some(line=>line.runs.some(run=>run.text.includes('Acceptance'))))
+  const canvas=await page.locator('.stage-rel').boundingBox()
+  const editTitle=()=>page.mouse.dblclick(canvas.x+canvas.width*(title.box.x+title.box.w/2)/firstSlide.widthPx,
+    canvas.y+canvas.height*(title.box.y+title.box.h/2)/firstSlide.heightPx)
+  await editTitle()
+  const draft=page.locator('.slide-text-editor')
+  await draft.fill('Ordinary slide draft')
+  await page.route('**/slides/apply',route=>route.fulfill({status:503,body:''}))
+  const rejected=page.waitForResponse(response=>response.url().endsWith('/slides/apply')&&response.status()===503)
+  await page.getByRole('button',{name:'Slide Master',exact:true}).click()
+  await rejected
+  await expect(draft).toHaveText('Ordinary slide draft')
+  await expect(page.locator('.master-view')).toHaveCount(0)
+  await page.unroute('**/slides/apply')
+  let resumeOpen,reading=false
+  const waitForTitle=new Promise(resolve=>{resumeOpen=resolve})
+  await page.route('**/slides/master-parts',async route=>{
+    const response=await route.fetch()
+    reading=true
+    await waitForTitle
+    await route.fulfill({response})
+  },{times:1})
+  t.after(()=>resumeOpen())
+  await page.getByRole('button',{name:'Slide Master',exact:true}).click()
+  await expect.poll(()=>reading).toBe(true)
+  await editTitle()
+  await expect(draft).toHaveText('Ordinary slide draft')
+  await draft.press('Control+End')
+  await page.keyboard.insertText(' continued')
+  const opened=page.waitForResponse(response=>response.url().endsWith('/slides/master-parts'))
+  resumeOpen()
+  await opened
+  await expect(draft).toHaveText('Ordinary slide draft continued')
+  await page.getByRole('button',{name:'Slide Master',exact:true}).click()
+  const master=page.locator('.master-view')
+  await master.getByRole('button',{name:'Close Master View'}).click()
+  await expect(master).toHaveCount(0)
+  await page.keyboard.press('Control+s')
+  const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  await expect.poll(revision,{timeout:20000}).not.toBe(file.revision)
+  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+  const savedTitle=await saved.file('ppt/slides/slide1.xml').async('string')
+  assert.ok(savedTitle.replace(/<[^>]*>/g,'').includes('Ordinary slide draft continued'))
+})
+
 test('master view saves edits to the last selected thumbnail during a pending layout read',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light'})
