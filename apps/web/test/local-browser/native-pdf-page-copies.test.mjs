@@ -409,16 +409,18 @@ test('native PDF assistant and ribbon save separate page copies',{skip:!nativePd
  await frame.getByRole('button',{name:'抽取本页',exact:true}).click()
  await frame.getByPlaceholder(/页码或范围/).fill('2')
  let ribbonFile
- await page.route('**/api/v1/uploads/*/finish',async route=>{
+ await page.route(/\/api\/v1\/uploads\/[^/]+\/finish(?:\?.*)?$/,async route=>{
   try{
    const request=route.request()
-   const response=await app.inject({method:'POST',url:new URL(request.url()).pathname,headers:await request.allHeaders()})
+   const response=await app.inject({method:'POST',url:request.url(),headers:await request.allHeaders()})
    assert.equal(response.statusCode,200)
    ribbonFile=response.json().file
   }finally{await route.abort('failed')}
  },{times:1})
  await frame.getByPlaceholder(/页码或范围/).press('Enter')
- await frame.getByRole('dialog',{name:'保存副本到工作区'}).getByRole('button',{name:'保存副本',exact:true}).click()
+ const destination=frame.getByRole('dialog',{name:'保存副本到工作区'})
+ await destination.getByRole('textbox',{name:'文件名'}).fill('source-p1-3.pdf')
+ await destination.getByRole('button',{name:'保存副本',exact:true}).click()
  const confirm=frame.getByRole('button',{name:'确认副本保存结果'})
  await expect(confirm).toBeVisible({timeout:20000})
  assert.ok(ribbonFile)
@@ -427,12 +429,20 @@ test('native PDF assistant and ribbon save separate page copies',{skip:!nativePd
  await expect(page).toHaveURL(origin+'/#/file/'+last)
  await expect(page.frameLocator(`iframe[data-document-id="${last}"]`).locator('html')).toHaveAttribute('data-document-loading','ready')
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,7)
+ const entries=(await f.files.listFiles(f.alice.token)).files
+ assert.equal(entries.find(entry=>entry.id===last).name,'source-p1-3-2.pdf')
+ const earlier=entries.find(entry=>entry.name==='source-p1-3.pdf')
+ assert.notEqual(earlier.id,last)
+ const earlierFile=(await f.files.openFile(f.alice.token,earlier.id)).file
+ assert.equal((await PDFDocument.load(await f.files.readFile(f.alice.token,earlier.id,earlierFile.revision))).getPageCount(),2)
  assert.notEqual(last,file.fileId)
  const {file:actual}=await f.files.openFile(f.alice.token,last)
  assert.equal((await PDFDocument.load(await f.files.readFile(f.alice.token,last,actual.revision))).getPageCount(),1)
 
  const workspace=createWorkspaceService(f.transactions)
  const layoutFolder=await workspace.createFolder(f.alice.token,{name:'Printed layouts',parentId:null})
+ const occupied=(await importFile(f,f.alice.token,original,'拼版.PDF')).file
+ await workspace.moveFile(f.alice.token,occupied.fileId,{folderId:layoutFolder.id})
  const casesFromRibbon=[
   ['拆分 PDF',[1,2],async modal=>{
    await modal.getByPlaceholder(/每 N 页/).fill('2')
@@ -462,7 +472,7 @@ test('native PDF assistant and ribbon save separate page copies',{skip:!nativePd
    const destination=frame.getByRole('dialog',{name:'保存副本到工作区'})
    const expectedName=label==='拆分页面'?'source-split.pdf':'source-3in1.pdf'
    await expect(destination.getByRole('textbox',{name:'文件名'})).toHaveValue(expectedName)
-   await destination.getByRole('textbox',{name:'文件名'}).fill(label+'.pdf')
+   await destination.getByRole('textbox',{name:'文件名'}).fill(label==='合并页面'?'拼版.pdf':label+'.pdf')
    await destination.getByRole('combobox',{name:'保存位置'}).selectOption(layoutFolder.id)
    await destination.getByRole('button',{name:'保存副本',exact:true}).click()
   }
@@ -475,7 +485,7 @@ test('native PDF assistant and ribbon save separate page copies',{skip:!nativePd
    throw error
   }
   const newFiles=await added()
-  if(label!=='拆分 PDF')assert.ok((await workspace.listFiles(f.alice.token,{folderId:layoutFolder.id})).files.some(file=>file.id===newFiles[0].id&&file.name===label+'.pdf'))
+  if(label!=='拆分 PDF')assert.ok((await workspace.listFiles(f.alice.token,{folderId:layoutFolder.id})).files.some(file=>file.id===newFiles[0].id&&file.name===(label==='合并页面'?'拼版-2.pdf':label+'.pdf')))
   const pageCounts=[]
   for(const item of newFiles){
    const {file:saved}=await f.files.openFile(f.alice.token,item.id)
@@ -489,6 +499,8 @@ test('native PDF assistant and ribbon save separate page copies',{skip:!nativePd
   assert.deepEqual(pageCounts.sort((a,b)=>a-b),expected,label)
   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,sourceRevision)
  }
+ assert.deepEqual(await f.files.readFile(f.alice.token,occupied.fileId,occupied.revision),original)
+ assert.equal((await f.files.openFile(f.alice.token,occupied.fileId)).file.revision,occupied.revision)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,sourceRevision),sourceBytes)
  await page.getByRole('tab',{name:'source.pdf',exact:true}).click()
  const targetFrame=page.frameLocator(`iframe[data-document-id="${file.fileId}"]`)

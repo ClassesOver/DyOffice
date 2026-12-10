@@ -92,7 +92,12 @@ export function createPdfExtraction({fileId,name,language='zh',request,getRevisi
    },signal)
    const files=kind==='split'?(result as {files:Prepared[]})?.files:[result as Prepared]
    if(!Array.isArray(files)||files.length<(kind==='split'?2:1)||files.length>100||files.some(item=>!item||typeof item.uploadId!=='string'||!item.uploadId||item.fileId===fileId||!isRevisionRef({...item,revision:'prepared'}))||new Set(files.map(item=>item.uploadId)).size!==files.length||new Set(files.map(item=>item.fileId)).size!==files.length)throw Error('Invalid PDF extraction preparation')
-   pending={files:files.map(({uploadId,fileId,sha256,size})=>({uploadId,fileId,sha256,size})),revealBatch:kind==='split'&&destination?onBatchPublished:undefined};updateProgress()
+   pending={
+    files:files.map(({uploadId,fileId,sha256,size})=>({uploadId,fileId,sha256,size})),
+    revealBatch:kind==='split'&&destination?onBatchPublished:undefined,
+    uniqueName:kind==='extract'||kind==='layout',
+   }
+   updateProgress()
    signal?.throwIfAborted()
    finishStarted=true
    return await finish(signal)
