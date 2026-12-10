@@ -1211,7 +1211,9 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
       return
     }
     const isList = el.tagName === 'OL' || el.tagName === 'UL'
-    const isBlock = el.tagName === 'DIV' || el.tagName === 'P' || el.tagName === 'LI' || isList
+    const isHeading = /^H[1-6]$/.test(el.tagName)
+    const isBlock = el.tagName === 'DIV' || el.tagName === 'P' || el.tagName === 'LI' ||
+      el.tagName === 'BLOCKQUOTE' || isHeading || isList
     if (isBlock && cur.length) {
       // Some browsers use <div> for line breaks
       pushPara()
@@ -1296,7 +1298,7 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
     // text without appearing in the element's inline style.
     const fontTag = el.tagName === 'FONT'
     if (style.color || (fontTag && el.hasAttribute('color'))) next.color = rgbToHex(cs.color)
-    if (style.fontSize || (fontTag && el.hasAttribute('size'))) {
+    if (style.fontSize || isHeading || (fontTag && el.hasAttribute('size'))) {
       const px = parseFloat(cs.fontSize)
       if (!Number.isNaN(px)) next.fontSize = pxToPt(px, norm)
     }

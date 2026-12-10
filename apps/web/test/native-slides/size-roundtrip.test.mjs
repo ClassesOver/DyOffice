@@ -1977,7 +1977,7 @@ test('PowerPoint pastes HTML lists as editable numbered and bulleted paragraphs'
   await expect(editor).toBeFocused()
   await page.keyboard.press('Control+a')
   await page.evaluate(route=>navigator.clipboard.write([new ClipboardItem({
-   'text/html':new Blob(['<ol start="3" type="A"><li><b>Plan</b><ul><li>Review</li></ul></li><li>Approve '+route+'</li></ol>'],{type:'text/html'}),
+   'text/html':new Blob(['<h2>Budget</h2><blockquote>Quarterly review</blockquote><ol start="3" type="A"><li><b>Plan</b><ul><li>Review</li></ul></li><li>Approve '+route+'</li></ol>'],{type:'text/html'}),
   })]),route)
   if(route==='menu')await page.getByRole('button',{name:'Paste',exact:true}).click()
   else await page.keyboard.press('Control+v')
@@ -1989,6 +1989,14 @@ test('PowerPoint pastes HTML lists as editable numbered and bulleted paragraphs'
   last=await revision()
   const zip=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,last))
   const xml=await zip.file('ppt/slides/slide1.xml').async('string')
+  const heading=await page.evaluate(xml=>{
+   const doc=new DOMParser().parseFromString(xml,'application/xml')
+   const run=Array.from(doc.getElementsByTagNameNS('*','r')).find(node=>node.textContent==='Budget')
+   const properties=run?.getElementsByTagNameNS('*','rPr')[0]
+   return {bold:properties?.getAttribute('b'),size:Number(properties?.getAttribute('sz'))}
+  },xml)
+  assert.equal(heading.bold,'1')
+  assert.ok(heading.size>2000,'heading remains larger than the 20 pt body text')
   const paragraphs=await page.evaluate(xml=>{
    const doc=new DOMParser().parseFromString(xml,'application/xml')
    const nodes=(el,tag)=>Array.from(el.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/main',tag))
@@ -1999,6 +2007,8 @@ test('PowerPoint pastes HTML lists as editable numbered and bulleted paragraphs'
    }))
   },xml)
   assert.deepEqual(paragraphs,[
+   {text:'Budget',level:0,number:null,start:null,bullet:false},
+   {text:'Quarterly review',level:0,number:null,start:null,bullet:false},
    {text:'Plan',level:0,number:'alphaUcPeriod',start:'3',bullet:false},
    {text:'Review',level:1,number:null,start:null,bullet:true},
    {text:'Approve '+route,level:0,number:'alphaUcPeriod',start:'3',bullet:false},
@@ -2006,11 +2016,11 @@ test('PowerPoint pastes HTML lists as editable numbered and bulleted paragraphs'
   await page.reload()
   await expect(page.locator('.stage-rel')).toBeVisible()
   await page.mouse.dblclick(inside.x,inside.y)
-  await expect(editor.locator(':scope > div')).toHaveText(['Plan','Review','Approve '+route])
+  await expect(editor.locator(':scope > div')).toHaveText(['Budget','Quarterly review','Plan','Review','Approve '+route])
   const markers=await editor.locator(':scope > div').evaluateAll(rows=>rows.map(row=>row.dataset.bulletText))
-  assert.equal(markers[0],'C.')
-  assert.ok(markers[1])
-  assert.equal(markers[2],'D.')
+  assert.equal(markers[2],'C.')
+  assert.ok(markers[3])
+  assert.equal(markers[4],'D.')
   if(route==='keyboard'){
    await editor.getByText('Review',{exact:true}).click()
    await expect(editor).toBeFocused()
@@ -2025,7 +2035,7 @@ test('PowerPoint pastes HTML lists as editable numbered and bulleted paragraphs'
  await page.reload()
  await expect(page.locator('.stage-rel')).toBeVisible()
  await page.mouse.dblclick(inside.x,inside.y)
- await expect(editor.locator(':scope > div')).toHaveText(['Plan','Review notes','Approve keyboard'])
+ await expect(editor.locator(':scope > div')).toHaveText(['Budget','Quarterly review','Plan','Review notes','Approve keyboard'])
  assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
 })
 
