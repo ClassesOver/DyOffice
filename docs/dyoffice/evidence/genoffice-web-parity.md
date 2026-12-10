@@ -204,6 +204,10 @@ F11 在 PostgreSQL 上通过版本恢复 HTTP 接口复验。选定历史版本�
 
 ### 其他定向复验
 
+在提交 `b1496f9a6` 上，表格通过类型检查和 Vite 正式构建。Chromium 加载正式产物，从数据选项卡合并本地及工作区共五个文件，保存 XLSX 后重新读取新增的 11 张工作表。结果保留选定顺序、标签颜色、冻结的首行和前 27 列、关闭的网格线及隐藏行列的尺寸。ODS 和 OTS 通过 WASI 读取，导入的公式保留缓存值。两份工作区源文件的修订和字节均保持一致。[工作簿合并回归](../../../apps/web/test/local-browser/sheets-attachment-merge.test.mjs)
+
+在提交 `b1496f9a6` 上，Chromium 使用 Node 22.23.5 和 Vite 正式构建的 PowerPoint 编辑器导出 PDF。旋转形状及其文字的链接区域落在预期坐标，点击后对应正确的可见目标页。用例还验证了导出失败后的重试下载。[旋转形状与文字链接回归](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 逐页导出图片时，定向测试为两页输出分别提供一张和三张图片。PowerPoint ZIP 在下载前报告数量不符，文件夹写入报告已保存页数，超出页数的图片没有写入。Chromium 另验证 PowerPoint 与 PDF 在第二页写入失败后可重试，得到完整的 PNG 和 JPEG。[数量异常回归](../../../apps/web/test/unit/page-image-count.test.mjs) [PowerPoint 导出](../../../apps/web/test/native-slides/image-export.test.mjs) [PDF 导出](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
 
 从 `CON.Portfolio.pptx` 导出 PNG 或 JPEG，ZIP 与逐页图片名称使用 `_CON.Portfolio` 前缀。Chromium 在模拟文件夹选择器返回的浏览器目录中核对两个可见页的颜色及尺寸，并逐字节比较 ZIP 内图片与直接写入的文件。第二页写入失败时原有文件可读，重试后两页均完整。[图片导出回归](../../../apps/web/test/native-slides/image-export.test.mjs)
