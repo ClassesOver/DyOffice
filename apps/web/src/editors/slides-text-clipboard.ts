@@ -1,6 +1,6 @@
 import {DECK_LINK_PROTOCOLS, decodeLinkTarget} from '../../../slides/src/shared/run-link'
 
-const textTags = new Set('a b blockquote br div em font h1 h2 h3 h4 h5 h6 i li ol p s span strike strong sub sup u ul del'.split(' '))
+const textTags = new Set('a b blockquote br div em font h1 h2 h3 h4 h5 h6 i li ol p s span strike strong sub sup table tbody td tfoot th thead tr u ul del'.split(' '))
 const textStyles = ['color', 'font-family', 'font-size', 'font-style', 'font-weight', 'text-align',
   'text-decoration-line', 'vertical-align', 'white-space']
 const richTextAttributes = new Map([

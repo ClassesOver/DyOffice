@@ -1213,7 +1213,7 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
     const isList = el.tagName === 'OL' || el.tagName === 'UL'
     const isHeading = /^H[1-6]$/.test(el.tagName)
     const isBlock = el.tagName === 'DIV' || el.tagName === 'P' || el.tagName === 'LI' ||
-      el.tagName === 'BLOCKQUOTE' || isHeading || isList
+      el.tagName === 'BLOCKQUOTE' || el.tagName === 'TR' || isHeading || isList
     if (isBlock && cur.length) {
       // Some browsers use <div> for line breaks
       pushPara()
@@ -1321,7 +1321,15 @@ export function extractParagraphs(root: HTMLElement, norm: number): EditParagrap
         }
       }
     }
-    if (isList) {
+    if (el instanceof HTMLTableRowElement) {
+      for (const cell of Array.from(el.cells)) {
+        if (cell.cellIndex > 0) walk(el.ownerDocument.createTextNode('\t'), next)
+        walk(cell, next)
+      }
+    } else if (el instanceof HTMLTableElement || el instanceof HTMLTableSectionElement) {
+      // Whitespace between rows in clipboard HTML is markup, not cell content.
+      for (const child of Array.from(el.children)) walk(child, next)
+    } else if (isList) {
       const parentItem = listItem
       const ordered = el instanceof HTMLOListElement
       const step = ordered && el.reversed ? -1 : 1

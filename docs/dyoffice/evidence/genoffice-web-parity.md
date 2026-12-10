@@ -260,6 +260,8 @@ PowerPoint 文本框编辑时可用“开始 → 段落”分别设置各段的�
 
 PowerPoint 文本框通过“开始”菜单或 Ctrl+V 粘贴网页列表时，可保留项目符号、编号和嵌套层级。Chromium 用起始编号为 3 的大写字母列表复验两种入口。在列表前粘贴网页二级标题和块引用后，保存的 PPTX 中两段文字各自独立，标题仍为粗体且字号大于 20 磅的正文。其后的三个列表段落中，首尾为大写字母自动编号，中间的子项为一级缩进的项目符号。重开时外层显示 C、D，随后修改子项并再次保存、重开，另外两项的文字保留。原 PPTX 修订的字节已核对。[浏览器保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) [文本段落提取](../../../apps/slides/tests/edit-fidelity.test.ts) [编号字段校验](../../../apps/web/test/native-slides/session-host.test.mjs)
 
+PowerPoint 文本框从剪贴板接收 HTML 表格时，每行保存为一个段落，列之间用制表符分隔。Chromium 通过“开始”菜单和 Ctrl+V 粘贴同一份两行三列表格，分别从保存的 PPTX 中读回三列表头，并检查第二行中间的空单元格和末列数字的斜体。[表格粘贴与保存](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
+
 PowerPoint 文本框通过右键菜单粘贴旧式 HTML 字体时，保留字体、字号和颜色。Chromium 用同一段文字分别执行 Ctrl+V 和右键粘贴，检查两种方式都显示 24 像素的蓝色 Courier New 粗体。保存后的 PPTX 将该文字记录为 18 磅、颜色 `1268A3`，相邻文字的斜体和超链接也保留。重开后复核字体、颜色和字号，并核对工作区原修订的字节。[浏览器粘贴、保存与重开](../../../apps/web/test/native-slides/size-roundtrip.test.mjs)
 
 Excel 网页版可分别刷新工作簿中的外链。Chromium 在 Node 读取、Rust 计算的混合部署中，用同一份 XLSX 引用正常、密码保护和缺失样式部件的三个来源。点击“更新值”后，仅引用正常来源的 `G3` 从 84 更新为 37，引用受保护来源的 `I3` 保留 96，同时引用正常和损坏来源的 `J3` 保留 109。保存后核对了公式、缓存和外链目标，重开后三格仍显示 37、96 和 109。Rust 回归还验证了替换损坏来源后可重新计算混合公式。服务端按源修订检查保护状态，跳过加密文件的内容读取，普通和加密目标工作簿均复验了访问控制。[浏览器保存与重开](../../../apps/web/test/local-browser/sheets-external-links.test.mjs) [计算引擎回归](../../../apps/sheets/native/xlsx-engine/src/external_links.rs) [源修订读取与访问控制](../../../apps/web/test/native-sheets/service.test.mjs)

@@ -2039,6 +2039,48 @@ test('PowerPoint pastes HTML lists as editable numbered and bulleted paragraphs'
  assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
 })
 
+test('PowerPoint keeps spreadsheet rows and empty cells when pasted into slide text',{timeout:120_000},async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
+ deck.addSlide().addText('Forecast',{x:1,y:1,w:7,h:3,fontSize:20,valign:'top'})
+ const {page,f,id,file,original}=await openPresentation(t,await deck.write({outputType:'nodebuffer',compression:true}))
+ await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(page.url()).origin})
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ const [slide]=await page.evaluate(()=>window.slidesApi.getRenderSlides())
+ const shape=slide.nodes.find(n=>n.sourceId&&!n.decoration)
+ const {point}=await shapeCanvas(page,slide,shape.box),inside=point(.1,.1)
+ const editor=page.locator('.slide-text-editor')
+ let revision=file.file.revision
+ for(const route of ['menu','keyboard']){
+  await page.mouse.dblclick(inside.x,inside.y)
+  await expect(editor).toBeFocused()
+  await page.keyboard.press('Control+a')
+  await page.evaluate(route=>navigator.clipboard.write([new ClipboardItem({
+   'text/html':new Blob(['<table><tr><th>Region</th><th>Q1</th><th>Q2</th></tr><tr><td>'+route+'</td><td></td><td><i>42</i></td></tr></table>'],{type:'text/html'}),
+  })]),route)
+  if(route==='menu')await page.getByRole('button',{name:'Paste',exact:true}).click()
+  else await page.keyboard.press('Control+v')
+  await expect(editor).toContainText('42')
+  await page.keyboard.press('Escape')
+  await expect(editor).toHaveCount(0)
+  await page.keyboard.press('Control+s')
+  const head=async()=>(await f.files.openFile(f.alice.token,id)).file.revision
+  await expect.poll(head).not.toBe(revision)
+  revision=await head()
+  const zip=await JSZip.loadAsync(await f.files.readFile(f.alice.token,id,revision))
+  const saved=await page.evaluate(xml=>{
+   const doc=new DOMParser().parseFromString(xml,'application/xml')
+   const rows=Array.from(doc.getElementsByTagNameNS('*','p'))
+   const amount=Array.from(doc.getElementsByTagNameNS('*','r')).find(run=>run.textContent==='42')
+   return {rows:rows.map(row=>Array.from(row.getElementsByTagNameNS('*','t'),t=>t.textContent).join('')),
+    italic:amount?.getElementsByTagNameNS('*','rPr')[0]?.getAttribute('i')}
+  },await zip.file('ppt/slides/slide1.xml').async('string'))
+  assert.deepEqual(saved,{rows:['Region\tQ1\tQ2',route+'\t\t42'],italic:'1'})
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ }
+ assert.deepEqual(await f.files.readFile(f.alice.token,id,file.file.revision),original)
+})
+
 test('PowerPoint saves ribbon bullet fonts on the edited paragraphs',{timeout:90000},async t=>{
  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs'),deck=new PptxGenJS()
  deck.addSlide().addText('Plan\nReview\nDone',{x:1,y:1,w:7,h:3,fontSize:20,valign:'top'})
