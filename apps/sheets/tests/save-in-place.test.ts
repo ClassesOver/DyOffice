@@ -157,6 +157,19 @@ describe('T09 in-place save acknowledgment', () => {
     await handleSave(ctx, 'save')
     expect(openLazyWorkbook).toHaveBeenCalledTimes(1)
   })
+  it.each(['calculation', 'chart flush'])('reports a failed %s before saving and preserves the draft for retry', async (phase) => {
+    const {ctx, journal} = setup()
+    const error = new Error(phase + ' failed')
+    if (phase === 'calculation') settle.mockRejectedValueOnce(error)
+    else ctx.flushPendingChanges = vi.fn().mockRejectedValueOnce(error)
+    await expect(handleSave(ctx, 'save')).resolves.toMatchObject({ok:false, error:error.message})
+    expect(ctx.setMessage).toHaveBeenCalledWith(error.message)
+    expect(journalSize(journal)).toBe(1)
+    expect(save).not.toHaveBeenCalled()
+    await expect(handleSave(ctx, 'save')).resolves.toMatchObject({ok:true})
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(journalSize(journal)).toBe(0)
+  })
   it('settles formulas and awaits chart flush before taking any journal snapshot', async () => {
     const { ctx, journal } = setup()
     settle.mockImplementation(async () => {

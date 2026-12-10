@@ -1644,6 +1644,26 @@ test('workspace saves four native formats and recovers tabs and drafts',{skip:!b
    verify=async bytes=>assert.equal((await PDFDocument.load(bytes)).getPage(0).getRotation().angle,90)
   }
   assert.equal(await revision(file.fileId),file.revision)
+  const started=performance.now(),requests=[]
+  const path='/api/v1/files/'+file.fileId+'/'
+  const record=(request,outcome)=>{
+   const pathname=new URL(request.url()).pathname
+   if(request.method()!=='POST'||!pathname.startsWith(path))return
+   const endpoint=pathname.slice(path.length)
+   if(['commits','uploads','sheets/uploads','slides/uploads','pdf/apply-ops/uploads'].includes(endpoint)){
+    requests.push([Math.round(performance.now()-started),endpoint,outcome])
+   }
+  }
+  const sent=request=>record(request,'sent')
+  const received=response=>record(response.request(),response.status())
+  const failed=request=>record(request,'failed')
+  page.on('request',sent).on('response',received).on('requestfailed',failed)
+  await editor.locator('html').evaluate(()=>{
+   window.__testSaveAccepted=null
+   window.addEventListener('dyoffice-save-document',event=>{
+    queueMicrotask(()=>{window.__testSaveAccepted=event.defaultPrevented})
+   },{once:true})
+  })
   await tab.focus()
   await expect(tab).toBeFocused()
   if(format==='pdf'||format==='pptx'){
@@ -1651,7 +1671,19 @@ test('workspace saves four native formats and recovers tabs and drafts',{skip:!b
    await (await tabMenuItem(document.name,'保存')).click()
    await expect(tab).toHaveAttribute('aria-selected','true')
   }else await page.keyboard.press('ControlOrMeta+s')
-  await expect.poll(()=>revision(file.fileId),{message:document.name,timeout:30000}).not.toBe(file.revision)
+  try{
+   await expect.poll(()=>revision(file.fileId),{message:document.name,timeout:30000}).not.toBe(file.revision)
+  }catch(error){
+   const state=await editorFrame(document).evaluate(frame=>{
+    const root=frame.contentDocument
+    return {accepted:frame.contentWindow?.__testSaveAccepted,loading:root?.documentElement.dataset.documentLoading,
+     status:root?.querySelector('.status-msg')?.textContent?.slice(0,160),tab:frame.ownerDocument.querySelector('[role=tab][aria-selected=true]')?.getAttribute('aria-label')}
+   },undefined,{timeout:2000}).catch(()=>({frameUnavailable:true}))
+   t.diagnostic(JSON.stringify({format,state,requests}))
+   throw error
+  }finally{
+   page.off('request',sent).off('response',received).off('requestfailed',failed)
+  }
   const saved=await revision(file.fileId)
   await verify(await f.files.readFile(f.alice.token,file.fileId,saved))
   heads.set(file.fileId,saved)
