@@ -615,7 +615,7 @@ export function SlideShowView({
         >
           {order.map((idx, p) => (
             <button
-              key={idx}
+              key={`${p}-${idx}`}
               className={`ss-grid-item${p === pos ? ' ss-grid-cur' : ''}`}
               onClick={(e) => {
                 e.stopPropagation()

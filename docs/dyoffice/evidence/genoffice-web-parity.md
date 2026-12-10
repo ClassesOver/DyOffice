@@ -14,6 +14,8 @@
 
 ### PowerPoint 自定义放映的页序
 
+在自定义放映的顺序列表中，用户可重复添加同一页，移动或移除其中一次出现。Chromium 从两页文稿编排“第一页、第二页、第一页”，保存重开后逐次播放，再从放映缩略图跳回第一页的首次出现。[浏览器回归](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 导入包含两张幻灯片的 PPTX，其中自定义放映按第二页、第一页播放，XML 注释另记了一条旧页序。Chromium 验证放映列表只显示两项，新增另一组放映并调整幻灯片顺序后，保存的文件仍保留原注释，重开后新放映仍指向选定的幻灯片。引擎测试另覆盖删除注释所指的幻灯片后保存与重开。[浏览器回归](../../../apps/web/test/native-slides/image-export.test.mjs) [原生文件回归](../../../packages/pptx-engine/tests/custom-shows.test.ts)
 
 ### PowerPoint 演讲者视图中的备注草稿

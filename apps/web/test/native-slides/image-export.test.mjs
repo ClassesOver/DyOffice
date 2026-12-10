@@ -3204,6 +3204,49 @@ test('Web migrates legacy custom shows through duplicate names and rename',{time
  await expect(reopened.getByRole('checkbox',{name:'Slide 1',exact:true})).toBeChecked()
 })
 
+test('Web edits repeated slide occurrences and plays the saved custom order',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light',autoSave:false})
+  const {file}=await importFile(f,f.alice.token,await readFile(deckFixture),'Repeated slides.pptx')
+  const openShows=async()=>{
+    await page.getByText('Slide Show',{exact:true}).first().click()
+    await page.getByRole('button',{name:'Custom Slide Show',exact:true}).click()
+    return page.getByRole('dialog',{name:'Custom Shows'})
+  }
+  await openDeck(f,file.fileId,'light')
+  const dialog=await openShows()
+  await dialog.getByRole('button',{name:'New',exact:true}).click()
+  await dialog.getByPlaceholder('Custom show name').fill('Opening reprise')
+  for(const name of ['Slide 1','Slide 2']) await dialog.getByRole('checkbox',{name,exact:true}).check()
+  const rows=dialog.locator('.csd-order-item')
+  await rows.nth(0).getByRole('button',{name:'Duplicate Slide',exact:true}).click({timeout:5000})
+  await rows.nth(1).getByRole('button',{name:'Move Down',exact:true}).click()
+  await rows.nth(2).getByRole('button',{name:'Duplicate Slide',exact:true}).click()
+  await rows.nth(2).getByRole('button',{name:'Remove',exact:true}).click()
+  const labels=['1. Slide 1','2. Slide 2','3. Slide 1']
+  await expect(rows.locator('> span:first-child')).toHaveText(labels)
+  await dialog.getByRole('button',{name:'Close',exact:true}).click()
+  await expect(dialog).toHaveCount(0)
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect.poll(async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision).not.toBe(file.revision)
+  await openDeck(f,file.fileId,'light')
+  const reopened=await openShows()
+  await expect(reopened.locator('.csd-order-item > span:first-child')).toHaveText(labels)
+  await reopened.getByRole('button',{name:'Show',exact:true}).click()
+  const counter=page.locator('.ss-counter')
+  await expect(counter).toHaveText('1 / 3')
+  for(const pos of [2,3]){
+    await page.keyboard.press('ArrowRight')
+    await expect(counter).toHaveText(pos+' / 3')
+  }
+  await page.locator('.slideshow').click({button:'right'})
+  await page.getByText('See All Slides',{exact:true}).click()
+  await expect(page.locator('.ss-grid-num')).toHaveText(['1','2','1'])
+  await expect(page.locator('.ss-grid-item').nth(2)).toHaveClass(/ss-grid-cur/)
+  await page.locator('.ss-grid-item').first().click()
+  await expect(counter).toHaveText('1 / 3')
+})
+
 test('Web custom shows round-trip in PPTX and keep the intended slides after reordering',{timeout:90000},async t=>{
  const f=await fixture(t),{page}=f
  await f.preferences.update(f.alice.token,{theme:'light'})
