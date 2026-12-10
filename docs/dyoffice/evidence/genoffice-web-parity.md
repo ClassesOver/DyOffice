@@ -49,6 +49,10 @@ PowerPoint 助手在发送前会先为本轮编辑打开撤销批次。Chromium 
 
 在等待文件对话历史时点击「停止」，本轮不会发起摘要请求。若摘要已经开始，停止后可以立即发送下一条消息，助手仍以完整的原始历史生成摘要。核心回归和 Web 面板组件回归使用模拟模型传输，覆盖只收到部分摘要以及旧请求延迟结束的情况。[核心回归](../../../packages/agent-core/tests/compaction-reset.test.ts) [Web 面板回归](../../../apps/web/test/shell/shared-editor-assistant.test.ts)
 
+### Word 外链图片另存为
+
+Chromium 打开带有外部图片关系的 DOCX，从图片右键菜单选择“图片另存为”。修复前下载得到 `image.png`。修复后，测试中的工作区媒体接口返回原始 GIF，下载文件名为 `image.gif`，内容与源文件逐字节相同。[Word 图片浏览器回归](../../../apps/web/test/native-docs/image-media.test.mjs)
+
 ### Word 助手在发送前停止
 
 Chromium 在读取私有技能正文时暂缓 HTTP 响应。点击「停止」后，在放行响应之前，输入框已恢复原文，停止按钮已消失。取消的请求未调用上游模型。随后发送时，已恢复的技能随消息到达 Provider Gateway，下一轮普通消息也成功结算。此回归使用模拟上游模型。组件测试另覆盖等待长文档加载时立即重试，以及保留用户在等待期间另写的草稿。[浏览器回归](../../../apps/web/test/native-docs/assistant.test.mjs) [Word 面板回归](../../../apps/docs/tests/ai-panel-collapse.test.ts)

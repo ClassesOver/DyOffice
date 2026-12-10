@@ -114,13 +114,6 @@ async function pngBlob(blob: Blob): Promise<Blob> {
   }
 }
 
-export async function readDocsImage(src: string): Promise<{ blob: Blob; extension: string }> {
-  const blob = await readImage(src)
-  const extension = IMAGE_EXTENSIONS.get(blob.type)
-  if (!extension) throw Error('Unsupported image.')
-  return { blob, extension }
-}
-
 async function readThroughImageService(src: string, fetchRemote: ClipboardImageFetcher, signal: AbortSignal) {
   const url = new URL(src, window.location.href)
   if (url.protocol !== 'https:' || url.origin === window.location.origin || url.username || url.password) return
@@ -135,11 +128,11 @@ async function readThroughImageService(src: string, fetchRemote: ClipboardImageF
   return new Blob([bytes], { type: picture.mime })
 }
 
-export async function fetchClipboardImage(
+export async function readDocsImage(
   src: string,
   fetchRemote: ClipboardImageFetcher | undefined,
   signal: AbortSignal,
-): Promise<{ base64: string; mime: string }> {
+): Promise<{ blob: Blob; extension: string }> {
   signal.throwIfAborted()
   const downloaded = fetchRemote
     ? await readThroughImageService(src, fetchRemote, signal).catch(() => undefined)
@@ -147,6 +140,17 @@ export async function fetchClipboardImage(
   signal.throwIfAborted()
   const blob = downloaded ?? await readImage(src)
   signal.throwIfAborted()
+  const extension = IMAGE_EXTENSIONS.get(blob.type)
+  if (!extension) throw Error('Unsupported image.')
+  return { blob, extension }
+}
+
+export async function fetchClipboardImage(
+  src: string,
+  fetchRemote: ClipboardImageFetcher | undefined,
+  signal: AbortSignal,
+): Promise<{ base64: string; mime: string }> {
+  const { blob } = await readDocsImage(src, fetchRemote, signal)
   const image = CLIPBOARD_TYPES.has(blob.type) ? blob : await pngBlob(blob)
   const bytes = new Uint8Array(await image.arrayBuffer())
   signal.throwIfAborted()

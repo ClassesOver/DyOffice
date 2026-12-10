@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Readable} from 'node:stream'
+import {readFile} from 'node:fs/promises'
 import {randomFillSync} from 'node:crypto'
 import {createServer} from 'node:http'
 import {fileURLToPath} from 'node:url'
@@ -18,6 +19,19 @@ const webp='UklGRhwAAABXRUJQVlA4TA8AAAAvA8AAAAcQ/Y/+ByKi/wEA'
 const remoteUrl='https://images.example/icon.webp'
 const frame=(delta,finish_reason)=>Buffer.from('data: '+JSON.stringify({choices:[{delta,finish_reason}]})+'\n\n')
 
+const gifBytes=Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')
+const linkedGifUrl='https://clipboard-images.example/animation.gif'
+
+async function linkedPictureDocx(){
+ const fixture=new URL('../../../../packages/docx-engine/tests/fixtures/truths/para-picture-only-line/probe.docx',import.meta.url)
+ const zip=await JSZip.loadAsync(await readFile(fixture))
+ const document='word/document.xml',rels='word/_rels/document.xml.rels'
+ zip.file(document,(await zip.file(document).async('string')).replaceAll('r:embed="rIdImg0"','r:link="rIdImg0"'))
+ zip.file(rels,(await zip.file(rels).async('string')).replace('Target="media/image0.png"','TargetMode="External" Target="'+linkedGifUrl+'"'))
+ zip.remove('word/media/image0.png')
+ return zip.generateAsync({type:'nodebuffer'})
+}
+
 async function testLocalPictures(t,method){
  let app
  const server=createServer((req,res)=>app.routing(req,res))
@@ -26,13 +40,22 @@ async function testLocalPictures(t,method){
  const origin='http://localhost:'+server.address().port
  const f=await fileFixture(t,{origin,buildApp:false})
  await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:false})
- const original=await docxBytes(),opened=(await importFile(f,f.alice.token,original)).file
+ const original=method==='save-linked'?await linkedPictureDocx():await docxBytes(),opened=(await importFile(f,f.alice.token,original)).file
  app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,codingHarnesses:false,nativeDocsDirectory:process.env.DYOFFICE_TEST_DOCS_DIST??fileURLToPath(new URL('../../dist-docs',import.meta.url))})
  f.cleanup.unshift(()=>app.close())
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const page=await browser.newPage({viewport:{width:1450,height:900}})
  const {csrfToken}=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
  assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrfToken},data:{username:'alice',password}})).status(),200)
+ if(method==='save-linked'){
+  await page.route(linkedGifUrl,route=>route.fulfill({contentType:'image/gif',body:gifBytes}))
+  await page.route('**/api/v1/ai/media',route=>{
+   const body=route.request().postDataJSON()
+   assert.equal(body.action,'fetch_image')
+   assert.equal(body.url,linkedGifUrl)
+   return route.fulfill({json:{mime:'image/gif',base64:gifBytes.toString('base64')}})
+  })
+ }
  await page.goto(origin+'/native-docx/?fileId='+opened.fileId)
  const editor=page.locator('.tiptap.doc-page[contenteditable="true"]').first()
  await expect(editor).toBeVisible({timeout:18000})
@@ -57,8 +80,17 @@ async function testLocalPictures(t,method){
  const fixtures=[
   {name:'photo.PNG',mimeType:'application/octet-stream',buffer:PNG.sync.write(png),extension:/\.png$/},
   {name:'camera.JPG',mimeType:'',buffer:paddedJpeg,extension:/\.jpe?g$/},
-  {name:'animation.gif',mimeType:'application/octet-stream',buffer:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64'),extension:/\.gif$/},
+  {name:'animation.gif',mimeType:'application/octet-stream',buffer:gifBytes,extension:/\.gif$/},
  ]
+ if(method==='save-linked'){
+  const linkedImage=images.first()
+  await expect(linkedImage).toHaveAttribute('src',linkedGifUrl)
+  await linkedImage.click({button:'right'})
+  const [download]=await Promise.all([page.waitForEvent('download',{timeout:6000}),page.getByText('Save Image As…',{exact:true}).click()])
+  assert.equal(download.suggestedFilename(),'image.gif')
+  assert.deepEqual(await readFile(await download.path()),gifBytes)
+  return
+ }
  async function choose(file){
   const [picker]=await Promise.all([page.waitForEvent('filechooser'),picture.click()])
   const {name,mimeType,buffer}=file
@@ -251,6 +283,7 @@ async function testLocalPictures(t,method){
  assert.deepEqual(await f.files.readFile(f.alice.token,opened.fileId,opened.revision),original)
 }
 
+test('Word saves a linked GIF in its original format from the image menu',{timeout:65000},t=>testLocalPictures(t,'save-linked'))
 test('Word inserts local PNG JPEG and GIF when the browser reports an unknown MIME type',{timeout:65000},t=>testLocalPictures(t,'picker'))
 test('Word drops local PNG JPEG and GIF when the browser reports an unknown MIME type',{timeout:65000},t=>testLocalPictures(t,'drop'))
 test('Word pastes multiple local image files with unknown MIME types in clipboard order',{timeout:65000},t=>testLocalPictures(t,'file-paste'))

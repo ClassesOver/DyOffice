@@ -291,7 +291,9 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
     },
     async saveImageAs(src: string) {
       try {
-        const { blob, extension } = await readDocsImage(src)
+        if (disposed || host.getState(fileId).status === 'unauthorized') return {ok:false,error:text.unavailable}
+        const { blob, extension } = await readDocsImage(src, options.fetchClipboardRemoteImage, lifetime.signal)
+        if (disposed || host.getState(fileId).status === 'unauthorized') return {ok:false,error:text.unavailable}
         download(blob, `image.${extension}`)
         return { ok: true }
       } catch {
