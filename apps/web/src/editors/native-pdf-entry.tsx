@@ -852,12 +852,13 @@ async function mount(){
    }
    if(call.name==='crop_pages'||call.name==='set_page_size'){
     const crop=call.name==='crop_pages',input=call.input
-    let operation:PdfPageGeometryOperation
+    let operation:PdfPageGeometryOperation,paperLabel:string|undefined
     try{
      const keys=Object.keys(input)
      if(keys.some(key=>!(crop?['pages','left','top','right','bottom']:['preset','width','height']).includes(key)))throw Error('Invalid fields')
      if(!crop&&input.preset!==undefined&&(input.width!==undefined||input.height!==undefined))throw Error('Choose one paper size')
      const preset=PDF_PAPER_SIZES.find(size=>size.label.toLowerCase()===String(input.preset).toLowerCase())
+     paperLabel=preset?.label
      if(!crop&&input.preset!==undefined&&!preset)throw Error('Unknown paper size')
      operation=validatePdfPageOperations([crop
       ?{op:'cropPages',pages:parsePdfPageRanges(input.pages,doc.numPages),left:input.left,top:input.top,right:input.right,bottom:input.bottom}
@@ -867,9 +868,20 @@ async function mount(){
     const revision=grant.current()
     const check=()=>!disposed&&!signal?.aborted&&view?.doc===doc&&grant.current()===revision
     if(!check())return invalid('The PDF is no longer current.')
-    const message=operation.op==='cropPages'
-     ?`裁剪第 ${operation.pages.join('、')} 页（保留区域：左 ${operation.left*100}%，上 ${operation.top*100}%，右 ${operation.right*100}%，下 ${operation.bottom*100}%）并保存新版本？隐藏内容仍会保留。`
-     :`将所有页面调整为 ${operation.width} × ${operation.height} 磅并保存新版本？`
+    const en=prefs?.language==='en'
+    let message:string
+    if(operation.op==='cropPages'){
+     const percent=new Intl.NumberFormat(en?'en':'zh',{style:'percent',maximumSignificantDigits:15})
+     const [left,top,right,bottom]=[operation.left,operation.top,operation.right,operation.bottom].map(value=>percent.format(value))
+     const pages=operation.pages.join(en?', ':'、')
+     message=en
+      ?`Crop ${operation.pages.length===1?'page':'pages'} ${pages} (keep left ${left}, top ${top}, right ${right}, bottom ${bottom}) and save a new revision? Hidden content will remain in the PDF.`
+      :`裁剪第 ${pages} 页（保留区域：左 ${left}，上 ${top}，右 ${right}，下 ${bottom}）并保存新版本？隐藏内容仍会保留。`
+    }else{
+     const dimensions=`${operation.width} × ${operation.height} ${en?'pt':'磅'}`
+     const size=paperLabel?`${paperLabel} (${dimensions})`:dimensions
+     message=en?`Resize all pages to ${size} and save a new revision?`:`将所有页面调整为 ${size} 并保存新版本？`
+    }
     if(!window.confirm(message))return invalid('The user canceled the PDF page adjustment.')
     if(!await view?.savePageRewrite(()=>grant.writer.pageGeometry(operation,check,signal),check))return invalid('The page adjustment was not confirmed. Check the editor save status before retrying.')
     return {output:crop?'Cropped the selected pages and saved a new revision. Hidden content remains.':'Resized all pages and saved a new revision.',summary:call.name,mutated:true}

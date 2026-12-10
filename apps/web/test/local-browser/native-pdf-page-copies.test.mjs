@@ -198,8 +198,9 @@ const cases=[
  ['insert_blank_page',{after_page:1},[]],
  ['extract_pages',{pages:'2'},[]],
 ]
-test('native PDF assistant and ribbon save separate page copies',{skip:!nativePdfDirectory,timeout:150000},async t=>{
+async function openAssistantPdf(t,language='zh'){
  const origin='http://localhost:4290',f=await fileFixture(t,{origin,buildApp:false})
+ await f.preferences.update(f.alice.token,{language,autoSave:false,showAssistant:true})
  const keyring={activeKeyId:'copies',keys:{copies:new Uint8Array(32).fill(37)}}
  const source=await PDFDocument.create()
  for(const width of [400,500,600])source.addPage([width,300]).drawText('Source '+width,{x:30,y:250})
@@ -223,8 +224,54 @@ test('native PDF assistant and ribbon save separate page copies',{skip:!nativePd
  await page.goto(origin+'/#/file/'+file.fileId)
  const frame=page.frameLocator(`iframe[data-document-id="${file.fileId}"]`)
  await expect(frame.locator('html')).toHaveAttribute('data-document-loading','ready')
- await frame.getByRole('button',{name:'AI 助手',exact:true}).click()
- const assistant=frame.locator('.shared-editor-assistant')
+ const assistant=frame.locator('.shared-editor-assistant'),rail=frame.locator('.shared-assistant-dock > .ai-rail')
+ await expect(assistant.or(rail).filter({visible:true})).toBeVisible()
+ if(await rail.isVisible())await rail.click()
+ return {f,app,page,frame,assistant,original,file,origin}
+}
+
+
+test('English PDF assistant confirms the crop bounds and paper preset before saving',{skip:!nativePdfDirectory,timeout:90000},async t=>{
+ const {f,file,page,assistant}=await openAssistantPdf(t,'en')
+ const operations=[
+  ['crop_pages',{pages:'2',left:.29,top:.1,right:.9,bottom:.875}],
+  ['set_page_size',{preset:'A5'}],
+ ]
+ for(const [name,input] of operations){
+  let turn=0
+  await page.route('**/api/v1/ai/turns',route=>{
+   const response=turn++===0
+    ?'event: tool_call\ndata: '+JSON.stringify({id:name,name,input})
+    :'event: delta\ndata: '+JSON.stringify({text:'Finished '+name})
+   return route.fulfill({contentType:'text/event-stream',body:response+'\n\nevent: done\ndata: {}\n\n'})
+  })
+  const prompt=page.waitForEvent('dialog',{timeout:15000}).then(async dialog=>{
+   const message=dialog.message()
+   if(name==='crop_pages')await dialog.dismiss()
+   else await dialog.accept()
+   return message
+  })
+  await assistant.getByRole('textbox',{name:'Message'}).fill(name)
+  await assistant.getByRole('button',{name:'Send',exact:true}).click()
+  const message=await prompt
+  await expect(assistant.getByText('Finished '+name,{exact:true})).toBeVisible()
+  const saved=(await f.files.openFile(f.alice.token,file.fileId)).file
+  if(name==='crop_pages'){
+   assert.match(message,/page 2.*left 29%, top 10%, right 90%, bottom 87.5%/i)
+   assert.match(message,/hidden content/i)
+   assert.equal(saved.revision,file.revision)
+  }else{
+   assert.match(message,/all pages.*A5.*420 × 595 pt.*save a new revision/i)
+   assert.notEqual(saved.revision,file.revision)
+   const pdf=await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,saved.revision))
+   assert.deepEqual(pdf.getPages().map(item=>item.getSize()),Array(3).fill({width:420,height:595}))
+  }
+  await page.unroute('**/api/v1/ai/turns')
+ }
+})
+
+test('native PDF assistant and ribbon save separate page copies',{skip:!nativePdfDirectory,timeout:150000},async t=>{
+ const {f,app,page,frame,assistant,original,file,origin}=await openAssistantPdf(t)
  let confirmationCount=0
  const copyPrompts=[]
  const copyStages=[]
