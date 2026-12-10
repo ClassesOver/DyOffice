@@ -440,6 +440,9 @@ test('read-only workbook preview retains sparse cell coordinates after a downloa
  zip.file('xl/_rels/workbook.xml.rels',(await zip.file('xl/_rels/workbook.xml.rels').async('string')).replace('</Relationships>',`<Relationship Id="chartTab" Type="${rel}/chartsheet" Target="chartsheets/sheet3.xml"/></Relationships>`))
  zip.file('[Content_Types].xml',(await zip.file('[Content_Types].xml').async('string')).replace('</Types>','<Override PartName="/xl/chartsheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml"/></Types>'))
  zip.file('xl/chartsheets/sheet3.xml',`<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${rel}"><drawing r:id="rId1"/></chartsheet>`)
+ const chartPath='xl/charts/chart1.xml'
+ const categories='<c:cat><c:multiLvlStrRef><c:f>Acceptance!$E$2:$F$3</c:f><c:multiLvlStrCache><c:ptCount val="2"/><c:lvl><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:lvl><c:lvl><c:pt idx="0"><c:v>2026</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef></c:cat>'
+ zip.file(chartPath,(await zip.file(chartPath).async('string')).replace('<c:val>',categories+'<c:val>'))
  zip.file('xl/chartsheets/_rels/sheet3.xml.rels',await zip.file('xl/worksheets/_rels/sheet1.xml.rels').async('string'))
  const bytes=await zip.generateAsync({type:'nodebuffer'})
  const {file}=await importFile(f,f.alice.token,bytes,'Sparse workbook.xlsx')
@@ -460,8 +463,8 @@ test('read-only workbook preview retains sparse cell coordinates after a downloa
  await expect(tables).toHaveCount(2)
  const chart=tables.first()
  await expect(chart.getByRole('columnheader')).toHaveText(['系列','类别','值'])
- await expect(chart.getByRole('row').nth(1).getByRole('cell')).toHaveText(['Revenue','1','12.5'])
- await expect(chart.getByRole('row').nth(2).getByRole('cell')).toHaveText(['Revenue','2','7.5'])
+ await expect(chart.getByRole('row').nth(1).getByRole('cell')).toHaveText(['Revenue','2026 / Q1','12.5'])
+ await expect(chart.getByRole('row').nth(2).getByRole('cell')).toHaveText(['Revenue','2026 / Q2','7.5'])
  const grid=tables.nth(1)
  await expect(grid.getByRole('rowheader',{name:'99',exact:true})).toHaveCount(0)
  await expect(page.locator('.document-preview-main')).not.toContainText(/Internal ledger|Hidden detail|Hidden column value/)

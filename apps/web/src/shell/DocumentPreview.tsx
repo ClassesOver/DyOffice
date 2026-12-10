@@ -146,21 +146,47 @@ function applyWorksheetMerges(worksheet:Element,rows:PreviewRow[],columns:number
  return used
 }
 type PreviewPage={name:string;rows:PreviewRow[];word?:ReturnType<typeof wordPreview>;columns?:number[];headers?:string[];caption?:string;notice?:string}
-function cachedPoints(container:Element|undefined){
+function indexedPoints(cache:Element){
  const points=new Map<number,string>()
- if(!container)return points
- for(const source of container.children){
-  if(source.namespaceURI!==container.namespaceURI)continue
+ for(const point of directChildren(cache,'pt')){
+  const index=point.getAttribute('idx'),value=directChildren(point,'v')[0]
+  if(index!==null&&/^\d+$/.test(index)&&Number(index)<200&&value)points.set(Number(index),value.textContent??'')
+ }
+ return points
+}
+
+function cachedPoints(container:Element|undefined){
+ for(const source of container?.children??[]){
+  if(source.namespaceURI!==container?.namespaceURI)continue
   const cache=source.localName==='numRef'?directChildren(source,'numCache')[0]:
    source.localName==='strRef'?directChildren(source,'strCache')[0]:
    ['strLit','numLit'].includes(source.localName)?source:undefined
-  if(!cache)continue
-  for(const point of directChildren(cache,'pt')){
-   const index=point.getAttribute('idx'),value=directChildren(point,'v')[0]
-   if(index!==null&&/^\d+$/.test(index)&&Number(index)<200&&value)points.set(Number(index),value.textContent??'')
-  }
+  if(cache)return indexedPoints(cache)
  }
- return points
+ return new Map<number,string>()
+}
+
+function categoryPoints(container:Element|undefined,values:Map<number,string>){
+ const ref=container&&directChildren(container,'multiLvlStrRef')[0]
+ const cache=ref&&directChildren(ref,'multiLvlStrCache')[0]
+ if(!cache)return cachedPoints(container)
+ // The first level holds the tick labels; the next holds the group starts.
+ const [detail,outer]=directChildren(cache,'lvl')
+ const labels=detail?indexedPoints(detail):new Map<number,string>()
+ if(!outer)return labels
+ const starts=indexedPoints(outer)
+ const count=directChildren(cache,'ptCount')[0]?.getAttribute('val')
+ const limit=count&&/^\d+$/.test(count)?Math.min(Number(count),200):200
+ let group='',length=0
+ for(let index=0;index<limit;index++){
+  group=starts.get(index)??group
+  if(!group||(!labels.has(index)&&!values.has(index)))continue
+  const label=group+' / '+(labels.get(index)??String(index+1))
+  length+=label.length
+  if(length>1024*1024)throw Error('图表标签超过预览限制。')
+  labels.set(index,label)
+ }
+ return labels
 }
 
 function chartPreview(name:string,chart:Document|null):PreviewPage{
@@ -176,8 +202,8 @@ function chartPreview(name:string,chart:Document|null):PreviewPage{
    const tx=directChildren(series,'tx')[0]
    const label=(tx&&directChildren(tx,'v')[0]?.textContent)||cachedPoints(tx).get(0)||`系列 ${seriesCount+1}`
    seriesCount++
-   const categories=cachedPoints(directChildren(series,'cat')[0]??directChildren(series,'xVal')[0])
    const values=cachedPoints(directChildren(series,'val')[0]??directChildren(series,'yVal')[0])
+   const categories=categoryPoints(directChildren(series,'cat')[0]??directChildren(series,'xVal')[0],values)
    const indexes=[...new Set([...categories.keys(),...values.keys()])].sort((a,b)=>a-b)
    for(const index of indexes){
     rows.push({values:[label,categories.get(index)??String(index+1),values.get(index)??'']})

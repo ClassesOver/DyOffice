@@ -154,6 +154,11 @@ test.each([false,true])('chart sheets read indexed caches from internal relation
  <q:tx><q:strRef><q:strCache><q:pt idx="0"><q:v>甲</q:v></q:pt></q:strCache></q:strRef></q:tx>
  <q:cat><q:strLit><q:pt idx="3"><q:v>四月</q:v></q:pt><q:pt idx="1"><q:v>二月</q:v></q:pt></q:strLit></q:cat>
  <q:val><q:numRef><q:f>Private!A1</q:f><q:numCache><q:pt idx="3"><q:v>42</q:v></q:pt></q:numCache></q:numRef></q:val>
+ </q:ser><q:ser><q:tx><q:v>乙</q:v></q:tx>
+ <q:cat><q:multiLvlStrRef><q:f>Private!B1:C4</q:f><q:multiLvlStrCache><q:ptCount val="4"/>
+ <q:lvl><q:pt idx="2"><q:v>Q1</q:v></q:pt><q:pt idx="0"><q:v>Q3</q:v></q:pt><q:pt idx="1"><q:v>Q4</q:v></q:pt></q:lvl>
+ <q:lvl><q:pt idx="2"><q:v>2026</q:v></q:pt><q:pt idx="0"><q:v>2025</q:v></q:pt></q:lvl>
+ </q:multiLvlStrCache></q:multiLvlStrRef></q:cat><q:val><q:numLit><q:pt idx="3"><q:v>17</q:v></q:pt></q:numLit></q:val>
  </q:ser></q:lineChart></q:plotArea></q:chart></q:chartSpace>`)
  const fetch=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
  await mount(async()=>metadata())
@@ -163,7 +168,7 @@ test.each([false,true])('chart sheets read indexed caches from internal relation
   expect(host.querySelector('table')).toBeNull()
  }else{
   expect(host.querySelector('caption')?.textContent).toBe('销量')
-  expect([...host.querySelectorAll('tbody td')].map(cell=>cell.textContent)).toEqual(['甲','二月','','甲','四月','42'])
+  expect([...host.querySelectorAll('tbody td')].map(cell=>cell.textContent)).toEqual(['甲','二月','','甲','四月','42','乙','2025 / Q3','','乙','2025 / Q4','','乙','2026 / Q1','','乙','2026 / 4','17'])
  }
  expect(host.textContent).not.toContain('Private!')
  expect(fetch).toHaveBeenCalledTimes(1)
