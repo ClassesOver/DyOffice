@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {expectAnchoredAssistantSend} from '../helpers/assistant-dock.mjs'
 import {createHash,randomBytes} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {mkdtemp,readFile,rm} from 'node:fs/promises'
@@ -690,14 +691,7 @@ test('PowerPoint assistant controls stay anchored while the dock expands',{timeo
  if(await rail.isVisible())await rail.click()
  const composer=page.locator('.ai-panel textarea')
  await composer.fill('Inspect the open presentation')
- // Hold the dock at an intermediate width so scroll-into-view runs during expansion.
- await page.addStyleTag({content:'.app-main > .ai-dock {width:220px;transition:none}'})
- const positions=await page.getByRole('button',{name:'Send',exact:true}).evaluate(button=>{
-  const before=button.getBoundingClientRect().left
-  button.scrollIntoView({inline:'nearest',block:'nearest',behavior:'instant'})
-  return [before,button.getBoundingClientRect().left]
- })
- assert.equal(positions[1],positions[0])
+ await expectAnchoredAssistantSend(page)
 })
 
 test('PowerPoint assistant remembers resized widths separately for accounts in the same browser',{timeout:120_000},async t=>{
