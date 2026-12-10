@@ -15,9 +15,12 @@ export function setChoiceValues(field: ChoiceField, selected: readonly string[])
   if (selected.length > 1 && !field.isMultiselect()) throw new Error('Field does not allow multiple selections')
   const options = field.acroField.getOptions().map(option => option.value.decodeText())
   const positions = new Map(options.map((option, index) => [option, index]))
-  const indices = selected.map(value => {
+  const indices = selected.flatMap(value => {
     const index = positions.get(value)
-    if (index === undefined) throw new Error('Unknown choice option')
+    if (index === undefined) {
+      if (selected.length === 1 && field instanceof PDFDropdown && field.isEditable()) return []
+      throw new Error('Unknown choice option')
+    }
     return index
   }).sort((a, b) => a - b)
   const dict = field.acroField.dict

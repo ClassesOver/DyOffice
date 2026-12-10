@@ -64,8 +64,8 @@ export function preparePdfFormValues(doc,operations){
   if(field instanceof PDFTextField){const max=field.getMaxLength();if(max!==undefined&&value.value.length>max)fail('INVALID_PDF_FORM_VALUES');return {...value,kind:'text'}}
   if(field instanceof PDFOptionList||field instanceof PDFDropdown){
    const selected=value.value?resolveChoiceValue(field,value.value):''
-   if(selected===undefined)fail('INVALID_PDF_FORM_VALUES')
-   return {...value,kind:'choice',value:selected}
+   if(selected===undefined&&!(field instanceof PDFDropdown&&field.isEditable()))fail('INVALID_PDF_FORM_VALUES')
+   return {...value,kind:'choice',value:selected??value.value}
   }
   if(value.value&&!field.getOptions().includes(value.value))fail('INVALID_PDF_FORM_VALUES')
   return {...value,kind:'radio'}
@@ -95,7 +95,7 @@ export async function updatePdfFormValueAppearances(doc,names,signal){
  const appearanceFields=names.map(name=>{const field=map.get(name);if(!field||field instanceof PDFSignature)fail('INVALID_PDF_FORM_VALUES');return field})
  for(const field of appearanceFields){
   if(field instanceof PDFCheckBox||field instanceof PDFRadioGroup){field.defaultUpdateAppearances();continue}
-  const text=field instanceof PDFTextField?field.getText()??'':field instanceof PDFButton?field.acroField.getWidgets().flatMap(widget=>Object.values(widget.getAppearanceCharacteristics()?.getCaptions()??{})).filter(Boolean).join(''):field.getOptions().join('')
+  const text=field instanceof PDFTextField?field.getText()??'':field instanceof PDFButton?field.acroField.getWidgets().flatMap(widget=>Object.values(widget.getAppearanceCharacteristics()?.getCaptions()??{})).filter(Boolean).join(''):field.getOptions().join('')+(field instanceof PDFDropdown&&field.isEditable()?field.getSelected().join(''):'')
   const font=await selectFont(text)
   if(field instanceof PDFOptionList||field instanceof PDFDropdown)updateChoiceAppearance(field,font)
   else field.defaultUpdateAppearances(font)

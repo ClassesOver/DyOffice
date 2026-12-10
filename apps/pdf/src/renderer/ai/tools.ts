@@ -3272,9 +3272,9 @@ export async function deleteImageTool(
 /** Whole-document form field inventory (radios aggregate exportValue lists by field name) */
 async function collectFields(
   doc: PDFDocumentProxy,
-): Promise<Map<string, { kind: string; page: number; value: string; options: string[] }>> {
+): Promise<Map<string, { kind: string; page: number; value: string; options: string[]; editableChoice?: boolean }>> {
   const catalog = await buildFormCatalog(doc)
-  const fields = new Map<string, { kind: string; page: number; value: string; options: string[] }>()
+  const fields = new Map<string, { kind: string; page: number; value: string; options: string[]; editableChoice?: boolean }>()
   for (const field of catalog.fields.values()) {
     if (field.readOnly || field.kind === 'signature') continue
     fields.set(field.name, {
@@ -3282,6 +3282,7 @@ async function collectFields(
       page: field.pageIndex + 1,
       value: field.kind === 'checkbox' ? String(field.checked) : field.selectedValues?.join(', ') ?? field.value,
       options: field.options,
+      editableChoice: field.editableChoice,
     })
   }
   return fields
@@ -3424,7 +3425,7 @@ export async function applyOpsTool(
           break
         }
         const value = String(v.value ?? '')
-        if (field.kind !== 'text' && value && !field.options.includes(value)) {
+        if (field.kind !== 'text' && !field.editableChoice && value && !field.options.includes(value)) {
           bad(
             `Value "${value}" is not among the options of "${name}": [${field.options.join(', ')}]`,
           )

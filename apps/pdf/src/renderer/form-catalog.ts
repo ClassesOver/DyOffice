@@ -1,3 +1,4 @@
+import { AcroChoiceFlags } from '../shared/pdf-lib'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { VISUAL_SIGNATURE_CONTENT_PREFIX } from '../shared/ipc'
 import { dateFormatFromActions } from './date-format'
@@ -12,6 +13,7 @@ export interface FormWidget {
   rect: [number, number, number, number]
   value: string
   checked: boolean
+  editableChoice?: boolean
   selectedValues?: string[]
   multiLine: boolean
   /** text: AFDate format the field validates against (Acrobat date field) */
@@ -36,6 +38,7 @@ export interface FormField {
   pageIndex: number
   value: string
   checked: boolean
+  editableChoice?: boolean
   selectedValues?: string[]
   required: boolean
   readOnly: boolean
@@ -72,6 +75,8 @@ export interface RawFormAnnotation {
   subtype?: string
   fieldType?: string
   fieldName?: string
+  combo?: boolean
+  fieldFlags?: number
   multiSelect?: boolean
   fieldValue?: unknown
   exportValue?: string
@@ -166,6 +171,7 @@ export function widgetsFromAnnotations(annots: RawFormAnnotation[], pageIndex = 
       out.push({
         ...base,
         kind: 'choice',
+        editableChoice: !!annotation.combo && !!((annotation.fieldFlags ?? 0) & AcroChoiceFlags.Edit),
         selectedValues: annotation.multiSelect
           ? (Array.isArray(annotation.fieldValue) ? annotation.fieldValue.filter((v): v is string => typeof v === 'string') : typeof annotation.fieldValue === 'string' ? [annotation.fieldValue] : [])
           : undefined,
@@ -257,6 +263,7 @@ export async function buildFormCatalog(doc: PDFDocumentProxy): Promise<FormCatal
         value: widget.value,
         checked: widget.checked,
         selectedValues: widget.selectedValues,
+        editableChoice: widget.editableChoice,
         required: widget.required,
         readOnly: widget.readOnly,
         options:

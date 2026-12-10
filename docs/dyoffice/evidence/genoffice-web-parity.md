@@ -38,6 +38,8 @@ PDF 多选列表显示全部已选项。Chromium 从预选两项和初始空选�
 
 单选下拉框也区分显示文字与导出值。文件级回归读取字段值及控件外观流，确认选中 `Two` 时写入 `2`，绘制文字仍为 `Two`。浏览器用例中，`Reviewer` 和 `Manager` 分别对应导出值 `R` 和 `M`。[文件级回归](../../../apps/web/test/pdf-form-values.test.mjs) [浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
 
+允许自由输入的 PDF 下拉框可以保存预设列表以外的文字。Chromium 输入“现场复核”，在保存回执返回前撤销，重开后恢复原选项或空值。再次输入 `Operations East` 并保存，刷新后仍显示该文字。文件级测试还核对了中文自定义值、清空操作、原选项列表和可编辑标记。[表单写入](../../../apps/web/test/pdf-form-values.test.mjs) [保存与重开](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
+
 ### PDF 的全角页码与选页副本
 
 打印范围输入“１－３”并选择奇数页后，Chromium 输出的 PDF 保留了原第 1、3 页各自的颜色和纸张尺寸。输入“１－２”并选偶数页另存副本，工作区只收到第 2 页，重开的副本保留了可编辑表单。抽取对话框也接受全角单页“２”。[打印回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) [选页副本回归](../../../apps/web/test/local-browser/native-pdf-page-copies.test.mjs)

@@ -38,6 +38,20 @@ test('dropdowns write export values and draw the selected display text',async()=
   assert.match(inflateSync(stream.getContents()).toString('latin1'),/<54776F> Tj/i)
  }
 })
+test('editable PDF dropdowns retain custom text without adding it to their options',async()=>{
+ const source=await PDFDocument.load(await fixture()),choice=source.getForm().getDropdown('Choice')
+ choice.enableEditing()
+ choice.select('One')
+ const bytes=Buffer.from(await source.save())
+ const {bytes:saved}=await createPdfFormValuesJob().execute(bytes,command([{name:'Choice',value:'人工复核'}]))
+ const field=(await PDFDocument.load(saved)).getForm().getDropdown('Choice')
+ assert.deepEqual(field.getSelected(),['人工复核'])
+ assert.deepEqual(field.getOptions(),['One','Two'])
+ assert.equal(field.isEditable(),true)
+ assert.equal(field.acroField.dict.has(PDFName.of('I')),false)
+ const cleared=await createPdfFormValuesJob().execute(saved,command([{name:'Choice',value:''}]))
+ assert.deepEqual((await PDFDocument.load(cleared.bytes)).getForm().getDropdown('Choice').getSelected(),[])
+})
 test('form rejects invalid field batches before mutation',async()=>{
  const input=await fixture()
  for(const value of [{name:'Missing',value:'x'},{name:'Locked',value:'x'},{name:'Name',value:'12345678901'},{name:'Check',value:'true'},{name:'Radio',value:'Bad'},{name:'Choice',value:'Bad'}])await assert.rejects(createPdfFormValuesJob().execute(input,command([{name:'Name',value:'Valid'},value])),error=>error.code==='INVALID_PDF_FORM_VALUES')

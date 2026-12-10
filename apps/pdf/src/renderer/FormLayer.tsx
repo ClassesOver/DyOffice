@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import { Dropdown } from '@genoffice/ui'
 import { pdfRectToCss } from './annotations'
 import type { PageGeom } from './annotations'
@@ -17,6 +17,37 @@ export {
   type FormWidget as Widget,
   type RawFormAnnotation,
 } from './form-catalog'
+
+function EditableChoice({ widget, value, style, disabled, active, register, focus, edit }: {
+  widget: FormWidget
+  value: string
+  style: CSSProperties
+  disabled: boolean
+  active: string
+  register?: (id: string, element: HTMLElement | null) => void
+  focus?: (widget: FormWidget) => void
+  edit: (value: FormValueInput) => void
+}) {
+  const listId = useId()
+  const [typing, setTyping] = useState<{ text: string; value: string } | null>(null)
+  const selected = widget.options.find(option => option.exportValue === value)
+  return <>
+    <input className={`pdf-form-input${active}`} style={style} list={listId}
+      ref={element => register?.(widget.id, element)} aria-label={widget.fieldName}
+      required={widget.required} disabled={disabled} onFocus={() => focus?.(widget)}
+      value={typing?.value === value ? typing.text : selected?.displayValue ?? value}
+      onBlur={() => setTyping(null)} onChange={event => {
+        const text = event.currentTarget.value
+        const labels = widget.options.filter(option => option.displayValue === text)
+        const exact = widget.options.some(option => option.exportValue === text)
+        const next = !exact && labels.length === 1 ? labels[0]!.exportValue : text
+        setTyping({ text, value: next })
+        edit({ name: widget.fieldName, kind: 'choice', value: next })
+      }}/>
+    <datalist id={listId}>{widget.options.map(option =>
+      <option key={option.exportValue} value={option.exportValue} label={option.displayValue}/>)}</datalist>
+  </>
+}
 
 /** AcroForm overlay: text fields/checkboxes absolutely positioned on the page; App aggregates values, ⌘S writes back */
 export function FormLayer({
@@ -136,6 +167,11 @@ export function FormLayer({
               {w.options.map(option => <option key={option.exportValue} value={option.exportValue}>{option.displayValue}</option>)}
             </select>
           )
+        }
+        if (w.kind === 'choice' && w.editableChoice) {
+          return <EditableChoice key={w.id} widget={w} value={value} style={style}
+            disabled={!!readOnly || w.readOnly} active={active} register={registerControl}
+            focus={onFocus} edit={onEdit}/>
         }
         if (w.kind === 'choice') {
           const known = w.options.some((o) => o.exportValue === value)

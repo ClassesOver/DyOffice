@@ -848,18 +848,28 @@ test('native Web PDF opens an internal link at its explicit destination',{skip:!
 })
 
 async function editBeforePdfReceipt(page,file,head,previous,edit){
+ const commits=`**/api/v1/files/${file.fileId}/commits`
  let releaseReceipt
  const heldReceipt=new Promise(resolve=>{releaseReceipt=resolve})
- await page.route(`**/api/v1/files/${file.fileId}/commits`,async route=>{
-  const response=await route.fetch()
-  await heldReceipt
-  await route.fulfill({response})
+ const committed=Promise.withResolvers()
+ await page.route(commits,async route=>{
+  try{
+   const response=await route.fetch()
+   assert.ok(response.ok(),await response.text())
+   committed.resolve()
+   await heldReceipt
+   await route.fulfill({response})
+  }catch(error){committed.reject(error);throw error}
  },{times:1})
  try{
   await page.keyboard.press('ControlOrMeta+s')
-  await expect.poll(head,{timeout:12000}).not.toBe(previous)
+  await committed.promise
   const revision=await head()
+  assert.notEqual(revision,previous)
   await edit()
+  const receipt=page.waitForResponse(commits)
+  releaseReceipt()
+  await receipt
   return revision
  }finally{releaseReceipt()}
 }
@@ -996,6 +1006,11 @@ for(const preselected of [true,false])test('PDF restores form values undone whil
  if(preselected)regions.select(['North','South'])
  regions.addToPage(first,{x:20,y:190,width:180,height:70})
  regions.acroField.setOptions(regions.getOptions().map(value=>({value:PDFHexString.fromText(value),display:PDFHexString.fromText(value+' district')})))
+ const department=pdf.getForm().createDropdown('Department')
+ department.addOptions(['Operations','Legal'])
+ department.enableEditing()
+ if(preselected)department.select('Operations')
+ department.addToPage(first,{x:20,y:15,width:180,height:25})
  const original=Buffer.from(await pdf.save())
  const {file}=await importFile(f,f.alice.token,original,'Review form.pdf')
  app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory:directory})
@@ -1014,9 +1029,10 @@ for(const preselected of [true,false])test('PDF restores form values undone whil
  const radios=page.getByRole('radio',{name:'Review route'})
  const owners=page.getByRole('button',{name:'Owner',exact:true})
  const regionList=page.getByRole('listbox',{name:'Regions',exact:true})
+ const departmentInput=page.getByRole('combobox',{name:'Department',exact:true})
  const formValues=async revision=>{
   const form=(await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,revision))).getForm()
-  return [form.getTextField('Review status').getText(),form.getCheckBox('Verified').isChecked(),form.getRadioGroup('Review route').getSelected(),form.getDropdown('Owner').getSelected(),form.getOptionList('Regions').getSelected()]
+  return [form.getTextField('Review status').getText(),form.getCheckBox('Verified').isChecked(),form.getRadioGroup('Review route').getSelected(),form.getDropdown('Owner').getSelected(),form.getOptionList('Regions').getSelected(),form.getDropdown('Department').getSelected()]
  }
  await expect(field).toHaveValue('Pending')
  await field.fill('Approved')
@@ -1027,11 +1043,12 @@ for(const preselected of [true,false])test('PDF restores form values undone whil
  await page.getByRole('option',{name:'Manager',exact:true}).click()
  await expect(regionList).toHaveValues(preselected?['North','South']:[])
  await regionList.selectOption(['Central','South'])
+ await departmentInput.fill('现场复核')
  const undo=page.getByRole('button',{name:/^Undo \(/})
  const approved=await editBeforePdfReceipt(page,file,head,file.revision,async()=>{
-  for(let edit=0;edit<5;edit++)await undo.click()
+  for(let edit=0;edit<6;edit++)await undo.click()
  })
- assert.deepEqual(await formValues(approved),['Approved',true,'Urgent',['M'],['Central','South']])
+ assert.deepEqual(await formValues(approved),['Approved',true,'Urgent',['M'],['Central','South'],['现场复核']])
  await uiDirty(true)
  await expect(field).toHaveValue('Pending')
  await expect(checkbox).not.toBeChecked()
@@ -1043,8 +1060,18 @@ for(const preselected of [true,false])test('PDF restores form values undone whil
  await expect.poll(head,{timeout:12000}).not.toBe(approved)
  await uiDirty(false)
  const undone=await head()
- assert.deepEqual(await formValues(undone),['Pending',false,preselected?'Standard':undefined,preselected?['R']:[],preselected?['North','South']:[]])
- assert.deepEqual(await formValues(approved),['Approved',true,'Urgent',['M'],['Central','South']])
+ assert.deepEqual(await formValues(undone),['Pending',false,preselected?'Standard':undefined,preselected?['R']:[],preselected?['North','South']:[],preselected?['Operations']:[]])
+ assert.deepEqual(await formValues(approved),['Approved',true,'Urgent',['M'],['Central','South'],['现场复核']])
+ await page.reload()
+ await expect(departmentInput).toHaveValue(preselected?'Operations':'')
+ if(preselected){
+  await departmentInput.fill('Operations East')
+  await page.getByRole('button',{name:'Save',exact:true}).click()
+  await expect.poll(head,{timeout:12000}).not.toBe(undone)
+  await uiDirty(false)
+  await page.reload()
+  await expect(departmentInput).toHaveValue('Operations East')
+ }
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
