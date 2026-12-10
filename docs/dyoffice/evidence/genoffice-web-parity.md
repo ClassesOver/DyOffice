@@ -18,6 +18,8 @@
 
 右键打开“查看所有幻灯片”或按 G，焦点落在当前播放位置。同一页在放映中出现多次时，Tab 可从最后一个缩略图回到第一个，Enter 跳转，Esc 取消选择。定时放映在缩略图打开期间停留在当前页，关闭后恢复自动翻页。[放映键盘与定时回归](../../../apps/web/test/native-slides/image-export.test.mjs)
 
+定时放映时按 B 切到黑屏，或在观众窗口按 W 切到白屏，即使超过当前页的停留时间，普通放映与演讲者视图仍停在原页。恢复画面后按该页的停留时间重新计时，再自动翻页。[黑白屏与双窗口定时回归](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 在定时循环放映的末页打开右键菜单，等待超过该页设定的停留时间，页码仍停在末页。选择“下一页”后回到首页。Chromium 同时核对了缩略图关闭后恢复定时翻页。[定时循环放映回归](../../../apps/web/test/native-slides/image-export.test.mjs)
 
 导入包含两张幻灯片的 PPTX，其中自定义放映按第二页、第一页播放，XML 注释另记了一条旧页序。Chromium 验证放映列表只显示两项，新增另一组放映并调整幻灯片顺序后，保存的文件仍保留原注释，重开后新放映仍指向选定的幻灯片。引擎测试另覆盖删除注释所指的幻灯片后保存与重开。[浏览器回归](../../../apps/web/test/native-slides/image-export.test.mjs) [原生文件回归](../../../packages/pptx-engine/tests/custom-shows.test.ts)

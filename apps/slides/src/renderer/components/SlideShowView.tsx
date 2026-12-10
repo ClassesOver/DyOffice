@@ -340,7 +340,8 @@ export function SlideShowView({
   const loop = !!pageData?.loop && !recordMode && !rehearseMode
   const turnPage = useSlideAdvance(
     pos, order.length,
-    pageReady && !ended && !menu && !grid && !recordMode && !rehearseMode ? pageData?.advanceMs ?? null : null,
+    pageReady && !ended && blank === 'none' && !menu && !grid && !recordMode && !rehearseMode
+      ? pageData?.advanceMs ?? null : null,
     loop, entry,
     goTo, setEnded,
   )

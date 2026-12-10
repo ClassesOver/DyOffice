@@ -281,7 +281,7 @@ export function PresenterView({
 
   const turnPage = useSlideAdvance(
     pos, order.length,
-    covered && !ended ? pageData?.playback.advanceMs ?? null : null,
+    covered && !ended && blank === 'none' ? pageData?.playback.advanceMs ?? null : null,
     !!pageData?.playback.loop, entry,
     goTo, setEnded,
   )
