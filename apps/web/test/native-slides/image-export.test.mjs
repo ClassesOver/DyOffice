@@ -1728,6 +1728,41 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
 
+test('starting a slide show retains rejected title edits and presents the retry',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light'})
+  const original=await readFile(deckFixture)
+  const {file}=await importFile(f,f.alice.token,original,'Start show.pptx')
+  await openDeck(f,file.fileId,'light')
+  await page.getByText('Slide Show',{exact:true}).first().click()
+  const [firstSlide]=await page.evaluate(()=>window.slidesApi.getRenderSlides())
+  const title=firstSlide.nodes.find(node=>node.text?.lines.some(line=>line.runs.some(run=>run.text.includes('Acceptance'))))
+  const canvas=await page.locator('.stage-rel').boundingBox()
+  const editTitle=()=>page.mouse.dblclick(canvas.x+canvas.width*(title.box.x+title.box.w/2)/firstSlide.widthPx,
+    canvas.y+canvas.height*(title.box.y+title.box.h/2)/firstSlide.heightPx)
+  await editTitle()
+  const draft=page.locator('.slide-text-editor')
+  await draft.fill('Presentation draft')
+  await page.route('**/slides/apply',route=>route.fulfill({status:503,body:''}))
+  const rejected=page.waitForResponse(response=>response.url().endsWith('/slides/apply')&&response.status()===503)
+  await page.getByRole('button',{name:'From Beginning',exact:true}).click()
+  await rejected
+  await expect(draft).toHaveText('Presentation draft')
+  await expect(page.locator('.ss-frame')).toHaveCount(0)
+  await page.unroute('**/slides/apply')
+  await draft.press('F5')
+  await expect(page.locator('.ss-frame')).toBeVisible()
+  const [shown]=await page.evaluate(()=>window.slidesApi.getRenderSlides())
+  assert.ok(shown.nodes.some(node=>node.text?.lines.flatMap(line=>line.runs).map(run=>run.text).join('')==='Presentation draft'))
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.ss-frame')).toHaveCount(0)
+  await page.keyboard.press('Control+s')
+  const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  await expect.poll(revision,{timeout:20000}).not.toBe(file.revision)
+  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await revision()))
+  assert.ok((await saved.file('ppt/slides/slide1.xml').async('string')).includes('Presentation draft'))
+})
+
 test('entering master view preserves the current slide text draft',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light'})

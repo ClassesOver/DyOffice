@@ -2389,6 +2389,13 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   }, [])
 
   // ── Slide show tab (show-actions.ts): start show / presenter view / hide slide ──
+  const showRequest = useRef(0)
+  const prepareEditedShow = useCallback(async () => {
+    const request = ++showRequest.current
+    if (!await finishCanvasEdit('appEditCommitPending') || request !== showRequest.current) return null
+    return ctxRef.current
+  }, [finishCanvasEdit])
+
   const startSlideShow = useCallback(
     (fromStart: boolean) => showActions.startSlideShow(ctxRef.current, fromStart),
     [],
@@ -3749,6 +3756,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     recorderRef,
     setRecording,
     editingActiveRef,
+    prepareEditedShow,
     applySlide,
     applyDeck,
     flushNotes,

@@ -263,6 +263,7 @@ export interface ActionCtx {
 
   // Text-edit flush support
   editingActiveRef: { current: boolean }
+  prepareEditedShow: () => Promise<ActionCtx | null>
 
   // App-retained helpers (stable or latest-bound in App)
   applySlide: (slideIndex: number, updated: RenderSlide) => void
