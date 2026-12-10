@@ -290,7 +290,7 @@ Word 从工作区 XLSX 合并两条同名收件人记录。姓名由富文本片
 
 Word 邮件合并中，第一封信封已保存但回执丢失，确认原上传后第二封的内容上传又返回 503。Chromium 显示两份文档中已保存一份。此时修改模板并继续，目标文件夹只新增第二封，两封的收件人代码和正文均来自原批次。另一次按收件人分别保存时，在相同的中断位置停止，已完成的第一份保留，随后可用修改后的模板生成标签。[浏览器邮件合并回归](../../../apps/web/test/native-docs/roundtrip.test.mjs)
 
-Word 邮件合并将两条同名收件人记录保存到已有 `lEe.docx` 的工作区文件夹时，Chromium 生成了 `Lee-2.docx` 和 `Lee-3.docx`。根目录已有的 `Lee-3.docx` 不占用目标文件夹的编号。首次保存回执丢失后，重试确认了原上传，已有文档的修订和字节均保留。逐份读取 DOCX 核对了两条收件人代码。下载 ZIP 使用包内编号，两条记录分别保存在 `Lee.docx` 和 `Lee-2.docx`。另用以 `CON.` 开头、包含中文和表情的模板名导出，按浏览器建议的 254 字节文件名将 ZIP 写入磁盘。解包后，两个同名收件人的 `_NUL.team.docx` 和 `_NUL.team-2.docx` 分别含有各自的收件人代码。[浏览器邮件合并回归](../../../apps/web/test/native-docs/roundtrip.test.mjs) [桌面端文件命名回归](../../../apps/docs/tests/merge-output.test.ts)
+Word 邮件合并将两条同名收件人记录保存到已有 `lEe.docx` 的工作区文件夹时，Chromium 生成了 `Lee-2.docx` 和 `Lee-3.docx`。根目录已有的 `Lee-3.docx` 不占用目标文件夹的编号。首次保存回执丢失后，重试确认了原上传，已有文档的修订和字节均保留。逐份读取 DOCX 核对了两条收件人代码。下载 ZIP 使用包内编号，两条记录分别保存在 `Lee.docx` 和 `Lee-2.docx`。另用以 `CON.` 开头、包含中文和表情的模板名导出，按浏览器建议的 254 字节文件名将 ZIP 写入磁盘。解包后，两个同名收件人的 `_NUL.team.docx` 和 `_NUL.team-2.docx` 分别含有各自的收件人代码。另一组收件人姓名分别使用预组字符和组合重音表示 José，已有一份姓名自带 -2。ZIP 为后一封同名信选择 -3，按 NFC 文件名逐一解包后可读回五封信各自的收件人代码。[浏览器邮件合并回归](../../../apps/web/test/native-docs/roundtrip.test.mjs) [桌面端文件命名回归](../../../apps/docs/tests/merge-output.test.ts)
 
 Word「另存为」可保留包含中文和 emoji 的长文件名。Chromium 从未保存的草稿导出 HTML、纯 Markdown 和 PDF，核对了下载名称、PDF 标题元数据和导出正文。带图 Markdown 分别按 ZIP 文件名、正文文件名和图片目录的 UTF-8 长度预留后缀；在磁盘上解压后，正文内的相对链接可读回与原图逐字节一致的 GIF。工作区原修订及其内容保持一致。[浏览器下载与解压回归](../../../apps/web/test/native-docs/roundtrip.test.mjs) [Markdown 媒体与命名回归](../../../apps/web/test/unit/docs-markdown-export.test.mjs)
 

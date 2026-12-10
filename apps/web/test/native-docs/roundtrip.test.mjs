@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -925,7 +925,8 @@ test('Word mail merge downloads a portable ZIP with distinct letters for duplica
   await panel.getByRole('button',{name:/Select Recipient List/}).click()
   const picker=page.getByRole('dialog',{name:'Select a recipient list',exact:true})
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),picker.getByRole('button',{name:'Choose local file…',exact:true}).click()])
-  await chooser.setFiles({name:'recipients.csv',mimeType:'text/csv',buffer:Buffer.from('Name,Code\nNUL.team,West\nNUL.team,East')})
+  const recipients=[['NUL.team','West'],['NUL.team','East'],['José','North'],['Jose\u0301-2','South'],['Jose\u0301','Central']]
+  await chooser.setFiles({name:'recipients.csv',mimeType:'text/csv',buffer:Buffer.from(['Name,Code',...recipients.map(row=>row.join(','))].join('\n'))})
   await panel.getByRole('button',{name:'Code',exact:true}).click()
   await panel.getByRole('radio',{name:'One document per record'}).check()
   await panel.getByRole('button',{name:'Finish & Merge',exact:true}).click()
@@ -935,9 +936,13 @@ test('Word mail merge downloads a portable ZIP with distinct letters for duplica
   const path=join(f.directory,download.suggestedFilename())
   await download.saveAs(path)
   const zip=await JSZip.loadAsync(await readFile(path))
-  assert.deepEqual(Object.keys(zip.files),['_NUL.team.docx','_NUL.team-2.docx'])
-  for(const [name,code] of [['_NUL.team.docx','West'],['_NUL.team-2.docx','East']]){
-    const letter=await JSZip.loadAsync(await zip.file(name).async('nodebuffer'))
+  const names=['_NUL.team.docx','_NUL.team-2.docx','José.docx','Jose\u0301-2.docx','Jose\u0301-3.docx']
+  assert.deepEqual(Object.keys(zip.files),names)
+  for(const [index,name] of names.entries()){
+    const code=recipients[index][1]
+    const extracted=join(f.directory,name.normalize('NFC'))
+    await writeFile(extracted,await zip.file(name).async('nodebuffer'),{flag:'wx'})
+    const letter=await JSZip.loadAsync(await readFile(extracted))
     assert.ok((await letter.file('word/document.xml').async('string')).includes(code))
   }
 })

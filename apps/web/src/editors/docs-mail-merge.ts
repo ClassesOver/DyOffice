@@ -145,13 +145,19 @@ export async function downloadMailMerge(
 
   const { default: JSZip } = await import('jszip')
   const zip = new JSZip()
+  // Compare canonical spellings when reserving names, but keep the recipient's spelling in the ZIP.
+  const nameKey = (name: string) => name.normalize('NFC').toLowerCase()
   const used = new Set<string>()
+  const nextSuffix = new Map<string, number>()
   for (const file of files) {
     const stem = file.name.slice(0, -5)
     let entry = mergeDownloadName(stem, '.docx')
-    for (let i = 2; used.has(entry.toLowerCase()); i++) entry = mergeDownloadName(stem, `-${i}.docx`)
+    const baseKey = nameKey(entry)
+    let suffix = nextSuffix.get(baseKey) ?? 2
+    while (used.has(nameKey(entry))) entry = mergeDownloadName(stem, `-${suffix++}.docx`)
+    nextSuffix.set(baseKey, suffix)
     zip.file(entry, file.data)
-    used.add(entry.toLowerCase())
+    used.add(nameKey(entry))
   }
   const archive = await zip.generateAsync({type:'blob',compression:'STORE'})
   signal.throwIfAborted()
