@@ -94,6 +94,11 @@ describe('sniffDelimiter', () => {
     expect(sniffDelimiter('plain text without delimiters')).toBe(',')
   })
 
+  it('limits its sample to the first twenty lines with CR-only records', () => {
+    const rows = [...Array(20).fill('left;right'), Array(50).fill('extra').join(',')]
+    expect(sniffDelimiter(rows.join('\r'))).toBe(';')
+  })
+
   it('ignores delimiters inside quoted fields', () => {
     expect(sniffDelimiter('"a;b",c\n"d;e",f')).toBe(',')
   })
@@ -107,6 +112,11 @@ describe('sniffDelimiter', () => {
 describe('splitSepDeclaration', () => {
   it('splits the declaration from the body', () => {
     expect(splitSepDeclaration('sep=;\na;b')).toEqual({ text: 'a;b', delimiter: ';' })
+  })
+
+  it.each(['\r', '\n', '\r\n'])('reads a declared separator with line ending %j', eol => {
+    const csv = ['\uFEFFsep=|', 'Name|Code', '"North, district"|007'].join(eol)
+    expect(parseCsv(csv)).toEqual([['Name', 'Code'], ['North, district', '007']])
   })
 
   it('returns the input unchanged without a declaration', () => {

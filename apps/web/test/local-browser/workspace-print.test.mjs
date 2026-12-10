@@ -198,7 +198,7 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  const upload=page.getByRole('dialog',{name:'上传文件',exact:true})
  const picker=upload.locator('input[type=file]')
  await expect(picker).toHaveAttribute('accept',/(?:^|,)\.csv(?:,|$)/)
- const original=Buffer.from('sep=;\r\nName;Code\r\nAlpha;007\r\n')
+ const original=Buffer.from('sep=|\rName|Code\rAlpha|007\r')
  await picker.setInputFiles({name:'Ledger.CSV',mimeType:'text/csv',buffer:original})
  await upload.getByRole('button',{name:'开始上传（1）',exact:true}).click()
  await expect(upload).toContainText('已完成 1',{timeout:60000})
