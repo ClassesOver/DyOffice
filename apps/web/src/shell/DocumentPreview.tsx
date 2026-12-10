@@ -98,13 +98,32 @@ function previewCellValue(cell:Element,shared:string[],formats:(string|undefined
 }
 
 type PreviewRow={number?:number;values:string[];spans?:Map<number,{colSpan:number;rowSpan:number}|null>}
-function applyWorksheetMerges(worksheet:Element,rows:PreviewRow[],columns:number[],budget:number){
+function applyWorksheetMerges(worksheet:Element,rows:PreviewRow[],columns:number[],hiddenRows:Set<number>,defaultHidden:boolean,budget:number){
  const group=directChildren(worksheet,'mergeCells')[0]
  if(!group)return 0
- let used=0
- for(const merge of directChildren(group,'mergeCell')){
-  if(++used>budget)throw Error('合并单元格数量超过预览限制。')
-  const range=parseRange(merge.getAttribute('ref')??'')
+ const merges=directChildren(group,'mergeCell')
+ if(merges.length>budget)throw Error('合并单元格数量超过预览限制。')
+ const ranges=merges.map(merge=>parseRange(merge.getAttribute('ref')??''))
+ if(!defaultHidden){
+  const byNumber=new Map(rows.map(row=>[row.number!,row]))
+  const limit=rows.length===200?rows[199].number!:MAX_GRID_ROWS
+  let nextRow=1,added=0
+  for(const range of [...ranges].sort((a,b)=>a.startRow-b.startRow)){
+   if(added===200||range.startRow>=limit)break
+   if(!columns.some(column=>column>=range.startColumn&&column<=range.endColumn))continue
+   nextRow=Math.max(nextRow,range.startRow+1)
+   while(nextRow<=range.endRow+1&&nextRow<=limit&&added<200){
+    if(!byNumber.has(nextRow)&&!hiddenRows.has(nextRow)){
+     byNumber.set(nextRow,{number:nextRow,values:[]})
+     added++
+    }
+    nextRow++
+   }
+  }
+  if(added)rows.splice(0,rows.length,...[...byNumber.values()].sort((a,b)=>a.number!-b.number!).slice(0,200))
+ }
+ let used=merges.length
+ for(const range of ranges){
   const visibleRows=rows.filter(row=>row.number!==undefined&&row.number>range.startRow&&row.number<=range.endRow+1)
   const first=columns.findIndex(column=>column>=range.startColumn)
   if(!visibleRows.length||first<0||columns[first]>range.endColumn)continue
@@ -271,6 +290,7 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
    const positions=new Map(columns.map((column,index)=>[column,index]))
    const defaultHidden=booleanCellValue(directChildren(worksheet,'sheetFormatPr')[0]?.getAttribute('zeroHeight')??'')===true
    const data=directChildren(worksheet,'sheetData')[0]
+   const hiddenRows=new Set<number>()
    let previousRow=0
    for(const row of data&&previewNamespaces.spreadsheet.includes(worksheet.namespaceURI??'')?directChildren(data,'row'):[]){
     if(rows.length===200)break
@@ -296,9 +316,10 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
     rowNumber??=previousRow+1
     if(!Number.isInteger(rowNumber)||rowNumber<1||rowNumber>MAX_GRID_ROWS)throw Error('工作表行号无效。')
     previousRow=rowNumber
-    if(!rowHidden)rows.push({number:rowNumber,values})
+    if(rowHidden)hiddenRows.add(rowNumber)
+    else rows.push({number:rowNumber,values})
    }
-   mergeBudget-=applyWorksheetMerges(worksheet,rows,columns,mergeBudget)
+   mergeBudget-=applyWorksheetMerges(worksheet,rows,columns,hiddenRows,defaultHidden,mergeBudget)
   }
   else for(const paragraph of previewElements(doc,'drawing','p')){
    const body=paragraph.parentElement

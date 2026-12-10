@@ -306,7 +306,7 @@ Chromium 打开含粗体文字和手动换行的 PPTX，确认标题仍在同一
 
 Chromium 核对同一只读工作表的日期、百分比和自定义单位格式，分别显示 `1/1/2024`、`12.50%` 和 `1234.57 kg`。公式使用文件保存的缓存值。组件回归另测六位补零编号、两种日期系统、36 小时累计时长，以及通过工作簿关系定位的样式表。[只读工作区回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [数字格式回归](../../../apps/web/test/shell/document-preview-retry.test.ts)
 
-同一工作簿的 AB100 包含两段富文本和拼音注音。Chromium 核对只读预览显示“北京 市”，保留第二段的前导空格，合并区域 AC100:AE100 显示布尔值 `TRUE`，浏览器核对其跨三列并显示至 AE 列。组件回归另核对跨隐藏行列的二维合并及相邻数值位置。组件回归对 Transitional 和 Strict 工作簿分别核对共享字符串索引、内联富文本、带转义换行的公式缓存及真假值。[预览回归](../../../apps/web/test/shell/document-preview-retry.test.ts) [浏览器读回](../../../apps/web/test/local-browser/workspace-print.test.mjs)
+同一工作簿的 AB100 包含两段富文本和拼音注音。Chromium 核对只读预览显示“北京 市”，保留第二段的前导空格，合并区域 AC100:AE102 显示布尔值 `TRUE`。即使工作表未显式存储第 101、102 行，浏览器仍显示至第 102 行和 AE 列，单元格横跨三列、纵跨三行。组件回归另核对跨隐藏行列的二维合并及相邻数值位置。组件回归对 Transitional 和 Strict 工作簿分别核对共享字符串索引、内联富文本、带转义换行的公式缓存及真假值。[预览回归](../../../apps/web/test/shell/document-preview-retry.test.ts) [浏览器读回](../../../apps/web/test/local-browser/workspace-print.test.mjs)
 
 Chromium 在英文工作区打开 `pinned.pdf`，模拟编辑器入口第一次返回 503。错误提示显示文件名和英文重试按钮，点击后同一标签页成功打开 PDF。组件测试另行核对：编辑器启动前收到有效错误响应可以关闭；编辑器启动后重试需先通过其关闭检查；引用版本失效时提示重新检索。[工作区重试回归](../../../apps/web/test/local-browser/workspace-print.test.mjs) [加载状态回归](../../../apps/web/test/shell/document-loading.test.ts) [关闭检查回归](../../../apps/web/test/shell/document-frame.test.ts)
 

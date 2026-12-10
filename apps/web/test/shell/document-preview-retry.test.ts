@@ -166,13 +166,14 @@ test.each([false,true])('chart sheets read indexed caches from internal relation
 
 test('hidden rows and columns do not consume the visible preview window',async()=>{
  const zip=new JSZip()
- zip.file('xl/worksheets/sheet1.xml',`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetFormatPr zeroHeight="1"/><cols><col min="1" max="200" hidden="true"/></cols><sheetData>${'<row/>'.repeat(200)}<row hidden="0"><c r="GS201"><v>visible</v></c></row></sheetData></worksheet>`)
+ zip.file('xl/worksheets/sheet1.xml',`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetFormatPr zeroHeight="1"/><cols><col min="1" max="200" hidden="true"/></cols><sheetData>${'<row/>'.repeat(200)}<row hidden="0"><c r="GS201"><v>visible</v></c></row></sheetData><mergeCells><mergeCell ref="GS201:GS299"/></mergeCells></worksheet>`)
  vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
  await mount(async()=>metadata())
  await vi.waitFor(()=>expect(host.querySelector('table')).not.toBeNull())
  expect(host.querySelector('th[scope=col]')?.textContent).toBe('GS')
  expect(host.querySelector('th[scope=row]')?.textContent).toBe('201')
  expect(host.querySelector('td')?.textContent).toBe('visible')
+ expect(host.querySelectorAll('tbody tr')).toHaveLength(1)
 })
 
 test.each([
@@ -234,4 +235,18 @@ test('merged worksheet cells span visible rows and columns without shifting adja
  expect(last.querySelectorAll('td')[2].colSpan).toBe(2)
  expect(host.textContent).not.toContain('hidden anchor')
  expect([...host.querySelectorAll('th[scope=col]')].map(cell=>cell.textContent)).toEqual(['A','B','D','E','F','G'])
+})
+
+test('a merged title spans unstored worksheet rows within the visible preview window',async()=>{
+ const zip=new JSZip()
+ zip.file('xl/worksheets/sheet1.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="5"><c r="A5" t="str"><v>Summary</v></c></row><row r="7" hidden="1"/><row r="12"><c r="C12"><v>12</v></c></row></sheetData><mergeCells><mergeCell ref="A5:B9"/><mergeCell ref="D20:D1048576"/></mergeCells></worksheet>')
+ vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
+ await mount(async()=>metadata())
+ await vi.waitFor(()=>expect(host.querySelector('tbody')).not.toBeNull())
+ const rows=[...host.querySelectorAll('tbody tr')]
+ expect(rows).toHaveLength(200)
+ expect(rows.slice(0,6).map(row=>row.querySelector('th')?.textContent)).toEqual(['5','6','8','9','12','20'])
+ expect(rows[0].querySelector('td')?.rowSpan).toBe(4)
+ expect(rows[4].querySelectorAll('td')[2].textContent).toBe('12')
+ expect(rows[5].querySelectorAll('td')[3].rowSpan).toBe(195)
 })
