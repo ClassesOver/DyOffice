@@ -1138,7 +1138,7 @@ test('native Word exports a named PDF with mixed paper and bookmark links inside
   await expect(dialog).toBeVisible()
   await expect(page.locator('.pagination-preview .pv-page')).toHaveCount(3)
   await dialog.getByRole('radio',{name:'Custom range',exact:true}).check()
-  await dialog.getByPlaceholder('e.g. 1,3,5-8').fill('2-3')
+  await dialog.getByPlaceholder('e.g. 1,3,5-8').fill('２－３')
   const fileName=dialog.getByRole('textbox',{name:'File name',exact:true})
   const exportPdf=dialog.getByRole('button',{name:'Export PDF',exact:true})
   await expect(fileName).toHaveValue('mixed-paper')

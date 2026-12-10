@@ -1556,7 +1556,7 @@ test('PPTX prints named PDF notes for a selected hidden slide',{timeout:120000},
   await dialog.getByRole('radio',{name:'Notes Pages',exact:true}).check()
   await dialog.getByRole('radio',{name:'Landscape',exact:true}).check()
   await dialog.getByRole('radio',{name:'Custom range',exact:true}).check()
-  await dialog.getByPlaceholder('e.g. 1,3,5-8').fill('2')
+  await dialog.getByPlaceholder('e.g. 1,3,5-8').fill('２－２')
   const exportPdf=dialog.getByRole('button',{name:'Export as PDF…',exact:true})
   const name=dialog.getByRole('textbox',{name:'File name',exact:true})
   await expect(name).toHaveValue('Review deck.pdf')

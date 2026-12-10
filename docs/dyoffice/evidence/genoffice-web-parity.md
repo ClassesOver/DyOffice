@@ -12,6 +12,10 @@
 
 ## 四格式核心保存与重开复验
 
+### Word 和 PowerPoint 的全角打印页码
+
+Word 的自定义打印范围输入“２－３”后，Chromium 导出的 PDF 依次包含纵向第二页与横向第三页，跨页书签跳至输出文件的第二页。PowerPoint 输入“２－２”并勾选打印隐藏页后，导出的备注 PDF 仅含隐藏的第二页。两个编辑器共用范围解析，混合全角半角输入会去重并按页码排序，逆序和越界范围仍无法提交。[Word 成品回归](../../../apps/web/test/native-docs/roundtrip.test.mjs) [PowerPoint 成品回归](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 ### PowerPoint 自定义放映的页序
 
 在自定义放映的顺序列表中，用户可重复添加同一页，移动或移除其中一次出现。Chromium 从两页文稿编排“第一页、第二页、第一页”，保存重开后逐次播放，再从放映缩略图跳回第一页的首次出现。[浏览器回归](../../../apps/web/test/native-slides/image-export.test.mjs)
