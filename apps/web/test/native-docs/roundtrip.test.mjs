@@ -735,18 +735,18 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   assert.doesNotMatch(all,/MERGEFIELD/)
 
   const {csvToXlsxBuffer}=await import('@genoffice/xlsx-gateway/gateway/csv-import-xlsx')
-  const recipients=await JSZip.loadAsync(await csvToXlsxBuffer('Name,Code,Start date\nLee,West-007,43889\nLee,East-100,43890','Recipients'))
+  const recipients=await JSZip.loadAsync(await csvToXlsxBuffer('Name,Code,Start date,Hours\nLee,West-007,43889,1.5\nLee,East-100,43890,2.25','Recipients'))
   const sheetPath='xl/worksheets/sheet1.xml'
   const sheet=await recipients.file(sheetPath).async('string')
   const richName='<is><r><t>L</t></r><r><t>ee</t></r><rPh sb="0" eb="3"><t>リー</t></rPh></is>'
   const recipientXml=sheet.replaceAll('<is><t xml:space="preserve">Lee</t></is>',richName)
   assert.equal(recipientXml.split(richName).length-1,2)
-  recipients.file(sheetPath,recipientXml.replace(/<c r="(C[23])"[^>]*>/g,'<c r="$1" s="1">'))
+  recipients.file(sheetPath,recipientXml.replace(/<c r="(C[23])"[^>]*>/g,'<c r="$1" s="1">').replace(/<c r="(D[23])"[^>]*>/g,'<c r="$1" s="2">'))
   const workbook='xl/workbook.xml',styles='xl/styles.xml'
   recipients.file(workbook,(await recipients.file(workbook).async('string')).replace('<sheets>',"<s:workbookPr xmlns:s='http://schemas.openxmlformats.org/spreadsheetml/2006/main' date1904='true'/><sheets>"))
   const dateStyles=(await recipients.file(styles).async('string'))
-    .replace('<cellXfs count="1">','<s:cellXfs xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="2">')
-    .replace('</cellXfs>',"<s:xf numFmtId='14' xfId='0' applyNumberFormat='1'/></s:cellXfs>")
+    .replace('<cellXfs count="1">','<s:cellXfs xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="3">')
+    .replace('</cellXfs>',"<s:xf numFmtId='14' xfId='0' applyNumberFormat='1'/><s:xf numFmtId='46' xfId='0' applyNumberFormat='1'/></s:cellXfs>")
   recipients.file(styles,dateStyles)
   const xlsx=await recipients.generateAsync({type:'nodebuffer'})
   const workspace=createWorkspaceService(f.transactions)
@@ -780,15 +780,17 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   assert.equal(new URL(response.url()).searchParams.get('revision'),recipient.revision)
   await expect(panel.locator('.mailmerge-source-name')).toHaveText('recipients.xlsx')
   await panel.getByRole('button',{name:'Start date',exact:true}).click()
+  await panel.getByRole('button',{name:'Hours',exact:true}).click()
   await panel.getByRole('radio',{name:'One document per record'}).check()
   const batch=await merge()
   const zip=await JSZip.loadAsync(await readFile(await batch.path()))
   assert.deepEqual(Object.keys(zip.files),['Lee.docx','Lee-2.docx'])
-  for(const [name,code,date] of [['Lee.docx','West-007','2024-02-29'],['Lee-2.docx','East-100','2024-03-01']]){
+  for(const [name,code,date,hours] of [['Lee.docx','West-007','2024-02-29','36:00:00'],['Lee-2.docx','East-100','2024-03-01','54:00:00']]){
     const xml=await documentXml(await zip.file(name).async('nodebuffer'))
     assert.match(xml,/<w:t[^>]*>[^<]*Lee/)
     assert.ok(xml.includes(code))
     assert.ok(xml.includes(date))
+    assert.ok(xml.includes(hours))
     assert.doesNotMatch(xml,/リー/)
     assert.doesNotMatch(xml,/MERGEFIELD/)
   }
@@ -869,11 +871,12 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   assert.equal(finishes.length,3)
   assert.equal(finishes[0],finishes[1])
   assert.notEqual(finishes[2],finishes[0])
-  for(const [name,code,date] of [['Lee-2.docx','West-007','2024-02-29'],['Lee-3.docx','East-100','2024-03-01']]){
+  for(const [name,code,date,hours] of [['Lee-2.docx','West-007','2024-02-29','36:00:00'],['Lee-3.docx','East-100','2024-03-01','54:00:00']]){
     const xml=await verifyCopy(name)
     assert.match(xml,/<w:t[^>]*>[^<]*Lee/)
     assert.ok(xml.includes(code))
     assert.ok(xml.includes(date))
+    assert.ok(xml.includes(hours))
     assert.ok(!xml.includes(laterEdit))
     expectPaper(xml,13680,5940)
   }

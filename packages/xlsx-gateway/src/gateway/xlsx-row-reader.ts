@@ -1,4 +1,6 @@
 import type { ZipLimits } from '@genoffice/zip-gate'
+import { BUILTIN_NUMBER_FORMATS } from '../shared/builtin-number-formats.ts'
+import { formatWorkbookNumber } from '../shared/format-workbook-number.ts'
 import { finiteDecimalCellValue } from '../shared/decimal-cell-value.ts'
 import { booleanCellText, decodeCellMarkup, parseCellText, readSharedStrings } from './xlsx-cell-text.ts'
 import { readCellNumberFormats } from './xlsx-style-read.ts'
@@ -35,8 +37,8 @@ export async function readSheetRows(buffer: Uint8Array, sheetName?: string, limi
   const worksheetXml = await zip.readText(await resolveWorksheetPath(zip, name))
   const stylesPath = await readWorkbookPartPath(zip, 'styles')
   const dateStyles = (await zip.has(stylesPath))
-    ? dateStyleIndexes(await zip.readText(stylesPath))
-    : new Set<number>()
+    ? dateStyleFormats(await zip.readText(stylesPath))
+    : new Map<number, string | null>()
   const root = spreadsheetPartRoot(workbookXml)
   const properties = root?.local === 'workbook'
     ? scopedChildren(root).find(child => isElement(child, 'workbookPr', root.namespace))
@@ -47,8 +49,8 @@ export async function readSheetRows(buffer: Uint8Array, sheetName?: string, limi
 
 /** how a worksheet's numbers read as text */
 interface RowTextOptions {
-  /** cellXfs indexes whose number format is a date or a time */
-  dateStyles: ReadonlySet<number>
+  /** An elapsed-time pattern, or null for the ISO date/time representation. */
+  dateStyles: ReadonlyMap<number, string | null>
   date1904: boolean
 }
 
@@ -60,6 +62,7 @@ const BUILTIN_DATE_FORMATS = new Set([
 
 /** a custom format code is a date when a date token survives the literals and the colour/condition brackets */
 export function isDateFormatCode(code: string): boolean {
+  if (hasElapsedToken(code)) return true
   const bare = code
     .replace(/"[^"]*"/g, '')
     .replace(/\[[^\]]*\]/g, '')
@@ -68,13 +71,24 @@ export function isDateFormatCode(code: string): boolean {
   return /[ymdh]/i.test(bare) || /s/.test(bare)
 }
 
-/** the cellXfs indexes whose number format is a date or a time */
-export function dateStyleIndexes(stylesXml: string): Set<number> {
-  const out = new Set<number>()
+function hasElapsedToken(code: string): boolean {
+  return /\[(?:h+|m+|s+)\]/i.test(code.replace(/"[^"]*"|[\\_*]./g, ''))
+}
+
+function dateStyleFormats(stylesXml: string): Map<number, string | null> {
+  const formats = new Map<number, string | null>()
   for (const [index, format] of readCellNumberFormats(stylesXml).entries()) {
-    if (format.code !== undefined ? isDateFormatCode(format.code) : BUILTIN_DATE_FORMATS.has(format.id)) out.add(index)
+    const code = format.code ?? BUILTIN_NUMBER_FORMATS[format.id]
+    if (code && hasElapsedToken(code)) formats.set(index, code)
+    else if (format.code !== undefined ? isDateFormatCode(format.code) : BUILTIN_DATE_FORMATS.has(format.id)) {
+      formats.set(index, null)
+    }
   }
-  return out
+  return formats
+}
+
+export function dateStyleIndexes(stylesXml: string): Set<number> {
+  return new Set(dateStyleFormats(stylesXml).keys())
 }
 
 /** an Excel serial as ISO text: the date, and the time when the serial carries one */
@@ -110,7 +124,7 @@ function columnIndexOf(address: string): number {
 function cellText(
   cell: ScopedElement,
   sharedStrings: readonly string[],
-  asDate = false,
+  dateFormat: string | null | undefined,
   date1904 = false,
 ): string {
   const type = cell.attributes.get('t')
@@ -127,9 +141,12 @@ function cellText(
   // a number keeps the file's own spelling, except that a date-formatted
   // cell reads as a date, not as the serial the file holds
   const text = decodeCellText(rawValue)
-  if (asDate && (type === undefined || type === 'n')) {
+  if (dateFormat !== undefined && (type === undefined || type === 'n')) {
     const serial = finiteDecimalCellValue(decodeCellMarkup(rawValue))
-    if (serial !== null) return serialDateText(serial, date1904)
+    if (serial !== null) {
+      // Durations count days from zero regardless of the workbook calendar.
+      return dateFormat === null ? serialDateText(serial, date1904) : formatWorkbookNumber(serial, dateFormat, false)
+    }
   }
   return text
 }
@@ -164,7 +181,7 @@ function worksheetRows(
       const value = cellText(
         cell,
         sharedStrings,
-        options.dateStyles.has(style),
+        options.dateStyles.get(style),
         options.date1904,
       )
       characters += value.length

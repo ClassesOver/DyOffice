@@ -48,7 +48,7 @@ async function datedWorkbook(): Promise<Buffer> {
     'xl/styles.xml',
     '<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
       '<numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy&quot;\u5e74&quot;m&quot;\u6708&quot;d&quot;\u65e5&quot;"/><numFmt numFmtId="165" formatCode="#,##0.00"/></numFmts>' +
-      '<cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="20"/></cellXfs></styleSheet>',
+      '<cellXfs count="5"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="20"/></cellXfs></styleSheet>',
   )
   zip.file(
     'xl/worksheets/sheet1.xml',
@@ -66,6 +66,20 @@ describe('readSheetRows', () => {
     const rows = await readSheetRows(await datedWorkbook())
     expect(rows[1]).toEqual(['2025-09-30', '2025-09-30 12:00:00', '45930', '12:00:00'])
     expect(rows[2]).toEqual(['0x10', '', '1e999', '12:00:00'])
+  })
+
+  it.each([false, true])('keeps elapsed hours and minutes independent of the workbook epoch (1904: %s)', async date1904 => {
+    const zip = await JSZip.loadAsync(await datedWorkbook())
+    const replace = async (path: string, before: string, after: string) => {
+      zip.file(path, (await zip.file(path)!.async('string')).replace(before, after))
+    }
+    await replace('xl/workbook.xml', '<sheets>', `<workbookPr date1904="${Number(date1904)}"/><sheets>`)
+    await replace('xl/styles.xml', '<numFmts count="2">', '<numFmts count="3">')
+    await replace('xl/styles.xml', '<cellXfs count="5">', '<cellXfs count="7">')
+    await replace('xl/styles.xml', '</numFmts>', '<numFmt numFmtId="166" formatCode="[m]"/></numFmts>')
+    await replace('xl/styles.xml', '</cellXfs>', '<xf numFmtId="46"/><xf numFmtId="166"/></cellXfs>')
+    await replace('xl/worksheets/sheet1.xml', '</sheetData>', '<row r="4"><c s="5"><v>1.5</v></c><c s="6"><f>1+0.5</f><v>1.5</v></c></row></sheetData>')
+    expect((await readSheetRows(await zip.generateAsync({ type: 'nodebuffer' })))[3]).toEqual(['36:00:00', '2160'])
   })
 
   it.each([
