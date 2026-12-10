@@ -1291,7 +1291,7 @@ test('native Web PDF prints page ranges and parity through the browser dialog',{
  await page.keyboard.press('ControlOrMeta+p')
  await expect(dialog).toBeVisible()
  await dialog.getByRole('radio',{name:'Custom range',exact:true}).check()
- await dialog.getByPlaceholder('e.g. 1,3,5-8').fill('1-3')
+ await dialog.getByPlaceholder('e.g. 1,3,5-8').fill('１－３')
  await dialog.getByRole('combobox',{name:'Print',exact:true}).selectOption('odd')
  await dialog.getByRole('button',{name:'Print',exact:true}).click()
  await expect.poll(()=>page.evaluate(()=>window.printedPdf?.pages.length)).toBe(2)

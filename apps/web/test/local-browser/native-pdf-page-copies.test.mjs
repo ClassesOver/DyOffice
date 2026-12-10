@@ -69,7 +69,7 @@ test('native PDF saves the print selection as editable pages and saves numbered 
  const range=source.getByPlaceholder(/页码或范围/)
  const extract=async()=>{
   await extractButton.click()
-  await range.fill('2');await range.press('Enter')
+  await range.fill('２');await range.press('Enter')
  }
  const singleDestination=source.getByRole('dialog',{name:'保存副本到工作区'})
  await extract()
@@ -88,7 +88,7 @@ test('native PDF saves the print selection as editable pages and saves numbered 
  const saveSelection=print.getByRole('button',{name:'将所选页面另存为 PDF',exact:true})
  await saveSelection.click({timeout:5000})
  await expect(printRange).toHaveClass(/invalid/)
- await printRange.fill('1-2')
+ await printRange.fill('１－２')
  await saveSelection.click()
  await singleDestination.getByRole('textbox',{name:'文件名'}).fill('Customer copy')
  await singleDestination.getByRole('combobox',{name:'保存位置'}).selectOption(extractFolder.id)
@@ -186,7 +186,7 @@ test('native PDF saves the print selection as editable pages and saves numbered 
 })
 
 const cases=[
- ['extract_pages',{pages:'3,1'},[['source-p1-3.pdf',[400,600]]]],
+ ['extract_pages',{pages:'３，１'},[['source-p1-3.pdf',[400,600]]]],
  ['split_pdf',{pages_per_file:2},[]],
  ['confirm_pdf_copies',{},[['source-1.pdf',[400,500]],['source-2.pdf',[600]]]],
  ['split_pages',{per_page:2},[['source-split.pdf',[200,200,250,250,300,300]]]],

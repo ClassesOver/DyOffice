@@ -56,20 +56,7 @@ export const STROKE_WIDTH = 2
 /** Width of the WPS-style comments margin beside the pages */
 export const NOTE_MARGIN_W = 300
 
-/** Page ranges like "1-3,5" → list of 1-based page numbers; null if invalid */
-export function parsePageRanges(input: string, max: number): number[] | null {
-  const out = new Set<number>()
-  for (const part of input.split(/[,，]/)) {
-    const s = part.trim()
-    if (!s) continue
-    const m = /^(\d+)\s*[-–]\s*(\d+)$|^(\d+)$/.exec(s)
-    if (!m) return null
-    const a = Number(m[1] ?? m[3])
-    const b = Number(m[2] ?? m[3])
-    if (a < 1 || b > max || a > b) return null
-    for (let i = a; i <= b; i++) out.add(i)
-  }
-  return out.size > 0 ? [...out].sort((x, y) => x - y) : null
-}
+export { parsePdfPageNumbers as parsePageRanges } from '@genoffice/i18n/print-range'
+
 /** Page bitmap budget: at 800% a hi-dpi Letter page would otherwise be ~125M px */
 export const MAX_PAGE_RENDER_PIXELS = 48_000_000
