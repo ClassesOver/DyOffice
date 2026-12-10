@@ -667,10 +667,11 @@ test('workspace imports encrypted DOCX with one password, saves encrypted edits 
  await editUnlock.getByLabel('密码',{exact:true}).fill(secret)
  await editUnlock.getByRole('button',{name:'解锁',exact:true}).click()
  await expect(editor).toContainText(secondMarker,{timeout:20000})
- const nextCommit=page.waitForResponse(response=>response.request().method()==='POST'&&response.url().endsWith('/commits')&&response.status()===200,{timeout:25000})
+ const nextCommit=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname===`/api/v1/files/${entry.id}/commits`&&response.status()===200,{timeout:25000})
  await editor.click()
  await page.keyboard.press('ControlOrMeta+s')
- const next=await (await nextCommit).json()
+ await nextCommit
+ const next=(await f.files.openFile(f.alice.token,entry.id)).file
  assert.notEqual(next.revision,saved.file.revision)
  const sealed=await f.files.readFile(f.alice.token,entry.id,next.revision)
  const nextZip=await JSZip.loadAsync(await officeCrypto.decrypt(sealed,{password:secret}))
