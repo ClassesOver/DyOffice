@@ -1654,6 +1654,30 @@ test('workspace file menus and shortcuts target the active native editor',{skip:
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,documents.length)
 })
 
+for(const mac of [false,true])test(`workspace Word Go To navigates pages with the ${mac?'Mac':'Windows'} shortcut`,{skip:!built,timeout:90000},async t=>{
+ const {f,documents,page,frame,tabFor,openDocuments}=await workspaceWithFourNativeEditors(t)
+ const [word]=documents
+ await page.addInitScript(platform=>Object.defineProperty(navigator,'platform',{value:platform}),mac?'MacIntel':'Win32')
+ await page.reload()
+ await openDocuments([word])
+ const editor=frame(word),tab=tabFor(word.name),panel=editor.locator('.find-panel')
+ await tab.focus()
+ await page.keyboard.press(mac?'Alt+Meta+g':'Control+g')
+ await expect(panel.getByRole('tab',{name:'Go To',exact:true})).toHaveAttribute('aria-selected','true')
+ const destination=panel.locator('.find-goto-input')
+ await expect(destination).toBeFocused()
+ const currentPage=editor.locator('.status-page')
+ await destination.fill('3')
+ await destination.press('Enter')
+ await expect(currentPage).toHaveText(/^Page 3 of /)
+ await destination.fill('1')
+ await destination.press('Enter')
+ await expect(currentPage).toHaveText(/^Page 1 of /)
+ await destination.press('Escape')
+ await expect(panel).toHaveCount(0)
+ assert.equal((await f.files.openFile(f.alice.token,word.file.fileId)).file.revision,word.file.revision)
+})
+
 test('workspace Replace updates and reopens Word and Excel revisions',{skip:!built,timeout:150000},async t=>{
  const {f,documents,page,frame,tabFor,openDocuments}=await workspaceWithFourNativeEditors(t)
  const [word,sheet]=documents

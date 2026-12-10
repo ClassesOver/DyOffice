@@ -43,20 +43,22 @@ export function DocumentFrame({file,registerGuard,registerSleepGuard,sessionActi
  useLayoutEffect(()=>{
   if(!documentShortcutsActive||failed||loadingState!=='ready')return
   const handleShortcut=(event:KeyboardEvent)=>{
-   if(event.defaultPrevented||event.altKey||event.isComposing||
-      !(event.ctrlKey||event.metaKey)||!session.current())return
+   if(event.defaultPrevented||event.isComposing||!(event.ctrlKey||event.metaKey)||!session.current())return
+   const wordGoTo=file.format==='docx'&&event.code==='KeyG'&&!event.shiftKey&&
+    (/mac/i.test(navigator.platform)?event.altKey&&event.metaKey&&!event.ctrlKey:event.ctrlKey&&!event.metaKey&&!event.altKey)
+   if(event.altKey&&!wordGoTo)return
    const key=event.key.toLowerCase()
    const editor=frame.current?.contentWindow
    if(!editor)return
    const find=key==='f'&&!event.shiftKey
    const replace=key==='h'&&event.ctrlKey&&!event.metaKey&&!event.shiftKey&&(file.format==='docx'||file.format==='xlsx')
    const pdfZoom=file.format==='pdf'&&(event.key==='+'||(!event.shiftKey&&['=','-','0'].includes(key)))
-   if(find||replace||pdfZoom){
+   if(find||replace||wordGoTo||pdfZoom){
     // Univer resolves shortcuts in the grid's event path using the native keyCode.
     const target=file.format==='xlsx'?frame.current?.contentDocument?.querySelector('#univer-container canvas'):editor
     if(!target)return
     const forwarded=new KeyboardEvent('keydown',{key:event.key,code:event.code,keyCode:event.keyCode,bubbles:true,ctrlKey:event.ctrlKey,
-     metaKey:event.metaKey,shiftKey:event.shiftKey,repeat:event.repeat,cancelable:true})
+     metaKey:event.metaKey,altKey:event.altKey,shiftKey:event.shiftKey,repeat:event.repeat,cancelable:true})
     if(!target.dispatchEvent(forwarded))event.preventDefault()
     return
    }
