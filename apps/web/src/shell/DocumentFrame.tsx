@@ -220,6 +220,8 @@ export function DocumentFrame({file,registerGuard,registerSleepGuard,sessionActi
     const editor=frame.current?.contentWindow as EditorWindow|null
     // Dispose checks dirty and pending work without invoking the close prompt.
     if(!editor||editor.document.fullscreenElement||!editor.dyofficeEditorDispose||editor.dyofficeEditorCanSleep?.()===false)return false
+    // Modal inputs such as print settings may exist only in the renderer.
+    if(editor.document.querySelector('dialog[open], [aria-modal="true"]'))return false
     return await editor.dyofficeEditorDispose()
    }catch{return false}
   })

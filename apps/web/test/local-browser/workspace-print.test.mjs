@@ -2457,10 +2457,16 @@ test('idle workspace tabs release clean editors and wake on selection',{skip:!bu
   assert.equal((await f.preferences.get(f.bob.token)).sleepInactiveTabs,true)
   await settings.getByRole('button',{name:'关闭个人设置',exact:true}).click()
  }
+ const print=editor(names[1]).getByRole('dialog',{name:'Print',exact:true})
  await setSleeping(false)
  for(const [index,file] of files.entries()){
   await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
   await expect(editor(names[index]).locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+  if(index===1){
+   await editor(names[1]).getByRole('button',{name:'Pages',exact:true}).focus()
+   await page.keyboard.press('ControlOrMeta+p')
+   await print.getByRole('combobox').selectOption('even')
+  }
   if(index===0){
    await editor(names[0]).getByRole('button',{name:'Pages',exact:true}).click()
    await editor(names[0]).getByRole('button',{name:'Rotate right',exact:true}).click()
@@ -2471,12 +2477,20 @@ test('idle workspace tabs release clean editors and wake on selection',{skip:!bu
  await page.getByRole('menuitem',{name:'固定页签',exact:true}).click()
  await page.clock.fastForward(11*60_000)
  await expect(iframe(names[1])).toHaveCount(1)
+ async function showSplit(){
+  await tab(names[4]).click()
+  await tab(names[3]).click({button:'right'})
+  await page.getByRole('menuitem',{name:'并排查看',exact:true}).click()
+ }
  await setSleeping(true)
- await tab(names[4]).click()
- await tab(names[3]).click({button:'right'})
- await page.getByRole('menuitem',{name:'并排查看',exact:true}).click()
+ await showSplit()
  const order=await page.getByRole('tab').allTextContents()
  await page.clock.fastForward(61_000)
+ await tab(names[1]).click()
+ await expect(print.getByRole('combobox')).toHaveValue('even')
+ await print.getByRole('button',{name:'Cancel',exact:true}).click()
+ await showSplit()
+ await page.clock.fastForward(11*60_000)
  await expect(tab(names[1])).toHaveClass(/tab-dormant/)
  await expect(iframe(names[1])).toHaveCount(0)
  assert.deepEqual(await page.getByRole('tab').allTextContents(),order)
