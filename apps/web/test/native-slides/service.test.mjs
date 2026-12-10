@@ -44,6 +44,27 @@ test('slides open is revision-pinned, ownership-checked and returns the full ren
  await assert.rejects(()=>f.service.open(f.alice.token,doc.file.fileId,{...f.authority,revision:doc.file.revision,generation:0}),{statusCode:415})
 })
 
+test('retrying the first render after a worker exits reopens the same saved deck',async t=>{
+ for(const failure of ['SESSION_TIMEOUT','SESSION_CLOSED']){
+  await t.test(failure,async t=>{
+   let starts=0
+   const f=await fixture(t,{host:{async openSession(input,signal){
+    const handle=await host.openSession(input,signal)
+    if(++starts!==1)return handle
+    return {...handle,async renderAll(){handle.close();throw new Error(failure)}}
+   }}})
+   const {fileId,revision}=f.file.file,input={...f.authority,revision,generation:0}
+   await assert.rejects(()=>f.service.open(f.alice.token,fileId,input),{statusCode:503})
+   const reopened=await f.service.open(f.alice.token,fileId,input)
+   assert.equal(starts,2)
+   assert.equal(reopened.generation,0)
+   assert.equal(reopened.dirty,false)
+   assert.equal(reopened.slides[0].partPath,'ppt/slides/slide1.xml')
+   assert.equal((await f.files.openFile(f.alice.token,fileId)).file.revision,revision)
+  })
+ }
+})
+
 test('a refresh during native startup reopens the pinned session without starting another worker',{timeout:60_000},async t=>{
  const entered=Promise.withResolvers(),gate=Promise.withResolvers()
  let starts=0

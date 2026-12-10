@@ -300,7 +300,17 @@ export function createSlidesService({ files, leases, revisions, host, maxConcurr
     async open(token: string, fileId: string, input: SlidesOpenInput, signal?: AbortSignal): Promise<SlidesOpenView> {
       const entry = await ensure(token, fileId, input.revision, signal)
       fence(entry, input.generation)
-      const slides = await entry.handle.renderAll(input.generation, input.fitWidthPx, signal).catch(mapSessionError)
+      const slides = await entry.handle.renderAll(input.generation, input.fitWidthPx, signal).catch(error => {
+        const workerExited = error instanceof Error && (error.message === 'SESSION_CLOSED' || error.message === 'SESSION_TIMEOUT')
+        if (workerExited && entry.generation === 0 && registry.get(fileId) === entry) {
+          // A retry can recreate the initial generation from its pinned revision.
+          registry.delete(fileId)
+          bindings.delete(fileId)
+          entry.handle.close()
+          throw authError(503)
+        }
+        return mapSessionError(error)
+      })
       return { generation: entry.generation, dirty: dirty(entry), size: entry.size, defaultFont: entry.defaultFont, slides, sections: entry.sections, history: entry.history,
         ...(entry.writeProtected ? {writeProtected:entry.writeProtected} : {}) }
     },
