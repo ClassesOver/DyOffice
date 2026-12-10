@@ -1042,7 +1042,8 @@ test('editing print settings on a copied worksheet retains inherited breaks and 
  const part='xl/worksheets/sheet1.xml'
  const breaks='<rowBreaks count="1" manualBreakCount="1"><brk id="5" max="16383" man="1"/></rowBreaks>'+
   '<colBreaks count="1" manualBreakCount="1"><brk id="3" max="1048575" man="1"/></colBreaks>'
- zip.file(part,(await zip.file(part).async('string')).replace(/<drawing [^>]*\/>/,breaks))
+ const layout='<pageSetup orientation="landscape"/><headerFooter><oddHeader>&amp;CQuarterly review</oddHeader><oddFooter>&amp;LInternal copy</oddFooter></headerFooter>'
+ zip.file(part,(await zip.file(part).async('string')).replace(/<drawing [^>]*\/>/,layout+breaks))
  const {file}=await importFile(f,f.alice.token,await zip.generateAsync({type:'nodebuffer'}),'Page breaks.xlsx')
  await page.goto(f.origin+'/native-xlsx/?fileId='+file.fileId)
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
@@ -1056,6 +1057,13 @@ test('editing print settings on a copied worksheet retains inherited breaks and 
   book.setActiveSheet(copy)
   copy.getRange('F9').activate()
  },copyName)
+ await page.keyboard.press('ControlOrMeta+p')
+ const dialog=page.getByRole('dialog',{name:'Print',exact:true})
+ await expect(dialog.getByRole('combobox',{name:'Orientation',exact:true})).toHaveValue('landscape')
+ const preview=dialog.frameLocator('iframe[title="Print"]')
+ await expect(preview.getByText('Quarterly review',{exact:true}).first()).toBeVisible()
+ await expect(preview.getByText('Internal copy',{exact:true}).first()).toBeVisible()
+ await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
  await page.getByRole('button',{name:'Page Layout',exact:true}).click()
  await page.getByRole('button',{name:'Breaks',exact:true}).click()
  await page.getByRole('option',{name:'Insert Page Break',exact:true}).click()

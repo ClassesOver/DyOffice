@@ -487,6 +487,7 @@ import {
   handleExportPdf as handleExportPdfImpl,
   handlePageLayoutCommand as handlePageLayoutCommandImpl,
   openPrintPreviewHost,
+  printSettingsSheetId,
   type PrintPreviewHost,
   type PageLayoutContext,
 } from './page-layout-actions'
@@ -6538,7 +6539,7 @@ export function App({
     const sheetId = worksheet?.getSheetId()
     const state = lazyWorkbookRef.current
     const journalState = sheetId ? state?.editJournal.pageSetup.get(sheetId) ?? {} : {}
-    const fileSetup = sheetId ? state?.sheetFilePageSetups.get(sheetId) ?? null : null
+    const fileSetup = sheetId && state ? state.sheetFilePageSetups.get(printSettingsSheetId(state, sheetId)) ?? null : null
     const fit = resolveEffectivePrintFit(journalState, fileSetup)
     return {
       ...journalState,

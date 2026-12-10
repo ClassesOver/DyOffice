@@ -20,6 +20,7 @@ import {
   isSheetRemoved,
   journalSize,
   recordPageSetup,
+  resolveDuplicateSource,
   recordThemeColors,
   recordThemeFonts,
   type HeaderFooterParts,
@@ -371,6 +372,14 @@ function sameHeaderFooter(a: HeaderFooterParts | null, b: HeaderFooterParts | nu
   )
 }
 
+// A copy gets its own file part on save. Until then its unchanged print
+// settings come from the worksheet part it was copied from.
+export function printSettingsSheetId(state: LazyWorkbookState, sheetId: string): string {
+  return state.sheetFilePageSetups.has(sheetId)
+    ? sheetId
+    : resolveDuplicateSource(state.editJournal, sheetId) ?? sheetId
+}
+
 export async function openHeaderFooterEditor(ctx: PageLayoutContext): Promise<HeaderFooterEditor | null> {
   const state = ctx.lazyWorkbookRef.current
   if (!state) {
@@ -383,7 +392,7 @@ export async function openHeaderFooterEditor(ctx: PageLayoutContext): Promise<He
     ?.getSheetId()
   const sheetId = activeSheetId()
   if (!sheetId || isSheetRemoved(state.editJournal, sheetId) ||
-      !(await ensureSheetFileState(state, sheetId, ctx.lazyWorkbookRef))) {
+      !(await ensureSheetFileState(state, printSettingsSheetId(state, sheetId), ctx.lazyWorkbookRef))) {
     ctx.setMessage(t('appActiveSheetUnavailable'))
     return null
   }
@@ -392,7 +401,7 @@ export async function openHeaderFooterEditor(ctx: PageLayoutContext): Promise<He
     !isSheetRemoved(state.editJournal, sheetId)
   if (!isCurrent()) return null
 
-  const saved = state.sheetFilePageSetups.get(sheetId)
+  const saved = state.sheetFilePageSetups.get(printSettingsSheetId(state, sheetId))
   const pending = state.editJournal.pageSetup.get(sheetId)
   const header = pending?.header === undefined
     ? decodeHeaderFooter(saved?.oddHeader ?? '', true)
@@ -434,9 +443,9 @@ async function sheetPrintDocument(
   // page setup (and manual breaks) would print with the defaults instead of
   // the file's. Index it on demand; when that does not finish in time, the
   // defaults print as before.
-  if (state) await ensureSheetFileState(state, sheetId, ctx.lazyWorkbookRef)
+  if (state) await ensureSheetFileState(state, printSettingsSheetId(state, sheetId), ctx.lazyWorkbookRef)
   const journal = { ...(state?.editJournal.pageSetup.get(sheetId) ?? {}), ...overrides }
-  const fileSetup = state?.sheetFilePageSetups.get(sheetId) ?? null
+  const fileSetup = state ? state.sheetFilePageSetups.get(printSettingsSheetId(state, sheetId)) ?? null : null
   const fileSheet = state?.file.sheets.find((sheet) => sheet.id === sheetId)
   const setup = resolveEffectivePageSetup(
     journal,
@@ -555,7 +564,7 @@ export function createPrintPreviewHost(
   if (selection && selection.sheetId !== sheetId) return null
   const journal = state?.editJournal.pageSetup.get(sheetId) ?? {}
   const browserPrintDialog = window.desktopApi.browserPrintDialog === true
-  const fileSetup = state?.sheetFilePageSetups.get(sheetId) ?? null
+  const fileSetup = state ? state.sheetFilePageSetups.get(printSettingsSheetId(state, sheetId)) ?? null : null
   const fileSheet = state?.file.sheets.find((sheet) => sheet.id === sheetId)
   const setup = resolveEffectivePageSetup(
     journal,
@@ -730,8 +739,11 @@ export async function openPrintPreviewHost(
   })
   if (!workbook) return null
   const activeId = workbook.getActiveSheet()?.getSheetId()
-  if (state && activeId && state.file.sheets.some((sheet) => sheet.id === activeId && sheet.chartSheet)) {
-    await ensureSheetFileState(state, activeId, ctx.lazyWorkbookRef)
+  if (state && activeId) {
+    const settingsId = printSettingsSheetId(state, activeId)
+    if (settingsId !== activeId || state.file.sheets.some(sheet => sheet.id === activeId && sheet.chartSheet)) {
+      await ensureSheetFileState(state, settingsId, ctx.lazyWorkbookRef)
+    }
   }
   if (ctx.lazyWorkbookRef.current !== state) return null
   return createPrintPreviewHost(ctx, selection)
