@@ -434,7 +434,7 @@ test('read-only workbook preview retains sparse cell coordinates after a downloa
  zip.file('[Content_Types].xml',(await zip.file('[Content_Types].xml').async('string')).replace('</Types>','<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'))
  zip.file(hiddenSheet,'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c t="str"><v>Internal ledger total</v></c></row></sheetData></worksheet>')
  const rowXml='<row r="99" hidden="1"><c t="str"><v>Hidden detail</v></c></row><row r="100"><c r="G100" t="str"><v>Hidden column value</v></c><c r="AA100"><v>27</v></c><c r="AB100" t="inlineStr">'+rich+'</c><c r="AC100" t="b"><v>1</v></c></row>'
- zip.file(sheet,(await zip.file(sheet).async('string')).replace('</cols>','<col min="7" max="26" hidden="true"/></cols>').replace('</sheetData>',rowXml+'</sheetData><mergeCells count="1"><mergeCell ref="AC100:AE102"/></mergeCells>'))
+ zip.file(sheet,(await zip.file(sheet).async('string')).replace('<sheetView workbookViewId="0"','<sheetView workbookViewId="0" rightToLeft="1"').replace('</cols>','<col min="7" max="26" hidden="true"/></cols>').replace('</sheetData>',rowXml+'</sheetData><mergeCells count="1"><mergeCell ref="AC100:AE102"/></mergeCells>'))
  const rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
  zip.file('xl/workbook.xml',(await zip.file('xl/workbook.xml').async('string')).replace('<sheets>','<sheets><sheet name="Revenue chart" sheetId="3" r:id="chartTab"/>'))
  zip.file('xl/_rels/workbook.xml.rels',(await zip.file('xl/_rels/workbook.xml.rels').async('string')).replace('</Relationships>',`<Relationship Id="chartTab" Type="${rel}/chartsheet" Target="chartsheets/sheet3.xml"/></Relationships>`))
@@ -466,6 +466,10 @@ test('read-only workbook preview retains sparse cell coordinates after a downloa
  await expect(chart.getByRole('row').nth(1).getByRole('cell')).toHaveText(['Revenue','2026 / Q1','$12.50'])
  await expect(chart.getByRole('row').nth(2).getByRole('cell')).toHaveText(['Revenue','2026 / Q2','$7.50'])
  const grid=tables.nth(1)
+ await expect(grid).toHaveCSS('direction','rtl')
+ const a=await grid.getByRole('columnheader',{name:'A',exact:true}).boundingBox()
+ const aa=await grid.getByRole('columnheader',{name:'AA',exact:true}).boundingBox()
+ assert.ok(a&&aa&&a.x>aa.x)
  await expect(grid.getByRole('rowheader',{name:'99',exact:true})).toHaveCount(0)
  await expect(page.locator('.document-preview-main')).not.toContainText(/Internal ledger|Hidden detail|Hidden column value/)
  const data=grid.getByRole('row').filter({has:page.getByRole('rowheader',{name:'2',exact:true})})
@@ -478,6 +482,7 @@ test('read-only workbook preview retains sparse cell coordinates after a downloa
  await expect(row.getByRole('cell').nth(6)).toHaveText('27')
  await expect(row.getByRole('cell').nth(7)).toHaveText('北京 市')
  await expect(row.getByRole('cell').nth(8)).toHaveText('TRUE')
+ await expect(row.getByRole('cell').nth(8)).toHaveCSS('direction','ltr')
  await expect(row.getByRole('cell').nth(8)).toHaveAttribute('colspan','3')
  await expect(row.getByRole('cell').nth(8)).toHaveAttribute('rowspan','3')
  await expect(grid.getByRole('rowheader').last()).toHaveText('102')
