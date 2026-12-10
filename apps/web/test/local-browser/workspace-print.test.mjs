@@ -1578,6 +1578,18 @@ test('workspace file menus and shortcuts target the active native editor',{skip:
    await expect(zoom).toHaveText('100%')
    await tab.focus()
   }
+  if(document.format==='xlsx'){
+   const panel=frame(document).locator('.find-replace-panel')
+   const find=panel.locator('input[list="fr-find-history"]')
+   await page.keyboard.press('ControlOrMeta+f')
+   await expect(find).toBeFocused()
+   await find.fill('Revenue')
+   await panel.getByRole('button',{name:'Find All',exact:true}).click()
+   await expect(panel.locator('tbody td')).toHaveText(['Acceptance','A1','Revenue'])
+   await find.press('Escape')
+   await expect(panel).toHaveCount(0)
+   await tab.focus()
+  }
   if(document.format==='pdf'){
    const zoom=frame(document).locator('.zoom-value:visible')
    const percent=async()=>Number.parseInt(await zoom.innerText(),10)

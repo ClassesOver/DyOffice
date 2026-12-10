@@ -48,12 +48,15 @@ export function DocumentFrame({file,registerGuard,registerSleepGuard,sessionActi
    const key=event.key.toLowerCase()
    const editor=frame.current?.contentWindow
    if(!editor)return
-   const find=key==='f'&&!event.shiftKey&&file.format!=='xlsx'
+   const find=key==='f'&&!event.shiftKey
    const pdfZoom=file.format==='pdf'&&(event.key==='+'||(!event.shiftKey&&['=','-','0'].includes(key)))
    if(find||pdfZoom){
-    const forwarded=new KeyboardEvent('keydown',{key:event.key,code:event.code,ctrlKey:event.ctrlKey,
+    // Univer resolves shortcuts in the grid's event path using the native keyCode.
+    const target=file.format==='xlsx'?frame.current?.contentDocument?.querySelector('#univer-container canvas'):editor
+    if(!target)return
+    const forwarded=new KeyboardEvent('keydown',{key:event.key,code:event.code,keyCode:event.keyCode,bubbles:true,ctrlKey:event.ctrlKey,
      metaKey:event.metaKey,shiftKey:event.shiftKey,repeat:event.repeat,cancelable:true})
-    if(!editor.dispatchEvent(forwarded))event.preventDefault()
+    if(!target.dispatchEvent(forwarded))event.preventDefault()
     return
    }
    const command=key==='s'?(event.shiftKey?'save-as':'save'):key==='p'&&!event.shiftKey?'print':undefined
