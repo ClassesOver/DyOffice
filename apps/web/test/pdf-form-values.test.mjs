@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {inflateSync} from 'node:zlib'
 import assert from 'node:assert/strict'
 import {PDFDocument,PDFName,PDFDict,PDFHexString,PDFBool} from 'pdf-lib'
 import {createPdfFormValuesJob,validatePdfFormValueOperations} from '../server/src/pdf/form-values-job.mjs'
@@ -24,6 +25,18 @@ test('form values reuse native save, preserve original bytes and regenerate real
   assert.notEqual(String(form.acroForm.dict.get(PDFName.of('NeedAppearances'))),'true')
  }
  assert.deepEqual(input,copy)
+})
+test('dropdowns write export values and draw the selected display text',async()=>{
+ const source=await PDFDocument.load(await fixture()),choice=source.getForm().getDropdown('Choice')
+ choice.acroField.setOptions(['One','Two'].map((label,index)=>({value:PDFHexString.fromText(String(index+1)),display:PDFHexString.fromText(label)})))
+ const bytes=Buffer.from(await source.save())
+ for(const value of ['2','Two']){
+  const result=await createPdfFormValuesJob().execute(bytes,command([{name:'Choice',value}]))
+  const saved=(await PDFDocument.load(result.bytes)).getForm().getDropdown('Choice')
+  assert.deepEqual(saved.getSelected(),['2'])
+  const stream=saved.acroField.getWidgets()[0].dict.lookup(PDFName.of('AP'),PDFDict).lookup(PDFName.of('N'))
+  assert.match(inflateSync(stream.getContents()).toString('latin1'),/<54776F> Tj/i)
+ }
 })
 test('form rejects invalid field batches before mutation',async()=>{
  const input=await fixture()

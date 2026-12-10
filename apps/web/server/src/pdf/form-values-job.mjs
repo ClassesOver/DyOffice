@@ -1,4 +1,4 @@
-import {updateMultipleChoiceAppearance} from '../../../../pdf/src/main/multi-choice.ts'
+import {resolveChoiceValue,updateChoiceAppearance} from '../../../../pdf/src/main/multi-choice.ts'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 import {dirname,join} from 'node:path'
@@ -62,8 +62,13 @@ export function preparePdfFormValues(doc,operations){
   }
   if(typeof value.value!=='string'||'checked'in value)fail('INVALID_PDF_FORM_VALUES')
   if(field instanceof PDFTextField){const max=field.getMaxLength();if(max!==undefined&&value.value.length>max)fail('INVALID_PDF_FORM_VALUES');return {...value,kind:'text'}}
+  if(field instanceof PDFOptionList||field instanceof PDFDropdown){
+   const selected=value.value?resolveChoiceValue(field,value.value):''
+   if(selected===undefined)fail('INVALID_PDF_FORM_VALUES')
+   return {...value,kind:'choice',value:selected}
+  }
   if(value.value&&!field.getOptions().includes(value.value))fail('INVALID_PDF_FORM_VALUES')
-  return {...value,kind:field instanceof PDFRadioGroup?'radio':'choice'}
+  return {...value,kind:'radio'}
  })
 }
 function current(field){return field instanceof PDFTextField?field.getText()??'':field instanceof PDFCheckBox?field.isChecked():field instanceof PDFRadioGroup?field.getSelected()??'':field.getSelected()}
@@ -92,7 +97,7 @@ export async function updatePdfFormValueAppearances(doc,names,signal){
   if(field instanceof PDFCheckBox||field instanceof PDFRadioGroup){field.defaultUpdateAppearances();continue}
   const text=field instanceof PDFTextField?field.getText()??'':field instanceof PDFButton?field.acroField.getWidgets().flatMap(widget=>Object.values(widget.getAppearanceCharacteristics()?.getCaptions()??{})).filter(Boolean).join(''):field.getOptions().join('')
   const font=await selectFont(text)
-  if((field instanceof PDFOptionList||field instanceof PDFDropdown)&&field.isMultiselect())updateMultipleChoiceAppearance(field,font)
+  if(field instanceof PDFOptionList||field instanceof PDFDropdown)updateChoiceAppearance(field,font)
   else field.defaultUpdateAppearances(font)
  }
  check(signal)

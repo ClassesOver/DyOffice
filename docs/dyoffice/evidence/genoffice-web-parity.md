@@ -36,6 +36,8 @@ Chromium 在页面角度为 270° 时向右旋转并保存。服务器已生成 
 
 PDF 多选列表显示全部已选项。Chromium 从预选两项和初始空选两种表单开始，选中另外两项并保存，在回执返回前撤销。下载的两次修订分别保留新选择和原选择。样本使用不同的显示文字与导出值。原生写入回归另核对选项编号 2、10 在 PDF 的 `/I` 数组中按数字排序，并复验清空、重复值和不存在的选项。[浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) [原生写入回归](../../../apps/web/test/pdf-apply-ops.test.mjs)
 
+单选下拉框也区分显示文字与导出值。文件级回归读取字段值及控件外观流，确认选中 `Two` 时写入 `2`，绘制文字仍为 `Two`。浏览器用例中，`Reviewer` 和 `Manager` 分别对应导出值 `R` 和 `M`。[文件级回归](../../../apps/web/test/pdf-form-values.test.mjs) [浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
+
 ### PDF 的全角页码与选页副本
 
 打印范围输入“１－３”并选择奇数页后，Chromium 输出的 PDF 保留了原第 1、3 页各自的颜色和纸张尺寸。输入“１－２”并选偶数页另存副本，工作区只收到第 2 页，重开的副本保留了可编辑表单。抽取对话框也接受全角单页“２”。[打印回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs) [选页副本回归](../../../apps/web/test/local-browser/native-pdf-page-copies.test.mjs)

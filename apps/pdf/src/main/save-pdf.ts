@@ -1,4 +1,4 @@
-import { setMultipleChoices, updateMultipleChoiceAppearance } from './multi-choice'
+import { resolveChoiceValue, setChoiceValues, updateChoiceAppearance } from './multi-choice'
 import { readFile } from 'node:fs/promises'
 import {
   PDFArray,
@@ -855,8 +855,12 @@ function applyFormValues(pdfDoc: PDFDocument, values: FormValueInput[]): void {
     } else if (v.kind === 'choice') {
       const f = form.getField(v.name)
       if (f instanceof PDFDropdown || f instanceof PDFOptionList) {
-        if (v.values) setMultipleChoices(f, v.values)
-        else if (v.value) f.select(v.value)
+        if (v.values) setChoiceValues(f, v.values)
+        else if (v.value) {
+          const option = resolveChoiceValue(f, v.value)
+          if (option === undefined) f.select(v.value)
+          else setChoiceValues(f, [option])
+        }
         else f.clear()
       }
     } else {
@@ -1855,7 +1859,7 @@ function refreshFieldAppearances(pdfDoc: PDFDocument): void {
     if (!field.needsAppearancesUpdate()) continue
     // Same per-type dispatch pdf-lib's own save pass uses (check boxes and radios ignore the font)
     try {
-      if ((field instanceof PDFOptionList || field instanceof PDFDropdown) && field.isMultiselect()) updateMultipleChoiceAppearance(field, font)
+      if (field instanceof PDFOptionList || field instanceof PDFDropdown) updateChoiceAppearance(field, font)
       else field.defaultUpdateAppearances(font)
     } catch {
       needAppearances = true

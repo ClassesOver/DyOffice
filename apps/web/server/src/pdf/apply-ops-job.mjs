@@ -1,4 +1,4 @@
-import {setMultipleChoices} from '../../../../pdf/src/main/multi-choice.ts'
+import {setChoiceValues} from '../../../../pdf/src/main/multi-choice.ts'
 import {PDFDocument,PDFName,PDFDict,PDFNumber,PDFRef,PDFHexString,PDFString} from '../../../../pdf/src/shared/pdf-lib.ts'
 import {openPdfForPendingEdits as open} from './pending-document.mjs'
 import {pdfInsertFormState,assertPdfInsertFormPreserved} from './insert-form-integrity.mjs'
@@ -291,7 +291,7 @@ export function createPdfApplyOpsJob(){
       const field=doc.getForm().getField(value.name)
       if(value.kind==='text')field.setText(value.value)
       else if(value.kind==='checkbox')value.checked?field.check():field.uncheck()
-      else if(value.values)setMultipleChoices(field,value.values)
+      else if(value.kind==='choice')setChoiceValues(field,value.values??(value.value?[value.value]:[]))
       else if(value.value)field.select(value.value)
       else field.clear()
      }

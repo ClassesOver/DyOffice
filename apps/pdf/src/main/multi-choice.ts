@@ -2,9 +2,17 @@ import { PDFDropdown, PDFHexString, PDFName, PDFOptionList, type PDFFont } from 
 
 type ChoiceField = PDFOptionList | PDFDropdown
 
+/** Some older callers submit the visible label. Prefer an exact export match. */
+export function resolveChoiceValue(field: ChoiceField, value: string): string | undefined {
+  const options = field.acroField.getOptions()
+  if (options.some(option => option.value.decodeText() === value)) return value
+  const matches = options.filter(option => option.display?.decodeText() === value)
+  return matches.length === 1 ? matches[0]!.value.decodeText() : undefined
+}
+
 /** Write export values to /V and their zero-based option indices to /I. */
-export function setMultipleChoices(field: ChoiceField, selected: readonly string[]): void {
-  if (!field.isMultiselect()) throw new Error('Field does not allow multiple selections')
+export function setChoiceValues(field: ChoiceField, selected: readonly string[]): void {
+  if (selected.length > 1 && !field.isMultiselect()) throw new Error('Field does not allow multiple selections')
   const options = field.acroField.getOptions().map(option => option.value.decodeText())
   const positions = new Map(options.map((option, index) => [option, index]))
   const indices = selected.map(value => {
@@ -23,7 +31,7 @@ export function setMultipleChoices(field: ChoiceField, selected: readonly string
 }
 
 /** pdf-lib draws choice appearances using display labels, while /V stores export values. */
-export function updateMultipleChoiceAppearance(field: ChoiceField, font: PDFFont): void {
+export function updateChoiceAppearance(field: ChoiceField, font: PDFFont): void {
   const dict = field.acroField.dict
   const key = PDFName.of('V')
   const original = dict.get(key)
