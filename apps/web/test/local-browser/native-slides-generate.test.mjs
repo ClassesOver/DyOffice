@@ -13,6 +13,7 @@ import {openIsolatedPptxSession} from '../../worker/src/native/pptx-session-host
 import {launchTestBrowser,recordVerifiedOfficeEffect} from '../helpers/browser.mjs'
 import {fileFixture,importFile} from '../helpers/files.mjs'
 import {password} from '../helpers/identity.mjs'
+import {traceSlidesAssistantSend} from '../helpers/slides-assistant-send.mjs'
 import {mockProviderNetwork} from '../helpers/provider-network.mjs'
 
 async function savedSlides(bytes){
@@ -214,7 +215,7 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
   await composer.fill(message)
   const submit=panel.getByRole('button',{name:'Send',exact:true})
   await expect(submit).toBeEnabled()
-  await Promise.all([
+  await traceSlidesAssistantSend(t,page,message,()=>Promise.all([
    page.waitForRequest(request=>{
     if(request.method()!=='POST'||new URL(request.url()).pathname!=='/api/v1/ai/turns')return false
     const turn=request.postDataJSON()?.request
@@ -222,7 +223,7 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
     return turn?.format==='pptx'&&last?.role==='user'&&last.text.includes(message)
    }),
    submit.click(),
-  ])
+  ]))
  }
  const renderedText=()=>page.evaluate(async()=>{
   const slides=await window.slidesApi.getRenderSlides()

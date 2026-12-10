@@ -12,6 +12,7 @@ import {expect} from '@playwright/test'
 import JSZip from 'jszip'
 import {PNG} from 'pngjs'
 import UTIF from 'utif2'
+import {traceSlidesAssistantSend} from '../helpers/slides-assistant-send.mjs'
 import {officeBrowserAsset} from '../helpers/office-browser-assets.mjs'
 import {launchTestBrowser} from '../helpers/browser.mjs'
 import {fileFixture,importFile} from '../helpers/files.mjs'
@@ -715,7 +716,7 @@ test('PowerPoint assistant remembers resized widths separately for accounts in t
  await expect(handle).toHaveAttribute('aria-valuenow','344')
 })
 
-async function runAssistantEdits(page,prompt,nextTool){
+async function runAssistantEdits(t,page,prompt,nextTool){
  const replies=[]
  await page.route('**/api/v1/ai/turns',async route=>{
   const {messages}=route.request().postDataJSON().request
@@ -731,8 +732,10 @@ async function runAssistantEdits(page,prompt,nextTool){
  await expect(composer.or(rail)).toBeVisible()
  if(await rail.isVisible())await rail.click()
  await composer.fill(prompt)
- await panel.getByRole('button',{name:'Send',exact:true}).click()
- await expect(panel.getByText('Edit sequence finished.',{exact:true})).toBeVisible({timeout:30_000})
+ await traceSlidesAssistantSend(t,page,prompt,async()=>{
+  await panel.getByRole('button',{name:'Send',exact:true}).click()
+  await expect(panel.getByText('Edit sequence finished.',{exact:true})).toBeVisible({timeout:30_000})
+ })
  return replies
 }
 
@@ -746,7 +749,7 @@ test('PowerPoint assistant receives the edited shape and font-size change after 
  const text='Quarterly update'
  const edit=(target,fontSize)=>({op:'setText',target,paragraphs:[{runs:[{text,fontSize}]}]})
  const target={slide:0,el:'e_904989a1'}
- const replies=await runAssistantEdits(page,'Retitle the first slide Quarterly update and move it to the end. Preserve the original font size.',previous=>{
+ const replies=await runAssistantEdits(t,page,'Retitle the first slide Quarterly update and move it to the end. Preserve the original font size.',previous=>{
   if(!previous.length)return {name:'apply_ops',input:{ops:[edit(target,12),{op:'moveSlide',target:{slide:0},to:1}]}}
   if(previous.length===1){
    const changed=/setText @(\d+)\/(\w+)/.exec(previous[0]),originalSize=/font size changed (\d+)pt → 12pt/.exec(previous[0])
@@ -782,7 +785,7 @@ test('PowerPoint assistant can correct a rejected atomic edit script using the n
  const script=code=>({name:'execute_slide_script',input:{slideIndex:0,code}})
  const titleEdit='setText(els.find(e => e.text === "Acceptance title").id, "Revised title");'
  let afterRejection
- const replies=await runAssistantEdits(page,'Revise the title and label the connector if it supports text.',async previous=>{
+ const replies=await runAssistantEdits(t,page,'Revise the title and label the connector if it supports text.',async previous=>{
   if(!previous.length)return script(titleEdit+' setText(els[els.length - 1].id, "Connector label");')
   if(previous.length===1){
    afterRejection=await page.evaluate(async()=>({
