@@ -220,3 +220,18 @@ test.each([false,true])('previews workbook number formats on stored values (1904
  await vi.waitFor(()=>expect(host.querySelector('table')).not.toBeNull())
  expect([...host.querySelectorAll('tbody td')].map(cell=>cell.textContent)).toEqual(['12.50%','000027','2024-02-29','36:00:00','','0007','#N/A','007'])
 })
+
+test('merged worksheet cells span visible rows and columns without shifting adjacent values',async()=>{
+ const zip=new JSZip()
+ zip.file('xl/worksheets/sheet1.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="3" max="3" hidden="1"/></cols><sheetData><row r="1"><c r="B1" t="str"><v>Revenue</v></c></row><row r="2" hidden="1"><c r="F2" t="str"><v>hidden anchor</v></c></row><row r="3"><c r="E3"><v>42</v></c><c r="F3" t="str"><v>covered value</v></c></row></sheetData><mergeCells><mergeCell ref="B1:D3"/><mergeCell ref="F2:G3"/></mergeCells></worksheet>')
+ vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
+ await mount(async()=>metadata())
+ await vi.waitFor(()=>expect(host.querySelector('tbody')).not.toBeNull())
+ const [first,last]=host.querySelectorAll('tbody tr')
+ const anchor=first.querySelectorAll('td')[1]
+ expect([anchor.textContent,anchor.colSpan,anchor.rowSpan]).toEqual(['Revenue',2,2])
+ expect([...last.querySelectorAll('td')].map(cell=>cell.textContent)).toEqual(['','42',''])
+ expect(last.querySelectorAll('td')[2].colSpan).toBe(2)
+ expect(host.textContent).not.toContain('hidden anchor')
+ expect([...host.querySelectorAll('th[scope=col]')].map(cell=>cell.textContent)).toEqual(['A','B','D','E','F','G'])
+})

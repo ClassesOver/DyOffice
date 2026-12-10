@@ -9,7 +9,7 @@ import {resolveWorkbookSheetTarget,workbookPartPath} from '../../../../packages/
 import {formatWorkbookNumber} from '../../../../packages/xlsx-gateway/src/shared/format-workbook-number'
 import {finiteDecimalCellValue} from '../../../../packages/xlsx-gateway/src/shared/decimal-cell-value'
 import {MAX_GRID_COLUMNS,MAX_GRID_ROWS} from '../../../../packages/xlsx-gateway/src/shared/grid-bounds'
-import {columnLabel,parseAddress} from '../../../../packages/xlsx-gateway/src/domain/cell-address'
+import {columnLabel,parseAddress,parseRange} from '../../../../packages/xlsx-gateway/src/domain/cell-address'
 import type {SettingsRequest} from '../../../../packages/browser-host/src/preferences'
 import {CitedRevisionChanged} from '../../../../packages/browser-host/src/session-files'
 import {DocumentLoading} from '../editors/DocumentLoading'
@@ -97,7 +97,35 @@ function previewCellValue(cell:Element,shared:string[],formats:(string|undefined
  }
 }
 
-type PreviewRow={number?:number;values:string[]}
+type PreviewRow={number?:number;values:string[];spans?:Map<number,{colSpan:number;rowSpan:number}|null>}
+function applyWorksheetMerges(worksheet:Element,rows:PreviewRow[],columns:number[],budget:number){
+ const group=directChildren(worksheet,'mergeCells')[0]
+ if(!group)return 0
+ let used=0
+ for(const merge of directChildren(group,'mergeCell')){
+  if(++used>budget)throw Error('合并单元格数量超过预览限制。')
+  const range=parseRange(merge.getAttribute('ref')??'')
+  const visibleRows=rows.filter(row=>row.number!==undefined&&row.number>range.startRow&&row.number<=range.endRow+1)
+  const first=columns.findIndex(column=>column>=range.startColumn)
+  if(!visibleRows.length||first<0||columns[first]>range.endColumn)continue
+  let end=first+1
+  while(end<columns.length&&columns[end]<=range.endColumn)end++
+  used+=visibleRows.reduce((count,row)=>count+end-first+Math.max(0,end-row.values.length),0)
+  if(used>budget)throw Error('合并单元格数量超过预览限制。')
+  for(const row of visibleRows){
+   row.spans??=new Map()
+   while(row.values.length<end)row.values.push('')
+   for(let column=first;column<end;column++){
+    if(row.spans.has(column))throw Error('工作表合并区域重叠。')
+    row.spans.set(column,null)
+   }
+  }
+  const anchor=visibleRows[0]
+  if(anchor.number!==range.startRow+1||columns[first]!==range.startColumn)anchor.values[first]=''
+  anchor.spans!.set(first,{colSpan:end-first,rowSpan:visibleRows.length})
+ }
+ return used
+}
 type PreviewPage={name:string;rows:PreviewRow[];word?:ReturnType<typeof wordPreview>;columns?:number[];headers?:string[];caption?:string;notice?:string}
 function cachedPoints(container:Element|undefined){
  const points=new Map<number,string>()
@@ -222,6 +250,7 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
  const strings=format==='xlsx'?await xml(workbookPartPath(relsXml??'','sharedStrings')):null
  const table=strings?.documentElement
  const shared=table?.localName==='sst'&&previewNamespaces.spreadsheet.includes(table.namespaceURI??'')?directChildren(table,'si').map(worksheetString):[]
+ let mergeBudget=60000
  let cells=0
  for(const path of paths){const doc=await xml(path.path);if(!doc)continue
   if(format==='xlsx'&&path.path.startsWith('xl/chartsheets/')){
@@ -269,6 +298,7 @@ export async function parseOfficePreview(bytes:Uint8Array,format:'docx'|'xlsx'|'
     previousRow=rowNumber
     if(!rowHidden)rows.push({number:rowNumber,values})
    }
+   mergeBudget-=applyWorksheetMerges(worksheet,rows,columns,mergeBudget)
   }
   else for(const paragraph of previewElements(doc,'drawing','p')){
    const body=paragraph.parentElement
@@ -356,7 +386,7 @@ export function DocumentPreview({fileId,name,format,request,sourceRevision}:{fil
        {page.headers?<thead><tr>{page.headers.map(header=><th key={header} scope="col">{header}</th>)}</tr></thead>:format==='xlsx'&&<thead><tr><th aria-hidden="true"/>{Array.from({length:Math.max(0,...page.rows.map(row=>row.values.length))},(_,column)=><th key={column} scope="col">{columnLabel(page.columns?.[column]??column)}</th>)}</tr></thead>}
        <tbody>{page.rows.map((row,rowIndex)=><tr key={rowIndex}>
         {row.number!==undefined&&<th scope="row">{row.number}</th>}
-        {row.values.map((value,column)=><td key={column} style={{border:'1px solid var(--border)',padding:'6px 10px',whiteSpace:'pre-wrap'}}>{value}</td>)}
+        {row.values.map((value,column)=>row.spans?.get(column)===null?null:<td {...row.spans?.get(column)} key={column} style={{border:'1px solid var(--border)',padding:'6px 10px',whiteSpace:'pre-wrap'}}>{value}</td>)}
        </tr>)}</tbody>
       </table>)}</div>
      </Card>)}
