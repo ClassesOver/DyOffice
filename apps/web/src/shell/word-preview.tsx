@@ -1,7 +1,7 @@
 import {Fragment,type ReactNode} from 'react'
 
 const wordNamespaces=['http://schemas.openxmlformats.org/wordprocessingml/2006/main','http://purl.oclc.org/ooxml/wordprocessingml/main']
-const containers=new Set(['body','ins','moveTo','sdtContent','customXml','smartTag','hyperlink','fldSimple','ruby','rubyBase'])
+const containers=new Set(['body','ins','moveTo','sdtContent','customXml','smartTag','hyperlink','fldSimple','rubyBase'])
 const hiddenProperties=new Set(['vanish','webHidden','specVanish'])
 
 export function wordPreview(document:Document|null){
@@ -81,6 +81,14 @@ export function wordPreview(document:Document|null){
    case 'sdt':{
     const content=child(node,'sdtContent')
     return content?render(content,depth+1):null
+   }
+   case 'ruby':{
+    const base=child(node,'rubyBase'),annotation=child(node,'rt')
+    if(!base)return null
+    const text=render(base,depth+1)
+    if(!annotation)return text
+    const lang=child(child(node,'rubyPr'),'lid')?.getAttributeNS(ns,'val')??undefined
+    return <ruby>{text}<rt lang={lang}>{Array.from(annotation.children,(el,i)=><Fragment key={i}>{render(el,depth+2)}</Fragment>)}</rt></ruby>
    }
    case 'p':return <p style={{minHeight:'1em',whiteSpace:'pre-wrap'}}>{children()}</p>
    case 'tbl':return table(node,depth)

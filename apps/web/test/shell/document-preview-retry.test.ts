@@ -65,16 +65,18 @@ test.each(['http://schemas.openxmlformats.org/wordprocessingml/2006/main','http:
  <x:hyperlink><x:r><x:br/><x:t>链接</x:t></x:r></x:hyperlink><x:r><x:rPr><x:vanish/></x:rPr><x:t>隐藏</x:t></x:r></x:p>
  <x:tbl><x:tr><x:trPr><x:del/></x:trPr><x:tc><x:p><x:r><x:t>删除行</x:t></x:r></x:p></x:tc></x:tr><x:tr><x:tc><x:p><x:r><x:instrText>指令</x:instrText><x:t>项目</x:t></x:r></x:p></x:tc><x:tc><x:p><x:r><x:t>金额</x:t></x:r></x:p></x:tc></x:tr></x:tbl>
  <x:p><x:r><x:t>H</x:t></x:r><x:r><x:rPr><x:vertAlign x:val="subscript"/></x:rPr><x:t>2</x:t></x:r><x:r><x:t>O · cm</x:t></x:r><x:r><x:rPr><x:vertAlign x:val="superscript"/><x:dstrike/></x:rPr><x:t>3</x:t></x:r></x:p>
+ <x:p><x:r><x:ruby><x:rubyPr><x:lid x:val="ja-JP"/></x:rubyPr><x:rt><x:r><x:t>とう</x:t></x:r><x:r><x:t>きょう</x:t></x:r><x:r><x:rPr><x:vanish/></x:rPr><x:t>隐藏</x:t></x:r></x:rt><x:rubyBase><x:r><x:t>東京</x:t></x:r></x:rubyBase></x:ruby></x:r></x:p>
  <x:p><x:moveTo><x:r><x:t>结尾</x:t></x:r></x:moveTo></x:p></x:body></x:document>`)
  vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
  await mount(async()=>metadata(),undefined,'docx')
  await vi.waitFor(()=>expect(host.querySelector('article')).not.toBeNull())
- expect([...host.querySelectorAll('article > p')].map(p=>p.textContent)).toEqual(['原文\t新增\n链接','H2O · cm3','结尾'])
+ expect([...host.querySelectorAll('article > p')].map(p=>p.textContent)).toEqual(['原文\t新增\n链接','H2O · cm3','東京とうきょう','结尾'])
  expect([...host.querySelectorAll('article td')].map(c=>c.textContent)).toEqual(['项目','金额'])
  expect(host.querySelector('article sub')?.textContent).toBe('2')
  expect(host.querySelector('article sup')?.textContent).toBe('3')
  expect([...host.querySelectorAll('article s')].map(run=>run.textContent)).toEqual(['原文\t','3'])
  expect(host.querySelector<HTMLElement>('article sup s')?.style.textDecorationStyle).toBe('double')
+ expect(host.querySelector('article ruby > rt[lang="ja-JP"]')?.textContent).toBe('とうきょう')
  expect(host.querySelector('article a')).toBeNull()
  expect(host.textContent).not.toMatch(/删除|移出|隐藏|指令/)
 })

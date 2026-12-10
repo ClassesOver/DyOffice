@@ -526,6 +526,7 @@ test('read-only Word preview shows the current revision text and table without t
  assert.ok(doc.includes('<w:body>'))
  zip.file(part,doc.replace('<w:body>',`<w:body><w:p><w:del w:id="0" w:author="Editor"><w:r><w:delText>Previous estimate</w:delText></w:r></w:del>
   <w:r><w:rPr><w:strike/></w:rPr><w:t>Withdrawn offer</w:t></w:r></w:p><w:p><w:ins w:id="1" w:author="Editor"><w:r><w:t>Current forecast</w:t></w:r></w:ins></w:p>
+  <w:p><w:r><w:ruby><w:rubyPr><w:lid w:val="zh-CN"/></w:rubyPr><w:rt><w:r><w:t>yín háng</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>银行</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p>
   <w:p><w:r><w:t>H</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r><w:r><w:t>O · cm</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/><w:dstrike/></w:rPr><w:t>3</w:t></w:r></w:p><w:tbl><w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/></w:tblGrid>
   <w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>Q4 total</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Budget</w:t></w:r></w:p></w:tc></w:tr>
   <w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc><w:p><w:r><w:t>Actual</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`))
@@ -546,6 +547,14 @@ test('read-only Word preview shows the current revision text and table without t
  await expect(article.getByText('Current forecast',{exact:true})).toBeVisible()
  await expect(article.getByText('Withdrawn offer',{exact:true})).toHaveCSS('text-decoration-line','line-through')
  await expect(article.locator('sup s')).toHaveCSS('text-decoration-style','double')
+ const ruby=article.locator('ruby')
+ await expect(ruby).toHaveText('银行yín háng')
+ await expect(ruby.locator('rt')).toHaveAttribute('lang','zh-CN')
+ assert.ok(await ruby.evaluate(element=>{
+  const base=document.createRange()
+  base.selectNodeContents(element.firstChild)
+  return element.querySelector('rt').getBoundingClientRect().top<base.getBoundingClientRect().top
+ }))
  await expect(article.locator('sub')).toHaveText('2')
  await expect(article.locator('sup')).toHaveText('3')
  const lower=await article.locator('sub').boundingBox(),upper=await article.locator('sup').boundingBox()
