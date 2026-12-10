@@ -140,7 +140,7 @@ test('workbook previews keep visible sheet order and original coordinates across
  expect(host.textContent).not.toContain('Page 2')
 })
 
-test.each([false,true])('chart sheets read indexed caches from internal relationships (external %s)',async external=>{
+test.each([[false,false],[false,true],[true,false]])('chart sheets read indexed caches from internal relationships (external %s, 1904 dates %s)',async(external,date1904)=>{
  const zip=new JSZip(),ns='http://purl.oclc.org/ooxml/spreadsheetml/main',rel='http://purl.oclc.org/ooxml/officeDocument/relationships'
  const relFile=(entries:string)=>`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${entries}</Relationships>`
  zip.file('xl/workbook.xml',`<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets><sheet name="趋势" r:id="tab"/></sheets></workbook>`)
@@ -150,7 +150,7 @@ test.each([false,true])('chart sheets read indexed caches from internal relation
  const chart='http://purl.oclc.org/ooxml/drawingml/chart'
  zip.file('xl/drawings/frame.xml',`<wsDr xmlns="http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing" xmlns:c="${chart}" xmlns:r="${rel}"><c:chart r:id="trend"/></wsDr>`)
  zip.file('xl/drawings/_rels/frame.xml.rels',relFile(`<Relationship Id="trend" Type="${rel}/chart" Target="../charts/trend.xml" ${external?'TargetMode="External"':''}/>`))
- zip.file('xl/charts/trend.xml',`<q:chartSpace xmlns:q="${chart}" xmlns:d="http://purl.oclc.org/ooxml/drawingml/main"><q:chart><q:title><q:tx><q:rich><d:p><d:r><d:t>销量</d:t></d:r></d:p></q:rich></q:tx></q:title><q:plotArea><q:lineChart><q:ser>
+ zip.file('xl/charts/trend.xml',`<q:chartSpace xmlns:q="${chart}" xmlns:d="http://purl.oclc.org/ooxml/drawingml/main">${date1904?'<q:date1904/>':''}<q:chart><q:title><q:tx><q:rich><d:p><d:r><d:t>销量</d:t></d:r></d:p></q:rich></q:tx></q:title><q:plotArea><q:lineChart><q:ser>
  <q:tx><q:strRef><q:strCache><q:pt idx="0"><q:v>甲</q:v></q:pt></q:strCache></q:strRef></q:tx>
  <q:cat><q:strLit><q:pt idx="3"><q:v>四月</q:v></q:pt><q:pt idx="1"><q:v>二月</q:v></q:pt></q:strLit></q:cat>
  <q:val><q:numRef><q:f>Private!A1</q:f><q:numCache><q:pt idx="3"><q:v>42</q:v></q:pt></q:numCache></q:numRef></q:val>
@@ -159,6 +159,8 @@ test.each([false,true])('chart sheets read indexed caches from internal relation
  <q:lvl><q:pt idx="2"><q:v>Q1</q:v></q:pt><q:pt idx="0"><q:v>Q3</q:v></q:pt><q:pt idx="1"><q:v>Q4</q:v></q:pt></q:lvl>
  <q:lvl><q:pt idx="2"><q:v>2026</q:v></q:pt><q:pt idx="0"><q:v>2025</q:v></q:pt></q:lvl>
  </q:multiLvlStrCache></q:multiLvlStrRef></q:cat><q:val><q:numLit><q:pt idx="3"><q:v>17</q:v></q:pt></q:numLit></q:val>
+ </q:ser><q:ser><q:tx><q:v>Rate</q:v></q:tx><q:cat><q:numLit><q:formatCode>yyyy-mm-dd</q:formatCode><q:pt idx="0"><q:v>${date1904?43889:45351}</q:v></q:pt></q:numLit></q:cat>
+ <q:val><q:numRef><q:numCache><q:formatCode>0.00%</q:formatCode><q:pt idx="0"><q:v>0.125</q:v></q:pt><q:pt idx="1" formatCode="0.0"><q:v>2</q:v></q:pt><q:pt idx="2"><q:v>#N/A</q:v></q:pt></q:numCache></q:numRef></q:val>
  </q:ser></q:lineChart></q:plotArea></q:chart></q:chartSpace>`)
  const fetch=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(await zip.generateAsync({type:'uint8array'})))
  await mount(async()=>metadata())
@@ -168,7 +170,7 @@ test.each([false,true])('chart sheets read indexed caches from internal relation
   expect(host.querySelector('table')).toBeNull()
  }else{
   expect(host.querySelector('caption')?.textContent).toBe('销量')
-  expect([...host.querySelectorAll('tbody td')].map(cell=>cell.textContent)).toEqual(['甲','二月','','甲','四月','42','乙','2025 / Q3','','乙','2025 / Q4','','乙','2026 / Q1','','乙','2026 / 4','17'])
+  expect([...host.querySelectorAll('tbody td')].map(cell=>cell.textContent)).toEqual(['甲','二月','','甲','四月','42','乙','2025 / Q3','','乙','2025 / Q4','','乙','2026 / Q1','','乙','2026 / 4','17','Rate','2024-02-29','12.50%','Rate','2','2.0','Rate','3','#N/A'])
  }
  expect(host.textContent).not.toContain('Private!')
  expect(fetch).toHaveBeenCalledTimes(1)

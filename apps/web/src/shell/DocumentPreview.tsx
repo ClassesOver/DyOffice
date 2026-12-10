@@ -74,6 +74,12 @@ function worksheetString(container:Element){
  return value
 }
 
+function displayedNumber(value:string,pattern:string|null|undefined,date1904:boolean){
+ if(!pattern||pattern==='General')return value
+ const number=finiteDecimalCellValue(value)
+ return number===null?value:formatWorkbookNumber(number,pattern,date1904)
+}
+
 function previewCellValue(cell:Element,shared:string[],formats:(string|undefined)[],date1904:boolean){
  const value=directChildren(cell,'v')[0]?.textContent??''
  switch(cell.getAttribute('t')){
@@ -90,8 +96,7 @@ function previewCellValue(cell:Element,shared:string[],formats:(string|undefined
   case null:
   case 'n':{
    const pattern=sharedStringAt(formats,cell.getAttribute('s')??'0')
-   const number=finiteDecimalCellValue(value)
-   return pattern&&pattern!=='General'&&number!==null?formatWorkbookNumber(number,pattern,date1904):value
+   return displayedNumber(value,pattern,date1904)
   }
   default:return value
  }
@@ -146,30 +151,34 @@ function applyWorksheetMerges(worksheet:Element,rows:PreviewRow[],columns:number
  return used
 }
 type PreviewPage={name:string;rows:PreviewRow[];word?:ReturnType<typeof wordPreview>;columns?:number[];headers?:string[];caption?:string;notice?:string}
-function indexedPoints(cache:Element){
+function indexedPoints(cache:Element,date1904=false){
+ const numeric=cache.localName==='numCache'||cache.localName==='numLit'
+ const cacheFormat=numeric?directChildren(cache,'formatCode')[0]?.textContent:undefined
  const points=new Map<number,string>()
  for(const point of directChildren(cache,'pt')){
   const index=point.getAttribute('idx'),value=directChildren(point,'v')[0]
-  if(index!==null&&/^\d+$/.test(index)&&Number(index)<200&&value)points.set(Number(index),value.textContent??'')
+  if(index===null||!/^\d+$/.test(index)||Number(index)>=200||!value)continue
+  const text=value.textContent??''
+  points.set(Number(index),numeric?displayedNumber(text,point.getAttribute('formatCode')??cacheFormat,date1904):text)
  }
  return points
 }
 
-function cachedPoints(container:Element|undefined){
+function cachedPoints(container:Element|undefined,date1904=false){
  for(const source of container?.children??[]){
   if(source.namespaceURI!==container?.namespaceURI)continue
   const cache=source.localName==='numRef'?directChildren(source,'numCache')[0]:
    source.localName==='strRef'?directChildren(source,'strCache')[0]:
    ['strLit','numLit'].includes(source.localName)?source:undefined
-  if(cache)return indexedPoints(cache)
+  if(cache)return indexedPoints(cache,date1904)
  }
  return new Map<number,string>()
 }
 
-function categoryPoints(container:Element|undefined,values:Map<number,string>){
+function categoryPoints(container:Element|undefined,values:Map<number,string>,date1904:boolean){
  const ref=container&&directChildren(container,'multiLvlStrRef')[0]
  const cache=ref&&directChildren(ref,'multiLvlStrCache')[0]
- if(!cache)return cachedPoints(container)
+ if(!cache)return cachedPoints(container,date1904)
  // The first level holds the tick labels; the next holds the group starts.
  const [detail,outer]=directChildren(cache,'lvl')
  const labels=detail?indexedPoints(detail):new Map<number,string>()
@@ -192,6 +201,8 @@ function categoryPoints(container:Element|undefined,values:Map<number,string>){
 function chartPreview(name:string,chart:Document|null):PreviewPage{
  const rows:PreviewRow[]=[]
  const chartRoot=chart&&previewElements(chart,'chart','chart')[0]
+ const dateFlag=chartRoot?.parentElement&&directChildren(chartRoot.parentElement,'date1904')[0]
+ const date1904=!!dateFlag&&booleanCellValue(dateFlag.getAttribute('val')??'1')===true
  const title=chartRoot&&directChildren(chartRoot,'title')[0]
  const caption=title&&(previewElements(title,'drawing','t').map(text=>text.textContent).join('')||previewElements(title,'chart','v')[0]?.textContent)
  const plot=chartRoot&&directChildren(chartRoot,'plotArea')[0]
@@ -202,8 +213,8 @@ function chartPreview(name:string,chart:Document|null):PreviewPage{
    const tx=directChildren(series,'tx')[0]
    const label=(tx&&directChildren(tx,'v')[0]?.textContent)||cachedPoints(tx).get(0)||`系列 ${seriesCount+1}`
    seriesCount++
-   const values=cachedPoints(directChildren(series,'val')[0]??directChildren(series,'yVal')[0])
-   const categories=categoryPoints(directChildren(series,'cat')[0]??directChildren(series,'xVal')[0],values)
+   const values=cachedPoints(directChildren(series,'val')[0]??directChildren(series,'yVal')[0],date1904)
+   const categories=categoryPoints(directChildren(series,'cat')[0]??directChildren(series,'xVal')[0],values,date1904)
    const indexes=[...new Set([...categories.keys(),...values.keys()])].sort((a,b)=>a-b)
    for(const index of indexes){
     rows.push({values:[label,categories.get(index)??String(index+1),values.get(index)??'']})
