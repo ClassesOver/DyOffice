@@ -10,6 +10,8 @@ import {
   recordFilterChange,
   recordPageSetup,
   recordSetRangeValues,
+  recordSheetInsert,
+  recordSheetRemove,
   recordSheetTabColor,
   recordStructuralOp,
   recordTableAdd,
@@ -100,6 +102,25 @@ describe('T09 in-place save acknowledgment', () => {
     acknowledgeJournal(journal, saved)
     expect(journalSize(journal)).toBe(0)
     recordFilterChange(journal, 'sheet-1')
+    expect(journalSize(journal)).toBeGreaterThan(0)
+  })
+  it('keeps a saved workbook clean after rolling back an added sheet and tracks undo', async () => {
+    const { ctx, journal } = setup()
+    await handleSave(ctx, 'save')
+    recordSheetInsert(journal, 'import', 'Imported')
+    recordSetRangeValues(journal, 'import', { 0: { 0: { v: 17 } } })
+    recordPageSetup(journal, 'import', { frozenRows: 1 })
+    recordFilterChange(journal, 'import')
+    recordSheetRemove(journal, 'import')
+    expect(journalSize(journal)).toBe(0)
+    await expect(handleSave(ctx, 'save', true)).resolves.toMatchObject({ reason: 'no-edits' })
+    expect(save).toHaveBeenCalledTimes(1)
+    recordSetRangeValues(journal, 'sheet-1', { 1: { 0: { v: 'independent edit' } } })
+    expect(journalSize(journal)).toBe(1)
+    recordSheetInsert(journal, 'import', 'Imported')
+    expect(journalSize(journal)).toBeGreaterThan(1)
+    acknowledgeJournal(journal, snapshotJournal(journal))
+    recordSheetRemove(journal, 'import')
     expect(journalSize(journal)).toBeGreaterThan(0)
   })
   it('keeps the runtime and acknowledges only the sent edits, then skips clean autosave', async () => {

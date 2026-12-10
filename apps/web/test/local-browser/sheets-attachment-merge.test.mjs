@@ -172,6 +172,7 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
  f.cleanup.unshift(()=>app.close())
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const page=await browser.newPage({viewport:{width:1440,height:1000}})
+ await page.addInitScript(()=>{window.__genofficeDebugHooks=true})
  const csrf=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
  assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrf.csrfToken},data:{username:'alice',password}})).status(),200)
  await page.goto(origin+'/native-xlsx/?fileId='+initial.fileId)
@@ -199,6 +200,14 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
  await expect(page.locator('.workbook-status')).toContainText('damaged.xlsx')
  await expect(page.locator('.ribbon-tabs .qa-btn').first()).toBeDisabled()
  assert.equal((await f.files.openFile(f.alice.token,initial.fileId)).file.revision,initial.revision)
+ // Save a cell in place so Undo and the change tracker retain the acknowledged journal.
+ const head=async()=>(await f.files.openFile(f.alice.token,initial.fileId)).file.revision
+ const save=page.locator('.ribbon-tabs .qa-btn').first()
+ await page.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('C8').setValue('Saved before rollback'))
+ await save.click()
+ await expect.poll(head,{timeout:30000}).not.toBe(initial.revision)
+ const savedRevision=await head()
+ await expect(save).toBeDisabled()
  // Fail the second source after the first sheet's cells have reached the editor.
  // The successful retry below saves and reopens the workbook and counts all added tabs.
  await merge.click()
@@ -216,7 +225,8 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
  await sourceClosed
  assert.equal(rangeReads,2)
  await page.unroute(rangeRoute)
- assert.equal((await f.files.openFile(f.alice.token,initial.fileId)).file.revision,initial.revision)
+ await expect(save).toBeDisabled()
+ assert.equal(await head(),savedRevision)
  await merge.click()
  for(const [index,source] of sources.entries()){
   await picker.getByRole('combobox',{name:'File type',exact:true}).selectOption(source.format)
@@ -259,14 +269,14 @@ test('browser Data ribbon merges local and workspace workbooks and reopens their
  }
  await picker.getByRole('button',{name:'Use selected files',exact:true}).click()
  await expect(page.locator('.workbook-status')).toContainText(wasiRunner?/merged.*from 5 files/i:/merged.*from 3 files/i,{timeout:wasiRunner?90000:25000})
- const save=page.locator('.ribbon-tabs .qa-btn').first()
- const head=async()=>(await f.files.openFile(f.alice.token,initial.fileId)).file.revision
- assert.equal(await head(),initial.revision)
+ assert.equal(await head(),savedRevision)
  await save.click()
- await expect.poll(head,{timeout:30000}).not.toBe(initial.revision)
+ await expect.poll(head,{timeout:30000}).not.toBe(savedRevision)
  const saved=await f.files.readFile(f.alice.token,initial.fileId,await head())
  assert.equal((await JSZip.loadAsync(saved)).file('xl/vbaProject.bin'),null)
  const before=await runtime.sheetsNative.inspect(base),after=await runtime.sheetsNative.inspect(saved)
+ const cell=await runtime.sheetsNative.readRange(saved,sheetName,{startRow:7,endRow:7,startColumn:2,endColumn:2})
+ assert.equal(cell.cells[0]?.value,'Saved before rollback')
  const imported=after.sheets.filter(sheet=>!before.sheets.some(old=>old.name===sheet.name))
  assert.equal(imported.length,wasiRunner?11:3)
  if(wasiRunner){

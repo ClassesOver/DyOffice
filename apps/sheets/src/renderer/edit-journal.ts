@@ -2896,15 +2896,41 @@ export function journalFingerprint(value: unknown): string {
   )
 }
 
-function journalEntries(journal: EditJournal): Map<string, string> {
+// These collections are keyed by worksheet ID. Other maps (for example,
+// chartEdits) use package paths or object IDs and must retain their entries.
+const sheetKeyedJournalPaths = new Set([
+  '/cells', '/bulkConstantFills', '/structuralOps', '/sheets/added', '/sheets/removed',
+  '/sheets/renamed', '/sheets/hidden', '/sheets/tabColor', '/filterDirty', '/cfDirty',
+  '/dvDirty', '/sheetProtection', '/protectedRangesDirty', '/hyperlinks', '/pageSetup', '/noteDirty',
+])
+
+function journalEntries(journal: EditJournal, forSave = false): Map<string, string> {
+  // Keep the raw journal for Undo and concurrent-save checks. A sheet that was
+  // added and removed has no representation in the saved workbook.
+  const omitted = forSave && journal.sheets.removed.size
+    ? new Set([...journal.sheets.removed].filter(id => journal.sheets.added.has(id)))
+    : undefined
+  const omittedVersionPaths = new Set<string>()
+  const belongsToOmittedSheet = (value: unknown) =>
+    !!omitted?.size && !!value && typeof value === 'object' && 'sheetId' in value &&
+    typeof value.sheetId === 'string' && omitted.has(value.sheetId)
   const entries = new Map<string, string>()
   const visit = (value: unknown, path: string): void => {
     if (value instanceof Map) {
-      for (const [key, child] of value) visit(child, `${path}/${JSON.stringify(key)}`)
+      for (const [key, child] of value) {
+        if (omitted?.has(key) && sheetKeyedJournalPaths.has(path)) continue
+        if (!belongsToOmittedSheet(child)) visit(child, `${path}/${JSON.stringify(key)}`)
+      }
     } else if (value instanceof Set) {
-      for (const key of value) entries.set(`${path}/${JSON.stringify(key)}`, 'true')
+      for (const key of value) {
+        const entryPath = `${path}/${JSON.stringify(key)}`
+        if (omitted?.has(key) && sheetKeyedJournalPaths.has(path)) omittedVersionPaths.add(entryPath)
+        else entries.set(entryPath, 'true')
+      }
     } else if (Array.isArray(value)) {
-      value.forEach((child, index) => entries.set(`${path}/${index}`, JSON.stringify(child)))
+      const visible = omitted?.size ? value.filter(child => !belongsToOmittedSheet(child) &&
+        !(path === '/pivotAdds' && omitted.has(child.sourceSheetId))) : value
+      visible.forEach((child, index) => entries.set(`${path}/${index}`, JSON.stringify(child)))
     } else if (value && typeof value === 'object' && (path === '' || path === '/sheets')) {
       for (const [key, child] of Object.entries(value)) visit(child, `${path}/${key}`)
     } else {
@@ -2913,7 +2939,7 @@ function journalEntries(journal: EditJournal): Map<string, string> {
   }
   visit(journal, '')
   for (const [path, version] of journalChangeVersions.get(journal) ?? [])
-    entries.set(`${path}/version`, String(version))
+    if (!omittedVersionPaths.has(path)) entries.set(`${path}/version`, String(version))
   return entries
 }
 
@@ -2924,7 +2950,7 @@ export function snapshotJournal(journal: EditJournal): EditJournal {
 }
 
 export function acknowledgeJournal(journal: EditJournal, snapshot: EditJournal): void {
-  savedJournalEntries.set(journal, journalEntries(snapshot))
+  savedJournalEntries.set(journal, journalEntries(snapshot, true))
   savedJournals.set(journal, snapshot)
 }
 
@@ -2958,7 +2984,7 @@ export function hasLateNonCellChanges(journal: EditJournal, snapshot: EditJourna
 export function journalSize(journal: EditJournal): number {
   const saved = savedJournalEntries.get(journal)
   if (saved) {
-    const current = journalEntries(journal)
+    const current = journalEntries(journal, true)
     let changed = 0
     for (const [key, value] of current) if (saved.get(key) !== value) changed++
     for (const key of saved.keys()) if (!current.has(key)) changed++
