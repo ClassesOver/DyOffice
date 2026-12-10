@@ -9,11 +9,17 @@ const shape = (value: object, fields: string[]) => { if (!value || typeof value 
 const nextEpoch = (epoch: number) => { if (!Number.isSafeInteger(epoch + 1)) throw authError(409); return epoch + 1 }
 export function createLeaseService({ transactions, ttlMs = 45_000, assertOfficeWritable }: { transactions: PrincipalTransactions; ttlMs?: number; assertOfficeWritable?: (file:FileRow,token:FileCredential,editorId:string,docxUnlockId?:string)=>Promise<void> }) {
   if (!Number.isSafeInteger(ttlMs) || ttlMs < 1 || ttlMs > 300_000) throw new Error('Invalid lease lifetime')
-  const run = <T>(token: FileCredential, fileId: string, operation: (connection: import('pg').PoolClient, principal: BusinessPrincipal) => Promise<T>, edit?:{editorId:string;docxUnlockId:string|undefined}) => runFileTransaction(transactions,token,'files:write',async (connection, principal) => {
-    const file=await loadFile(connection,principal,fileId,false,'UPDATE')
-    if(edit)await assertOfficeWritable?.(file,token,edit.editorId,edit.docxUnlockId)
-    return operation(connection,principal)
-  })
+  const run = async <T>(token: FileCredential, fileId: string, operation: (connection: import('pg').PoolClient, principal: BusinessPrincipal) => Promise<T>, edit?:{editorId:string;docxUnlockId:string|undefined}) => {
+    if (edit && assertOfficeWritable) {
+      const preview = await runFileTransaction(transactions,token,'files:write',(connection, principal) => loadFile(connection,principal,fileId))
+      await assertOfficeWritable(preview,token,edit.editorId,edit.docxUnlockId)
+    }
+    return runFileTransaction(transactions,token,'files:write',async (connection, principal) => {
+      const file=await loadFile(connection,principal,fileId,false,'UPDATE')
+      if(edit)await assertOfficeWritable?.(file,token,edit.editorId,edit.docxUnlockId)
+      return operation(connection,principal)
+    })
+  }
   const editorAuthority = (p: BusinessPrincipal,id: string) => { if ((p.job && id!==p.job.id) || (p.dshEdit && id!==p.dshEdit.editorId)) throw authError(404) }
   async function install(connection: import('pg').PoolClient, principal: BusinessPrincipal, fileId: string, editorId: string, epoch: number) {
     const row = (await connection.query<LeaseRow>("INSERT INTO edit_leases(deployment_id,owner_id,file_id,session_id,auth_version,editor_id,lease_epoch,job_id,job_epoch,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$9,$10,LEAST(COALESCE((SELECT lease_until FROM native_jobs WHERE id=$9),'infinity'::timestamptz),clock_timestamp()+$8*interval '1 millisecond')) ON CONFLICT(deployment_id,owner_id,file_id) DO UPDATE SET session_id=EXCLUDED.session_id,auth_version=EXCLUDED.auth_version,editor_id=EXCLUDED.editor_id,lease_epoch=EXCLUDED.lease_epoch,expires_at=EXCLUDED.expires_at,job_id=EXCLUDED.job_id,job_epoch=EXCLUDED.job_epoch RETURNING *", [...scope(principal),fileId,principal.sessionId,principal.authVersion,editorId,epoch,ttlMs,principal.job?.id ?? null,principal.job?.epoch ?? null])).rows[0]

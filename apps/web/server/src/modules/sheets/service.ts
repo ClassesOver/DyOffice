@@ -69,12 +69,14 @@ export function createSheetsService({ files, native, readPackage, leases, fetchQ
     return bytes
   }
   const mergeSessions = new Map<string,{tokenDigest:string;fileId:string;revision:string;bytes:Buffer;expiresAt:number;sheets:Set<string>;timer:NodeJS.Timeout}>()
-  const maxMergeBytes=50*1024*1024,maxMergeSessionBytes=100*1024*1024,maxMergeSessions=8,mergeSessionTtlMs=10*60_000
-  const mergeBytes=()=>[...mergeSessions.values()].reduce((total,session)=>total+session.bytes.length,0)
+  const maxMergeBytes=50*1024*1024,maxMergeSessionBytesPerSession=100*1024*1024,maxMergeSessionBytes=256*1024*1024,maxMergeSessionsPerSession=8,maxMergeSessions=32,mergeSessionTtlMs=10*60_000
+  const mergeBytes=(digest?:string)=>[...mergeSessions.values()].reduce((total,session)=>!digest||session.tokenDigest===digest?total+session.bytes.length:total,0)
+  const mergeCount=(digest:string)=>[...mergeSessions.values()].filter(session=>session.tokenDigest===digest).length
   const tokenDigest=(token:string)=>createHash('sha256').update(token).digest('hex')
   type Unlock = { tokenDigest:string; fileId:string; format:SpreadsheetArchiveFormat; revision:string; sha256:string; bytes:Buffer; password:string; preparedPasswords:Map<string,string>; expiresAt:number; timer:NodeJS.Timeout }
   const unlocks = new Map<string, Unlock>()
-  const unlockIdleMs = 10 * 60_000, maxUnlockBytes = 64 * 1024 * 1024, maxUnlocks = 8
+  const unlockIdleMs = 10 * 60_000, maxUnlockBytesPerSession = 64 * 1024 * 1024, maxUnlockBytes = 256 * 1024 * 1024, maxUnlocksPerSession = 4, maxUnlocks = 32
+  function pruneUnlocks(){const now=Date.now();for(const [id,grant] of unlocks)if(grant.expiresAt<=now)disposeUnlock(id)}
   function disposeUnlock(id: string) {
     const grant=unlocks.get(id)
     if (grant) clearTimeout(grant.timer)
@@ -170,11 +172,20 @@ export function createSheetsService({ files, native, readPackage, leases, fetchQ
         if(opened.file.sha256!==current.file.sha256||opened.file.size!==current.file.size)throw authError(409)
         await assertMergeContext(token,fileId,revision)
         signal?.throwIfAborted()
-        const used=[...unlocks.values()].reduce((sum,session)=>sum+session.bytes.length,0)
-        if(unlocks.size>=maxUnlocks||used+opened.bytes.length>maxUnlockBytes)throw Object.assign(authError(429),{retryAfter:1})
+        pruneUnlocks()
+        const digest=tokenDigest(token)
+        for(const [existingId,existing] of unlocks){
+          if(existing.tokenDigest===digest&&existing.fileId===fileId)disposeUnlock(existingId)
+        }
+        let used=0,sessionCount=0,sessionUsed=0
+        for(const session of unlocks.values()){
+          used+=session.bytes.length
+          if(session.tokenDigest===digest){sessionCount++;sessionUsed+=session.bytes.length}
+        }
+        if(sessionCount>=maxUnlocksPerSession||sessionUsed+opened.bytes.length>maxUnlockBytesPerSession||unlocks.size>=maxUnlocks||used+opened.bytes.length>maxUnlockBytes)throw Object.assign(authError(429),{retryAfter:1})
         const unlockId=randomUUID(),timer=setTimeout(()=>disposeUnlock(unlockId),unlockIdleMs)
         timer.unref()
-        unlocks.set(unlockId,{tokenDigest:tokenDigest(token),fileId,format:current.format,revision,sha256:opened.file.sha256,bytes:opened.bytes,password,preparedPasswords:new Map(),expiresAt:Date.now()+unlockIdleMs,timer})
+        unlocks.set(unlockId,{tokenDigest:digest,fileId,format:current.format,revision,sha256:opened.file.sha256,bytes:opened.bytes,password,preparedPasswords:new Map(),expiresAt:Date.now()+unlockIdleMs,timer})
         return {unlockId}
       }finally{active--}
     },
@@ -247,7 +258,7 @@ export function createSheetsService({ files, native, readPackage, leases, fetchQ
       const {links}=externalLinksResultSchema.parse(await readPackage(bytes,signal,{externalLinks:true}))
       return native.refreshExternalLinks?{links,workspaceSources:true}:{links}
     },signal,unlockId),
-    previewExternalLinkRefresh: (token:string,fileId:string,revision:string,bindings:readonly ExternalLinkBinding[],signal?:AbortSignal)=>read(token,fileId,revision,async bytes=>{
+    previewExternalLinkRefresh: (token:string,fileId:string,revision:string,bindings:readonly ExternalLinkBinding[],signal?:AbortSignal,unlockId?:string)=>read(token,fileId,revision,async bytes=>{
       if(!native.refreshExternalLinks)throw authError(501)
       const indices=new Set(bindings.map(binding=>binding.index))
       if(bindings.length>256||indices.size!==bindings.length||
@@ -269,7 +280,7 @@ export function createSheetsService({ files, native, readPackage, leases, fetchQ
         await files.openFile(token,sourceFileId)
       }
       return report
-    },signal),
+    },signal,unlockId),
     readPackage: (token: string, fileId: string, revision: string, signal?: AbortSignal, unlockId?:string) => read(token,fileId,revision,bytes => { if (!readPackage) throw authError(501); return readPackage(bytes,signal) },signal,unlockId),
     inspect: (token: string, fileId: string, revision: string, signal?: AbortSignal, openingViewport=false, unlockId?:string) => read(token, fileId, revision, async (bytes, emptyCsv) => {
       const result = await native.inspect(bytes, signal, openingViewport)
@@ -280,7 +291,8 @@ export function createSheetsService({ files, native, readPackage, leases, fetchQ
       pruneMergeSessions()
       if(!input||input.byteLength<1||input.byteLength>maxMergeBytes||typeof name!=='string'||name.length<1||name.length>255||/[\\/\x00-\x1f\x7f]/.test(name)||!/\.(xlsx|xlsm|xls|csv|tsv)$/i.test(name))throw authError(400)
       const format=name.split('.').at(-1)?.toLowerCase()
-      if(mergeSessions.size>=maxMergeSessions||active>=maxConcurrent)throw Object.assign(authError(429),{retryAfter:1})
+      const digest=tokenDigest(token)
+      if(mergeCount(digest)>=maxMergeSessionsPerSession||mergeSessions.size>=maxMergeSessions||active>=maxConcurrent)throw Object.assign(authError(429),{retryAfter:1})
       active++
       try{
         signal?.throwIfAborted()
@@ -296,12 +308,12 @@ export function createSheetsService({ files, native, readPackage, leases, fetchQ
         signal?.throwIfAborted()
         await assertMergeContext(token,fileId,revision)
         pruneMergeSessions()
-        if(mergeSessions.size>=maxMergeSessions||mergeBytes()+bytes.length>maxMergeSessionBytes)throw Object.assign(authError(429),{retryAfter:1})
+        if(mergeCount(digest)>=maxMergeSessionsPerSession||mergeBytes(digest)+bytes.length>maxMergeSessionBytesPerSession||mergeSessions.size>=maxMergeSessions||mergeBytes()+bytes.length>maxMergeSessionBytes)throw Object.assign(authError(429),{retryAfter:1})
         const id=randomUUID(),sheets=metadata.sheets as {id:string;name:string}[]
         if(sheets.some(sheet=>typeof sheet?.id!=='string'||typeof sheet.name!=='string'))throw authError(400)
         const expiresAt=Date.now()+mergeSessionTtlMs,timer=setTimeout(()=>{const session=mergeSessions.get(id);if(session?.expiresAt===expiresAt)mergeSessions.delete(id)},mergeSessionTtlMs)
         timer.unref()
-        mergeSessions.set(id,{tokenDigest:tokenDigest(token),fileId,revision,bytes,expiresAt,sheets:new Set(sheets.map(sheet=>sheet.name)),timer})
+        mergeSessions.set(id,{tokenDigest:digest,fileId,revision,bytes,expiresAt,sheets:new Set(sheets.map(sheet=>sheet.name)),timer})
         return {...metadata,sessionId:id,name,sha256:createHash('sha256').update(source).digest('hex'),fileBytes:source.length,readOnly:true,needsSaveAs:false,automaticRecoveryDisabled:true}
       }catch(error){
         // The native sandbox caps input below maxMergeBytes; report that as 413, not a generic 500.

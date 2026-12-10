@@ -7,7 +7,7 @@ export async function purgeFile(transactions: PrincipalTransactions, objects: Ob
   const id = uuid(fileId)
   if (!objects.removeUnreferenced) throw authError(503)
   const run = <T>(fn: Parameters<typeof runFileTransaction<T>>[3]) => runFileTransaction(transactions,token,'files:write',async (c,p) => {
-    if (p.job) throw authError(404)
+    if (p.job || p.dshEdit) throw authError(404)
     return fn(c,p)
   })
   // Commit irreversibility before touching object storage. A rollback after a
