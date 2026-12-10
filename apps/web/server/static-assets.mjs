@@ -105,7 +105,9 @@ export async function createStaticAssets({ assetMode = 'source', assetDirectory,
           const stamp = `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
           let entry = compressed.get(name);
           if (entry?.stamp !== stamp) {
-            const source = file.createReadStream({autoClose:false});
+            // Larger input chunks preserve Brotli quality on multi-megabyte editor bundles.
+            const highWaterMark = Math.min(Number(info.size), 1024 * 1024);
+            const source = file.createReadStream({autoClose:false, highWaterMark});
             entry = {stamp, bytes:pipeline(source, createBrotliCompress(fastBrotli), buffer)};
             compressed.set(name, entry);
           }
