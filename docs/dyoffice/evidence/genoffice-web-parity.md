@@ -12,6 +12,17 @@
 
 ## 四格式核心保存与重开复验
 
+### 候选 `88a0f87bd` 的定向复验
+
+本次使用 Chromium 151.0.7922.34、PostgreSQL 16.16 和 Node 26.14.0。Word、PowerPoint 和 PDF 编辑器均从该提交构建。PDF 从已有工作区外壳进入，测试使用模拟模型响应，编辑工作进程加载当前 TypeScript 源码。
+
+| 格式 | 保存与重开结果 |
+| --- | --- |
+| Word | 从文件菜单下载保存的 DOCX，核对一级标题样式、批注作者和正文锚点。重开后标题和批注可见，原修订保持原字节。[标题与批注](../../../apps/web/test/native-docs/roundtrip.test.mjs) |
+| Excel | 本地重新构建编辑器时内存耗尽。使用已有编辑器产物及本次构建的 Node 网关，拆分共享公式组后保存，再次编辑并重开，B2 为 `=A2+3`、值为 23，B3 为 `=A3*2`、值为 84。该结果只覆盖这组产物。[共享公式](../../../apps/web/test/native-sheets/entry.test.mjs) |
+| PowerPoint | 核对下载的 PPTX 中的母版文本、页面尺寸和替换图片，重开后读取图表、超链接和淡入动画，再另存带备注的副本。原修订字节一致。[原生对象与副本](../../../apps/web/test/native-slides/size-roundtrip.test.mjs) |
+| PDF | 对带旋转、斜切或剪裁的图像执行翻转和裁剪，添加文字后保存。下载数据中两张图的坐标与宽度符合裁剪量，旧文字和新增文字均可提取，重开后显示新增文字。[仿射图片编辑](../../../apps/web/test/local-browser/pdf-affine-image-drafts.test.mjs) |
+
 在产品提交 `f96848ed9` 上，使用已有的 Web 编辑器构建、Chromium 151.0.7922.34 和 PostgreSQL 16.16 复验了以下保存流程。
 
 | 格式 | 保存与重开的观察结果 |
