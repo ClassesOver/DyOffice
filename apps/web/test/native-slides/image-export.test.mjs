@@ -2399,6 +2399,30 @@ test('PPTX slideshow links follow the rotated shape bounds',{timeout:90000},asyn
   await expect(page.locator('.ss-counter')).toHaveText('2 / 2')
 })
 
+test('Web presenter shows the speaker notes draft after a rejected write',{timeout:90000},async t=>{
+  const f=await fixture(t),{page}=f
+  await f.preferences.update(f.alice.token,{theme:'light',autoSave:false})
+  const {file}=await importFile(f,f.alice.token,await readFile(deckFixture),'Presenter notes draft.pptx')
+  await openDeck(f,file.fileId,'light')
+  await page.getByText('Slide Show',{exact:true}).first().click()
+  let rejected=false
+  await page.route('**/slides/apply',route=>{
+    if(route.request().postDataJSON().ops.some(op=>op.op==='setNotes')){
+      rejected=true
+      return route.fulfill({status:503,body:'temporarily unavailable'})
+    }
+    return route.continue()
+  })
+  const draft='Read these revised opening remarks'
+  const editor=page.locator('.notes-pane textarea')
+  await editor.fill(draft)
+  await page.getByRole('button',{name:'Presenter View',exact:true}).click()
+  await expect.poll(()=>rejected).toBe(true)
+  await expect(page.locator('.pv-notes')).toHaveText(draft)
+  await page.keyboard.press('Escape')
+  await expect(editor).toHaveValue(draft)
+})
+
 test('Web presenter plays the current slide while later notes and animations load',{timeout:90000},async t=>{
   const f=await fixture(t),{page}=f
   await f.preferences.update(f.alice.token,{theme:'light'})

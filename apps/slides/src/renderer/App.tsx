@@ -1520,7 +1520,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   const openPrint = useCallback(async () => {
     if (await finishCanvasEdit('appPrintFailed')) setPrintDlgOpen(true)
   }, [finishCanvasEdit])
-  const readPrintNotes = useCallback(async (index: number, page: RenderSlide) => {
+  const readSlideNotes = useCallback(async (index: number, page: RenderSlide) => {
     const draft = notesDraftsRef.current.get(page.partPath ?? index)
     return draft ? draft.text : window.slidesApi.getNotes(index)
   }, [])
@@ -5163,6 +5163,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
       {presenter && slides.length > 0 && (
         <PresenterView
+          readNotes={readSlideNotes}
           slides={slides}
           images={images}
           startAt={presenter.startAt}
@@ -5261,7 +5262,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
       {printDlgOpen && (
         <PrintDialog
-          readNotes={readPrintNotes}
+          readNotes={readSlideNotes}
           loadExportImages={window.slidesApi.browserPrintDialog ? loadExportImages : undefined}
           slides={slides}
           images={images}

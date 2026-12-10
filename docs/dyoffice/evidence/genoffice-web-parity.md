@@ -12,6 +12,10 @@
 
 ## 四格式核心保存与重开复验
 
+### PowerPoint 演讲者视图中的备注草稿
+
+修改本页备注后，若备注写入返回 503，演讲者视图仍显示刚输入的讲稿。退出放映后，备注编辑框保留同一份草稿。[浏览器回归](../../../apps/web/test/native-slides/image-export.test.mjs)
+
 ### PowerPoint 放映前提交标题草稿
 
 Chromium 编辑第一页标题，模拟文字写入返回 503，再点击“从头开始”。旧构建关闭了编辑框。修复后草稿仍可编辑，按 F5 重试可进入放映。退出后保存，从 PPTX 的第一页读回修改后的标题。单元测试另覆盖表格编辑期间启动普通放映、演示者视图、排练、录制和自定义放映。[浏览器回归](../../../apps/web/test/native-slides/image-export.test.mjs) [放映入口测试](../../../apps/slides/tests/show-actions.test.ts)

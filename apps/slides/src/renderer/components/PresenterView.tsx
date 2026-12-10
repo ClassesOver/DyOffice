@@ -67,15 +67,8 @@ function fmtWallClock(): string {
   return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-async function readPresenterPage(index: number, slide: RenderSlide) {
-  const [playback, notes] = await Promise.all([
-    readShowPlayback(index, slide),
-    window.slidesApi.getNotes(index).catch(() => ''),
-  ])
-  return { playback, notes }
-}
-
 export function PresenterView({
+  readNotes,
   slides,
   images,
   startAt,
@@ -84,6 +77,7 @@ export function PresenterView({
   audienceAvailable = true,
   browserAudience,
 }: {
+  readNotes: (index: number, slide: RenderSlide) => Promise<string>
   slides: RenderSlide[]
   images: Map<string, HTMLImageElement>
   /** Start page (original index) */
@@ -148,6 +142,13 @@ export function PresenterView({
   const laserSentAtRef = useRef(0)
 
   const currentSlideIndex = order[pos]!
+  const readPresenterPage = useCallback(async (index: number, slide: RenderSlide) => {
+    const [playback, notes] = await Promise.all([
+      readShowPlayback(index, slide),
+      readNotes(index, slide).catch(() => ''),
+    ])
+    return { playback, notes }
+  }, [readNotes])
   const pages = useShowPageData(slides, currentSlideIndex, readPresenterPage)
   const pageData = pages.get(currentSlideIndex)
   const slide = slides[order[pos]!]
