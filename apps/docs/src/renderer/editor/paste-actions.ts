@@ -16,6 +16,7 @@ import {
 } from './paste-options'
 import { isForeignPasteHtml } from './paste-web-html'
 import { pasteTextSlice } from './paste-text'
+import { cssLengthToTwips, twipsToPx } from '../units'
 
 export type ClipboardPayload = { html: string; text: string; images: Blob[] }
 
@@ -78,6 +79,13 @@ export async function pasteRemoteImages(
   }
 }
 
+function clipboardImageLength(img: HTMLImageElement, axis: 'width' | 'height'): number {
+  const style = img.style[axis]
+  if (style === 'auto') return 0
+  const twips = cssLengthToTwips(style)
+  return twips === null ? Number(img.getAttribute(axis)) : twipsToPx(twips)
+}
+
 /** Materialize remote pictures before replaying a rich paste at its original selection. */
 export async function pasteHtmlWithRemoteImages(
   editor: Editor,
@@ -121,8 +129,8 @@ export async function pasteHtmlWithRemoteImages(
         continue
       }
       remaining -= picture.dataUrl.length
-      const declaredWidth = Number(img.getAttribute('width'))
-      const declaredHeight = Number(img.getAttribute('height'))
+      const declaredWidth = clipboardImageLength(img, 'width')
+      const declaredHeight = clipboardImageLength(img, 'height')
       const hasWidth = Number.isFinite(declaredWidth) && declaredWidth > 0
       const hasHeight = Number.isFinite(declaredHeight) && declaredHeight > 0
       const aspectRatio = picture.width / picture.height

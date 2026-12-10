@@ -68,6 +68,8 @@ Chromium 打开带有外部图片关系的 DOCX，从图片右键菜单选择“
 
 Chromium 将文字和三张外链图片一起粘贴到文档，测试媒体接口提供原图。3×2 像素的 PNG 在网页中仅声明高度 20 像素，旧版保存为 3×20，修复后为 30×20。仅指定宽度的 JPEG 保存为 40×30，同时指定宽高的 GIF 保存为 24×12。三张图在 DOCX 绘图节点中的尺寸与重开后的显示尺寸一致，内嵌图片与源文件逐字节相同。[网页图文粘贴回归](../../../apps/web/test/native-docs/image-media.test.mjs)
 
+另用行内 CSS 指定同组三张图片的显示尺寸。PNG 的高度为 15 磅，JPEG 的宽度为半英寸且高度为 `auto`，GIF 指定宽高像素。后两张图带有与样式冲突的 HTML 尺寸属性。保存并重开后，三张图的尺寸分别为 30×20、48×36 和 24×12 像素。[行内 CSS 图片尺寸回归](../../../apps/web/test/native-docs/image-media.test.mjs)
+
 ### Word 助手在发送前停止
 
 Chromium 在读取私有技能正文时暂缓 HTTP 响应。点击「停止」后，在放行响应之前，输入框已恢复原文，停止按钮已消失。取消的请求未调用上游模型。随后发送时，已恢复的技能随消息到达 Provider Gateway，下一轮普通消息也成功结算。此回归使用模拟上游模型。组件测试另覆盖等待长文档加载时立即重试，以及保留用户在等待期间另写的草稿。[浏览器回归](../../../apps/web/test/native-docs/assistant.test.mjs) [Word 面板回归](../../../apps/docs/tests/ai-panel-collapse.test.ts)

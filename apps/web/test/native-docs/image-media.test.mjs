@@ -96,8 +96,9 @@ async function testLocalPictures(t,method){
   const {name,mimeType,buffer}=file
   await picker.setFiles({name,mimeType,buffer})
  }
- if(method==='paste'||method==='mixed-paste'){
-  const mixed=method==='mixed-paste'
+ const styled=method==='styled-paste'
+ const mixed=method==='mixed-paste'||styled
+ if(method==='paste'||mixed){
   const urls=fixtures.map(({name})=>'https://clipboard-images.example/'+name)
   const missing='https://clipboard-images.example/missing.png'
   if(mixed)urls.splice(1,0,missing)
@@ -119,16 +120,18 @@ async function testLocalPictures(t,method){
   })
   await editor.click()
   await page.keyboard.press('ControlOrMeta+End')
-  await editor.evaluate((node,{urls,mixed})=>{
+  await editor.evaluate((node,{urls,mixed,styled})=>{
    const clipboardData=new DataTransfer()
-   const sizes=['height="20"','','width="40"','width="24" height="12"']
+   const sizes=styled
+    ? ['style="height:15pt"','','width="4" height="90" style="width:0.5in;height:auto"','width="18" height="6" style="width:24px;height:12px"']
+    : ['height="20"','','width="40"','width="24" height="12"']
    const pictures=urls.map((src,i)=>'<img src="'+src+'" '+(mixed?sizes[i]:'')+'>').join('')
    clipboardData.setData('text/html',mixed
     ? '<p><strong>Before the pictures</strong></p>'+pictures+'<p>After the pictures</p>'
     : pictures)
    clipboardData.setData('text/plain',mixed?'Before the pictures\nAfter the pictures':urls.join('\n'))
    node.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}))
-  },{urls,mixed})
+  },{urls,mixed,styled})
   try{
    await expect.poll(()=>fetched.length).toBe(1)
    await page.keyboard.press('ControlOrMeta+Home')
@@ -255,10 +258,10 @@ async function testLocalPictures(t,method){
   const xml=await doc.file('word/document.xml').async('string')
   assert.match(xml.slice(0,xml.indexOf('<w:drawing>')).replace(/<[^>]+>/g,''),/Typed while the pictures loaded\. Continued here\./)
  }
- if(method==='mixed-paste'){
+ if(mixed){
   const xml=await doc.file('word/document.xml').async('string')
   const sizes=[...xml.matchAll(/<wp:extent\b[^>]* cx="(\d+)" cy="(\d+)"/g)].map(match=>[Number(match[1])/9525,Number(match[2])/9525])
-  assert.deepEqual(sizes,[[30,20],[40,30],[24,12]])
+  assert.deepEqual(sizes,[[30,20],styled?[48,36]:[40,30],[24,12]])
   const before=xml.indexOf('Before the pictures')
   assert.match(xml.slice(xml.lastIndexOf('<w:p',before),before),/<w:b\b[^>]*\/>/)
   assert.match(xml.slice(before),/Before the pictures[^]*<w:drawing>[^]*After the pictures/)
@@ -267,9 +270,9 @@ async function testLocalPictures(t,method){
  }
  await page.reload()
  await expect(images).toHaveCount(3,{timeout:18000})
- if(method==='mixed-paste'){
+ if(mixed){
   const reopened=await images.evaluateAll(nodes=>nodes.map(img=>[img.width,img.height]))
-  assert.deepEqual(reopened,[[30,20],[40,30],[24,12]])
+  assert.deepEqual(reopened,[[30,20],styled?[48,36]:[40,30],[24,12]])
  }
  if(method==='file-paste'){
   const xml=await doc.file('word/document.xml').async('string')
@@ -297,6 +300,7 @@ test('Word pastes multiple local image files with unknown MIME types in clipboar
 test('Word ribbon Paste inserts all clipboard pictures in order',{timeout:65000},t=>testLocalPictures(t,'ribbon-paste'))
 test('Word Paste Special inserts all clipboard pictures when the picture format is selected',{timeout:65000},t=>testLocalPictures(t,'paste-special'))
 test('Word pastes remote pictures with their original bytes when cross-origin access is denied',{timeout:65000},t=>testLocalPictures(t,'paste'))
+test('Word retains inline CSS sizes when pasting webpage text and linked pictures',{timeout:65000},t=>testLocalPictures(t,'styled-paste'))
 test('Word pastes webpage text and embeds remote pictures in their original order',{timeout:65000},t=>testLocalPictures(t,'mixed-paste'))
 
 test('Word AI inserts generated, linked and attached images into DOCX without reusing expired attachments',{timeout:120_000},async t=>{
