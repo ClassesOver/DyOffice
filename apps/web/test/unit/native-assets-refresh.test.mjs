@@ -38,13 +38,16 @@ test('native editor scripts negotiate lossless Brotli, including HEAD and change
   await serve({method,headers:{'accept-encoding':encoding}},{writeHead(status,h){assert.equal(status,200);headers=new Headers(Object.entries(h).map(([k,v])=>[k,String(v)]))},end(value){body=value}},'/assets/editor.js')
   return {headers,body}
  }
- const br=await call('gzip, br')
+ const [br,concurrent]=await Promise.all([call('gzip, br'),call('br')])
+ assert.strictEqual(concurrent.body,br.body)
+ assert.strictEqual((await call('br')).body,br.body)
  assert.equal(br.headers.get('content-encoding'),'br')
  assert.equal(br.headers.get('vary'),'Accept-Encoding')
  assert.equal(br.headers.get('cache-control'),'private, no-store')
  assert.equal(brotliDecompressSync(br.body).toString(),original);assert.ok(br.body.length<original.length)
  const head=await call('br','HEAD');assert.equal(head.headers.get('content-length'),String(br.body.length));assert.equal(head.body,undefined)
  const plain=await call('br;q=0, *;q=1');assert.equal(plain.headers.get('content-encoding'),null);assert.equal(plain.body.toString(),original)
+ const plainHead=await call('identity','HEAD');assert.equal(plainHead.headers.get('content-length'),String(Buffer.byteLength(original)));assert.equal(plainHead.body,undefined)
  const changed=original.replaceAll('0','1');await writeFile(file,changed)
  assert.equal(brotliDecompressSync((await call('br')).body).toString(),changed)
 })
