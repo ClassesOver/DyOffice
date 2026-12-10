@@ -1561,6 +1561,23 @@ test('workspace file menus and shortcuts target the active native editor',{skip:
    await expect(zoom).toHaveText('100%')
    await tab.focus()
   }
+  if(document.format==='pdf'){
+   const zoom=frame(document).locator('.zoom-value:visible')
+   const percent=async()=>Number.parseInt(await zoom.innerText(),10)
+   await frame(document).locator('button:enabled:visible').first().focus()
+   await page.keyboard.press('ControlOrMeta+0')
+   const fitWidth=await percent()
+   await tab.focus()
+   await page.keyboard.press('ControlOrMeta+Minus')
+   await expect.poll(percent).toBeLessThan(fitWidth)
+   const smaller=await percent()
+   await page.keyboard.press('ControlOrMeta+Equal')
+   await expect.poll(percent).toBeGreaterThan(smaller)
+   await page.keyboard.press('ControlOrMeta+Minus')
+   await expect.poll(percent).toBe(smaller)
+   await page.keyboard.press('ControlOrMeta+0')
+   await expect.poll(percent).toBe(fitWidth)
+  }
   await page.keyboard.press('ControlOrMeta+p')
   const dialog=frame(document).locator(document.dialog)
   await expect(dialog,document.name).toBeVisible({timeout:30000})
