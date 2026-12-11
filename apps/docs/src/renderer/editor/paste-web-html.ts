@@ -28,14 +28,14 @@ export function isForeignPasteHtml(html: string): boolean {
   return !html.includes('data-pm-slice') && !html.includes('data-doc-style')
 }
 
-const PUSHDOWN_PROPS = ['font-family', 'font-size', 'color'] as const
+const PUSHDOWN_PROPS = ['font-family', 'font-size', 'color', 'letter-spacing'] as const
 
 /** Table subtrees are left alone: spreadsheet payloads route through the
  *  cell-unwrap lanes, and web-table cell styling keeps today's behavior. */
 const TABLE_SUBTREE = /^(TABLE|THEAD|TBODY|TFOOT|TR|TD|TH)$/
 
 /**
- * Copy block-level inline font/size/color declarations down onto the spans
+ * Copy inheritable inline text styles down onto the spans
  * the mark parser reads. Every text node outside table subtrees gets its
  * nearest ancestor declaration per property, either on its existing direct
  * span parent (without overriding what that span declares itself) or via a

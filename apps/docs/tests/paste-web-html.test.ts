@@ -4,6 +4,8 @@
  * generic-only family chains leave runs font-less — both pasted in the theme
  * font instead of the surrounding text's font.
  */
+import { generateParagraphXml } from '@genoffice/docx-engine'
+import { inlineToRuns } from '../src/renderer/editor/convert'
 import { Editor } from '@tiptap/core'
 import { DOMParser as PmDOMParser, Fragment } from '@tiptap/pm/model'
 import { describe, expect, it } from 'vitest'
@@ -83,6 +85,24 @@ describe('pushDownWebInlineStyles', () => {
     expect(runs.map((r) => r.text)).toEqual(['plain', 'bold', 'link'])
     for (const run of runs) expect(run.attrs).toMatchObject({ font: 'Roboto' })
     expect(runs[2]!.attrs).toMatchObject({ color: '0000FF' })
+    editor.destroy()
+  })
+
+  it('inherits absolute letter spacing and preserves explicit resets in pasted text', () => {
+    const editor = makeEditor()
+    const html = pushDownWebInlineStyles(
+      '<p style="letter-spacing:0.1in">wide<span style="letter-spacing:-2px">tight</span>' +
+      '<span style="letter-spacing:0pt">zero</span><span style="letter-spacing:normal">normal</span></p>',
+    )
+    const paragraph = parseHtml(editor, html).firstChild!
+    const runs = inlineToRuns(paragraph.content.toJSON())
+    expect(runs.map(run => [run.text, run.charSpacingTwips])).toEqual([
+      ['wide', 144], ['tight', -30], ['zeronormal', 0],
+    ])
+    const xml = generateParagraphXml({ type: 'paragraph', runs }, {
+      headingStyleIds: new Map(), allocateHyperlinkRel: () => 'rId1',
+    })
+    expect(Array.from(xml.matchAll(/<w:spacing w:val="(-?\d+)"\/>/g), match => match[1])).toEqual(['144', '-30', '0'])
     editor.destroy()
   })
 
