@@ -109,6 +109,7 @@ function liveFieldNames(
 import {
   buildFormCatalog,
   documentFormFeatures,
+  fieldsFromWidgets,
   hasXfaMarker,
   visibleFormWidgets,
   type FormCatalog,
@@ -2345,17 +2346,13 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
     if (field.kind === 'signature') return false
     if (field.selectedValues) return edit ? !!(edit.values?.length ?? edit.value?.length) : field.selectedValues.length > 0
     const value = edit && edit.kind !== 'checkbox' ? (edit.value ?? '') : field.value
-    return value.trim().length > 0
+    return field.kind === 'radio' ? field.options.includes(value) : value.trim().length > 0
   }
 
-  const visibleFormFieldNames = new Set(formWidgets.map((widget) => widget.fieldName))
-  const missingRequiredFields = [...(formCatalog?.fields.values() ?? [])].filter(
-    (field) =>
-      visibleFormFieldNames.has(field.name) &&
-      field.required &&
-      !field.readOnly &&
-      !formFieldFilled(field),
+  const missingRequiredFields = [...fieldsFromWidgets(formWidgets).values()].filter(
+    field => field.required && !formFieldFilled(field),
   )
+  const missingRequiredNames = new Set(missingRequiredFields.map(field => field.name))
 
   /** Zoom keeping the content at the viewport top anchored (row-exact, see anchorZoomScroll) */
   const applyScale = (next: number, mode: FitMode) => {
@@ -11433,6 +11430,7 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
                                 scale={scale}
                                 readOnly={readOnly}
                                 edits={formEdits}
+                                missingRequiredNames={missingRequiredNames}
                                 activeWidgetId={activeFormWidgetId}
                                 signedWidgetIds={signedFormWidgetIds}
                                 signatureLabel={t('formSignField')}

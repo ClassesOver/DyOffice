@@ -50,6 +50,8 @@ PDF 助手的字段清单显示文本框长度上限，按与输入控件一致�
 
 PDF 助手列出密码字段时，仅返回字段名、页码和固定的隐藏标记。Chromium 用模拟模型响应触发字段清单，检查发给模型的两次请求：普通字段的值可见，密码字段的保存值和手动输入的草稿均未出现。读取清单后编辑器保留草稿，文件修订号未改变。[字段清单浏览器回归](../../../apps/web/test/local-browser/native-pdf-page-copies.test.mjs)
 
+“完成填写”按当前页序检查可填写控件。清空多选框后，列表、未选中的必填单选组和空的可编辑下拉框均标记为缺失，检查会将焦点移到第一个缺失项。Chromium 逐项填写，再从保存的 PDF 读回单选值、多选值和自定义下拉框文字。[必填字段浏览器回归](../../../apps/web/test/local-browser/native-pdf-page-copies.test.mjs)
+
 单选下拉框也区分显示文字与导出值。文件级回归读取字段值及控件外观流，确认选中 `Two` 时写入 `2`，绘制文字仍为 `Two`。浏览器用例中，`Reviewer` 和 `Manager` 分别对应导出值 `R` 和 `M`。[文件级回归](../../../apps/web/test/pdf-form-values.test.mjs) [浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
 
 允许自由输入的 PDF 下拉框可以保存预设列表以外的文字。Chromium 输入“现场复核”，在保存回执返回前撤销，重开后恢复原选项或空值。再次输入 `Operations East` 并保存，刷新后仍显示该文字。文件级测试还核对了中文自定义值、清空操作、原选项列表和可编辑标记。[表单写入](../../../apps/web/test/pdf-form-values.test.mjs) [保存与重开](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
