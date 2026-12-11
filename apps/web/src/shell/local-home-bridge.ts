@@ -45,17 +45,21 @@ export function createLocalHomeBridge(deps: Dependencies): HomeApi {
     if (!isWorkspaceFilePage(page, query.limit ?? 50)) throw new Error('无法读取个人文件列表。')
     return page
   }
+  function appendFilePage(first: WorkspaceFileList, next: WorkspaceFileList, items: WorkspaceFile[], seen: Set<string>) {
+    if (next.total !== first.total || next.totalAll !== first.totalAll || !next.files.length || next.files.some(file => seen.has(file.id))) throw new Error('文件列表已变化，请刷新后重试。')
+    for (const file of next.files) {seen.add(file.id); items.push(file)}
+  }
   // FolderListing has no paging contract. Fail visibly above a bounded size rather than silently omit files.
   async function files(view: WorkspaceView, folder?: string): Promise<WorkspaceFile[]> {
-    const result: WorkspaceFile[] = []
-    for (let offset = 0; offset < 10000;) {
-      const page = await queryFiles(view, {folderId: folder, limit: 100, offset})
-      if (page.total > 10000) throw new Error('目录文件过多，请使用分页文件列表或搜索。')
-      result.push(...page.files); offset += page.files.length
-      if (offset >= page.total) return result
-      if (!page.files.length) throw new Error('文件列表已变化，请刷新后重试。')
+    const first = await queryFiles(view, {folderId: folder, limit: 100, offset: 0})
+    if (first.total > 10000) throw new Error('目录文件过多，请使用分页文件列表或搜索。')
+    const result = [...first.files], seen = new Set(result.map(file => file.id))
+    while (result.length < first.total) {
+      if (!result.length) throw new Error('文件列表已变化，请刷新后重试。')
+      const next = await queryFiles(view, {folderId: folder, limit: 100, offset: result.length})
+      appendFilePage(first, next, result, seen)
     }
-    throw new Error('目录文件过多，请使用分页文件列表或搜索。')
+    return result
   }
   async function folders() { return (await deps.request<WorkspaceFolderList>('/api/v1/workspace/folders')).folders }
   async function fileEntries(items: WorkspaceFile[], knownFolders?: WorkspaceFolder[]): Promise<RecentEntry[]> {
@@ -100,8 +104,7 @@ export function createLocalHomeBridge(deps: Dependencies): HomeApi {
     // Home refreshes the number of rows already loaded; the API caps each request at 100.
     while (items.length < limit && offset + items.length < page.total) {
       const next = await queryFiles(view, {...filters,offset: offset + items.length, limit: Math.min(limit - items.length, 100)})
-      if (next.total !== page.total || next.totalAll !== page.totalAll || !next.files.length || next.files.some(file => seen.has(file.id))) throw new Error('文件列表已变化，请刷新后重试。')
-      for (const file of next.files) {seen.add(file.id); items.push(file)}
+      appendFilePage(page, next, items, seen)
     }
     return {entries: await fileEntries(items), total: page.total, totalAll: page.totalAll}
   }
