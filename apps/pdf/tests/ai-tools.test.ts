@@ -46,6 +46,7 @@ interface Widget {
   radioButton?: boolean
   combo?: boolean
   fieldFlags?: number
+  password?: boolean
   maxLen?: number
   multiSelect?: boolean
   options?: { exportValue?: unknown; displayValue?: unknown }[]
@@ -1117,6 +1118,7 @@ describe('form tools', () => {
       { subtype: 'Widget', fieldType: 'Ch', fieldName: 'regions', multiSelect: true, fieldValue: ['A, B'],
         options: [{ exportValue: 'A, B' }, { exportValue: 'C' }] },
       { subtype: 'Widget', fieldType: 'Tx', fieldName: 'code', maxLen: 3 },
+      { subtype: 'Widget', fieldType: 'Tx', fieldName: 'pin', password: true, fieldValue: 'stored-example' },
       { subtype: 'Widget', fieldType: 'Tx', fieldName: 'locked', readOnly: true },
       { subtype: 'Link' },
     ],
@@ -1148,6 +1150,16 @@ describe('form tools', () => {
     expect(deps.applyOps).not.toHaveBeenCalled()
     expect((await run([remove, set('B')])).mutated).toBe(true)
     expect(deps.gotoPage).toHaveBeenCalledWith(2)
+  })
+
+  it('masks saved, pending and empty password values in the tool result', async () => {
+    const stored = await executePdfTool(withForm(), call('list_form_fields'))
+    expect(stored.output).toContain('pin (password, page 1) current value: (hidden)')
+    expect(stored.output).not.toContain('stored-example')
+    for (const value of ['pending-example', '']) {
+      const edits = new Map<string, FormValueInput>([['pin', { name: 'pin', kind: 'text', value }]])
+      expect((await executePdfTool(withForm({ formEdits: () => edits }), call('list_form_fields'))).output).toBe(stored.output)
+    }
   })
 
   it('checks new radio options against saved buttons, drafts, and earlier ops in the same group', async () => {

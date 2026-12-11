@@ -475,6 +475,44 @@ test('PDF assistant respects text field length before saving a batch',{skip:!nat
  assert.deepEqual(Buffer.from(await f.files.readFile(f.alice.token,file.fileId,file.revision)),original)
 })
 
+test('PDF assistant masks stored and pending password field values in its inventory',{skip:!nativePdfDirectory,timeout:90000},async t=>{
+ const {file,f,frame,page,assistant}=await openAssistantPdf(t,'en',source=>{
+  const form=source.getForm()
+  for(const [i,name] of ['Stored','Edited','Public'].entries()){
+   const field=form.createTextField(name)
+   if(name!=='Public')field.enablePassword()
+   field.setText(['stored-fixture-value','prior-fixture-value','Visible note'][i])
+   field.addToPage(source.getPage(0),{x:40,y:160-i*40,width:180,height:25})
+  }
+ })
+ const input=frame.locator('input[title="Edited"]')
+ await expect(input).toHaveAttribute('type','password')
+ await input.fill('draft-fixture-value')
+ const requests=[]
+ await page.route('**/api/v1/ai/turns',route=>{
+  requests.push(route.request().postDataJSON())
+  const response=requests.length===1?'event: tool_call\ndata: '+JSON.stringify({id:'inventory',name:'list_form_fields',input:{}})
+   :'event: delta\ndata: '+JSON.stringify({text:'Inventory checked'})
+  return route.fulfill({contentType:'text/event-stream',body:response+'\n\nevent: done\ndata: {}\n\n'})
+ })
+ await assistant.getByRole('textbox',{name:'Message'}).fill('List the form fields.')
+ await assistant.getByRole('button',{name:'Send',exact:true}).click()
+ await expect(assistant.getByText('Inventory checked',{exact:true})).toBeVisible()
+ const inventory=requests[1].request.messages.at(-1).results[0].output
+ for(const name of ['Stored','Edited'])assert.ok(inventory.includes(name+' (password, page 1) current value: (hidden)'))
+ assert.match(inventory,/Public .*current value: Visible note/)
+ assert.doesNotMatch(JSON.stringify(requests),/(stored|prior|draft)-fixture-value/)
+ await expect(input).toHaveValue('draft-fixture-value')
+ const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ assert.equal(await head(),file.revision)
+ await frame.getByRole('button',{name:'Save',exact:true}).click()
+ await expect.poll(head,{timeout:15000}).not.toBe(file.revision)
+ const saved=(await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,await head()))).getForm()
+ assert.ok(saved.getTextField('Edited').isPassword())
+ assert.equal(saved.getTextField('Edited').getText(),'draft-fixture-value')
+ assert.equal(saved.getTextField('Stored').getText(),'stored-fixture-value')
+})
+
 test('PDF assistant keeps an unsent draft awake when collapsed',{skip:!nativePdfDirectory,timeout:90000},async t=>{
  const {frame,assistant,page}=await openAssistantPdf(t,'en')
  const canSleep=()=>frame.locator('html').evaluate(()=>window.dyofficeEditorCanSleep?.()??true)

@@ -37,6 +37,7 @@ export interface FormField {
   kind: FormWidgetKind
   pageIndex: number
   value: string
+  password: boolean
   checked: boolean
   editableChoice?: boolean
   selectedValues?: string[]
@@ -219,6 +220,7 @@ export function fieldsFromWidgets(widgets: readonly FormWidget[]): Map<string, F
   for (const widget of widgets) {
     const existing = fields.get(widget.fieldName)
     if (existing) {
+      existing.password ||= widget.password
       existing.required ||= widget.required
       existing.readOnly &&= widget.readOnly
       if (
@@ -237,6 +239,7 @@ export function fieldsFromWidgets(widgets: readonly FormWidget[]): Map<string, F
       value: widget.value,
       checked: widget.checked,
       maxLen: widget.maxLen,
+      password: widget.password,
       selectedValues: widget.selectedValues,
       editableChoice: widget.editableChoice,
       choiceOptions: widget.kind === 'choice' ? widget.options : undefined,

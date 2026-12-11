@@ -3283,6 +3283,7 @@ export async function listFormFields(deps: Pick<PdfAiDeps, 'doc' | 'formEdits' |
   const fields = editableFields(deps, deps.pageOrder())
   const edits = deps.formEdits()
   const lines = [...fields].map(([name, f]) => {
+    if (f.password) return `${name} (password, page ${f.pageIndex + 1}) current value: (hidden)`
     const edit = edits.get(name)
     if (f.choiceOptions) {
       const options = f.choiceOptions.some(option => option.displayValue !== option.exportValue)
