@@ -199,12 +199,13 @@ const cases=[
  ['insert_blank_page',{after_page:1},[]],
  ['extract_pages',{pages:'2'},[]],
 ]
-async function openAssistantPdf(t,language='zh'){
+async function openAssistantPdf(t,language='zh',configureDocument){
  const origin='http://localhost:4290',f=await fileFixture(t,{origin,buildApp:false})
  await f.preferences.update(f.alice.token,{language,autoSave:false,showAssistant:true})
  const keyring={activeKeyId:'copies',keys:{copies:new Uint8Array(32).fill(37)}}
  const source=await PDFDocument.create()
  for(const width of [400,500,600])source.addPage([width,300]).drawText('Source '+width,{x:30,y:250})
+ configureDocument?.(source)
  const original=Buffer.from(await source.save()),{file}=await importFile(f,f.alice.token,original,'source.pdf')
  await createGlobalConfigService({transactions:f.transactions,keyring}).saveGlobalConfig(f.adminSigned.token,0,{upserts:[{id:'fixture',kind:'chat',providerId:'openai',label:'Fixture',model:'synthetic',baseUrl:'https://provider.example/v1/chat/completions',apiKey:'fixture-key',enabled:true}],defaults:{chat:'fixture'}})
  const app=await buildLocalApp({
@@ -231,6 +232,43 @@ async function openAssistantPdf(t,language='zh'){
  return {f,app,page,frame,assistant,original,file,origin}
 }
 
+
+test('PDF assistant reads and saves every selected form option',{skip:!nativePdfDirectory,timeout:90000},async t=>{
+ const {f,file,frame,page,assistant,original}=await openAssistantPdf(t,'en',source=>{
+  const regions=source.getForm().createOptionList('Regions')
+  regions.addOptions(['North, East','Central','South'])
+  regions.enableMultiselect()
+  regions.select(['North, East','South'])
+  regions.addToPage(source.getPage(0),{x:30,y:80,width:220,height:90})
+ })
+ const calls=[
+  ['list_form_fields',{}],
+  ['apply_ops',{ops:[{op:'setFormValue',value:{name:'Regions',values:['Central','South']}}]}],
+  ['list_form_fields',{}],
+ ]
+ const requests=[]
+ await page.route('**/api/v1/ai/turns',route=>{
+  const turn=requests.length
+  requests.push(route.request().postDataJSON())
+  const call=calls[turn]
+  const response=call?'event: tool_call\ndata: '+JSON.stringify({id:'call'+turn,name:call[0],input:call[1]})
+   :'event: delta\ndata: '+JSON.stringify({text:'Selections checked'})
+  return route.fulfill({contentType:'text/event-stream',body:response+'\n\nevent: done\ndata: {}\n\n'})
+ })
+ await assistant.getByRole('textbox',{name:'Message'}).fill('Select Central and South in Regions and verify the selection.')
+ await assistant.getByRole('button',{name:'Send',exact:true}).click()
+ await expect(assistant.getByText('Selections checked',{exact:true})).toBeVisible()
+ const lastToolResult=turn=>requests[turn].request.messages.at(-1).results[0]
+ assert.match(lastToolResult(1).output,/current values: \["North, East","South"\]/)
+ assert.match(lastToolResult(3).output,/current values: \["Central","South"\]/)
+ const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ assert.equal(await head(),file.revision)
+ await frame.getByRole('button',{name:'Save',exact:true}).click()
+ await expect.poll(head,{timeout:15000}).not.toBe(file.revision)
+ const saved=await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,await head()))
+ assert.deepEqual(saved.getForm().getOptionList('Regions').getSelected(),['Central','South'])
+ assert.deepEqual(Buffer.from(await f.files.readFile(f.alice.token,file.fileId,file.revision)),original)
+})
 
 test('PDF assistant keeps an unsent draft awake when collapsed',{skip:!nativePdfDirectory,timeout:90000},async t=>{
  const {frame,assistant,page}=await openAssistantPdf(t,'en')

@@ -128,9 +128,9 @@ export const OP_DOCS: Record<string, OpDoc> = {
 
   // ── form ──────────────────────────────────────────────────────────────
   setFormValue: {
-    sig: '{value:{name,kind:"text"|"checkbox"|"radio"|"choice",value?,checked?}} — field names from list_form_fields',
+    sig: '{value:{name,kind:"text"|"checkbox"|"radio"|"choice",value?,values?,checked?}} — field names from list_form_fields',
     aiSig:
-      '{value:{name,value?,checked?}} — field name from list_form_fields; checkboxes take checked, everything else value (radio/choice: an option exportValue)',
+      '{value:{name,value?,values?,checked?}} — field name from list_form_fields; pass checked for checkboxes, values (array of option export values, [] clears) for multi-select fields, otherwise value',
     group: 'form',
   },
   addFormField: {

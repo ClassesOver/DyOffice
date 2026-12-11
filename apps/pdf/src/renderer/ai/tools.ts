@@ -3270,22 +3270,9 @@ export async function deleteImageTool(
 }
 
 /** Whole-document form field inventory (radios aggregate exportValue lists by field name) */
-async function collectFields(
-  doc: PDFDocumentProxy,
-): Promise<Map<string, { kind: string; page: number; value: string; options: string[]; editableChoice?: boolean }>> {
+async function collectFields(doc: PDFDocumentProxy) {
   const catalog = await buildFormCatalog(doc)
-  const fields = new Map<string, { kind: string; page: number; value: string; options: string[]; editableChoice?: boolean }>()
-  for (const field of catalog.fields.values()) {
-    if (field.readOnly || field.kind === 'signature') continue
-    fields.set(field.name, {
-      kind: field.kind,
-      page: field.pageIndex + 1,
-      value: field.kind === 'checkbox' ? String(field.checked) : field.selectedValues?.join(', ') ?? field.value,
-      options: field.options,
-      editableChoice: field.editableChoice,
-    })
-  }
-  return fields
+  return new Map([...catalog.fields].filter(([, field]) => !field.readOnly && field.kind !== 'signature'))
 }
 
 export async function listFormFields(deps: Pick<PdfAiDeps, 'doc' | 'formEdits'>): Promise<ToolExecution> {
@@ -3295,13 +3282,13 @@ export async function listFormFields(deps: Pick<PdfAiDeps, 'doc' | 'formEdits'>)
   const edits = deps.formEdits()
   const lines = [...fields].map(([name, f]) => {
     const edit = edits.get(name)
-    const value = edit
-      ? edit.kind === 'checkbox'
-        ? String(!!edit.checked)
-        : (edit.values?.join(', ') ?? edit.value ?? '')
-      : f.value
+    if (f.selectedValues) {
+      const values = edit ? edit.values ?? (edit.value ? [edit.value] : []) : f.selectedValues
+      return `${name} (multi-select choice, page ${f.pageIndex + 1}) options: ${JSON.stringify(f.options)} current values: ${JSON.stringify(values)}`
+    }
+    const value = f.kind === 'checkbox' ? String(edit ? !!edit.checked : f.checked) : edit?.value ?? f.value
     const opts = f.options.length > 0 ? ` options[${f.options.join(', ')}]` : ''
-    return `${name} (${f.kind}, page ${f.page})${opts} current value: ${value || '(empty)'}`
+    return `${name} (${f.kind}, page ${f.pageIndex + 1})${opts} current value: ${value || '(empty)'}`
   })
   return {
     output: lines.join('\n') || 'The document has no form fields',
@@ -3415,7 +3402,19 @@ export async function applyOpsTool(
           bad(`No field named "${name}"; use list_form_fields to see the fields`)
           continue
         }
-        focusPage ??= field.page
+        focusPage ??= field.pageIndex + 1
+        if ('values' in v) {
+          const values = v.values
+          const options = new Set(field.options)
+          if (!field.selectedValues || 'value' in v || 'checked' in v || !Array.isArray(values) ||
+              !values.every((item): item is string => typeof item === 'string' && options.has(item)) ||
+              new Set(values).size !== values.length) {
+            bad(`"${name}" requires distinct multi-select option export values in value.values`)
+            continue
+          }
+          ops.push({ op: o.op, value: { name, kind: 'choice', values } })
+          break
+        }
         if (field.kind === 'checkbox') {
           if (typeof v.checked !== 'boolean') {
             bad(`"${name}" is a checkbox; pass value.checked`)
@@ -3423,6 +3422,10 @@ export async function applyOpsTool(
           }
           ops.push({ op: o.op, value: { name, kind: 'checkbox', checked: v.checked } })
           break
+        }
+        if (Array.isArray(v.value)) {
+          bad(`"${name}" requires value.values for an array of selections`)
+          continue
         }
         const value = String(v.value ?? '')
         if (field.kind !== 'text' && !field.editableChoice && value && !field.options.includes(value)) {

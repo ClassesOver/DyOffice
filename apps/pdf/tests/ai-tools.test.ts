@@ -1103,6 +1103,8 @@ describe('form tools', () => {
         fieldValue: 'M',
         options: [{ exportValue: 'S' }, { exportValue: 'M' }, { displayValue: 'Large' }],
       },
+      { subtype: 'Widget', fieldType: 'Ch', fieldName: 'regions', multiSelect: true, fieldValue: ['A, B'],
+        options: [{ exportValue: 'A, B' }, { exportValue: 'C' }] },
       { subtype: 'Widget', fieldType: 'Tx', fieldName: 'locked', readOnly: true },
       { subtype: 'Link' },
     ],
@@ -1116,6 +1118,7 @@ describe('form tools', () => {
     expect(result.output).toContain('agree (checkbox, page 1)')
     expect(result.output).toContain('options[red, blue]')
     expect(result.output).toContain('options[S, M, Large]')
+    expect(result.output).toContain('options: ["A, B","C"] current values: ["A, B"]')
     expect(result.output).not.toContain('locked')
   })
 
@@ -1130,6 +1133,21 @@ describe('form tools', () => {
     )
     expect(result.output).toContain('current value: Alice')
     expect(result.output).toContain('current value: true')
+  })
+
+  it('validates complete multi-select updates before applying a batch', async () => {
+    const deps = withForm()
+    const op = (name: string, values: unknown) => ({ op: 'setFormValue', value: { name, values } })
+    const run = (ops: unknown[]) => executePdfTool(deps, call('apply_ops', { ops }))
+    for (const invalid of [op('size', []), op('regions', ['bad']), op('regions', ['C', 'C']), op('regions', 'C'),
+      { op: 'setFormValue', value: { name: 'regions', value: ['C'] } }]) {
+      expect((await run([op('regions', ['C']), invalid])).isError).toBe(true)
+    }
+    expect(deps.applyOps).not.toHaveBeenCalled()
+    for (const values of [['C', 'A, B'], []]) {
+      expect((await run([op('regions', values)])).mutated).toBe(true)
+      expect(vi.mocked(deps.applyOps).mock.lastCall![0]).toEqual([{ op: 'setFormValue', value: { name: 'regions', kind: 'choice', values } }])
+    }
   })
 
   it('apply_ops fills the form kind from the catalog and validates options', async () => {
