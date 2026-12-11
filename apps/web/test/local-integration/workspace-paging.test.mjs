@@ -114,3 +114,40 @@ test('direct identity plan filters files before materialization and equal timest
  const foreign=(await importFile({files:filesService},signed.token,bytes,'foreign.docx')).file.fileId
  assert.deepEqual((await get(f,'?id='+foreign)).json(),{files:[],total:0,totalAll:0})
 })
+
+test('folder preview rejects a same-count replacement between real API pages', {timeout:150000}, async t=>{
+ const f=await fileFixture(t), token=f.alice.token
+ const ws=createWorkspaceService(f.transactions), bytes=await docxBytes()
+ const folder=await ws.createFolder(token,{name:'Paging fixture',parentId:null})
+ const ids=[]
+ for(let i=1;i<=102;i++){
+  const {file}=await importFile(f,token,bytes,`F${String(i).padStart(3,'0')}.docx`)
+  ids.push(file.fileId)
+  if(i<102)await ws.moveFile(token,file.fileId,{folderId:folder.id})
+ }
+ await f.ownerPool.query("update files f set updated_at=timestamp '2026-01-01' - q.i * interval '1 day' from unnest($1::uuid[]) with ordinality as q(id,i) where f.id=q.id",[ids])
+ let mutate=false
+ const pages=[]
+ const bridge=createLocalHomeBridge({async request(path){
+  const response=await f.app.inject({method:'GET',url:path,headers:{cookie:'__Host-dyoffice-session='+token}})
+  assert.equal(response.statusCode,200,response.body)
+  const json=response.json()
+  if(new URL(path,'http://local').pathname==='/api/v1/workspace/files'){
+   const offset=Number(new URL(path,'http://local').searchParams.get('offset'))
+   pages.push([offset,json.total,json.totalAll,json.files.length])
+   if(mutate && offset===0){
+    mutate=false
+    assert.deepEqual(json.files.map(x=>x.id),ids.slice(0,100))
+    await ws.moveFile(token,ids[0],{folderId:null})
+    await ws.moveFile(token,ids[101],{folderId:folder.id})
+   }
+  }
+  return json
+ },preferences:{getPreferences:async()=>({language:'en'})},open:async()=>{},browse:async()=>{},openTrash(){},changed(){},unsupported(){}})
+ const read=async()=>(await bridge.listFolder('/workspace/'+folder.id)).files.map(x=>x.path)
+ assert.deepEqual(await read(),ids.slice(0,101))
+ mutate=true
+ await assert.rejects(read(),/列表已变化/)
+ assert.deepEqual(await read(),ids.slice(1))
+ assert.deepEqual(pages,Array.from({length:3},()=>[[0,101,101,100],[100,101,101,1]]).flat())
+})

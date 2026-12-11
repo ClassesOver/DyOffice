@@ -1,3 +1,4 @@
+import {readFile} from 'node:fs/promises'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash,randomBytes,randomUUID} from 'node:crypto'
@@ -70,6 +71,13 @@ test('the Home data results menu lets a personal user manage saved data results'
  await actions.focus()
  await page.keyboard.press('Enter')
  await expect(row.getByRole('button',{name:'下载 JSON'})).toBeVisible()
+ const [download]=await Promise.all([page.waitForEvent('download'),row.getByRole('button',{name:'下载 JSON'}).click()])
+ assert.equal(await download.failure(),null)
+ assert.equal(download.suggestedFilename(),first.resultId+'.json')
+ const bytes=await readFile(await download.path())
+ const expected=await results.download(token,first.resultId)
+ assert.equal(bytes.toString('utf8'),JSON.stringify(JSON.parse(expected.bytes.toString('utf8'))))
+
  page.once('dialog',confirm=>confirm.accept())
  await dialog.getByRole('button',{name:'删除结果 旧报表',exact:true}).click()
  await expect(dialog.getByRole('status')).toContainText('释放了工作区存储空间')

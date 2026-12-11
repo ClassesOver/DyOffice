@@ -439,7 +439,7 @@ async function restore(){
   if(!restoreSession)entryRecovery.clear()
   const allowLast=canCheckpointWorkspace&&!restoringHash&&!entryUrl.search
   const snapshot=detached||!restoreSession?undefined:entryRecovery.read(allowLast)
-  const restored=await resolveEntrySnapshot(snapshot??{ids:[],active:'home'},parseEntryHash(restoringHash),async id=>resolvedDocument(capabilities,id,await bound.request(`/api/v1/files/${encodeURIComponent(id)}`)))
+  const restored=await resolveEntrySnapshot(snapshot??{ids:[],active:'home'},parseEntryHash(restoringHash),async id=>resolvedDocument(capabilities,id,await bound.request(`/api/v1/files/${encodeURIComponent(id)}`)),{retryUnavailableRoute:detached})
   const pinned=detached&&entryUrl.searchParams.get('pinned')==='1'?[restored.active]:restored.pinned
   documentTabs.restoreEntries(restored.entries,restored.active,pinned,restored.split)
   entryRecoveryNotice=restored.failed?'部分文档入口无法恢复，请从最近文件重新打开。未保存内容不会由入口恢复。':''
@@ -748,6 +748,7 @@ function Shell({recovery=false}:{recovery?:boolean}){
   const popup=window.open('about:blank','_blank','popup')
   if(!popup){notice('浏览器拦截了新窗口，请允许弹窗后重试。');return}
   movingDocuments.current.add(id)
+  const pinned=documentTabs.list().some(tab=>tab.id===id&&tab.pinned)
   let moved=false
   try{
    if(workspaceWindow)setWindowReturnTarget(popup,workspaceWindow)
@@ -756,7 +757,7 @@ function Shell({recovery=false}:{recovery?:boolean}){
    popup.document.body.textContent='请在原窗口完成文档保存。'
    const url=new URL('/',location.origin)
    url.searchParams.set('window','document')
-   if(documentTabs.list().some(tab=>tab.id===id&&tab.pinned))url.searchParams.set('pinned','1')
+   if(pinned)url.searchParams.set('pinned','1')
    url.hash=entryHash(id)
    moved=await documentTabs.close(id,{canDispose:()=>!popup.closed&&!recoveryBlocked.current,remember:false})
    if(!moved){popup.close();return}
@@ -765,7 +766,7 @@ function Shell({recovery=false}:{recovery?:boolean}){
   }catch(error){
    popup.close()
    if(moved&&!recoveryBlocked.current){
-    try{await open(id)}catch(cause){notice((cause as Error).message);return}
+    try{await open(id);if(pinned)documentTabs.setPinned(id,true)}catch(cause){notice((cause as Error).message);return}
    }
    notice((error as Error).message)
   }finally{

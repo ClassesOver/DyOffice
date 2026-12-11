@@ -1,7 +1,9 @@
+import {MAX_STITCHED_WORKSPACE_FOLDER_FILES} from '../../../../packages/web-contracts/src/workspace.ts'
 import type {HomeApi, RecentEntry, RecentQuery, MoveResult} from '../../../shell/src/shared/home-api'
 import type {WorkspaceFile, WorkspaceFileList, WorkspaceFileQuery, WorkspaceFolder, WorkspaceFolderList, WorkspaceStarredGroups, WorkspaceView} from '../../../../packages/web-contracts/src/workspace.ts'
 import type {createPreferencesClient, SettingsRequest} from '../../../../packages/browser-host/src/preferences.ts'
 import {notifyRevealWorkspaceFolder} from '../../../shell/src/renderer/src/file-events.ts'
+import {isWorkspaceFilePage} from './workspace-file-page.ts'
 import {createWebHomeBridge} from './web-home-bridge.ts'
 
 interface Dependencies {
@@ -41,20 +43,25 @@ export function createLocalHomeBridge(deps: Dependencies): HomeApi {
     if (query.ext === 'xlsx') params.set('family', 'spreadsheet')
     else if (query.ext !== undefined) params.set('ext', query.ext)
     const page = await deps.request<WorkspaceFileList>(`/api/v1/workspace/files?${params}`)
-    if (!page || !Array.isArray(page.files) || !Number.isSafeInteger(page.total) || page.total < 0 || !Number.isSafeInteger(page.totalAll) || page.totalAll < page.total || page.files.length > (query.limit ?? 50)) throw new Error('无法读取个人文件列表。')
+    if (!isWorkspaceFilePage(page, query.limit ?? 50)) throw new Error('无法读取个人文件列表。')
     return page
+  }
+  function appendFilePage(first: WorkspaceFileList, next: WorkspaceFileList, items: WorkspaceFile[], seen: Set<string>) {
+    if (next.total !== first.total || next.totalAll !== first.totalAll || !next.files.length || next.files.some(file => seen.has(file.id))) throw new Error('文件列表已变化，请刷新后重试。')
+    for (const file of next.files) {seen.add(file.id); items.push(file)}
   }
   // FolderListing has no paging contract. Fail visibly above a bounded size rather than silently omit files.
   async function files(view: WorkspaceView, folder?: string): Promise<WorkspaceFile[]> {
-    const result: WorkspaceFile[] = []
-    for (let offset = 0; offset < 10000;) {
-      const page = await queryFiles(view, {folderId: folder, limit: 100, offset})
-      if (page.total > 10000) throw new Error('目录文件过多，请使用分页文件列表或搜索。')
-      result.push(...page.files); offset += page.files.length
-      if (offset >= page.total) return result
-      if (!page.files.length) throw new Error('文件列表已变化，请刷新后重试。')
+    const first = await queryFiles(view, {folderId: folder, limit: 100, offset: 0})
+    if (first.total > MAX_STITCHED_WORKSPACE_FOLDER_FILES) throw new Error('目录文件过多，请使用分页文件列表或搜索。')
+    const result = [...first.files], seen = new Set(result.map(file => file.id))
+    while (result.length < first.total) {
+      if (!result.length || typeof first.listingRevision !== 'string' || !/^[a-f0-9]{64}$/.test(first.listingRevision)) throw new Error('文件列表已变化，请刷新后重试。')
+      const next = await queryFiles(view, {folderId: folder, limit: 100, offset: result.length})
+      if (next.listingRevision !== first.listingRevision) throw new Error('文件列表已变化，请刷新后重试。')
+      appendFilePage(first, next, result, seen)
     }
-    throw new Error('目录文件过多，请使用分页文件列表或搜索。')
+    return result
   }
   async function folders() { return (await deps.request<WorkspaceFolderList>('/api/v1/workspace/folders')).folders }
   async function fileEntries(items: WorkspaceFile[], knownFolders?: WorkspaceFolder[]): Promise<RecentEntry[]> {
@@ -63,16 +70,25 @@ export function createLocalHomeBridge(deps: Dependencies): HomeApi {
     const rootLabel = language === 'en' ? 'My files' : '个人文件'
     const unavailable = language === 'en' ? 'Location unavailable' : '位置不可用'
     const byId = new Map((items.some(file => file.folderId !== null) ? knownFolders ?? await folders() : []).map(folder => [folder.id, folder]))
-    function location(file: WorkspaceFile): string {
-      if (file.folderId === null) return rootLabel
+    const locations = new Map<string, string>()
+    function resolveLocation(folderId: string): string {
       const names: string[] = [], seen = new Set<string>()
-      let id: string | null = file.folderId
+      let id: string | null = folderId
       while (id !== null) {
         const folder = byId.get(id)
         if (!folder || seen.has(id)) return unavailable
         seen.add(id); names.unshift(folder.name); id = folder.parentId
       }
       return names.join(' / ') || unavailable
+    }
+    function location(file: WorkspaceFile): string {
+      const id = file.folderId
+      if (id === null) return rootLabel
+      const cached = locations.get(id)
+      if (cached !== undefined) return cached
+      const label = resolveLocation(id)
+      locations.set(id, label)
+      return label
     }
     return items.map(file => ({path: file.id, name: file.name, ext: file.format, mtimeMs: Date.parse(file.updatedAt), sizeBytes: file.size, starred: file.starred, ...(file.group ? {group:file.group} : {}), locationLabel: location(file)}))
   }
@@ -99,8 +115,7 @@ export function createLocalHomeBridge(deps: Dependencies): HomeApi {
     // Home refreshes the number of rows already loaded; the API caps each request at 100.
     while (items.length < limit && offset + items.length < page.total) {
       const next = await queryFiles(view, {...filters,offset: offset + items.length, limit: Math.min(limit - items.length, 100)})
-      if (next.total !== page.total || next.totalAll !== page.totalAll || !next.files.length || next.files.some(file => seen.has(file.id))) throw new Error('文件列表已变化，请刷新后重试。')
-      for (const file of next.files) {seen.add(file.id); items.push(file)}
+      appendFilePage(page, next, items, seen)
     }
     return {entries: await fileEntries(items), total: page.total, totalAll: page.totalAll}
   }
@@ -288,7 +303,8 @@ export function createLocalHomeBridge(deps: Dependencies): HomeApi {
     listFolder: async (dir: string) => {
       const all = await folders(), mapping = paths(all), id = folderId(dir)
       if (id && mapping.get(id) !== dir) return {dir, folders: [], files: [], missing: true}
-      return {dir, folders: all.filter(folder => folder.parentId === id).map(folder => ({path: mapping.get(folder.id)!, name: folder.name, mtimeMs: Date.parse(folder.updatedAt), hasSubfolders: all.some(child => child.parentId === folder.id)})), files: await fileEntries(await files('all', id ?? 'root'), all)}
+      const parentIds = new Set(all.map(folder => folder.parentId))
+      return {dir, folders: all.filter(folder => folder.parentId === id).map(folder => ({path: mapping.get(folder.id)!, name: folder.name, mtimeMs: Date.parse(folder.updatedAt), hasSubfolders: parentIds.has(folder.id)})), files: await fileEntries(await files('all', id ?? 'root'), all)}
     },
     createFolder: (parent: string, name: string) => once(JSON.stringify(['folder-create', parent, name]), async () => {
       const folder = await deps.request<WorkspaceFolder>('/api/v1/workspace/folders', 'POST', {name, parentId: folderId(parent)})

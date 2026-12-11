@@ -51,3 +51,20 @@ test('native CSV export reports a safe filename and propagates failed downloads'
  const failed=createWebWorkbookDocumentApi({async createDocument(){throw Error('not used')}},async()=>{throw Error('download failed')},{confirmCsvExport:()=>true})
  await assert.rejects(()=>failed.exportCsv({fileName:'Sales.csv',content:'42',hasFormulas:false}),/download failed/)
 })
+
+test('CSV download releases the temporary link and URL when clicking fails',()=>{
+ const failure=new Error('download failed'),scheduled=[],revoked=[]
+ let attached=false
+ const anchor={click(){throw failure},remove(){attached=false}}
+ const platform={
+  document:{createElement(){return anchor},body:{append(value){assert.equal(value,anchor);attached=true}}},
+  url:{createObjectURL(){return 'blob:failed-csv'},revokeObjectURL(url){revoked.push(url)}},
+  schedule(callback){scheduled.push(callback)},
+ }
+ assert.throws(()=>downloadWebCsv({type:'csv',title:'Sales',content:'Total\n42'},platform),error=>error===failure)
+ assert.equal(attached,false)
+ assert.equal(scheduled.length,1)
+ assert.deepEqual(revoked,[])
+ scheduled[0]()
+ assert.deepEqual(revoked,['blob:failed-csv'])
+})

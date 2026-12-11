@@ -735,6 +735,8 @@ test('Web Word merges CSV and XLSX recipients into workspace and downloadable DO
   await panel.getByRole('button',{name:'Close',exact:true}).click()
   const confirm=page.getByRole('button',{name:'Confirm mail merge save',exact:true})
   await confirm.click()
+  // The recoverable receipt can clear before the remaining copies finish.
+  await expect(page.getByText('Saved 2 merged documents.',{exact:true})).toBeVisible({timeout:20000})
   await expect(confirm).toHaveCount(0,{timeout:20000})
   assert.deepEqual((await listCopies()).map(item=>item.name).sort(),['Lee-2.docx','Lee.docx'])
   assert.equal(finishes.length,3)
@@ -1836,4 +1838,62 @@ test('Ctrl+S names an untitled Word document from its first paragraph', {timeout
  await expect.poll(async()=>(await f.files.openFile(f.alice.token,file.fileId)).name,{timeout:10000}).toBe('Quarterly review.docx')
  await expect(page.locator('.qa-btn.qa-name-with-ai')).toHaveCount(0)
  assert.equal(await page.evaluate(()=>window.dyofficeEditorDispose()),true)
+})
+
+test('Word recovers editing after an initial competing lease is released', {timeout:60000}, async t => {
+  const f=await fixture(t)
+  const {createLeaseService}=await import('../../server/src/modules/leases/service.ts')
+  const leases=createLeaseService({transactions:f.transactions})
+  const {fileId,revision}=f.opened.file
+  const editorId=crypto.randomUUID()
+  const {leaseEpoch}=await leases.acquireLease(f.alice.token,fileId,{editorId})
+  const calls=[]
+  f.page.on('request',request=>{
+    if(request.url().includes(`/files/${fileId}/lease`))calls.push([request.method(),new URL(request.url()).pathname])
+  })
+  await f.page.addInitScript(fileId=>{
+    const fetchOriginal=window.fetch
+    window.fetch=function(input,init){
+      const action=document.querySelector('[data-takeover-blockers]')
+      const path=new URL(typeof input==='string'?input:input.url,location.href).pathname
+      if(!window.wordRecoveryInputProbe&&(init?.method??'GET')==='GET'&&path===`/api/v1/files/${fileId}/lease`&&action){
+        const enabled=!action.disabled
+        action.click()
+        window.wordRecoveryInputProbe={enabled,inert:document.querySelector('#root')?.inert}
+      }
+      return fetchOriginal.call(this,input,init)
+    }
+  },fileId)
+  const held=Promise.withResolvers(),resume=Promise.withResolvers()
+  let parked=false
+  await f.page.route(`**/api/v1/files/${fileId}/lease`,async route=>{
+    if(route.request().method()==='GET'&&!parked){
+      parked=true
+      held.resolve()
+      await resume.promise
+    }
+    await route.continue()
+  })
+  try{
+    await f.page.goto(`${f.origin}/native-docx/?fileId=${fileId}`)
+    await expect(f.page.getByText('Read only: another editor holds this document.',{exact:true})).toBeVisible({timeout:15000})
+    await held.promise
+    // A click while the auto-check is pending must neither take over nor
+    // leave an inert editor surface once the old owner has released the lock.
+    await expect.poll(()=>f.page.evaluate(()=>window.wordRecoveryInputProbe??null)).toMatchObject({inert:false})
+    assert.equal((await leases.getLease(f.alice.token,fileId)).editorId,editorId)
+    await leases.releaseLease(f.alice.token,fileId,{editorId,leaseEpoch})
+  }finally{resume.resolve()}
+  const editable=f.page.locator('.tiptap.doc-page[contenteditable="true"]').first()
+  await expect(editable).toBeVisible({timeout:12000})
+  await expect.poll(()=>editable.evaluate(el=>el.closest('[inert]')===null)).toBe(true)
+  await editable.click({timeout:5000})
+  await f.page.keyboard.insertText('Recovered editing input')
+  await expect(editable).toContainText('Recovered editing input')
+  const active=await leases.getLease(f.alice.token,fileId)
+  assert.equal(active.active,true)
+  assert.notEqual(active.editorId,editorId)
+  assert.equal(calls.some(([,path])=>path.endsWith('/takeover')),false)
+  assert.equal((await f.files.openFile(f.alice.token,fileId)).file.revision,revision)
+  assert.deepEqual(await f.files.readFile(f.alice.token,fileId,revision),f.original)
 })

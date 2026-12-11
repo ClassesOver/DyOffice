@@ -4,6 +4,7 @@ import type {SettingsRequest} from '../../../../packages/browser-host/src/prefer
 import type {WorkspaceFile,WorkspaceFileList} from '../../../../packages/web-contracts/src/workspace'
 import './workspace-trash.css'
 import {ManagementList} from './ManagementList'
+import {isWorkspaceFilePage} from './workspace-file-page'
 import {SettingsListPager} from './SettingsListPager'
 const pageSize=10
 const sizeLabel=(size:number)=>size<1024?`${size} B`:size<1024*1024?`${(size/1024).toFixed(1)} KB`:`${(size/1024/1024).toFixed(1)} MB`
@@ -18,7 +19,7 @@ export function WorkspaceTrash({request,onClose,onChanged,presentation='dialog',
  useEffect(()=>{onCloseGuardChange?.(busy||uncertain?canClose:null);return()=>onCloseGuardChange?.(null)},[onCloseGuardChange,busy,uncertain])
  async function readPage(nextPage:number):Promise<WorkspaceFileList&{page:number}>{
   const result=await request<WorkspaceFileList>(`/api/v1/workspace/files?view=trash&limit=${pageSize}&offset=${(nextPage-1)*pageSize}`)
-  if(!result||!Array.isArray(result.files)||!Number.isSafeInteger(result.total)||result.total<0)throw Error('回收站响应无效。')
+  if(!isWorkspaceFilePage(result,pageSize))throw Error('回收站响应无效。')
   if(!result.files.length&&result.total>0){if(nextPage>1)return readPage(nextPage>Math.ceil(result.total/pageSize)?Math.ceil(result.total/pageSize):1);throw Error('回收站列表已变化，请重新加载核对。')}
   return {...result,page:result.total===0?1:nextPage}
  }
@@ -73,7 +74,8 @@ export function WorkspaceTrash({request,onClose,onChanged,presentation='dialog',
      :targets.length>1
       ?`已永久删除 ${removed.size} 个文件。${deferred?`其中 ${deferred} 个文件的存储空间正在后台回收。`:''}`
       :deferred?`「${name}」已不可恢复，存储空间正在后台回收。`:`已永久删除「${name}」。`)
-    if(!unknown&&remaining>0){
+    // The cached count can be stale even when the local list is empty.
+    if(!unknown){
      try{
       const refreshed=await readPage(nextPage)
       if(mounted.current){

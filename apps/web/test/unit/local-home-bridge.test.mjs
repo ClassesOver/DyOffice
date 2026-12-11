@@ -401,3 +401,57 @@ test('位置父读取失败后可原位重试，未取消操作仍会报告失�
  }))
  try{await assert.rejects(bridge.revealPath(item.id),/parent unavailable/);assert.deepEqual(events,[]);await bridge.revealPath(item.id);assert.deepEqual(events,[{dir:'/workspace',fileId:item.id}])}finally{stop()}
 })
+
+for(const drift of ['none','overlap','total','totalAll','empty','revision','missing revision'])test(`folder preview handles ${drift} across the API page boundary`,async()=>{
+ const files=Array.from({length:101},(_,i)=>({...item,id:`folder-file-${i}`,folderId:'project'}))
+ const reads=[]
+ const bridge=createLocalHomeBridge(deps(async path=>{
+  const url=new URL(path,'http://local')
+  if(url.pathname.endsWith('/folders'))return {folders:[{id:'project',parentId:null,name:'Project'}]}
+  assert.equal(url.searchParams.get('folderId'),'project')
+  assert.equal(url.searchParams.get('limit'),'100')
+  const offset=Number(url.searchParams.get('offset'))
+  reads.push(offset)
+  if(!offset)return {files:files.slice(0,100),total:101,totalAll:101,listingRevision:'a'.repeat(64)}
+  return {files:drift==='overlap'?[files[99]]:drift==='empty'?[]:files.slice(100),total:drift==='total'?100:101,totalAll:drift==='totalAll'?102:101,listingRevision:drift==='missing revision'?undefined:(drift==='revision'?'b':'a').repeat(64)}
+ }))
+ if(drift==='none')assert.deepEqual((await bridge.listFolder('/workspace/project')).files.map(file=>file.path),files.map(file=>file.id))
+ else await assert.rejects(bridge.listFolder('/workspace/project'),/列表已变化/)
+ assert.deepEqual(reads,[0,100])
+})
+
+test('wide folder previews reuse the parent index and reflect moved children on the next listing',async()=>{
+ const width=1000,ids=Array.from({length:width},(_,i)=>`folder-${i}`)
+ const rows=ids.map(id=>({id,name:id,parentId:null,updatedAt:'2026-01-01'}))
+ rows.push(...ids.filter((_,i)=>i%3===0).map(id=>({id:id+'-child',name:'child',parentId:id,updatedAt:'2026-01-01'})))
+ let parentReads=0
+ const children=rows.map(row=>({...row,get parentId(){parentReads++;return row.parentId}}))
+ const bridge=createLocalHomeBridge(deps(async path=>path.endsWith('/folders')?{folders:children}:{files:[],total:0,totalAll:0}))
+ const listing=await bridge.listFolder('/workspace')
+ assert.deepEqual(listing.folders.map(f=>f.path),ids.map(id=>'/workspace/'+id))
+ assert.deepEqual(listing.folders.map(f=>f.hasSubfolders),ids.map((_,i)=>i%3===0))
+ assert.ok(parentReads<10*rows.length,`folder preview read ${parentReads} parent IDs for ${rows.length} folders`)
+ rows.find(row=>row.id==='folder-0-child').parentId='folder-1'
+ const updated=await bridge.listFolder('/workspace')
+ assert.deepEqual(updated.folders.slice(0,3).map(f=>f.hasSubfolders),[false,true,false])
+ assert.equal((await bridge.listFolder('/workspace/folder-1')).folders[0].path,'/workspace/folder-1/folder-0-child')
+})
+
+test('Home resolves a shared file location once per list response without retaining stale labels',async()=>{
+ let reads=0, language='zh'
+ const child={id:'reports',name:'Reports',get parentId(){reads++;return 'team'}}
+ const team={id:'team',name:'Team',get parentId(){reads++;return null}}
+ const loop={id:'loop',name:'Loop',parentId:'loop'}
+ let folders=[team,child,loop]
+ const files=Array.from({length:20},(_,i)=>({...item,id:'location-file-'+i,
+  folderId:i<16?'reports':i===16?null:i===17?'missing':'loop'}))
+ const bridge=createLocalHomeBridge({...deps(async path=>path.endsWith('/folders')?{folders}:{files,total:20,totalAll:20}),
+  preferences:{getPreferences:async()=>({language})}})
+ const labels=async view=>(await bridge[view]({limit:20})).entries.map(file=>file.locationLabel)
+ assert.deepEqual(await labels('recents'),[...Array(16).fill('Team / Reports'),'个人文件',...Array(3).fill('位置不可用')])
+ assert.equal(reads,2)
+ folders=[team,{...child,parentId:null,name:'Renamed'},loop]
+ language='en';reads=0
+ assert.deepEqual(await labels('starred'),[...Array(16).fill('Renamed'),'My files',...Array(3).fill('Location unavailable')])
+ assert.equal(reads,0)
+})

@@ -1,3 +1,4 @@
+import {withAssistantErrorCode} from '../../../../../../packages/web-contracts/src/assistant-errors.ts'
 import type { PrincipalTransactions } from '../../db/context.ts'
 import { authError } from '../auth/sessions.ts'
 import { uuidSchema } from './http-schema.ts'
@@ -66,7 +67,7 @@ export function syncFileAssistantChat(tx:PrincipalTransactions,token:string,file
         if(previous){
           await c.query('UPDATE file_assistant_messages SET body=$6,state=$7,seq=$8,changed=$9 WHERE '+own+' AND turn_id=$4 AND role=$5',[...args,m.text,m.state,m.seq,++high])
         }else{
-          if(++count>2048)throw authError(413)
+          if(++count>2048)throw withAssistantErrorCode(authError(413),'FILE_ASSISTANT_HISTORY_FULL')
           await c.query('INSERT INTO file_assistant_messages(deployment_id,owner_id,file_id,turn_id,role,body,state,seq,position,changed,sender,attachments,thread) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12)',[...args,m.text,m.state,m.seq,++high,m.sender??null,JSON.stringify(m.attachments??[]),writeThread])
         }
       }
