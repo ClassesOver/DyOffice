@@ -502,7 +502,7 @@ export function PrintDialog({
               >
                 ‹
               </button>
-              <span>
+              <span aria-live="polite" aria-atomic="true">
                 {pageCount > 0
                   ? t('dlgPrintPageOf', { page: current, total: pageCount })
                   : error
@@ -526,7 +526,25 @@ export function PrintDialog({
                 {fit ? t('dlgPrintZoomActual') : t('dlgPrintZoomFit')}
               </button>
             </div>
-            <div className="print-preview-pane" ref={paneRef}>
+            <div
+              className="print-preview-pane"
+              ref={paneRef}
+              role="region"
+              aria-label={t('dlgPrintTitle')}
+              aria-keyshortcuts="PageDown PageUp Home End"
+              tabIndex={0}
+              onKeyDown={event => {
+                if (!pageCount || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+                switch (event.key) {
+                  case 'PageDown': setPage(Math.min(current + 1, pageCount)); break
+                  case 'PageUp': setPage(Math.max(current - 1, 1)); break
+                  case 'Home': setPage(1); break
+                  case 'End': setPage(pageCount); break
+                  default: return
+                }
+                event.preventDefault()
+              }}
+            >
               {assembled && (
                 <div
                   className="print-preview-page"
@@ -537,6 +555,7 @@ export function PrintDialog({
                 >
                   <iframe
                     ref={frameRef}
+                    tabIndex={-1}
                     title={t('dlgPrintTitle')}
                     sandbox="allow-same-origin"
                     srcDoc={assembled.html}

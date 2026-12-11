@@ -66,6 +66,8 @@ Word 的自定义打印范围输入“２－３”后，Chromium 导出的 PDF �
 
 Excel 的起止页输入支持全角数字。范围模式下清空页码、输入零、小数或超出预览页数的值时，打印和 PDF 导出均不可用。方向键可逐页调整端点。本轮 Chromium 使用 esbuild 打包的 Web 编辑器，输入全角起止页后，从浏览器打印内容生成的单页 PDF 中可提取第 120 行的标记和计算值。[打印对话框回归](../../../apps/sheets/tests/print-dialog.test.ts) [工作簿选页与 PDF 回归](../../../apps/web/test/native-sheets/entry.test.mjs)
 
+Excel 打印预览支持用 Tab 聚焦预览区，用 Page Up、Page Down、Home 和 End 翻页，用 Escape 关闭。Chromium 同时核对预览页码、显示的纸张、起止页输入框对方向键的响应，以及单页 PDF 中的工作表内容。浏览器测试使用 esbuild 构建的编辑器。[键盘翻页与导出回归](../../../apps/web/test/native-sheets/entry.test.mjs)
+
 ### PowerPoint 自定义放映的页序
 
 在自定义放映的顺序列表中，用户可重复添加同一页，移动或移除其中一次出现。Chromium 从两页文稿编排“第一页、第二页、第一页”，保存重开后逐次播放，再从放映缩略图跳回第一页的首次出现。[浏览器回归](../../../apps/web/test/native-slides/image-export.test.mjs)
