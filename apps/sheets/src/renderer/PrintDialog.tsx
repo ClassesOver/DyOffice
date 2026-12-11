@@ -10,6 +10,33 @@ import { useModalDialog } from './modal-dialog'
 import { type PrintJob, type PrintPreviewHost, type PrintRange } from './page-layout-actions'
 import { assemblePrintHtml, type PaperGeometry } from './print-html'
 
+function pageNumber(text: string): number {
+  const digits = text.trim().replace(/[０-９]/g, digit => digit.normalize('NFKC'))
+  return /^\d+$/.test(digits) ? Number(digits) : NaN
+}
+
+function PageNumberInput({ label, value, max, disabled, onChange }: {
+  label: string
+  value: string
+  max: number
+  disabled: boolean
+  onChange: (text: string) => void
+}) {
+  const number = pageNumber(value)
+  return (
+    <input type="text" inputMode="numeric" role="spinbutton" aria-label={label}
+      aria-valuemin={1} aria-valuemax={max} aria-valuenow={Number.isFinite(number) ? number : undefined}
+      value={value} disabled={disabled} onChange={event => onChange(event.target.value)}
+      onKeyDown={event => {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+        event.preventDefault()
+        const next = Number.isFinite(number) ? number + (event.key === 'ArrowUp' ? 1 : -1) : 1
+        onChange(String(Math.max(1, Math.min(max, next))))
+      }}
+    />
+  )
+}
+
 type MarginsPreset = 'normal' | 'wide' | 'narrow' | 'custom'
 type Scaling = 'none' | 'sheet' | 'columns' | 'rows' | 'fit-file' | 'custom'
 
@@ -114,8 +141,8 @@ export function PrintDialog({
   const [copies, setCopies] = useState(1)
   const [collate, setCollate] = useState(true)
   const [pagesMode, setPagesMode] = useState<'all' | 'range'>('all')
-  const [from, setFrom] = useState(1)
-  const [to, setTo] = useState(1)
+  const [fromText, setFrom] = useState('1')
+  const [toText, setTo] = useState('1')
   const [pdfName, setPdfName] = useState<string>()
   const request = useMemo(() => ({ host, range, settings, revision }), [host, range, settings, revision])
   const [preview, setPreview] = useState<{ request: typeof request; job: PrintJob } | null>(null)
@@ -154,7 +181,7 @@ export function PrintDialog({
           if (!alive) return
           setPreview({ request, job: built })
           setPage((current) => Math.min(Math.max(current, 1), built.pageCount))
-          setTo((current) => (current > built.pageCount ? built.pageCount : current))
+          setTo((current) => (pageNumber(current) > built.pageCount ? String(built.pageCount) : current))
         })
         .catch((reason: unknown) => {
           if (!alive) return
@@ -237,6 +264,8 @@ export function PrintDialog({
     )
   }
 
+  const from = pageNumber(fromText)
+  const to = pageNumber(toText)
   const pages = pagesMode === 'all' ? null : { from, to }
   const rangeInvalid =
     pagesMode === 'range' &&
@@ -330,24 +359,10 @@ export function PrintDialog({
                   <option value="all">{t('dlgPrintAllPages')}</option>
                   <option value="range">{t('dlgPrintPageRange')}</option>
                 </select>
-                <input
-                  type="number"
-                  min={1}
-                  max={Math.max(pageCount, 1)}
-                  value={from}
-                  disabled={pagesMode === 'all'}
-                  aria-label={t('dlgPrintPagesFrom')}
-                  onChange={(event) => setFrom(Number(event.target.value) || 1)}
-                />
-                <input
-                  type="number"
-                  min={1}
-                  max={Math.max(pageCount, 1)}
-                  value={to}
-                  disabled={pagesMode === 'all'}
-                  aria-label={t('dlgPrintPagesTo')}
-                  onChange={(event) => setTo(Number(event.target.value) || 1)}
-                />
+                <PageNumberInput label={t('dlgPrintPagesFrom')} value={fromText} onChange={setFrom}
+                  max={Math.max(pageCount, 1)} disabled={pagesMode === 'all'} />
+                <PageNumberInput label={t('dlgPrintPagesTo')} value={toText} onChange={setTo}
+                  max={Math.max(pageCount, 1)} disabled={pagesMode === 'all'} />
               </span>
             </label>
             {host.browserPrintDialog && (

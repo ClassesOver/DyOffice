@@ -74,10 +74,17 @@ it('waits for the selected print scope before allowing a page range to be sent',
     select(container.querySelector('.print-pages-row select')!, 'range')
     const [from, to] = container.querySelectorAll<HTMLInputElement>('.print-pages-row input')
     type(to!, '2')
-    type(from!, '1.5')
-    expect(print.disabled).toBe(true)
-    type(from!, '2')
+    for (const invalid of ['', '０', '1.5', '2e0', '３', '①']) {
+      type(from!, invalid)
+      expect(print.disabled).toBe(true)
+    }
+    type(from!, '２')
+    type(to!, '２')
     expect(print.disabled).toBe(false)
+    act(() => from!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    expect(from!.value).toBe('1')
+    act(() => from!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })))
+    expect(from!.value).toBe('2')
     await act(async () => print.click())
     expect(host.print).toHaveBeenCalledExactlyOnceWith(newJob, expect.objectContaining({
       pages: { from: 2, to: 2 },
