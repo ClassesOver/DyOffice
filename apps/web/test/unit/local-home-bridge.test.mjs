@@ -402,7 +402,7 @@ test('位置父读取失败后可原位重试，未取消操作仍会报告失�
  try{await assert.rejects(bridge.revealPath(item.id),/parent unavailable/);assert.deepEqual(events,[]);await bridge.revealPath(item.id);assert.deepEqual(events,[{dir:'/workspace',fileId:item.id}])}finally{stop()}
 })
 
-for(const drift of ['none','overlap','total','totalAll','empty'])test(`folder preview handles ${drift} across the API page boundary`,async()=>{
+for(const drift of ['none','overlap','total','totalAll','empty','revision','missing revision'])test(`folder preview handles ${drift} across the API page boundary`,async()=>{
  const files=Array.from({length:101},(_,i)=>({...item,id:`folder-file-${i}`,folderId:'project'}))
  const reads=[]
  const bridge=createLocalHomeBridge(deps(async path=>{
@@ -412,8 +412,8 @@ for(const drift of ['none','overlap','total','totalAll','empty'])test(`folder pr
   assert.equal(url.searchParams.get('limit'),'100')
   const offset=Number(url.searchParams.get('offset'))
   reads.push(offset)
-  if(!offset)return {files:files.slice(0,100),total:101,totalAll:101}
-  return {files:drift==='overlap'?[files[99]]:drift==='empty'?[]:files.slice(100),total:drift==='total'?100:101,totalAll:drift==='totalAll'?102:101}
+  if(!offset)return {files:files.slice(0,100),total:101,totalAll:101,listingRevision:'a'.repeat(64)}
+  return {files:drift==='overlap'?[files[99]]:drift==='empty'?[]:files.slice(100),total:drift==='total'?100:101,totalAll:drift==='totalAll'?102:101,listingRevision:drift==='missing revision'?undefined:(drift==='revision'?'b':'a').repeat(64)}
  }))
  if(drift==='none')assert.deepEqual((await bridge.listFolder('/workspace/project')).files.map(file=>file.path),files.map(file=>file.id))
  else await assert.rejects(bridge.listFolder('/workspace/project'),/列表已变化/)

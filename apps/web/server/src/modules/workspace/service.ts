@@ -1,3 +1,4 @@
+import { MAX_STITCHED_WORKSPACE_FOLDER_FILES } from '../../../../../../packages/web-contracts/src/workspace.ts'
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import type { BusinessPrincipal, PrincipalTransactions } from '../../db/context.ts'
@@ -73,7 +74,7 @@ export function createWorkspaceService(transactions: PrincipalTransactions) {
         if (folderId !== null) await requireFolder(connection, principal, folderId)
         const order = input.sort === 'modified-asc' ? 'updated_at ASC,id' : input.sort === 'modified-desc' ? 'updated_at DESC,id' : view === 'recent' ? 'last_opened_at DESC,id' : 'updated_at DESC,id'
         // Count and page share one MVCC snapshot, including an empty final page.
-        const result = (await connection.query<{ total: string; total_all: string; files: FileRow[] }>(`
+        const result = (await connection.query<{ total: string; total_all: string; files: FileRow[]; listing_revision: string | null }>(`
           WITH scoped AS MATERIALIZED (
             SELECT f.id,f.name,f.format,r.size,f.updated_at,
               COALESCE(s.starred,false) AS starred,s.starred_group,s.folder_id,s.last_opened_at
@@ -90,11 +91,15 @@ export function createWorkspaceService(transactions: PrincipalTransactions) {
           ), matching AS MATERIALIZED (
             SELECT * FROM scoped WHERE ($8::text[] IS NULL OR format=ANY($8::text[]))
               AND ($9::text IS NULL OR strpos(lower(name),lower($9)) > 0)
-          )
-          SELECT (SELECT count(*) FROM scoped) AS total_all,(SELECT count(*) FROM matching) AS total,COALESCE(json_agg(page),'[]'::json) AS files
-          FROM (SELECT * FROM matching ORDER BY ${order} LIMIT $6 OFFSET $7) page
+          ), counts AS (SELECT (SELECT count(*) FROM scoped) AS total_all, count(*) AS total FROM matching)
+          SELECT total_all, total,
+            (SELECT COALESCE(json_agg(page),'[]'::json) FROM (SELECT * FROM matching ORDER BY ${order} LIMIT $6 OFFSET $7) page) AS files,
+            CASE WHEN $4::boolean AND $3='all' AND $6 > 0 AND total BETWEEN 101 AND ${MAX_STITCHED_WORKSPACE_FOLDER_FILES}
+              THEN (SELECT encode(sha256(convert_to(string_agg(id::text, ',' ORDER BY ${order}), 'UTF8')), 'hex') FROM matching)
+            END AS listing_revision
+          FROM counts
         `, [...scope(principal),view,filtered,folderId,limit,offset,formats,input.q ?? null,selectedId,group])).rows[0]
-        return { files: result.files.map(row=>fileDto(row,view==='starred')), total: Number(result.total), totalAll: Number(result.total_all) }
+        return { files: result.files.map(row=>fileDto(row,view==='starred')), total: Number(result.total), totalAll: Number(result.total_all), ...(result.listing_revision ? { listingRevision: result.listing_revision } : {}) }
       })
     },
     listFolders: (token: string): Promise<WorkspaceFolderList> => access(token, 'workspace:read', async (connection, principal) => {

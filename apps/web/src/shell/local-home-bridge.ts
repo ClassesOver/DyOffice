@@ -1,3 +1,4 @@
+import {MAX_STITCHED_WORKSPACE_FOLDER_FILES} from '../../../../packages/web-contracts/src/workspace.ts'
 import type {HomeApi, RecentEntry, RecentQuery, MoveResult} from '../../../shell/src/shared/home-api'
 import type {WorkspaceFile, WorkspaceFileList, WorkspaceFileQuery, WorkspaceFolder, WorkspaceFolderList, WorkspaceStarredGroups, WorkspaceView} from '../../../../packages/web-contracts/src/workspace.ts'
 import type {createPreferencesClient, SettingsRequest} from '../../../../packages/browser-host/src/preferences.ts'
@@ -52,11 +53,12 @@ export function createLocalHomeBridge(deps: Dependencies): HomeApi {
   // FolderListing has no paging contract. Fail visibly above a bounded size rather than silently omit files.
   async function files(view: WorkspaceView, folder?: string): Promise<WorkspaceFile[]> {
     const first = await queryFiles(view, {folderId: folder, limit: 100, offset: 0})
-    if (first.total > 10000) throw new Error('目录文件过多，请使用分页文件列表或搜索。')
+    if (first.total > MAX_STITCHED_WORKSPACE_FOLDER_FILES) throw new Error('目录文件过多，请使用分页文件列表或搜索。')
     const result = [...first.files], seen = new Set(result.map(file => file.id))
     while (result.length < first.total) {
-      if (!result.length) throw new Error('文件列表已变化，请刷新后重试。')
+      if (!result.length || typeof first.listingRevision !== 'string' || !/^[a-f0-9]{64}$/.test(first.listingRevision)) throw new Error('文件列表已变化，请刷新后重试。')
       const next = await queryFiles(view, {folderId: folder, limit: 100, offset: result.length})
+      if (next.listingRevision !== first.listingRevision) throw new Error('文件列表已变化，请刷新后重试。')
       appendFilePage(first, next, result, seen)
     }
     return result
