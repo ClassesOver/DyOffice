@@ -17,7 +17,7 @@ it('waits for the selected print scope before allowing a page range to be sent',
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
-  const oldJob: PrintJob = { documents: [], fileName: 'active.pdf', pageCount: 2 }
+  const oldJob: PrintJob = { documents: [], fileName: 'active.pdf', pageCount: 4 }
   const newJob: PrintJob = { documents: [], fileName: 'selection.pdf', pageCount: 2 }
   let finishBuild!: (job: PrintJob) => void
   const pendingBuild = new Promise<PrintJob>((resolve) => { finishBuild = resolve })
@@ -59,6 +59,14 @@ it('waits for the selected print scope before allowing a page range to be sent',
     const print = container.querySelector<HTMLButtonElement>('.primary-action')!
     expect(print.disabled).toBe(false)
 
+    const pane = container.querySelector<HTMLElement>('.print-preview-pane')!
+    const nextPage = container.querySelectorAll<HTMLButtonElement>('.print-preview-bar button')[1]!
+    const pressPreview = (key: string, ctrlKey = false) => {
+      act(() => pane.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true })))
+    }
+    pressPreview('End')
+    expect(nextPage.disabled).toBe(true)
+
     const scope = container.querySelector('option[value="selection"]')!.parentElement as HTMLSelectElement
     select(scope, 'selection')
     expect(print.disabled).toBe(true)
@@ -68,8 +76,14 @@ it('waits for the selected print scope before allowing a page range to be sent',
     await act(async () => vi.advanceTimersByTimeAsync(120))
     expect(host.buildJob).toHaveBeenLastCalledWith('selection', expect.any(Object))
     expect(print.disabled).toBe(true)
+    pressPreview('Home')
     await act(async () => finishBuild(newJob))
     expect(print.disabled).toBe(false)
+    expect(nextPage.disabled).toBe(true)
+    pressPreview('Home', true)
+    expect(nextPage.disabled).toBe(true)
+    pressPreview('Home')
+    expect(nextPage.disabled).toBe(false)
 
     select(container.querySelector('.print-pages-row select')!, 'range')
     const [from, to] = container.querySelectorAll<HTMLInputElement>('.print-pages-row input')
