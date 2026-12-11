@@ -179,31 +179,26 @@ export function installPageBreakPreview(
     ))
   })
 
-  // Page watermarks, numbered down-then-over like Excel's default page order.
   const rowEdges = [0, ...rowBoundaries.map((boundary) => boundary.index), rows]
   const colEdges = [0, ...colBoundaries.map((boundary) => boundary.index), columns]
-  let pageNumber = 0
-  for (
-    let colPage = 0;
-    colPage < colEdges.length - 1 && pageNumber < MAX_PAGE_LABELS;
-    colPage += 1
-  ) {
-    for (
-      let rowPage = 0;
-      rowPage < rowEdges.length - 1 && pageNumber < MAX_PAGE_LABELS;
-      rowPage += 1
-    ) {
-      pageNumber += 1
-      const label = t('appPageWatermark', { page: pageNumber })
-      layer(
-        `${idPrefix}-page-${pageNumber}`,
-        rowEdges[rowPage] ?? 0,
-        colEdges[colPage] ?? 0,
-        (rowEdges[rowPage + 1] ?? rows) - (rowEdges[rowPage] ?? 0),
-        (colEdges[colPage + 1] ?? columns) - (colEdges[colPage] ?? 0),
-        () => <div className="page-break-watermark">{label}</div>,
-      )
-    }
+  const acrossFirst = pageSetup.pageOrder === 'overThenDown'
+  const pageRows = rowEdges.length - 1
+  const pageColumns = colEdges.length - 1
+  const count = Math.min(pageRows * pageColumns, MAX_PAGE_LABELS)
+  for (let index = 0; index < count; index += 1) {
+    const rowPage = acrossFirst ? Math.floor(index / pageColumns) : index % pageRows
+    const colPage = acrossFirst ? index % pageColumns : Math.floor(index / pageRows)
+    const startRow = rowEdges[rowPage]!
+    const startColumn = colEdges[colPage]!
+    const label = t('appPageWatermark', { page: (pageSetup.firstPageNumber ?? 1) + index })
+    layer(
+      `${idPrefix}-page-${index + 1}`,
+      startRow,
+      startColumn,
+      rowEdges[rowPage + 1]! - startRow,
+      colEdges[colPage + 1]! - startColumn,
+      () => <div className="page-break-watermark">{label}</div>,
+    )
   }
   return disposables
 }

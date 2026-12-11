@@ -10,10 +10,12 @@ import {
 import {
   computePageBoundaries,
   effectivePageBreaks,
+  installPageBreakPreview,
   printablePagePt,
 } from '../src/renderer/page-break-preview'
 import { resolveEffectivePageSetup } from '../src/renderer/print-settings'
-import type { LazyWorkbookState } from '../src/renderer/univer-state'
+import { t } from '../src/renderer/i18n/locale'
+import type { LazyWorkbookState, UniverRuntime, UniverWorksheet } from '../src/renderer/univer-state'
 
 describe('printablePagePt', () => {
   it('defaults to A4 portrait with normal margins', () => {
@@ -39,6 +41,36 @@ describe('printablePagePt', () => {
     expect(printablePagePt(resolveEffectivePageSetup({ orientation: 'portrait' }, file, null))).toEqual({
       width: (8.5 - 1.5) * 72, height: (13 - 0.75) * 72,
     })
+  })
+})
+
+describe('page watermarks', () => {
+  it.each([
+    ['overThenDown', [[0, 0], [0, 2], [0, 4], [1, 0], [1, 2], [1, 4]]],
+    ['downThenOver', [[0, 0], [1, 0], [0, 2], [1, 2], [0, 4], [1, 4]]],
+  ] as const)('numbers the sheet in %s order starting at its printed page number', (pageOrder, starts) => {
+    type WatermarkComponent = () => { props: { children: string } }
+    const components = new Map<string, WatermarkComponent>()
+    const labels: { start: number[]; text: string }[] = []
+    const runtime = {
+      univerAPI: {
+        registerComponent(key: string, render: WatermarkComponent) {
+          components.set(key, render)
+          return { dispose() {} }
+        },
+      },
+    } as unknown as UniverRuntime
+    const worksheet = {
+      getLastRow: () => 1, getLastColumn: () => 5,
+      getRowHeight: () => 20, getColumnWidth: () => 40,
+      getRange: (row: number, column: number) => [row, column],
+      addFloatDomToRange(start: number[], { componentKey }: { componentKey: string }) {
+        if (componentKey.includes('-page-')) labels.push({ start, text: components.get(componentKey)!().props.children })
+      },
+    } as unknown as UniverWorksheet
+    installPageBreakPreview(runtime, worksheet, resolveEffectivePageSetup({}, { pageOrder, firstPageNumber: 8 }, null),
+      { rowBreaks: [1], colBreaks: [2, 4] }, { rows: 2, columns: 6 }, 'sheet')
+    expect(labels).toEqual(starts.map((start, index) => ({ start, text: t('appPageWatermark', { page: 8 + index }) })))
   })
 })
 
