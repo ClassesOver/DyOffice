@@ -30,6 +30,12 @@ describe('printablePagePt', () => {
     expect(page.height).toBeCloseTo((8.5 - 1.5) * 72, 5)
   })
 
+  it('uses the same one-point minimum as printing when margins consume the page', () => {
+    const margins = { left: 3, right: 3, top: 1, bottom: 1, header: 0, footer: 0 }
+    const setup = resolveEffectivePageSetup({}, { paperSize: 6, margins }, null)
+    expect(printablePagePt(setup)).toEqual({ width: 1, height: 6.5 * 72 })
+  })
+
   it('uses saved landscape Folio dimensions and custom margins until overridden', () => {
     const file = {
       paperSize: 14, orientation: 'landscape' as const,
@@ -71,6 +77,32 @@ describe('page watermarks', () => {
     installPageBreakPreview(runtime, worksheet, resolveEffectivePageSetup({}, { pageOrder, firstPageNumber: 8 }, null),
       { rowBreaks: [1], colBreaks: [2, 4] }, { rows: 2, columns: 6 }, 'sheet')
     expect(labels).toEqual(starts.map((start, index) => ({ start, text: t('appPageWatermark', { page: 8 + index }) })))
+  })
+})
+
+describe('fit-to-height preview', () => {
+  it.each([
+    [1, [], [0]],
+    [2, [], [0, 3]],
+    [0, [], [0, 2, 4]],
+    [0, [1, 3], [0, 4]],
+  ] as const)('lays out a tall sheet with a height budget of %i and hidden rows %j', (fitToHeight, hiddenRows, expectedRows) => {
+    const hidden = new Set<number>(hiddenRows)
+    const pageStarts: number[][] = []
+    const runtime = { univerAPI: { registerComponent: () => ({ dispose() {} }) } } as unknown as UniverRuntime
+    const worksheet = {
+      getLastRow: () => 4, getLastColumn: () => 1,
+      getSheet: () => ({ getRowVisible: (row: number) => !hidden.has(row), getColVisible: () => true }),
+      getRowHeight: () => 410, getColumnWidth: () => 50,
+      getRange: (row: number, column: number) => [row, column],
+      addFloatDomToRange(start: number[], { componentKey }: { componentKey: string }) {
+        if (componentKey.includes('-page-')) pageStarts.push(start)
+      },
+    } as unknown as UniverWorksheet
+    const setup = resolveEffectivePageSetup({}, { fitToPage: true, fitToWidth: 0, fitToHeight }, null)
+    installPageBreakPreview(runtime, worksheet, setup, { rowBreaks: [1], colBreaks: [1] },
+      { rows: 5, columns: 2 }, 'sheet')
+    expect(pageStarts).toEqual(expectedRows.map(row => [row, 0]))
   })
 })
 

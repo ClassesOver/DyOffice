@@ -20,6 +20,8 @@ import { CENTER_ACROSS_END_KEY } from './center-continuous'
 import { extractRichText, type HeaderFooterParts } from './edit-journal'
 import { expandHeaderFooterCodes, headerFooterRuns, type HeaderFooterTheme } from './print-hf-codes'
 import {
+  HEADING_COLUMN_WIDTH_PT,
+  HEADING_ROW_HEIGHT_PT,
   bodyColumns,
   bodyRows,
   planPrintPages,
@@ -62,9 +64,6 @@ type PageVariant = 'odd' | 'even' | 'first'
 
 /// Excel prints gridlines as hairlines.
 const GRIDLINE_PT = 0.75
-/// The row/column heading strip (8.5pt text, padding, border).
-const HEADING_ROW_HEIGHT_PT = 14
-const HEADING_COLUMN_WIDTH_PT = 24
 const CELL_TEXT_INSET_PT = 2
 const CONDITIONAL_INSET_PT = 1.5
 const CONDITIONAL_ICON_PT = 11.25

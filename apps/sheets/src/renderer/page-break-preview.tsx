@@ -7,6 +7,8 @@
  * column widths — the same pt math the PDF export uses.
  */
 import { resolveDuplicateSource } from './edit-journal'
+import { HEADING_COLUMN_WIDTH_PT, HEADING_ROW_HEIGHT_PT } from './print-paginate'
+import { fitToPageScale, MAX_PRINT_SCALE, MIN_PRINT_SCALE } from './print-scale'
 import { paperGeometry } from './paper-geometry'
 import type { EffectivePageSetup } from './print-settings'
 import { t } from './i18n/locale'
@@ -31,7 +33,7 @@ export function printablePagePt(pageSetup: EffectivePageSetup): {
   const { margins } = pageSetup
   const width = paper.widthIn - margins.left - margins.right
   const height = paper.heightIn - margins.top - margins.bottom
-  return { width: Math.max(width, 1) * 72, height: Math.max(height, 1) * 72 }
+  return { width: Math.max(width * 72, 1), height: Math.max(height * 72, 1) }
 }
 
 /// Walks one axis accumulating scaled pt sizes; a boundary lands where the
@@ -59,24 +61,6 @@ export function computePageBoundaries(
     used += size
   }
   return boundaries
-}
-
-/// Effective print scale: explicit scale, or fit-to-width against the
-/// content's total width (fit-to-height is approximated the same way the
-/// export pipeline does — width only).
-function effectiveScale(
-  pageSetup: EffectivePageSetup,
-  contentWidthPt: number,
-  printableWidthPt: number,
-): number {
-  const fitPages = pageSetup.fitToPage === true ? (pageSetup.fitToWidth ?? 0) : 0
-  if (fitPages > 0 && contentWidthPt > 0) {
-    return Math.min(Math.max((printableWidthPt * fitPages) / contentWidthPt, 0.1), 1)
-  }
-  if (pageSetup.fitToPage !== true && pageSetup.scale !== undefined) {
-    return Math.min(Math.max(pageSetup.scale / 100, 0.1), 2)
-  }
-  return 1
 }
 
 /// The sheet's manual break set in screen coordinates: the journal's
@@ -126,24 +110,38 @@ export function installPageBreakPreview(
     MAX_EXTENT_COLUMNS,
   )
   const page = printablePagePt(pageSetup)
-  let contentWidthPt = 0
-  for (let column = 0; column < columns; column += 1) {
-    contentWidthPt += worksheet.getColumnWidth(column) * 0.75
-  }
-  const scale = effectiveScale(pageSetup, contentWidthPt, page.width)
+  const sheet = worksheet.getSheet?.()
+  const rowPixels = Array.from({ length: rows }, (_, row) =>
+    sheet && !sheet.getRowVisible(row) ? 0 : worksheet.getRowHeight(row),
+  )
+  const columnPixels = Array.from({ length: columns }, (_, column) =>
+    sheet && !sheet.getColVisible(column) ? 0 : worksheet.getColumnWidth(column),
+  )
+  const headingHeight = pageSetup.printHeadings ? HEADING_ROW_HEIGHT_PT : 0
+  const headingWidth = pageSetup.printHeadings ? HEADING_COLUMN_WIDTH_PT : 0
+  const scale = pageSetup.fitToPage
+    ? fitToPageScale({
+        printableWidthPt: page.width,
+        printableHeightPt: page.height,
+        fitToWidth: pageSetup.fitToWidth,
+        fitToHeight: pageSetup.fitToHeight,
+        contentWidthPt: headingWidth + columnPixels.reduce((sum, px) => sum + px * 0.75, 0),
+        areas: [{ repeatedHeightPt: headingHeight, rowHeightsPt: rowPixels.map(px => px * 0.75) }],
+      })
+    : Math.min(MAX_PRINT_SCALE, Math.max(MIN_PRINT_SCALE, pageSetup.scale / 100))
   const rowBoundaries = computePageBoundaries(
-    (index) => worksheet.getRowHeight(index),
+    (index) => rowPixels[index]!,
     rows,
-    page.height,
-    scale,
-    breaks.rowBreaks,
+    page.height / scale - headingHeight,
+    1,
+    pageSetup.fitToPage ? [] : breaks.rowBreaks,
   ).slice(0, MAX_BOUNDARY_LINES)
   const colBoundaries = computePageBoundaries(
-    (index) => worksheet.getColumnWidth(index),
+    (index) => columnPixels[index]!,
     columns,
-    page.width,
-    scale,
-    breaks.colBreaks,
+    page.width / scale - headingWidth,
+    1,
+    pageSetup.fitToPage ? [] : breaks.colBreaks,
   ).slice(0, MAX_BOUNDARY_LINES)
 
   const disposables: Disposable[] = []

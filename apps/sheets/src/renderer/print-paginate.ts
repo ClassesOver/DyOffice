@@ -6,6 +6,10 @@
 /// then down). Pure — the layout feeds dimensions, the result drives both
 /// the printed HTML and the preview's page list.
 
+/// The row/column heading strip (8.5pt text, padding, border).
+export const HEADING_ROW_HEIGHT_PT = 14
+export const HEADING_COLUMN_WIDTH_PT = 24
+
 export interface PrintArea {
   readonly startRow: number
   readonly endRow: number
