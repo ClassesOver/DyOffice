@@ -70,16 +70,25 @@ export function createLocalHomeBridge(deps: Dependencies): HomeApi {
     const rootLabel = language === 'en' ? 'My files' : '个人文件'
     const unavailable = language === 'en' ? 'Location unavailable' : '位置不可用'
     const byId = new Map((items.some(file => file.folderId !== null) ? knownFolders ?? await folders() : []).map(folder => [folder.id, folder]))
-    function location(file: WorkspaceFile): string {
-      if (file.folderId === null) return rootLabel
+    const locations = new Map<string, string>()
+    function resolveLocation(folderId: string): string {
       const names: string[] = [], seen = new Set<string>()
-      let id: string | null = file.folderId
+      let id: string | null = folderId
       while (id !== null) {
         const folder = byId.get(id)
         if (!folder || seen.has(id)) return unavailable
         seen.add(id); names.unshift(folder.name); id = folder.parentId
       }
       return names.join(' / ') || unavailable
+    }
+    function location(file: WorkspaceFile): string {
+      const id = file.folderId
+      if (id === null) return rootLabel
+      const cached = locations.get(id)
+      if (cached !== undefined) return cached
+      const label = resolveLocation(id)
+      locations.set(id, label)
+      return label
     }
     return items.map(file => ({path: file.id, name: file.name, ext: file.format, mtimeMs: Date.parse(file.updatedAt), sizeBytes: file.size, starred: file.starred, ...(file.group ? {group:file.group} : {}), locationLabel: location(file)}))
   }

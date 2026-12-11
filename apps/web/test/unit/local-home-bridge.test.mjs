@@ -436,3 +436,22 @@ test('wide folder previews reuse the parent index and reflect moved children on 
  assert.deepEqual(updated.folders.slice(0,3).map(f=>f.hasSubfolders),[false,true,false])
  assert.equal((await bridge.listFolder('/workspace/folder-1')).folders[0].path,'/workspace/folder-1/folder-0-child')
 })
+
+test('Home resolves a shared file location once per list response without retaining stale labels',async()=>{
+ let reads=0, language='zh'
+ const child={id:'reports',name:'Reports',get parentId(){reads++;return 'team'}}
+ const team={id:'team',name:'Team',get parentId(){reads++;return null}}
+ const loop={id:'loop',name:'Loop',parentId:'loop'}
+ let folders=[team,child,loop]
+ const files=Array.from({length:20},(_,i)=>({...item,id:'location-file-'+i,
+  folderId:i<16?'reports':i===16?null:i===17?'missing':'loop'}))
+ const bridge=createLocalHomeBridge({...deps(async path=>path.endsWith('/folders')?{folders}:{files,total:20,totalAll:20}),
+  preferences:{getPreferences:async()=>({language})}})
+ const labels=async view=>(await bridge[view]({limit:20})).entries.map(file=>file.locationLabel)
+ assert.deepEqual(await labels('recents'),[...Array(16).fill('Team / Reports'),'个人文件',...Array(3).fill('位置不可用')])
+ assert.equal(reads,2)
+ folders=[team,{...child,parentId:null,name:'Renamed'},loop]
+ language='en';reads=0
+ assert.deepEqual(await labels('starred'),[...Array(16).fill('Renamed'),'My files',...Array(3).fill('Location unavailable')])
+ assert.equal(reads,0)
+})
