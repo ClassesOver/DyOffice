@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { widgetsFromAnnotations } from '../src/renderer/form-catalog'
 import { AcroChoiceFlags } from '../src/shared/pdf-lib'
 import type { Op } from '../src/renderer/edit-ops'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
@@ -1117,8 +1118,11 @@ describe('form tools', () => {
       { subtype: 'Link' },
     ],
   ]
+  const formWidgets = (pages: Widget[][]) => (page: number) => widgetsFromAnnotations(
+    (pages[page] ?? []).map((widget, i) => ({ ...widget, id: String(i), rect: [0, 0, 100, 20] })), page,
+  )
   const withForm = (over: Partial<PdfAiDeps> = {}) =>
-    makeDeps({ doc: () => fakeDoc(['form page'], widgets), pageCount: () => 1, ...over })
+    makeDeps({ doc: () => fakeDoc(['form page']), formWidgets: formWidgets(widgets), pageOrder: () => [0], pageCount: () => 1, ...over })
 
   it('lists fields with kinds, aggregated radio options, and skips read-only widgets', async () => {
     const result = await executePdfTool(withForm(), call('list_form_fields'))
@@ -1129,6 +1133,18 @@ describe('form tools', () => {
     expect(result.output).toContain('options: ["A, B","C"] current values: ["A, B"]')
     expect(result.output).toContain('department (editable choice, page 1) options: [] current value: "Field team"')
     expect(result.output).not.toContain('locked')
+  })
+
+  it('validates radio options against the surviving widgets after each page edit in a batch', async () => {
+    const radio = (buttonValue: string) => ({ subtype: 'Widget', fieldType: 'Btn', radioButton: true, fieldName: 'route', buttonValue })
+    const deps = makeDeps({ formWidgets: formWidgets([[radio('A')], [radio('B')]]) })
+    const set = (value: string) => ({ op: 'setFormValue', value: { name: 'route', value } })
+    const remove = { op: 'deletePage', page: 1 }
+    const run = (ops: unknown[]) => executePdfTool(deps, call('apply_ops', { ops }))
+    expect((await run([set('B'), remove, set('A')])).isError).toBe(true)
+    expect(deps.applyOps).not.toHaveBeenCalled()
+    expect((await run([remove, set('B')])).mutated).toBe(true)
+    expect(deps.gotoPage).toHaveBeenCalledWith(2)
   })
 
   it('shows pending unsaved edits instead of stored values', async () => {

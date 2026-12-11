@@ -213,10 +213,47 @@ export function widgetsFromAnnotations(annots: RawFormAnnotation[], pageIndex = 
     .map(({ widget }) => widget)
 }
 
+export function fieldsFromWidgets(widgets: readonly FormWidget[]): Map<string, FormField> {
+  const fields = new Map<string, FormField>()
+  for (const widget of widgets) {
+    const existing = fields.get(widget.fieldName)
+    if (existing) {
+      existing.required ||= widget.required
+      existing.readOnly &&= widget.readOnly
+      if (
+        widget.kind === 'radio' &&
+        widget.buttonValue &&
+        !existing.options.includes(widget.buttonValue)
+      ) {
+        existing.options.push(widget.buttonValue)
+      }
+      continue
+    }
+    fields.set(widget.fieldName, {
+      name: widget.fieldName,
+      kind: widget.kind,
+      pageIndex: widget.pageIndex,
+      value: widget.value,
+      checked: widget.checked,
+      selectedValues: widget.selectedValues,
+      editableChoice: widget.editableChoice,
+      choiceOptions: widget.kind === 'choice' ? widget.options : undefined,
+      required: widget.required,
+      readOnly: widget.readOnly,
+      options:
+        widget.kind === 'radio'
+          ? widget.buttonValue
+            ? [widget.buttonValue]
+            : []
+          : widget.options.map((option) => option.exportValue),
+    })
+  }
+  return fields
+}
+
 /** Build the whole-document catalog once so ribbon, FormLayer, and AI share field semantics. */
 export async function buildFormCatalog(doc: PDFDocumentProxy): Promise<FormCatalog> {
   const widgets: FormWidget[] = []
-  const fields = new Map<string, FormField>()
   const byPage = new Map<number, FormWidget[]>()
 
   for (let pageIndex = 0; pageIndex < doc.numPages; pageIndex++) {
@@ -242,42 +279,9 @@ export async function buildFormCatalog(doc: PDFDocumentProxy): Promise<FormCatal
     }
     byPage.set(pageIndex, pageWidgets)
     widgets.push(...pageWidgets)
-
-    for (const widget of pageWidgets) {
-      const existing = fields.get(widget.fieldName)
-      if (existing) {
-        existing.required ||= widget.required
-        existing.readOnly &&= widget.readOnly
-        if (
-          widget.kind === 'radio' &&
-          widget.buttonValue &&
-          !existing.options.includes(widget.buttonValue)
-        ) {
-          existing.options.push(widget.buttonValue)
-        }
-        continue
-      }
-      fields.set(widget.fieldName, {
-        name: widget.fieldName,
-        kind: widget.kind,
-        pageIndex,
-        value: widget.value,
-        checked: widget.checked,
-        selectedValues: widget.selectedValues,
-        editableChoice: widget.editableChoice,
-        choiceOptions: widget.kind === 'choice' ? widget.options : undefined,
-        required: widget.required,
-        readOnly: widget.readOnly,
-        options:
-          widget.kind === 'radio'
-            ? widget.buttonValue
-              ? [widget.buttonValue]
-              : []
-            : widget.options.map((option) => option.exportValue),
-      })
-    }
   }
 
+  const fields = fieldsFromWidgets(widgets)
   const allNames = await (
     doc as { getFieldObjects?: () => Promise<Record<string, unknown> | null> }
   )

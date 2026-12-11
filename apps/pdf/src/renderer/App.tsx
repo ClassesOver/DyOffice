@@ -447,7 +447,7 @@ export type PdfAssistantView = {
   sourceTextIndex: PdfAppDeps['searchIndex']
   addMarkup: PdfAppDeps['addMarkup']
   annotationApi: Pick<PdfAppDeps, 'annotationsOn' | 'addNote' | 'findNoteRoot' | 'replyToThread' | 'editNote' | 'deleteNoteThread'>
-  batchApi: Pick<PdfAppDeps, 'doc' | 'pageCount' | 'isDeleted' | 'pageOrder' | 'metadata' | 'pageGeom' | 'applyOps' | 'gotoPage' | 'formEdits' | 'insertBlankPage' | 'outline'>
+  batchApi: Pick<PdfAppDeps, 'doc' | 'formWidgets' | 'pageCount' | 'isDeleted' | 'pageOrder' | 'metadata' | 'pageGeom' | 'applyOps' | 'gotoPage' | 'formEdits' | 'insertBlankPage' | 'outline'>
   addFormMark(input: Record<string, unknown>, signal: AbortSignal | undefined, canEdit: () => boolean): ReturnType<typeof addFormMarkTool>
   deleteMarkups(page: number, keys: string[], check?: () => void): Promise<void>
   editText(input: TextEditInput, preflight: (edit: TextEditInput) => Promise<void>, current: () => boolean): Promise<string | null>

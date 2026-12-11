@@ -278,6 +278,48 @@ test('PDF assistant reads and saves every selected form option',{skip:!nativePdf
  assert.deepEqual(Buffer.from(await f.files.readFile(f.alice.token,file.fileId,file.revision)),original)
 })
 
+test('PDF assistant lists only surviving widgets in reordered page order',{skip:!nativePdfDirectory,timeout:90000},async t=>{
+ const {f,file,original,frame,page,assistant}=await openAssistantPdf(t,'en',source=>{
+  const form=source.getForm()
+  for(const [index,name] of ['Removed','Second','Third'].entries()){
+   form.createTextField(name).addToPage(source.getPage(index),{x:30,y:70,width:200,height:30})
+  }
+  const group=form.createRadioGroup('Route')
+  for(const [index,value] of ['Removed route','Second route','Third route'].entries()){
+   group.addOptionToPage(value,source.getPage(index),{x:30,y:130,width:20,height:20})
+  }
+ })
+ const calls=[
+  ['apply_ops',{ops:[{op:'deletePage',page:1},{op:'setPageOrder',order:[3,2]}]}],
+  ['list_form_fields',{}],
+  ['apply_ops',{ops:[{op:'setFormValue',value:{name:'Removed',value:'invisible'}}]}],
+ ]
+ const results=[]
+ await page.route('**/api/v1/ai/turns',route=>{
+  const message=route.request().postDataJSON().request.messages.at(-1)
+  if(message.role==='tool')results.push(message.results[0])
+  const call=calls[results.length]
+  const response=call?'event: tool_call\ndata: '+JSON.stringify({id:'layout'+results.length,name:call[0],input:call[1]})
+   :'event: delta\ndata: '+JSON.stringify({text:'Layout checked'})
+  return route.fulfill({contentType:'text/event-stream',body:response+'\n\nevent: done\ndata: {}\n\n'})
+ })
+ await assistant.getByRole('textbox',{name:'Message'}).fill('Remove page one, reverse the remaining pages and check their fields.')
+ await assistant.getByRole('button',{name:'Send',exact:true}).click()
+ await expect(assistant.getByText('Layout checked',{exact:true})).toBeVisible()
+ assert.ok(!results[0].isError,results[0].output)
+ assert.doesNotMatch(results[1].output,/Removed/)
+ assert.match(results[1].output,/Third \(text, page 3\)[\s\S]*Second \(text, page 2\)/)
+ assert.match(results[1].output,/Route \(radio, page 3\) options\[Third route, Second route\]/)
+ assert.equal(results[2].isError,true)
+ assert.match(results[2].output,/No field named "Removed"/)
+ await frame.getByRole('button',{name:'Save',exact:true}).click()
+ const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await expect.poll(head,{timeout:15000}).not.toBe(file.revision)
+ const saved=await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,await head()))
+ assert.deepEqual(saved.getPages().map(page=>page.getWidth()),[600,500])
+ assert.deepEqual(Buffer.from(await f.files.readFile(f.alice.token,file.fileId,file.revision)),original)
+})
+
 test('PDF assistant keeps an unsent draft awake when collapsed',{skip:!nativePdfDirectory,timeout:90000},async t=>{
  const {frame,assistant,page}=await openAssistantPdf(t,'en')
  const canSleep=()=>frame.locator('html').evaluate(()=>window.dyofficeEditorCanSleep?.()??true)

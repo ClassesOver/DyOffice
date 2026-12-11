@@ -27,7 +27,7 @@ import type { TextBlock } from '../text-block'
 import { joinBlockLines, measurePt, wrapText } from '../text-wrap'
 import { isScannedText } from '../ocr-layer'
 import { t } from '../i18n/locale'
-import { buildFormCatalog, type FormWidget } from '../form-catalog'
+import { fieldsFromWidgets, type FormWidget } from '../form-catalog'
 import { flattenThread, type NoteThreadItem } from '../note-threads'
 import type { StampConfig } from '../edit-state'
 import { boldToken } from '../text-edit-preview'
@@ -3270,15 +3270,15 @@ export async function deleteImageTool(
 }
 
 /** Whole-document form field inventory (radios aggregate exportValue lists by field name) */
-async function collectFields(doc: PDFDocumentProxy) {
-  const catalog = await buildFormCatalog(doc)
-  return new Map([...catalog.fields].filter(([, field]) => !field.readOnly && field.kind !== 'signature'))
+function editableFields(deps: Pick<PdfAiDeps, 'formWidgets'>, order: number[]) {
+  const widgets = order.flatMap(page => deps.formWidgets(page))
+  return fieldsFromWidgets(widgets.filter(widget => !widget.readOnly && widget.kind !== 'signature'))
 }
 
-export async function listFormFields(deps: Pick<PdfAiDeps, 'doc' | 'formEdits'>): Promise<ToolExecution> {
+export async function listFormFields(deps: Pick<PdfAiDeps, 'doc' | 'formEdits' | 'formWidgets' | 'pageOrder'>): Promise<ToolExecution> {
   const doc = deps.doc()
   if (!doc) return err('Document not ready', t('aiToolFields', { count: 0 }))
-  const fields = await collectFields(doc)
+  const fields = editableFields(deps, deps.pageOrder())
   const edits = deps.formEdits()
   const lines = [...fields].map(([name, f]) => {
     const edit = edits.get(name)
@@ -3323,7 +3323,7 @@ const pendingId = (
  * prefix, form values get their kind from the field catalog.
  */
 export async function applyOpsTool(
-  deps: Pick<PdfAiDeps, 'readOnly' | 'pageCount' | 'isDeleted' | 'doc' | 'pageOrder' | 'metadata' | 'pageGeom' | 'applyOps' | 'gotoPage'>,
+  deps: Pick<PdfAiDeps, 'readOnly' | 'pageCount' | 'isDeleted' | 'doc' | 'formWidgets' | 'pageOrder' | 'metadata' | 'pageGeom' | 'applyOps' | 'gotoPage'>,
   input: Record<string, unknown>,
 ): Promise<ToolExecution> {
   const raw = Array.isArray(input.ops) ? (input.ops as unknown[]) : null
@@ -3336,7 +3336,7 @@ export async function applyOpsTool(
     return err(`At most ${MAX_APPLY_OPS} ops per call (got ${raw.length})`, summary)
   if (deps.readOnly()) return err(READONLY_OUTPUT, summary)
 
-  let fields: Awaited<ReturnType<typeof collectFields>> | null = null
+  let fields: ReturnType<typeof editableFields> | null = null
   const problems: string[] = []
   const ops: Op[] = []
   /** 1-based page to scroll to afterwards: the one page an op addressed */
@@ -3402,7 +3402,7 @@ export async function applyOpsTool(
           bad('value.name must be a field name from list_form_fields')
           continue
         }
-        fields ??= await collectFields(doc)
+        fields ??= editableFields(deps, order)
         const field = fields.get(name)
         if (!field) {
           bad(`No field named "${name}"; use list_form_fields to see the fields`)
@@ -3469,11 +3469,13 @@ export async function applyOpsTool(
           bad(r.bad)
           continue
         }
+        fields = null
         order = order.filter((idx) => idx !== r.origIdx)
         ops.push({ op: o.op, pageIndex: r.origIdx })
         break
       }
       case 'setPageOrder': {
+        fields = null
         if (o.order === null) {
           order = Array.from({ length: deps.pageCount() }, (_, idx) => idx).filter((idx) =>
             order.includes(idx),
