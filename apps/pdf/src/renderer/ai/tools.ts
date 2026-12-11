@@ -3524,6 +3524,11 @@ export async function applyOpsTool(
           bad(r.bad)
           continue
         }
+        if (f.kind === 'choice' && f.value !== undefined && f.value !== '' &&
+            (!Array.isArray(f.options) || !f.options.some(option => typeof option === 'string' && option.trim() === f.value))) {
+          bad('field.value must be one of field.options to preselect a dropdown option')
+          continue
+        }
         const geom = deps.pageGeom(r.origIdx)
         const nums = ['x', 'y', 'width', 'height'].map((k) => Number(f[k]))
         if (!geom || nums.some((n) => !Number.isFinite(n)) || nums[2]! <= 0 || nums[3]! <= 0) {

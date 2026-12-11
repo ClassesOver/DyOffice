@@ -320,6 +320,57 @@ test('PDF assistant lists only surviving widgets in reordered page order',{skip:
  assert.deepEqual(Buffer.from(await f.files.readFile(f.alice.token,file.fileId,file.revision)),original)
 })
 
+test('PDF assistant creates fillable dropdowns and radio groups with explicit defaults',{skip:!nativePdfDirectory,timeout:90000},async t=>{
+ const {f,file,frame,page,assistant,original}=await openAssistantPdf(t,'en')
+ const radio=(exportValue,x,checked)=>({op:'addFormField',field:{kind:'radio',name:'Delivery',exportValue,checked,page:1,x,y:40,width:20,height:20}})
+ const choice=value=>({op:'addFormField',field:{kind:'choice',name:'Region',options:['North','South'],value,required:true,page:2,x:30,y:70,width:180,height:25}})
+ const batches=[
+  [radio('Pickup',30,false),choice('Unknown')],
+  [radio('Pickup',30,false),radio('Courier',80,true),choice('South')],
+ ]
+ const results=[]
+ await page.route('**/api/v1/ai/turns',route=>{
+  const message=route.request().postDataJSON().request.messages.at(-1)
+  if(message.role==='tool')results.push(message.results[0])
+  const ops=batches[results.length]
+  const response=ops?'event: tool_call\ndata: '+JSON.stringify({id:'author'+results.length,name:'apply_ops',input:{ops}})
+   :'event: delta\ndata: '+JSON.stringify({text:'Fields drafted'})
+  return route.fulfill({contentType:'text/event-stream',body:response+'\n\nevent: done\ndata: {}\n\n'})
+ })
+ await assistant.getByRole('textbox',{name:'Message'}).fill('Create a Delivery radio group defaulting to Courier and a required Region dropdown defaulting to South.')
+ await assistant.getByRole('button',{name:'Send',exact:true}).click()
+ await expect(assistant.getByText('Fields drafted',{exact:true})).toBeVisible()
+ assert.equal(results[0].isError,true)
+ assert.match(results[0].output,/field.options/)
+ assert.ok(!results[1].isError,results[1].output)
+ const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ assert.equal(await head(),file.revision)
+ await frame.getByRole('button',{name:'Save',exact:true}).click()
+ await expect.poll(head,{timeout:15000}).not.toBe(file.revision)
+ const created=await head()
+ const saved=await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,created))
+ const form=saved.getForm(),delivery=form.getRadioGroup('Delivery'),region=form.getDropdown('Region')
+ assert.deepEqual(delivery.getOptions(),['Pickup','Courier'])
+ assert.equal(delivery.getSelected(),'Courier')
+ assert.deepEqual(region.getOptions(),['North','South'])
+ assert.deepEqual(region.getSelected(),['South'])
+ assert.equal(region.isRequired(),true)
+ await page.reload()
+ await expect(frame.locator('html')).toHaveAttribute('data-document-loading','ready')
+ const buttons=frame.getByRole('radio',{name:'Delivery',exact:true})
+ await expect(buttons.last()).toBeChecked()
+ await buttons.first().check()
+ const dropdown=frame.getByRole('button',{name:'Region',exact:true})
+ await dropdown.click()
+ await frame.getByRole('option',{name:'North',exact:true}).click()
+ await frame.getByRole('button',{name:'Save',exact:true}).click()
+ await expect.poll(head,{timeout:15000}).not.toBe(created)
+ const filled=(await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,await head()))).getForm()
+ assert.equal(filled.getRadioGroup('Delivery').getSelected(),'Pickup')
+ assert.deepEqual(filled.getDropdown('Region').getSelected(),['North'])
+ assert.deepEqual(Buffer.from(await f.files.readFile(f.alice.token,file.fileId,file.revision)),original)
+})
+
 test('PDF assistant keeps an unsent draft awake when collapsed',{skip:!nativePdfDirectory,timeout:90000},async t=>{
  const {frame,assistant,page}=await openAssistantPdf(t,'en')
  const canSleep=()=>frame.locator('html').evaluate(()=>window.dyofficeEditorCanSleep?.()??true)

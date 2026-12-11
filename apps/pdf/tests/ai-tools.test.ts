@@ -1147,6 +1147,20 @@ describe('form tools', () => {
     expect(deps.gotoPage).toHaveBeenCalledWith(2)
   })
 
+  it('requires an explicit dropdown default to match a normalized option before staging fields', async () => {
+    const deps = withForm()
+    const create = (value?: string) => ({
+      op: 'addFormField',
+      field: { name: 'location', kind: 'choice', page: 1, x: 10, y: 10, width: 120, height: 20, options: [' North ', 'South'], value },
+    })
+    const run = (ops: unknown[]) => executePdfTool(deps, call('apply_ops', { ops }))
+    expect((await run([create('South'), create('East')])).isError).toBe(true)
+    expect(deps.applyOps).not.toHaveBeenCalled()
+    for (const value of ['North', '', undefined]) {
+      expect((await run([create(value)])).mutated).toBe(true)
+    }
+  })
+
   it('shows pending unsaved edits instead of stored values', async () => {
     const edits = new Map<string, FormValueInput>([
       ['name', { name: 'name', kind: 'text', value: 'Alice' }],
