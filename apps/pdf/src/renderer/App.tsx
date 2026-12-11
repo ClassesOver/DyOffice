@@ -447,7 +447,7 @@ export type PdfAssistantView = {
   sourceTextIndex: PdfAppDeps['searchIndex']
   addMarkup: PdfAppDeps['addMarkup']
   annotationApi: Pick<PdfAppDeps, 'annotationsOn' | 'addNote' | 'findNoteRoot' | 'replyToThread' | 'editNote' | 'deleteNoteThread'>
-  batchApi: Pick<PdfAppDeps, 'doc' | 'formWidgets' | 'pageCount' | 'isDeleted' | 'pageOrder' | 'metadata' | 'pageGeom' | 'applyOps' | 'gotoPage' | 'formEdits' | 'insertBlankPage' | 'outline'>
+  batchApi: Pick<PdfAppDeps, 'doc' | 'formWidgets' | 'radioGroupDraft' | 'pageCount' | 'isDeleted' | 'pageOrder' | 'metadata' | 'pageGeom' | 'applyOps' | 'gotoPage' | 'formEdits' | 'insertBlankPage' | 'outline'>
   addFormMark(input: Record<string, unknown>, signal: AbortSignal | undefined, canEdit: () => boolean): ReturnType<typeof addFormMarkTool>
   deleteMarkups(page: number, keys: string[], check?: () => void): Promise<void>
   editText(input: TextEditInput, preflight: (edit: TextEditInput) => Promise<void>, current: () => boolean): Promise<string | null>
@@ -7584,6 +7584,14 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
     addFormMark: (origIdx, kind, rect) => {
       const image = renderStaticFormMark(kind, Math.max(rect[2] - rect[0], rect[3] - rect[1]))
       if (image) commitPlacedImage(origIdx, image.image, rect, kind)
+    },
+    radioGroupDraft: (name) => {
+      const field = formCatalog?.fields.get(name)
+      const pending = formFieldsRef.current.filter(f => f.input.kind === 'radio' && f.input.name === name)
+      return {
+        options: [...(field?.kind === 'radio' ? field.options : []), ...pending.flatMap(f => f.input.exportValue ? [f.input.exportValue] : [])],
+        hasPendingDefault: pending.some(f => f.input.checked),
+      }
     },
     formWidgets: (origIdx) => liveFormCatalog?.byPage.get(origIdx) ?? [],
     pageBoxes: pageBoxShapes,

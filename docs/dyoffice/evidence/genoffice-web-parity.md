@@ -42,6 +42,8 @@ Chromium 使用模拟模型响应驱动 PDF 助手读取多选字段。助手能
 
 Chromium 使用模拟模型响应创建带默认值的必填下拉框和双选项单选组。下拉框的默认值不在选项中时，工具拒绝整批创建；改用有效值后，保存的 PDF 含有两种可交互的 AcroForm 字段。[助手创建表单回归](../../../apps/web/test/local-browser/native-pdf-page-copies.test.mjs)
 
+向已有单选组追加按钮时，PDF 助手检查文件中的选项、之前工具调用留下的草稿和本批次的新增选项。Chromium 用例从默认选中 `Pickup` 的文件开始，分别尝试重复已保存的选项、重复待保存的选项和设置第二个待保存默认项。有效操作追加 `Courier` 和 `Mail`，并将默认项改为 `Courier`。[助手单选组回归](../../../apps/web/test/local-browser/native-pdf-page-copies.test.mjs)
+
 单选下拉框也区分显示文字与导出值。文件级回归读取字段值及控件外观流，确认选中 `Two` 时写入 `2`，绘制文字仍为 `Two`。浏览器用例中，`Reviewer` 和 `Manager` 分别对应导出值 `R` 和 `M`。[文件级回归](../../../apps/web/test/pdf-form-values.test.mjs) [浏览器回归](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)
 
 允许自由输入的 PDF 下拉框可以保存预设列表以外的文字。Chromium 输入“现场复核”，在保存回执返回前撤销，重开后恢复原选项或空值。再次输入 `Operations East` 并保存，刷新后仍显示该文字。文件级测试还核对了中文自定义值、清空操作、原选项列表和可编辑标记。[表单写入](../../../apps/web/test/pdf-form-values.test.mjs) [保存与重开](../../../apps/web/test/local-browser/native-pdf-open.test.mjs)

@@ -109,6 +109,7 @@ function makeDeps(over: Partial<PdfAiDeps> = {}): PdfAiDeps {
     editText: vi.fn(async () => null),
     moveTextBlock: vi.fn(async (_idx, _block, d: [number, number]) => ({ moveBy: d })),
     addFormMark: vi.fn(),
+    radioGroupDraft: () => ({ options: [], hasPendingDefault: false }),
     formWidgets: () => [],
     pageBoxes: async () => [],
     insertText: vi.fn(() => ({ id: 'i1' })),
@@ -1145,6 +1146,23 @@ describe('form tools', () => {
     expect(deps.applyOps).not.toHaveBeenCalled()
     expect((await run([remove, set('B')])).mutated).toBe(true)
     expect(deps.gotoPage).toHaveBeenCalledWith(2)
+  })
+
+  it('checks new radio options against saved buttons, drafts, and earlier ops in the same group', async () => {
+    const deps = withForm({ radioGroupDraft: name => ({
+      options: name === 'route' ? ['saved', 'pending'] : [],
+      hasPendingDefault: name === 'route',
+    }) })
+    const add = (name: string, exportValue: string, checked = false) => ({
+      op: 'addFormField', field: { kind: 'radio', name, exportValue, checked, page: 1, x: 20, y: 30, width: 20, height: 20 },
+    })
+    const run = (ops: unknown[]) => executePdfTool(deps, call('apply_ops', { ops }))
+    for (const ops of [
+      [add('route', 'saved')], [add('route', 'pending')], [add('route', 'new', true)],
+      [add('other', 'new'), add(' other ', 'new')], [add('other', 'a', true), add('other', 'b', true)],
+    ]) expect((await run(ops)).isError).toBe(true)
+    expect(deps.applyOps).not.toHaveBeenCalled()
+    expect((await run([add('route', 'new'), add('other', 'saved', true)])).mutated).toBe(true)
   })
 
   it('requires an explicit dropdown default to match a normalized option before staging fields', async () => {

@@ -448,6 +448,7 @@ export function AiPanel({
       moveTextBlock: (idx, block, d) => apiRef.current.moveTextBlock(idx, block, d),
       insertText: (input) => apiRef.current.insertText(input),
       addFormMark: (idx, kind, rect) => apiRef.current.addFormMark(idx, kind, rect),
+      radioGroupDraft: (name) => apiRef.current.radioGroupDraft(name),
       formWidgets: (idx) => apiRef.current.formWidgets(idx),
       pageBoxes: (idx) => apiRef.current.pageBoxes(idx),
       textInserts: () => apiRef.current.textInserts(),

@@ -125,6 +125,8 @@ export interface PdfAiDeps {
     kind: 'check' | 'cross',
     rect: [number, number, number, number],
   ): void
+  /** A new checked button may replace a saved selection. Only one pending button can be checked. */
+  radioGroupDraft(name: string): { options: string[]; hasPendingDefault: boolean }
   /** Interactive widgets on a page (PDF user space rects) */
   formWidgets(origIdx: number): readonly FormWidget[]
   /** Drawn-path boxes on a page (PDF user space), for fitting marks to printed check boxes */
@@ -3323,7 +3325,7 @@ const pendingId = (
  * prefix, form values get their kind from the field catalog.
  */
 export async function applyOpsTool(
-  deps: Pick<PdfAiDeps, 'readOnly' | 'pageCount' | 'isDeleted' | 'doc' | 'formWidgets' | 'pageOrder' | 'metadata' | 'pageGeom' | 'applyOps' | 'gotoPage'>,
+  deps: Pick<PdfAiDeps, 'readOnly' | 'pageCount' | 'isDeleted' | 'doc' | 'formWidgets' | 'radioGroupDraft' | 'pageOrder' | 'metadata' | 'pageGeom' | 'applyOps' | 'gotoPage'>,
   input: Record<string, unknown>,
 ): Promise<ToolExecution> {
   const raw = Array.isArray(input.ops) ? (input.ops as unknown[]) : null
@@ -3337,6 +3339,7 @@ export async function applyOpsTool(
   if (deps.readOnly()) return err(READONLY_OUTPUT, summary)
 
   let fields: ReturnType<typeof editableFields> | null = null
+  const radioGroups = new Map<string, ReturnType<PdfAiDeps['radioGroupDraft']>>()
   const problems: string[] = []
   const ops: Op[] = []
   /** 1-based page to scroll to afterwards: the one page an op addressed */
@@ -3523,6 +3526,19 @@ export async function applyOpsTool(
         if ('bad' in r) {
           bad(r.bad)
           continue
+        }
+        if (f.kind === 'radio' && typeof f.name === 'string' && typeof f.exportValue === 'string') {
+          const name = f.name.trim()
+          const group = radioGroups.get(name) ?? deps.radioGroupDraft(name)
+          if (group.options.includes(f.exportValue)) {
+            bad(`Radio group "${name}" already has option "${f.exportValue}"; choose a distinct exportValue`)
+            continue
+          }
+          if (f.checked === true && group.hasPendingDefault) {
+            bad(`Radio group "${name}" already has a pending checked default; only one option may be checked`)
+            continue
+          }
+          radioGroups.set(name, { options: [...group.options, f.exportValue], hasPendingDefault: group.hasPendingDefault || f.checked === true })
         }
         if (f.kind === 'choice' && f.value !== undefined && f.value !== '' &&
             (!Array.isArray(f.options) || !f.options.some(option => typeof option === 'string' && option.trim() === f.value))) {
