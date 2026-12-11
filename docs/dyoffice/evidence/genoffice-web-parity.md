@@ -68,6 +68,10 @@ Excel 的起止页输入支持全角数字。范围模式下清空页码、输�
 
 Excel 打印预览支持用 Tab 聚焦预览区，用 Page Up、Page Down、Home 和 End 翻页，用 Escape 关闭。Chromium 同时核对预览页码、显示的纸张、起止页输入框对方向键的响应，以及单页 PDF 中的工作表内容。浏览器测试使用 esbuild 构建的编辑器。同一构建两次通过，期间一次复跑在工作簿渲染阶段超时，另一次在限定 Node 堆为 256 MiB 时耗尽内存；将堆上限调到 688 MiB 后复跑通过。[键盘翻页与导出回归](../../../apps/web/test/native-sheets/entry.test.mjs)
 
+### Excel 跨工作表选页导出
+
+Chromium 打开两张工作表的 XLSX，选择打印整个工作簿。预览共三页，第三页是 Ledger 的首页，工作表设置的起始页码为 8。仅导出第三页后，从单页 PDF 提取到与预览一致的首页页眉 `First sheet page - Ledger`、正文 `Ledger balance` 和页脚 `Printed 8 of 3`。导出前后的源 XLSX 修订号和字节一致。本次使用 esbuild 打包的 Web 编辑器。[跨表选页回归](../../../apps/web/test/native-sheets/entry.test.mjs)
+
 ### PowerPoint 自定义放映的页序
 
 在自定义放映的顺序列表中，用户可重复添加同一页，移动或移除其中一次出现。Chromium 从两页文稿编排“第一页、第二页、第一页”，保存重开后逐次播放，再从放映缩略图跳回第一页的首次出现。[浏览器回归](../../../apps/web/test/native-slides/image-export.test.mjs)

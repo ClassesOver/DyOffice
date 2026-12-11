@@ -1159,6 +1159,60 @@ test('Web XLSX preview and PDF honor saved whole-column, whole-row and cell prin
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
 })
 
+test('Web XLSX exports a later worksheet page with its preview header and footer',{timeout:120000},async t=>{
+ const f=await fixture(t,{nodeEngine:true})
+ const zip=await JSZip.loadAsync(f.original)
+ const appendXml=async(path,closing,fragment)=>{
+  const xml=await zip.file(path).async('string')
+  zip.file(path,xml.replace(closing,fragment+closing))
+ }
+ await appendXml('xl/workbook.xml','</sheets>','<sheet name="Ledger" sheetId="2" r:id="rId3"/>')
+ await appendXml('xl/_rels/workbook.xml.rels','</Relationships>',
+  '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>')
+ await appendXml('[Content_Types].xml','</Types>',
+  '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>')
+ zip.file('xl/worksheets/sheet2.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+
+  '<cols><col min="1" max="1" width="24" customWidth="1"/></cols>'+
+  '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Ledger balance</t></is></c></row></sheetData>'+
+  '<pageSetup useFirstPageNumber="1" firstPageNumber="8"/><headerFooter differentFirst="1">'+
+  '<oddHeader>&amp;CRegular</oddHeader><firstHeader>&amp;CFirst sheet page - &amp;A</firstHeader>'+
+  '<firstFooter>&amp;CPrinted &amp;P of &amp;N</firstFooter></headerFooter></worksheet>')
+ const bytes=await zip.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,bytes,'Workbook numbering.xlsx')
+ const {page}=f
+ await page.goto(f.origin+'/native-xlsx/?fileId='+file.fileId)
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+ await page.keyboard.press('ControlOrMeta+p')
+ const dialog=page.getByRole('dialog',{name:'Print',exact:true})
+ await dialog.getByRole('combobox',{name:'Print',exact:true}).selectOption('workbook')
+ const pages=dialog.frameLocator('iframe[title="Print"]').locator('.page')
+ await expect(pages.last().getByText('Ledger balance',{exact:true})).toHaveCount(1)
+ const physicalPage=await pages.count()
+ assert.ok(physicalPage>1)
+ const header='First sheet page - Ledger',footer=`Printed 8 of ${physicalPage}`
+ for(const value of [header,footer]) await expect(pages.last().getByText(value,{exact:true})).toHaveCount(1)
+ await dialog.getByRole('combobox',{name:'Pages',exact:true}).selectOption('range')
+ for(const name of ['From','To']) await dialog.getByRole('spinbutton',{name,exact:true}).fill(String(physicalPage))
+ await capturePrintedWorkbook(page)
+ await dialog.getByRole('button',{name:'Print to PDF',exact:true}).click()
+ await expect(dialog).toBeHidden()
+ const pdfPage=await f.context.newPage()
+ try{
+  await pdfPage.setContent(await page.evaluate(()=>window.printedWorkbook.html))
+  const pdfBytes=await pdfPage.pdf({preferCSSPageSize:true,printBackground:true})
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const task=getDocument({data:Uint8Array.from(pdfBytes)})
+  try{
+   const pdf=await task.promise
+   assert.equal(pdf.numPages,1)
+   const content=await (await pdf.getPage(1)).getTextContent()
+   assert.deepEqual(content.items.map(item=>item.str).filter(value=>value.trim()).sort(),[header,'Ledger balance',footer].sort())
+  }finally{await task.destroy()}
+ }finally{await pdfPage.close()}
+ assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
+})
+
 test('Web XLSX prints and exports a named PDF for the selected pages without saving the workbook',{timeout:120000},async t=>{
  const f=await fixture(t,{nodeEngine:true})
  const original=f.opened.file
