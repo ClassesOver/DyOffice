@@ -364,6 +364,8 @@ jobs:
         run: node tools/dyoffice/runtime-lock.mjs --runtime
       - name: Install original renderer and gateway dependencies
         run: npm ci --ignore-scripts --include=dev
+      - name: Check Excel page breaks, print settings and pagination
+        run: npx vitest run --root apps/sheets --maxWorkers=1 tests/page-break-preview.test.ts tests/print-paginate.test.ts tests/print-scale.test.ts tests/print-settings.test.ts
       - name: Provision host database and Redis
         run: sudo --preserve-env=GITHUB_ACTIONS bash tools/dyoffice/ci-host-services.sh
       - name: Install Chromium for the workspace Playwright version
