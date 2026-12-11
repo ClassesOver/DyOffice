@@ -419,3 +419,20 @@ for(const drift of ['none','overlap','total','totalAll','empty','revision','miss
  else await assert.rejects(bridge.listFolder('/workspace/project'),/列表已变化/)
  assert.deepEqual(reads,[0,100])
 })
+
+test('wide folder previews reuse the parent index and reflect moved children on the next listing',async()=>{
+ const width=1000,ids=Array.from({length:width},(_,i)=>`folder-${i}`)
+ const rows=ids.map(id=>({id,name:id,parentId:null,updatedAt:'2026-01-01'}))
+ rows.push(...ids.filter((_,i)=>i%3===0).map(id=>({id:id+'-child',name:'child',parentId:id,updatedAt:'2026-01-01'})))
+ let parentReads=0
+ const children=rows.map(row=>({...row,get parentId(){parentReads++;return row.parentId}}))
+ const bridge=createLocalHomeBridge(deps(async path=>path.endsWith('/folders')?{folders:children}:{files:[],total:0,totalAll:0}))
+ const listing=await bridge.listFolder('/workspace')
+ assert.deepEqual(listing.folders.map(f=>f.path),ids.map(id=>'/workspace/'+id))
+ assert.deepEqual(listing.folders.map(f=>f.hasSubfolders),ids.map((_,i)=>i%3===0))
+ assert.ok(parentReads<10*rows.length,`folder preview read ${parentReads} parent IDs for ${rows.length} folders`)
+ rows.find(row=>row.id==='folder-0-child').parentId='folder-1'
+ const updated=await bridge.listFolder('/workspace')
+ assert.deepEqual(updated.folders.slice(0,3).map(f=>f.hasSubfolders),[false,true,false])
+ assert.equal((await bridge.listFolder('/workspace/folder-1')).folders[0].path,'/workspace/folder-1/folder-0-child')
+})

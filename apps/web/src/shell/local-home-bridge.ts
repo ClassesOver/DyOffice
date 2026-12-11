@@ -294,7 +294,8 @@ export function createLocalHomeBridge(deps: Dependencies): HomeApi {
     listFolder: async (dir: string) => {
       const all = await folders(), mapping = paths(all), id = folderId(dir)
       if (id && mapping.get(id) !== dir) return {dir, folders: [], files: [], missing: true}
-      return {dir, folders: all.filter(folder => folder.parentId === id).map(folder => ({path: mapping.get(folder.id)!, name: folder.name, mtimeMs: Date.parse(folder.updatedAt), hasSubfolders: all.some(child => child.parentId === folder.id)})), files: await fileEntries(await files('all', id ?? 'root'), all)}
+      const parentIds = new Set(all.map(folder => folder.parentId))
+      return {dir, folders: all.filter(folder => folder.parentId === id).map(folder => ({path: mapping.get(folder.id)!, name: folder.name, mtimeMs: Date.parse(folder.updatedAt), hasSubfolders: parentIds.has(folder.id)})), files: await fileEntries(await files('all', id ?? 'root'), all)}
     },
     createFolder: (parent: string, name: string) => once(JSON.stringify(['folder-create', parent, name]), async () => {
       const folder = await deps.request<WorkspaceFolder>('/api/v1/workspace/folders', 'POST', {name, parentId: folderId(parent)})
