@@ -74,6 +74,48 @@ async function expectCleanPersistence(page) {
   }
 }
 
+test('Word preserves character spacing on edited text and the surrounding original paragraphs',{timeout:90000},async t=>{
+ const f=await fixture(t),{page}=f
+ const archive=await JSZip.loadAsync(f.original)
+ const documentPath='word/document.xml'
+ const originalXml=await archive.file(documentPath).async('string')
+ const spacing='<w:spacing w:val="32"/>'
+ const neighbor=text=>`<w:p><w:r><w:rPr><w:i/></w:rPr><w:t>${text}</w:t></w:r></w:p>`
+ const before=neighbor('Previous paragraph'),after=neighbor('Following paragraph')
+ const target=`<w:p><w:r><w:rPr>${spacing}</w:rPr><w:t>Budget estimate</w:t></w:r></w:p>`
+ archive.file(documentPath,originalXml.replace('<w:body>','<w:body>'+before+target+after))
+ const source=await archive.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,source,'Character spacing.docx')
+ await page.goto(f.origin+'/native-docx/?fileId='+file.fileId)
+ const editor=page.locator('.tiptap.doc-page[contenteditable="true"]').first()
+ const paragraph=editor.getByText('Budget estimate',{exact:true})
+ await expect(paragraph).toBeVisible({timeout:30000})
+ await paragraph.click()
+ await page.keyboard.press('Home')
+ for(let offset=0;offset<'Budget '.length;offset++) await page.keyboard.press('ArrowRight')
+ await page.keyboard.insertText('cost ')
+ const edited='Budget cost estimate'
+ await expect(editor).toContainText(edited)
+ await page.keyboard.press('ControlOrMeta+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await expect.poll(revision,{timeout:30000}).not.toBe(file.revision)
+ const saved=await f.files.readFile(f.alice.token,file.fileId,await revision())
+ const reopened=await parseDocx(saved)
+ const block=reopened.blocks.find(block=>block.runs?.map(run=>run.text).join('')===edited)
+ assert.ok(block?.runs?.length)
+ for(const run of block.runs) assert.ok(run.rawRPr?.includes(spacing),JSON.stringify(run))
+ const result=await JSZip.loadAsync(saved)
+ const xml=await result.file(documentPath).async('string')
+ assert.ok(xml.includes(before))
+ assert.ok(xml.includes(after))
+ for(const part of ['word/styles.xml','word/settings.xml','word/_rels/document.xml.rels','customXml/dyoffice-preserve.xml']){
+  assert.deepEqual(await result.file(part).async('nodebuffer'),await archive.file(part).async('nodebuffer'),part)
+ }
+ await page.reload()
+ await expect(editor).toContainText(edited,{timeout:30000})
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
+})
+
 test('native Word Save As creates a workspace copy of the unsaved draft without AI', { timeout: 90_000 }, async t => {
   const f=await fixture(t), {page}=f, file=f.opened.file
   const marker='Manual Save As draft'

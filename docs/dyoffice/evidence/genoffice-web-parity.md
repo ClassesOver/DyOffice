@@ -12,6 +12,10 @@
 
 ## 四格式核心保存与重开复验
 
+### Word 编辑后保留字符间距
+
+Chromium 打开基于仓库 DOCX 样本生成的文档，在带有 `w:spacing w:val="32"` 的文字中间插入 `cost `，保存并重新打开。原生解析保存后的修订时，整段 `Budget cost estimate` 中的每个文字片段均保留该字符间距。前后两个段落保留原 XML，样式、设置、正文关系和自定义 XML 部件逐字节一致。历史修订也与导入文件逐字节一致。本次浏览器验证复用了已有的 Word Vite 构建。[Word 保存重开回归](../../../apps/web/test/native-docs/roundtrip.test.mjs)
+
 ### 四格式工作区的快捷键、保存与标签恢复
 
 Chromium 同时打开 Word、Excel、PowerPoint 和 PDF，依次从活动标签执行打印和另存为，并逐一检查其他编辑器没有打开对应对话框。保存与恢复使用另一组四份文档，逐次下载保存修订，核对 Word 新增段落、Excel 的 A2 数值 21.25、PowerPoint 的 4∶3 页面尺寸和 PDF 的 90 度旋转，同时核对其余文件的修订号。恢复流程覆盖关闭标签时取消放弃修改、刷新后重开、重命名标签时保留 Word 草稿。[四格式工作区浏览器回归](../../../apps/web/test/local-browser/workspace-print.test.mjs)
