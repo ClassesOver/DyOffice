@@ -126,7 +126,7 @@ export interface PdfAiDeps {
     rect: [number, number, number, number],
   ): void
   /** A new checked button may replace a saved selection. Only one pending button can be checked. */
-  radioGroupDraft(name: string): { options: string[]; hasPendingDefault: boolean }
+  radioGroupDraft(name: string): { options: string[]; hasPendingDefault: boolean; readOnly: boolean }
   /** Interactive widgets on a page (PDF user space rects) */
   formWidgets(origIdx: number): readonly FormWidget[]
   /** Drawn-path boxes on a page (PDF user space), for fitting marks to printed check boxes */
@@ -3530,6 +3530,10 @@ export async function applyOpsTool(
         if (f.kind === 'radio' && typeof f.name === 'string' && typeof f.exportValue === 'string') {
           const name = f.name.trim()
           const group = radioGroups.get(name) ?? deps.radioGroupDraft(name)
+          if (group.readOnly) {
+            bad(`Field "${name}" is read-only and cannot accept another radio option`)
+            continue
+          }
           if (group.options.includes(f.exportValue)) {
             bad(`Radio group "${name}" already has option "${f.exportValue}"; choose a distinct exportValue`)
             continue
@@ -3538,7 +3542,7 @@ export async function applyOpsTool(
             bad(`Radio group "${name}" already has a pending checked default; only one option may be checked`)
             continue
           }
-          radioGroups.set(name, { options: [...group.options, f.exportValue], hasPendingDefault: group.hasPendingDefault || f.checked === true })
+          radioGroups.set(name, { ...group, options: [...group.options, f.exportValue], hasPendingDefault: group.hasPendingDefault || f.checked === true })
         }
         if (f.kind === 'choice' && f.value !== undefined && f.value !== '' &&
             (!Array.isArray(f.options) || !f.options.some(option => typeof option === 'string' && option.trim() === f.value))) {

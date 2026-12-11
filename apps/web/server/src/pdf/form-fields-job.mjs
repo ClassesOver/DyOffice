@@ -34,7 +34,7 @@ async function openPdfForFormFields(bytes){
 export function planPdfFormFields(doc,operations){
  const existing=doc.catalog.has(n('AcroForm'))?doc.getForm().getFields():[],radioOptions=new Map(existing.filter(f=>f instanceof PDFRadioGroup).map(f=>[f.getName(),[...f.getOptions()]]))
  return operations.map(({field:f})=>{
-  if(existing.some(field=>{const name=field.getName();return name===f.name?f.kind!=='radio'||!(field instanceof PDFRadioGroup):name.startsWith(f.name+'.')||f.name.startsWith(name+'.')}))fail('PDF_FORM_FIELD_CONFLICT')
+  if(existing.some(field=>{const name=field.getName();return name===f.name?field.isReadOnly()||f.kind!=='radio'||!(field instanceof PDFRadioGroup):name.startsWith(f.name+'.')||f.name.startsWith(name+'.')}))fail('PDF_FORM_FIELD_CONFLICT')
   let exportValue=f.exportValue
   if(f.kind==='radio'){
    const options=radioOptions.get(f.name)??[];exportValue=exportValue??`option_${options.length+1}`

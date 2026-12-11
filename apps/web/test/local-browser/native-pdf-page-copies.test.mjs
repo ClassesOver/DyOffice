@@ -376,13 +376,18 @@ test('PDF assistant rejects conflicting additions to a saved radio group before 
   const group=source.getForm().createRadioGroup('Delivery')
   group.addOptionToPage('Pickup',source.getPage(0),{x:30,y:40,width:20,height:20})
   group.select('Pickup')
+  const locked=source.getForm().createRadioGroup('Approved')
+  locked.addOptionToPage('Original',source.getPage(0),{x:80,y:40,width:20,height:20})
+  locked.select('Original')
+  locked.enableReadOnly()
  })
- const add=(exportValue,x,checked=false)=>({op:'addFormField',field:{kind:'radio',name:'Delivery',exportValue,checked,page:2,x,y:40,width:20,height:20}})
+ const add=(exportValue,x,checked=false,name='Delivery')=>({op:'addFormField',field:{kind:'radio',name,exportValue,checked,page:2,x,y:40,width:20,height:20}})
  const batches=[
   [add('Mail',30),add('Pickup',80)],
   [add('Courier',80,true)],
   [add('Courier',120)],
   [add('Mail',30,true)],
+  [add('Mail',30),add('Extra',80,true,'Approved')],
   [add('Mail',30)],
  ]
  const results=[]
@@ -397,10 +402,11 @@ test('PDF assistant rejects conflicting additions to a saved radio group before 
  await assistant.getByRole('textbox',{name:'Message'}).fill('Add Courier and Mail to Delivery, with Courier selected.')
  await assistant.getByRole('button',{name:'Send',exact:true}).click()
  await expect(assistant.getByText('Radio options checked',{exact:true})).toBeVisible()
- assert.deepEqual(results.map(r=>!!r.isError),[true,false,true,true,false])
+ assert.deepEqual(results.map(r=>!!r.isError),[true,false,true,true,true,false])
  assert.match(results[0].output,/already has option "Pickup"/)
  assert.match(results[2].output,/already has option "Courier"/)
  assert.match(results[3].output,/pending checked default/)
+ assert.match(results[4].output,/Approved.*read-only/)
  const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
  assert.equal(await head(),file.revision)
  await frame.getByRole('button',{name:'Save',exact:true}).click()
@@ -409,6 +415,10 @@ test('PDF assistant rejects conflicting additions to a saved radio group before 
  const group=saved.getForm().getRadioGroup('Delivery')
  assert.deepEqual(group.getOptions(),['Pickup','Courier','Mail'])
  assert.equal(group.getSelected(),'Courier')
+ const locked=saved.getForm().getRadioGroup('Approved')
+ assert.deepEqual(locked.getOptions(),['Original'])
+ assert.equal(locked.getSelected(),'Original')
+ assert.equal(locked.isReadOnly(),true)
  assert.deepEqual(Buffer.from(await f.files.readFile(f.alice.token,file.fileId,file.revision)),original)
 })
 

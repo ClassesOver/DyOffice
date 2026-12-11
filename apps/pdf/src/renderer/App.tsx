@@ -2501,7 +2501,7 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
     ]),
     radioGroups: new Set([
       ...[...(formCatalog?.fields.values() ?? [])]
-        .filter((f) => f.kind === 'radio')
+        .filter((f) => f.kind === 'radio' && !f.readOnly)
         .map((f) => f.name),
       ...formFieldsRef.current.filter((f) => f.input.kind === 'radio').map((f) => f.input.name),
     ]),
@@ -7591,6 +7591,7 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
       return {
         options: [...(field?.kind === 'radio' ? field.options : []), ...pending.flatMap(f => f.input.exportValue ? [f.input.exportValue] : [])],
         hasPendingDefault: pending.some(f => f.input.checked),
+        readOnly: field?.readOnly === true,
       }
     },
     formWidgets: (origIdx) => liveFormCatalog?.byPage.get(origIdx) ?? [],

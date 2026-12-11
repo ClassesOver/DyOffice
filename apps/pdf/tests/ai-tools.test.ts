@@ -109,7 +109,7 @@ function makeDeps(over: Partial<PdfAiDeps> = {}): PdfAiDeps {
     editText: vi.fn(async () => null),
     moveTextBlock: vi.fn(async (_idx, _block, d: [number, number]) => ({ moveBy: d })),
     addFormMark: vi.fn(),
-    radioGroupDraft: () => ({ options: [], hasPendingDefault: false }),
+    radioGroupDraft: () => ({ options: [], hasPendingDefault: false, readOnly: false }),
     formWidgets: () => [],
     pageBoxes: async () => [],
     insertText: vi.fn(() => ({ id: 'i1' })),
@@ -1152,13 +1152,14 @@ describe('form tools', () => {
     const deps = withForm({ radioGroupDraft: name => ({
       options: name === 'route' ? ['saved', 'pending'] : [],
       hasPendingDefault: name === 'route',
+      readOnly: name === 'locked',
     }) })
     const add = (name: string, exportValue: string, checked = false) => ({
       op: 'addFormField', field: { kind: 'radio', name, exportValue, checked, page: 1, x: 20, y: 30, width: 20, height: 20 },
     })
     const run = (ops: unknown[]) => executePdfTool(deps, call('apply_ops', { ops }))
     for (const ops of [
-      [add('route', 'saved')], [add('route', 'pending')], [add('route', 'new', true)],
+      [add('locked', 'new')], [add('route', 'saved')], [add('route', 'pending')], [add('route', 'new', true)],
       [add('other', 'new'), add(' other ', 'new')], [add('other', 'a', true), add('other', 'b', true)],
     ]) expect((await run(ops)).isError).toBe(true)
     expect(deps.applyOps).not.toHaveBeenCalled()
