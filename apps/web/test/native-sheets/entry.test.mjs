@@ -1159,6 +1159,57 @@ test('Web XLSX preview and PDF honor saved whole-column, whole-row and cell prin
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
 })
 
+test('Web XLSX grid and print preview agree on a sheet fitted to one page high',{timeout:180000},async t=>{
+ const f=await fixture(t,{nodeEngine:true}),{page}=f
+ const archive=await JSZip.loadAsync(f.original)
+ const rows=Array.from({length:5},(_,index)=>{
+  const row=index+1
+  return `<row r="${row}" ht="160" customHeight="1"><c r="A${row}" t="inlineStr"><is><t>Item ${row}</t></is></c></row>`
+ })
+ archive.file('xl/worksheets/sheet1.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+
+  '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:A5"/><sheetData>'+rows.join('')+'</sheetData>'+
+  '<pageSetup paperSize="9" fitToWidth="0" fitToHeight="1" firstPageNumber="8" useFirstPageNumber="1"/>'+
+  '<headerFooter><oddFooter>&amp;CPrinted page &amp;P</oddFooter></headerFooter>'+
+  '<rowBreaks count="1" manualBreakCount="1"><brk id="2" max="16383" man="1"/></rowBreaks></worksheet>')
+ const bytes=await archive.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,bytes,'Fit height.xlsx')
+ await page.goto(f.origin+'/native-xlsx/?fileId='+file.fileId)
+ await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:60000})
+ await page.getByRole('button',{name:'View',exact:true}).click()
+ await page.getByRole('button',{name:'Page Break Preview',exact:true}).click()
+ const watermarks=page.locator('.page-break-watermark')
+ await expect(watermarks).toHaveText(['Page 8'],{timeout:15000})
+ await expect(page.locator('.page-break-row')).toHaveCount(0)
+ await page.keyboard.press('ControlOrMeta+p')
+ const dialog=page.getByRole('dialog',{name:'Print',exact:true})
+ const sheets=dialog.frameLocator('iframe[title="Print"]').locator('.page')
+ await expect(sheets).toHaveCount(1,{timeout:15000})
+ for(const value of ['Item 1','Item 5','Printed page 8']) await expect(sheets.getByText(value,{exact:true})).toBeVisible()
+ await capturePrintedWorkbook(page)
+ await dialog.getByRole('button',{name:'Print to PDF',exact:true}).click()
+ await expect(dialog).toBeHidden()
+ const printedHtml=await page.evaluate(()=>window.printedWorkbook.html)
+ await page.getByRole('button',{name:'Normal',exact:true}).click()
+ await expect(watermarks).toHaveCount(0)
+ await page.close()
+ const pdfPage=await f.context.newPage()
+ try{
+  await pdfPage.setContent(printedHtml)
+  const pdfBytes=await pdfPage.pdf({preferCSSPageSize:true,printBackground:true})
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const task=getDocument({data:Uint8Array.from(pdfBytes)})
+  try{
+   const pdf=await task.promise
+   assert.equal(pdf.numPages,1)
+   const content=await (await pdf.getPage(1)).getTextContent()
+   const text=content.items.map(item=>item.str).filter(value=>value.trim())
+   assert.deepEqual(text.sort(),['Item 1','Item 2','Item 3','Item 4','Item 5','Printed page 8'])
+  }finally{await task.destroy()}
+ }finally{await pdfPage.close()}
+ assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
+})
+
 test('Web XLSX exports a later worksheet page with its preview header and footer',{timeout:120000},async t=>{
  const f=await fixture(t,{nodeEngine:true})
  const zip=await JSZip.loadAsync(f.original)
