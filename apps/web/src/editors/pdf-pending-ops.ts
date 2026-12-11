@@ -85,12 +85,16 @@ export function planPdfPendingOps(snapshot:PdfPendingSnapshot,raw:unknown,contex
   let next:PdfPendingSnapshot=structuredClone(snapshot)
   const touched=new Set<PdfPendingBucket>(),saved=new Map(context.savedFields.map(f=>[f.name,f])),names=new Map<string,{kind:string;options:string[]}>()
   if(saved.size!==context.savedFields.length)fail('Ambiguous saved field catalog.')
-  for(const f of context.savedFields)names.set(f.name,{kind:f.kind,options:[...(f.options??[])]})
-  for(const f of snapshot.formFields){
-   const prior=names.get(f.input.name)
-   if(prior&&!(prior.kind==='radio'&&f.input.kind==='radio'))fail('Invalid pending field names.')
-   names.set(f.input.name,{kind:f.input.kind,options:[...(prior?.options??[]),...(f.input.exportValue?[f.input.exportValue]:[])]})
+  function indexFormNames(fields:PdfPendingState['formFields']){
+   names.clear()
+   for(const f of context.savedFields)names.set(f.name,{kind:f.kind,options:[...(f.options??[])]})
+   for(const f of fields){
+    const prior=names.get(f.input.name)
+    if(prior&&!(prior.kind==='radio'&&f.input.kind==='radio'))fail('Invalid pending field names.')
+    names.set(f.input.name,{kind:f.input.kind,options:[...(prior?.options??[]),...(f.input.exportValue?[f.input.exportValue]:[])]})
+   }
   }
+  indexFormNames(snapshot.formFields)
   const page=(number:number)=>{const p=number-1;if(!Number.isSafeInteger(p)||p<0||p>=count||deleted.has(p))fail('The original PDF page is missing or deleted.');return p}
   function update<K extends PdfPendingBucket>(key:K,value:PdfPendingState[K]){next={...next,[key]:value};touched.add(key)}
   for(const [i,operation]of operations.entries()){
@@ -136,7 +140,10 @@ export function planPdfPendingOps(snapshot:PdfPendingSnapshot,raw:unknown,contex
     }
     case 'deletePage':{
      const p=page(operation.page);if(count-deleted.size<=1)fail('At least one page must remain.')
-     deleted.add(p);update('deleted',[...deleted]);update('markups',next.markups.filter(m=>m.pageIndex!==p));update('notes',next.notes.filter(n=>n.input.pageIndex!==p));update('formFields',next.formFields.filter(f=>f.input.pageIndex!==p));break
+     deleted.add(p);update('deleted',[...deleted]);update('markups',next.markups.filter(m=>m.pageIndex!==p));update('notes',next.notes.filter(n=>n.input.pageIndex!==p))
+     const fields=next.formFields.filter(f=>f.input.pageIndex!==p)
+     if(fields.length!==next.formFields.length)indexFormNames(fields)
+     update('formFields',fields);break
     }
     case 'setPageOrder':{
      if(operation.order===null){update('order',null);break}
