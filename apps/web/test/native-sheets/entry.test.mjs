@@ -1174,7 +1174,7 @@ test('Web XLSX exports a later worksheet page with its preview header and footer
  zip.file('xl/worksheets/sheet2.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+
   '<cols><col min="1" max="1" width="24" customWidth="1"/></cols>'+
   '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Ledger balance</t></is></c></row></sheetData>'+
-  '<pageSetup useFirstPageNumber="1" firstPageNumber="8"/><headerFooter differentFirst="1">'+
+  '<pageSetup paperSize="5" orientation="landscape" useFirstPageNumber="1" firstPageNumber="8"/><headerFooter differentFirst="1">'+
   '<oddHeader>&amp;CRegular</oddHeader><firstHeader>&amp;CFirst sheet page - &amp;A</firstHeader>'+
   '<firstFooter>&amp;CPrinted &amp;P of &amp;N</firstFooter></headerFooter></worksheet>')
  const bytes=await zip.generateAsync({type:'nodebuffer'})
@@ -1186,9 +1186,21 @@ test('Web XLSX exports a later worksheet page with its preview header and footer
  const dialog=page.getByRole('dialog',{name:'Print',exact:true})
  await dialog.getByRole('combobox',{name:'Print',exact:true}).selectOption('workbook')
  const pages=dialog.frameLocator('iframe[title="Print"]').locator('.page')
- await expect(pages.last().getByText('Ledger balance',{exact:true})).toHaveCount(1)
+ await expect(pages.last().getByText('Ledger balance',{exact:true})).toHaveCount(1,{timeout:30000})
  const physicalPage=await pages.count()
  assert.ok(physicalPage>1)
+ const pane=dialog.getByRole('region',{name:'Print',exact:true})
+ const frame=dialog.locator('iframe[title="Print"]')
+ const frameSize=()=>frame.evaluate(element=>[element.clientWidth,element.clientHeight])
+ const firstSize=await frameSize()
+ assert.ok(firstSize[0]<firstSize[1],'The first sheet uses portrait paper')
+ await pane.focus()
+ await page.keyboard.press('End')
+ await expect(pages.last()).toBeVisible()
+ await expect.poll(frameSize).toEqual([14*96,8.5*96])
+ await page.keyboard.press('Home')
+ await expect(pages.first()).toBeVisible()
+ await expect.poll(frameSize).toEqual(firstSize)
  const header='First sheet page - Ledger',footer=`Printed 8 of ${physicalPage}`
  for(const value of [header,footer]) await expect(pages.last().getByText(value,{exact:true})).toHaveCount(1)
  await dialog.getByRole('combobox',{name:'Pages',exact:true}).selectOption('range')
@@ -1205,7 +1217,9 @@ test('Web XLSX exports a later worksheet page with its preview header and footer
   try{
    const pdf=await task.promise
    assert.equal(pdf.numPages,1)
-   const content=await (await pdf.getPage(1)).getTextContent()
+   const printedPage=await pdf.getPage(1)
+   assert.deepEqual(printedPage.view,[0,0,14*72,8.5*72])
+   const content=await printedPage.getTextContent()
    assert.deepEqual(content.items.map(item=>item.str).filter(value=>value.trim()).sort(),[header,'Ledger balance',footer].sort())
   }finally{await task.destroy()}
  }finally{await pdfPage.close()}

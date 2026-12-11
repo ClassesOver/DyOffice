@@ -72,6 +72,8 @@ Excel 打印预览支持用 Tab 聚焦预览区，用 Page Up、Page Down、Home
 
 Chromium 打开两张工作表的 XLSX，选择打印整个工作簿。预览共三页，第三页是 Ledger 的首页，工作表设置的起始页码为 8。仅导出第三页后，从单页 PDF 提取到与预览一致的首页页眉 `First sheet page - Ledger`、正文 `Ledger balance` 和页脚 `Printed 8 of 3`。导出前后的源 XLSX 修订号和字节一致。本次使用 esbuild 打包的 Web 编辑器。[跨表选页回归](../../../apps/web/test/native-sheets/entry.test.mjs)
 
+Excel 网格的分页预览与 PDF 导出共用纸张尺寸表。分页预览读取工作表保存的方向、纸张和页边距，并按本次编辑覆盖对应设置。单元测试核对横向 Folio 的自定义页边距，以及改回纵向后的可打印尺寸。Chromium 在打印对话框中从纵向首页跳至横向 Legal 末页，再返回首页；仅导出末页后，PDF 页框为 1008 × 612 点，页眉、正文和页脚均可提取。该 esbuild 构建首次打开工作簿时渲染超时，同一构建复跑通过。[分页预览回归](../../../apps/sheets/tests/page-break-preview.test.ts) [成品回归](../../../apps/web/test/native-sheets/entry.test.mjs)
+
 ### PowerPoint 自定义放映的页序
 
 在自定义放映的顺序列表中，用户可重复添加同一页，移动或移除其中一次出现。Chromium 从两页文稿编排“第一页、第二页、第一页”，保存重开后逐次播放，再从放映缩略图跳回第一页的首次出现。[浏览器回归](../../../apps/web/test/native-slides/image-export.test.mjs)

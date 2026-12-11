@@ -12,19 +12,33 @@ import {
   effectivePageBreaks,
   printablePagePt,
 } from '../src/renderer/page-break-preview'
+import { resolveEffectivePageSetup } from '../src/renderer/print-settings'
 import type { LazyWorkbookState } from '../src/renderer/univer-state'
 
 describe('printablePagePt', () => {
   it('defaults to A4 portrait with normal margins', () => {
-    const page = printablePagePt({})
+    const page = printablePagePt(resolveEffectivePageSetup({}, null, null))
     expect(page.width).toBeCloseTo((8.27 - 1.4) * 72, 5)
     expect(page.height).toBeCloseTo((11.69 - 1.5) * 72, 5)
   })
 
   it('swaps the axes in landscape and honors paper/margin choices', () => {
-    const page = printablePagePt({ paperSize: 1, orientation: 'landscape', margins: 'narrow' })
+    const page = printablePagePt(resolveEffectivePageSetup({ paperSize: 1, orientation: 'landscape', margins: 'narrow' }, null, null))
     expect(page.width).toBeCloseTo((11 - 0.5) * 72, 5)
     expect(page.height).toBeCloseTo((8.5 - 1.5) * 72, 5)
+  })
+
+  it('uses saved landscape Folio dimensions and custom margins until overridden', () => {
+    const file = {
+      paperSize: 14, orientation: 'landscape' as const,
+      margins: { left: 1, right: 0.5, top: 0.25, bottom: 0.5, header: 0.1, footer: 0.1 },
+    }
+    expect(printablePagePt(resolveEffectivePageSetup({}, file, null))).toEqual({
+      width: (13 - 1.5) * 72, height: (8.5 - 0.75) * 72,
+    })
+    expect(printablePagePt(resolveEffectivePageSetup({ orientation: 'portrait' }, file, null))).toEqual({
+      width: (8.5 - 1.5) * 72, height: (13 - 0.75) * 72,
+    })
   })
 })
 

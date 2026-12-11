@@ -6,7 +6,9 @@
  * setup (paper, margins, orientation, scale) against current row heights and
  * column widths — the same pt math the PDF export uses.
  */
-import { resolveDuplicateSource, type PageSetupJournalState } from './edit-journal'
+import { resolveDuplicateSource } from './edit-journal'
+import { paperGeometry } from './paper-geometry'
+import type { EffectivePageSetup } from './print-settings'
 import { t } from './i18n/locale'
 import type { LazyWorkbookState, UniverRuntime, UniverWorksheet } from './univer-state'
 import { fileToScreen } from './view-transform'
@@ -21,33 +23,14 @@ export interface PageBoundary {
   readonly manual: boolean
 }
 
-/// Printable page size in points for the session's page setup, mirroring the
-/// export pipeline's paper/margin tables.
-const PAPER_INCHES: Record<number, { width: number; height: number }> = {
-  1: { width: 8.5, height: 11 },
-  3: { width: 11, height: 17 },
-  5: { width: 8.5, height: 14 },
-  7: { width: 7.25, height: 10.5 },
-  8: { width: 11.69, height: 16.54 },
-  9: { width: 8.27, height: 11.69 },
-  11: { width: 5.83, height: 8.27 },
-}
-
-const MARGIN_PRESETS = {
-  normal: { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75 },
-  wide: { left: 1, right: 1, top: 1, bottom: 1 },
-  narrow: { left: 0.25, right: 0.25, top: 0.75, bottom: 0.75 },
-} as const
-
-export function printablePagePt(pageSetup: PageSetupJournalState): {
+export function printablePagePt(pageSetup: EffectivePageSetup): {
   width: number
   height: number
 } {
-  const paper = PAPER_INCHES[pageSetup.paperSize ?? 9] ?? PAPER_INCHES[9]!
-  const margins = MARGIN_PRESETS[pageSetup.margins ?? 'normal']
-  const landscape = pageSetup.orientation === 'landscape'
-  const width = (landscape ? paper.height : paper.width) - margins.left - margins.right
-  const height = (landscape ? paper.width : paper.height) - margins.top - margins.bottom
+  const paper = paperGeometry(pageSetup.paperSize, pageSetup.orientation)
+  const { margins } = pageSetup
+  const width = paper.widthIn - margins.left - margins.right
+  const height = paper.heightIn - margins.top - margins.bottom
   return { width: Math.max(width, 1) * 72, height: Math.max(height, 1) * 72 }
 }
 
@@ -82,7 +65,7 @@ export function computePageBoundaries(
 /// content's total width (fit-to-height is approximated the same way the
 /// export pipeline does — width only).
 function effectiveScale(
-  pageSetup: PageSetupJournalState,
+  pageSetup: EffectivePageSetup,
   contentWidthPt: number,
   printableWidthPt: number,
 ): number {
@@ -130,7 +113,7 @@ const MAX_BOUNDARY_LINES = 200
 export function installPageBreakPreview(
   runtime: UniverRuntime,
   worksheet: UniverWorksheet,
-  pageSetup: PageSetupJournalState,
+  pageSetup: EffectivePageSetup,
   breaks: { rowBreaks: readonly number[]; colBreaks: readonly number[] },
   /// File-declared sheet extent in screen space: under lazy streaming
   /// getLastRow/getLastColumn only see the rows already loaded into Univer.
