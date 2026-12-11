@@ -42,6 +42,7 @@ export interface FormField {
   selectedValues?: string[]
   required: boolean
   readOnly: boolean
+  maxLen: number | null
   options: string[]
   choiceOptions?: FormWidget['options']
 }
@@ -235,6 +236,7 @@ export function fieldsFromWidgets(widgets: readonly FormWidget[]): Map<string, F
       pageIndex: widget.pageIndex,
       value: widget.value,
       checked: widget.checked,
+      maxLen: widget.maxLen,
       selectedValues: widget.selectedValues,
       editableChoice: widget.editableChoice,
       choiceOptions: widget.kind === 'choice' ? widget.options : undefined,

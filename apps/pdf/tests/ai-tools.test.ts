@@ -46,6 +46,7 @@ interface Widget {
   radioButton?: boolean
   combo?: boolean
   fieldFlags?: number
+  maxLen?: number
   multiSelect?: boolean
   options?: { exportValue?: unknown; displayValue?: unknown }[]
 }
@@ -1115,6 +1116,7 @@ describe('form tools', () => {
       },
       { subtype: 'Widget', fieldType: 'Ch', fieldName: 'regions', multiSelect: true, fieldValue: ['A, B'],
         options: [{ exportValue: 'A, B' }, { exportValue: 'C' }] },
+      { subtype: 'Widget', fieldType: 'Tx', fieldName: 'code', maxLen: 3 },
       { subtype: 'Widget', fieldType: 'Tx', fieldName: 'locked', readOnly: true },
       { subtype: 'Link' },
     ],
@@ -1164,6 +1166,19 @@ describe('form tools', () => {
     ]) expect((await run(ops)).isError).toBe(true)
     expect(deps.applyOps).not.toHaveBeenCalled()
     expect((await run([add('route', 'new'), add('other', 'saved', true)])).mutated).toBe(true)
+  })
+
+  it('applies the same UTF-16 text limit as the form control when filling and creating fields', async () => {
+    const deps = withForm()
+    const set = (value: string) => ({ op: 'setFormValue', value: { name: 'code', value } })
+    const add = (value: string) => ({ op: 'addFormField', field: { name: 'next', kind: 'text', value, maxLen: 3, page: 1, x: 10, y: 10, width: 80, height: 20 } })
+    const run = (ops: unknown[]) => executePdfTool(deps, call('apply_ops', { ops }))
+    expect((await executePdfTool(deps, call('list_form_fields'))).output).toContain('code (text, page 1) maxLength: 3 UTF-16 code units')
+    for (const invalid of [set('AB😀'), add('AB😀')]) {
+      expect((await run([set(''), invalid])).isError).toBe(true)
+    }
+    expect(deps.applyOps).not.toHaveBeenCalled()
+    expect((await run([set('A😀'), add('A😀')])).mutated).toBe(true)
   })
 
   it('requires an explicit dropdown default to match a normalized option before staging fields', async () => {

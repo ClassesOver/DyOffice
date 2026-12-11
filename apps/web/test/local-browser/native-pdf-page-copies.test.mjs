@@ -422,6 +422,59 @@ test('PDF assistant rejects conflicting additions to a saved radio group before 
  assert.deepEqual(Buffer.from(await f.files.readFile(f.alice.token,file.fileId,file.revision)),original)
 })
 
+test('PDF assistant respects text field length before saving a batch',{skip:!nativePdfDirectory,timeout:90000},async t=>{
+ const {f,file,frame,page,assistant,original}=await openAssistantPdf(t,'en',source=>{
+  const form=source.getForm(),code=form.createTextField('Code'),note=form.createTextField('Note')
+  code.setMaxLength(3)
+  code.setText('OLD')
+  note.setText('Original')
+  code.addToPage(source.getPage(0),{x:40,y:120,width:140,height:25})
+  note.addToPage(source.getPage(0),{x:40,y:80,width:140,height:25})
+ })
+ const control=frame.getByRole('textbox',{name:'Code',exact:true})
+ await expect(control).toHaveAttribute('maxlength','3')
+ const set=(name,value)=>({op:'setFormValue',value:{name,value}})
+ const calls=[
+  ['list_form_fields',{}],
+  ['apply_ops',{ops:[set('Note','Partial'),set('Code','AB😀')]}],
+  ['apply_ops',{ops:[set('Code','新12')]}],
+ ]
+ const results=[]
+ await page.route('**/api/v1/ai/turns',route=>{
+  const message=route.request().postDataJSON().request.messages.at(-1)
+  if(message.role==='tool')results.push(message.results[0])
+  const call=calls[results.length]
+  const response=call?'event: tool_call\ndata: '+JSON.stringify({id:'limit'+results.length,name:call[0],input:call[1]})
+   :'event: delta\ndata: '+JSON.stringify({text:'Code checked'})
+  return route.fulfill({contentType:'text/event-stream',body:response+'\n\nevent: done\ndata: {}\n\n'})
+ })
+ await assistant.getByRole('textbox',{name:'Message'}).fill('Check the length limit and fill the Code field.')
+ await assistant.getByRole('button',{name:'Send',exact:true}).click()
+ await expect(assistant.getByText('Code checked',{exact:true})).toBeVisible()
+ assert.match(results[0].output,/Code .*maxLength: 3/)
+ assert.equal(results[1].isError,true)
+ assert.match(results[1].output,/supplied value has 4/)
+ assert.ok(!results[2].isError,results[2].output)
+ await expect(control).toHaveValue('新12')
+ const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ assert.equal(await head(),file.revision)
+ await frame.getByRole('button',{name:'Save',exact:true}).click()
+ await expect.poll(head,{timeout:15000}).not.toBe(file.revision)
+ const assistantRevision=await head()
+ const form=(await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,assistantRevision))).getForm()
+ assert.equal(form.getTextField('Code').getMaxLength(),3)
+ assert.equal(form.getTextField('Code').getText(),'新12')
+ assert.equal(form.getTextField('Note').getText(),'Original')
+ await control.fill('')
+ await control.pressSequentially('ABCD')
+ await expect(control).toHaveValue('ABC')
+ await frame.getByRole('button',{name:'Save',exact:true}).click()
+ await expect.poll(head,{timeout:15000}).not.toBe(assistantRevision)
+ const manual=(await PDFDocument.load(await f.files.readFile(f.alice.token,file.fileId,await head()))).getForm()
+ assert.equal(manual.getTextField('Code').getText(),'ABC')
+ assert.deepEqual(Buffer.from(await f.files.readFile(f.alice.token,file.fileId,file.revision)),original)
+})
+
 test('PDF assistant keeps an unsent draft awake when collapsed',{skip:!nativePdfDirectory,timeout:90000},async t=>{
  const {frame,assistant,page}=await openAssistantPdf(t,'en')
  const canSleep=()=>frame.locator('html').evaluate(()=>window.dyofficeEditorCanSleep?.()??true)

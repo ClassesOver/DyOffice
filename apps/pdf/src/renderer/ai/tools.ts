@@ -3296,7 +3296,8 @@ export async function listFormFields(deps: Pick<PdfAiDeps, 'doc' | 'formEdits' |
     }
     const value = f.kind === 'checkbox' ? String(edit ? !!edit.checked : f.checked) : edit?.value ?? f.value
     const opts = f.options.length > 0 ? ` options[${f.options.join(', ')}]` : ''
-    return `${name} (${f.kind}, page ${f.pageIndex + 1})${opts} current value: ${value || '(empty)'}`
+    const limit = f.kind === 'text' && f.maxLen !== null ? ` maxLength: ${f.maxLen} UTF-16 code units` : ''
+    return `${name} (${f.kind}, page ${f.pageIndex + 1})${opts}${limit} current value: ${value || '(empty)'}`
   })
   return {
     output: lines.join('\n') || 'The document has no form fields',
@@ -3437,6 +3438,10 @@ export async function applyOpsTool(
           continue
         }
         const value = String(v.value ?? '')
+        if (field.kind === 'text' && field.maxLen !== null && value.length > field.maxLen) {
+          bad(`"${name}" accepts at most ${field.maxLen} UTF-16 code units; the supplied value has ${value.length}`)
+          continue
+        }
         if (field.kind !== 'text' && !field.editableChoice && value && !field.options.includes(value)) {
           bad(
             `Value "${value}" is not among the options of "${name}": [${field.options.join(', ')}]`,
@@ -3543,6 +3548,11 @@ export async function applyOpsTool(
             continue
           }
           radioGroups.set(name, { ...group, options: [...group.options, f.exportValue], hasPendingDefault: group.hasPendingDefault || f.checked === true })
+        }
+        if (f.kind === 'text' && typeof f.maxLen === 'number' && f.maxLen > 0 &&
+            typeof f.value === 'string' && f.value.length > f.maxLen) {
+          bad(`field.value exceeds field.maxLen of ${f.maxLen} UTF-16 code units`)
+          continue
         }
         if (f.kind === 'choice' && f.value !== undefined && f.value !== '' &&
             (!Array.isArray(f.options) || !f.options.some(option => typeof option === 'string' && option.trim() === f.value))) {
