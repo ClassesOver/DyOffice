@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { AcroChoiceFlags } from '../src/shared/pdf-lib'
 import type { Op } from '../src/renderer/edit-ops'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { AGENT_TOOLS, executePdfTool, type PdfAiDeps } from '../src/renderer/ai/tools'
@@ -42,6 +43,9 @@ interface Widget {
   readOnly?: boolean
   checkBox?: boolean
   radioButton?: boolean
+  combo?: boolean
+  fieldFlags?: number
+  multiSelect?: boolean
   options?: { exportValue?: unknown; displayValue?: unknown }[]
 }
 
@@ -1101,7 +1105,11 @@ describe('form tools', () => {
         fieldType: 'Ch',
         fieldName: 'size',
         fieldValue: 'M',
-        options: [{ exportValue: 'S' }, { exportValue: 'M' }, { displayValue: 'Large' }],
+        options: [{ exportValue: 'S', displayValue: 'Small' }, { exportValue: 'M', displayValue: 'Medium' }, { displayValue: 'Large' }],
+      },
+      {
+        subtype: 'Widget', fieldType: 'Ch', fieldName: 'department', combo: true,
+        fieldFlags: AcroChoiceFlags.Edit, fieldValue: 'Field team', options: [],
       },
       { subtype: 'Widget', fieldType: 'Ch', fieldName: 'regions', multiSelect: true, fieldValue: ['A, B'],
         options: [{ exportValue: 'A, B' }, { exportValue: 'C' }] },
@@ -1117,8 +1125,9 @@ describe('form tools', () => {
     expect(result.output).toContain('name (text, page 1)')
     expect(result.output).toContain('agree (checkbox, page 1)')
     expect(result.output).toContain('options[red, blue]')
-    expect(result.output).toContain('options[S, M, Large]')
+    expect(result.output).toContain(JSON.stringify([{ exportValue: 'S', displayValue: 'Small' }, { exportValue: 'M', displayValue: 'Medium' }, { exportValue: 'Large', displayValue: 'Large' }]))
     expect(result.output).toContain('options: ["A, B","C"] current values: ["A, B"]')
+    expect(result.output).toContain('department (editable choice, page 1) options: [] current value: "Field team"')
     expect(result.output).not.toContain('locked')
   })
 

@@ -240,10 +240,13 @@ test('PDF assistant reads and saves every selected form option',{skip:!nativePdf
   regions.enableMultiselect()
   regions.select(['North, East','South'])
   regions.addToPage(source.getPage(0),{x:30,y:80,width:220,height:90})
+  regions.acroField.setOptions(regions.getOptions().map(value=>({
+   value:PDFHexString.fromText(value),display:PDFHexString.fromText(value+' district'),
+  })))
  })
  const calls=[
   ['list_form_fields',{}],
-  ['apply_ops',{ops:[{op:'setFormValue',value:{name:'Regions',values:['Central','South']}}]}],
+  ['apply_ops',{ops:[{op:'setFormValue',value:{name:'Regions',values:[]}}]}],
   ['list_form_fields',{}],
  ]
  const requests=[]
@@ -251,11 +254,16 @@ test('PDF assistant reads and saves every selected form option',{skip:!nativePdf
   const turn=requests.length
   requests.push(route.request().postDataJSON())
   const call=calls[turn]
+  if(turn===1){
+   const inventory=requests[turn].request.messages.at(-1).results[0].output
+   const options=JSON.parse(inventory.match(/ options: (.+) current values: /)[1])
+   call[1].ops[0].value.values=['Central district','South district'].map(label=>options.find(option=>option.displayValue===label)?.exportValue)
+  }
   const response=call?'event: tool_call\ndata: '+JSON.stringify({id:'call'+turn,name:call[0],input:call[1]})
    :'event: delta\ndata: '+JSON.stringify({text:'Selections checked'})
   return route.fulfill({contentType:'text/event-stream',body:response+'\n\nevent: done\ndata: {}\n\n'})
  })
- await assistant.getByRole('textbox',{name:'Message'}).fill('Select Central and South in Regions and verify the selection.')
+ await assistant.getByRole('textbox',{name:'Message'}).fill('Select Central district and South district in Regions and verify the selection.')
  await assistant.getByRole('button',{name:'Send',exact:true}).click()
  await expect(assistant.getByText('Selections checked',{exact:true})).toBeVisible()
  const lastToolResult=turn=>requests[turn].request.messages.at(-1).results[0]

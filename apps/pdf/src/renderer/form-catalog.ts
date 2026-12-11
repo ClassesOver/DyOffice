@@ -43,6 +43,7 @@ export interface FormField {
   required: boolean
   readOnly: boolean
   options: string[]
+  choiceOptions?: FormWidget['options']
 }
 
 export interface FormCatalog {
@@ -264,6 +265,7 @@ export async function buildFormCatalog(doc: PDFDocumentProxy): Promise<FormCatal
         checked: widget.checked,
         selectedValues: widget.selectedValues,
         editableChoice: widget.editableChoice,
+        choiceOptions: widget.kind === 'choice' ? widget.options : undefined,
         required: widget.required,
         readOnly: widget.readOnly,
         options:

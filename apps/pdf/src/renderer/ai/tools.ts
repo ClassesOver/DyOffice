@@ -945,7 +945,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: 'list_form_fields',
     description:
-      'List all form fields in the document (name/type/current value/options/page). Must be called before filling forms to learn the fields.',
+      'List all form fields in the document (name/type/current value/options/page). Call before filling forms. Match choice options by displayValue when present and pass their exportValue to setFormValue. Editable dropdowns also accept custom text.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -3282,9 +3282,15 @@ export async function listFormFields(deps: Pick<PdfAiDeps, 'doc' | 'formEdits'>)
   const edits = deps.formEdits()
   const lines = [...fields].map(([name, f]) => {
     const edit = edits.get(name)
-    if (f.selectedValues) {
-      const values = edit ? edit.values ?? (edit.value ? [edit.value] : []) : f.selectedValues
-      return `${name} (multi-select choice, page ${f.pageIndex + 1}) options: ${JSON.stringify(f.options)} current values: ${JSON.stringify(values)}`
+    if (f.choiceOptions) {
+      const options = f.choiceOptions.some(option => option.displayValue !== option.exportValue)
+        ? f.choiceOptions
+        : f.options
+      const kind = f.selectedValues ? 'multi-select choice' : f.editableChoice ? 'editable choice' : 'choice'
+      const current = f.selectedValues
+        ? 'current values: ' + JSON.stringify(edit ? edit.values ?? (edit.value ? [edit.value] : []) : f.selectedValues)
+        : 'current value: ' + JSON.stringify(edit?.value ?? f.value)
+      return `${name} (${kind}, page ${f.pageIndex + 1}) options: ${JSON.stringify(options)} ${current}`
     }
     const value = f.kind === 'checkbox' ? String(edit ? !!edit.checked : f.checked) : edit?.value ?? f.value
     const opts = f.options.length > 0 ? ` options[${f.options.join(', ')}]` : ''
