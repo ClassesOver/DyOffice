@@ -27,7 +27,7 @@ import type { TextBlock } from '../text-block'
 import { joinBlockLines, measurePt, wrapText } from '../text-wrap'
 import { isScannedText } from '../ocr-layer'
 import { t } from '../i18n/locale'
-import { fieldsFromWidgets, type FormWidget } from '../form-catalog'
+import { fieldsFromWidgets, formFieldFilled, type FormWidget } from '../form-catalog'
 import { flattenThread, type NoteThreadItem } from '../note-threads'
 import type { StampConfig } from '../edit-state'
 import { boldToken } from '../text-edit-preview'
@@ -947,7 +947,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: 'list_form_fields',
     description:
-      'List all form fields in the document (name/type/current value/options/page). Call before filling forms. Match choice options by displayValue when present and pass their exportValue to setFormValue. Editable dropdowns also accept custom text.',
+      'List editable form fields with their names, types, current values, options, page numbers and required-field status. Password values are hidden. Call before filling forms. Match choice options by displayValue when present and pass their exportValue to setFormValue. Editable dropdowns also accept custom text.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -3283,8 +3283,9 @@ export async function listFormFields(deps: Pick<PdfAiDeps, 'doc' | 'formEdits' |
   const fields = editableFields(deps, deps.pageOrder())
   const edits = deps.formEdits()
   const lines = [...fields].map(([name, f]) => {
-    if (f.password) return `${name} (password, page ${f.pageIndex + 1}) current value: (hidden)`
+    if (f.password) return `${f.required ? '[required] ' : ''}${name} (password, page ${f.pageIndex + 1}) current value: (hidden)`
     const edit = edits.get(name)
+    const status = f.required ? `[required, ${formFieldFilled(f, edit) ? 'filled' : 'missing'}] ` : ''
     if (f.choiceOptions) {
       const options = f.choiceOptions.some(option => option.displayValue !== option.exportValue)
         ? f.choiceOptions
@@ -3293,12 +3294,12 @@ export async function listFormFields(deps: Pick<PdfAiDeps, 'doc' | 'formEdits' |
       const current = f.selectedValues
         ? 'current values: ' + JSON.stringify(edit ? edit.values ?? (edit.value ? [edit.value] : []) : f.selectedValues)
         : 'current value: ' + JSON.stringify(edit?.value ?? f.value)
-      return `${name} (${kind}, page ${f.pageIndex + 1}) options: ${JSON.stringify(options)} ${current}`
+      return `${status}${name} (${kind}, page ${f.pageIndex + 1}) options: ${JSON.stringify(options)} ${current}`
     }
     const value = f.kind === 'checkbox' ? String(edit ? !!edit.checked : f.checked) : edit?.value ?? f.value
     const opts = f.options.length > 0 ? ` options[${f.options.join(', ')}]` : ''
     const limit = f.kind === 'text' && f.maxLen !== null ? ` maxLength: ${f.maxLen} UTF-16 code units` : ''
-    return `${name} (${f.kind}, page ${f.pageIndex + 1})${opts}${limit} current value: ${value || '(empty)'}`
+    return `${status}${name} (${f.kind}, page ${f.pageIndex + 1})${opts}${limit} current value: ${value || '(empty)'}`
   })
   return {
     output: lines.join('\n') || 'The document has no form fields',

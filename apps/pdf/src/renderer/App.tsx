@@ -113,7 +113,7 @@ import {
   hasXfaMarker,
   visibleFormWidgets,
   type FormCatalog,
-  type FormField,
+  formFieldFilled,
   type FormWidget,
 } from './form-catalog'
 import { ImageEditLayer, imageRectKey } from './ImageEditLayer'
@@ -2337,20 +2337,8 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
     focusFormWidget(formWidgets[next]!)
   }
 
-  const formFieldFilled = (field: FormField): boolean => {
-    const edit = formEdits.get(field.name)
-    if (field.kind === 'checkbox') return edit ? !!edit.checked : field.checked
-    // pdf.js deliberately hides the non-serializable /Sig value, and this app
-    // does not verify certificate signatures. A visual Ink/Stamp signature must
-    // therefore remain distinct from completion of a required digital-signature field.
-    if (field.kind === 'signature') return false
-    if (field.selectedValues) return edit ? !!(edit.values?.length ?? edit.value?.length) : field.selectedValues.length > 0
-    const value = edit && edit.kind !== 'checkbox' ? (edit.value ?? '') : field.value
-    return field.kind === 'radio' ? field.options.includes(value) : value.trim().length > 0
-  }
-
   const missingRequiredFields = [...fieldsFromWidgets(formWidgets).values()].filter(
-    field => field.required && !formFieldFilled(field),
+    field => field.required && !formFieldFilled(field, formEdits.get(field.name)),
   )
   const missingRequiredNames = new Set(missingRequiredFields.map(field => field.name))
 

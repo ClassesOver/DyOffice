@@ -1,6 +1,6 @@
 import { AcroChoiceFlags } from '../shared/pdf-lib'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import { VISUAL_SIGNATURE_CONTENT_PREFIX } from '../shared/ipc'
+import { VISUAL_SIGNATURE_CONTENT_PREFIX, type FormValueInput } from '../shared/ipc'
 import { dateFormatFromActions } from './date-format'
 
 export type FormWidgetKind = 'text' | 'checkbox' | 'radio' | 'choice' | 'signature'
@@ -46,6 +46,17 @@ export interface FormField {
   maxLen: number | null
   options: string[]
   choiceOptions?: FormWidget['options']
+}
+
+export function formFieldFilled(field: FormField, edit: FormValueInput | undefined): boolean {
+  if (field.kind === 'checkbox') return edit ? !!edit.checked : field.checked
+  // pdf.js deliberately hides the non-serializable /Sig value, and this app
+  // does not verify certificate signatures. A visual Ink/Stamp signature must
+  // therefore remain distinct from completion of a required digital-signature field.
+  if (field.kind === 'signature') return false
+  if (field.selectedValues) return edit ? !!(edit.values?.length ?? edit.value?.length) : field.selectedValues.length > 0
+  const value = edit && edit.kind !== 'checkbox' ? (edit.value ?? '') : field.value
+  return field.kind === 'radio' ? field.options.includes(value) : value.trim().length > 0
 }
 
 export interface FormCatalog {

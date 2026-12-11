@@ -480,7 +480,7 @@ test('PDF assistant masks stored and pending password field values in its invent
   const form=source.getForm()
   for(const [i,name] of ['Stored','Edited','Public'].entries()){
    const field=form.createTextField(name)
-   if(name!=='Public')field.enablePassword()
+   if(name!=='Public'){field.enablePassword();field.enableRequired()}
    field.setText(['stored-fixture-value','prior-fixture-value','Visible note'][i])
    field.addToPage(source.getPage(0),{x:40,y:160-i*40,width:180,height:25})
   }
@@ -499,7 +499,7 @@ test('PDF assistant masks stored and pending password field values in its invent
  await assistant.getByRole('button',{name:'Send',exact:true}).click()
  await expect(assistant.getByText('Inventory checked',{exact:true})).toBeVisible()
  const inventory=requests[1].request.messages.at(-1).results[0].output
- for(const name of ['Stored','Edited'])assert.ok(inventory.includes(name+' (password, page 1) current value: (hidden)'))
+ for(const name of ['Stored','Edited'])assert.ok(inventory.includes('[required] '+name+' (password, page 1) current value: (hidden)'))
  assert.match(inventory,/Public .*current value: Visible note/)
  assert.doesNotMatch(JSON.stringify(requests),/(stored|prior|draft)-fixture-value/)
  await expect(input).toHaveValue('draft-fixture-value')
@@ -514,7 +514,7 @@ test('PDF assistant masks stored and pending password field values in its invent
 })
 
 test('PDF finish filling checks visible required choice fields and focuses the first missing control',{skip:!nativePdfDirectory,timeout:90000},async t=>{
- const {frame,file,f}=await openAssistantPdf(t,'en',source=>{
+ const {frame,file,f,page,assistant}=await openAssistantPdf(t,'en',source=>{
   const form=source.getForm(),page=source.getPage(0)
   const radio=form.createRadioGroup('Route')
   radio.addOptionToPage('Mail',page,{x:40,y:160,width:20,height:20})
@@ -532,6 +532,22 @@ test('PDF finish filling checks visible required choice fields and focuses the f
   desk.enableRequired()
   desk.addToPage(page,{x:40,y:30,width:130,height:25})
  })
+ const inventories=[]
+ let turn=0
+ await page.route('**/api/v1/ai/turns',route=>{
+  const message=route.request().postDataJSON().request.messages.at(-1)
+  if(message.role==='tool')inventories.push(message.results[0].output)
+  const response=turn++%2===0?'event: tool_call\ndata: '+JSON.stringify({id:'fields'+turn,name:'list_form_fields',input:{}})
+   :'event: delta\ndata: '+JSON.stringify({text:'Checked fields '+inventories.length})
+  return route.fulfill({contentType:'text/event-stream',body:response+'\n\nevent: done\ndata: {}\n\n'})
+ })
+ const checkInventory=async state=>{
+  const next=inventories.length+1
+  await assistant.getByRole('textbox',{name:'Message'}).fill('Check which fields are required.')
+  await assistant.getByRole('button',{name:'Send',exact:true}).click()
+  await expect(assistant.getByText('Checked fields '+next,{exact:true})).toBeVisible()
+  for(const name of ['Route','Regions','Desk'])assert.ok(inventories.at(-1).includes('[required, '+state+'] '+name))
+ }
  await frame.getByRole('button',{name:'Fill Form',exact:true}).click()
  const radio=frame.getByRole('radio',{name:'Route'}),list=frame.getByRole('listbox',{name:'Regions'}),desk=frame.getByRole('combobox',{name:'Desk'})
  const finish=frame.getByRole('button',{name:'Finish filling'})
@@ -540,6 +556,7 @@ test('PDF finish filling checks visible required choice fields and focuses the f
  await expect(frame.getByText('3 required fields are still empty',{exact:true})).toBeVisible()
  await expect(radio).toBeFocused()
  for(const control of [radio,list,desk])await expect(control).toHaveAttribute('aria-invalid','true')
+ await checkInventory('missing')
  await radio.check()
  await list.selectOption(['West'])
  await finish.click()
@@ -548,6 +565,7 @@ test('PDF finish filling checks visible required choice fields and focuses the f
  for(const control of [radio,list,desk])await expect(control).toHaveAttribute('aria-invalid','false')
  await finish.click()
  await expect(frame.getByText('Form completion check passed',{exact:true})).toBeVisible()
+ await checkInventory('filled')
  const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
  assert.equal(await head(),file.revision)
  await frame.getByRole('button',{name:'Save',exact:true}).click()
