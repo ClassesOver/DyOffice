@@ -1686,11 +1686,22 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
   await expect(page.locator('.thumb')).toHaveCount(3)
   await page.route('**/slides/links',unavailable,{times:1})
   await page.locator('.ribbon-tab-file').click()
-  const downloadEvent=page.waitForEvent('download').catch(async error=>{
-    const status=await page.locator('.status-msg').allTextContents()
-    throw new Error('Rotated-link PDF download failed. Editor status: '+status.join(' '),{cause:error})
-  })
-  const [download]=await Promise.all([downloadEvent,page.getByRole('button',{name:'Export as PDF…',exact:true}).click()])
+  let download
+  const receivePdf=file=>{download=file}
+  page.on('download',receivePdf)
+  try{
+    await page.getByRole('button',{name:'Export as PDF…',exact:true}).click()
+    // The editor clears its status after four seconds, before a download timeout.
+    const status=page.locator('.status-msg')
+    await expect.poll(async()=>{
+      if(download)return 'downloaded'
+      const message=(await status.allTextContents()).join(' ')
+      if(message.includes('PDF export failed'))throw new Error(message)
+      return message||'Waiting for PDF download'
+    },{timeout:30000}).toBe('downloaded')
+  }finally{
+    page.off('download',receivePdf)
+  }
   assert.equal(download.suggestedFilename(),title+'.pdf')
   await verify(await readFile(await download.path()))
   assert.equal(temporaryFailures,1)
