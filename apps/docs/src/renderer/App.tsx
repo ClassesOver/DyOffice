@@ -163,10 +163,10 @@ import { AiAskPopover } from './components/AiAskPopover'
 import { EDIT_QUEUE_MAX, selectionForAnchor, type DocsEditQueueItem } from './ai/edit-queue'
 import { addQueueAnchor, clearQueueAnchors, removeQueueAnchors } from './editor/ai-queue-anchors'
 import {
-  asianCharCount,
   countWords,
   documentTextForWordCount,
-  nonAsianWordCount,
+  readWordCountStats,
+  type DocStats,
   selectedWordCount,
 } from './word-count'
 import { CommentsPanel } from './components/CommentsPanel'
@@ -425,7 +425,7 @@ import {
 import { deleteRow, deleteTable, mergeCells } from '@tiptap/pm/tables'
 import { PromptModal } from './components/PromptModal'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
-import { WordCountDialog, type DocStats } from './components/WordCountDialog'
+import { WordCountDialog } from './components/WordCountDialog'
 import { AutoCorrectDialog } from './components/AutoCorrectDialog'
 import { PreferencesDialog } from './components/PreferencesDialog'
 import { applyCase, nextCaseMode, selectionText } from './editor/case-transform'
@@ -6178,39 +6178,14 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
     }
   }, [editor, doc, docLoading])
 
-  /** Word word-count dialog: pages/lines estimated from the current layout */
-  const openStats = useCallback(() => {
+  const openStats = useCallback(async () => {
     if (!editor) return
-    const text = documentTextForWordCount(editor.state.doc)
-    const pm = document.querySelector('.ProseMirror')
-    const zoomFactor = zoom / 100
-    let lines = 0
-    if (pm) {
-      for (const el of Array.from(pm.children) as HTMLElement[]) {
-        const cs = getComputedStyle(el)
-        let lh = parseFloat(cs.lineHeight)
-        if (!Number.isFinite(lh) || lh <= 0) lh = (parseFloat(cs.fontSize) || 15) * 1.2
-        lines += Math.max(1, Math.round(el.getBoundingClientRect().height / zoomFactor / lh))
-      }
-    }
-    // Word's paragraph figure counts non-empty paragraphs, including those
-    // inside table cells (descendants, not just top-level children)
-    let paragraphs = 0
-    editor.state.doc.descendants((node) => {
-      if (node.isTextblock && documentTextForWordCount(node).trim() !== '') paragraphs++
-      return true
+    const next = await readWordCountStats(editor, (fresh) => {
+      const layout = layoutNow(fresh)
+      return { pages: layout ? visiblePageCount(layout.slices) : pageInfo.total, zoom: zoomLiveRef.current }
     })
-    setStats({
-      pages: pageInfo.total,
-      words: countWords(text),
-      asianChars: asianCharCount(text),
-      nonAsianWords: nonAsianWordCount(text),
-      charsNoSpace: text.replace(/\s/g, '').length,
-      charsWithSpace: text.replace(/\n/g, '').length,
-      paragraphs,
-      lines,
-    })
-  }, [editor, zoom, pageInfo.total])
+    if (next && editorRef.current === editor && !editor.isDestroyed) setStats(next)
+  }, [editor, pageInfo.total, layoutNow])
 
   // Review > Editor, the Tools menu and Word's F7 all run the same AI proofread
   // behind the one-time whole-document-rewrite acknowledgement
