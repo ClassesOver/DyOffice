@@ -116,6 +116,39 @@ test('Word preserves character spacing on edited text and the surrounding origin
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),source)
 })
 
+test('Word pastes HTML character spacing from the browser clipboard into a saved DOCX',{timeout:90000},async t=>{
+ const f=await fixture(t),{page,context,origin}=f,file=f.opened.file
+ await context.grantPermissions(['clipboard-read','clipboard-write'],{origin})
+ await page.goto(origin+'/native-docx/?fileId='+file.fileId)
+ const editor=page.locator('.tiptap.doc-page[contenteditable="true"]').first()
+ await expect(editor).toBeVisible({timeout:30000})
+ await editor.click()
+ await page.keyboard.press('ControlOrMeta+Home')
+ const pieces=[['Wide target',144],['Tight target',-30],['Normal target',0]]
+ await page.evaluate(async()=>{
+  const html='<p style="letter-spacing:0.1in">Wide target<span style="letter-spacing:-2px">Tight target</span>'+
+   '<span style="letter-spacing:normal">Normal target</span></p>'
+  await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([html],{type:'text/html'})})])
+ })
+ await page.keyboard.press('ControlOrMeta+v')
+ const pasted=pieces.map(([text])=>text).join('')
+ await expect(editor).toContainText(pasted)
+ await page.keyboard.press('ControlOrMeta+s')
+ const revision=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+ await expect.poll(revision,{timeout:30000}).not.toBe(file.revision)
+ const bytes=await f.files.readFile(f.alice.token,file.fileId,await revision())
+ const saved=await parseDocx(bytes)
+ const runs=saved.blocks.flatMap(block=>block.runs??[])
+ for(const [text,spacing] of pieces){
+  const run=runs.find(run=>run.text.includes(text))
+  assert.ok(run,text)
+  assert.equal(run.charSpacingTwips,spacing,text)
+ }
+ await page.reload()
+ await expect(editor).toContainText(pasted,{timeout:30000})
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),f.original)
+})
+
 test('native Word Save As creates a workspace copy of the unsaved draft without AI', { timeout: 90_000 }, async t => {
   const f=await fixture(t), {page}=f, file=f.opened.file
   const marker='Manual Save As draft'
