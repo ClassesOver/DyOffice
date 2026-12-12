@@ -1680,31 +1680,52 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
       assert.ok((await (await pdf.getPage(2)).getTextContent()).items.some(item=>item.str==='Visible appendix'))
     }finally{await task.destroy()}
   }
-  // A temporary outage on one hyperlink read must preserve annotations on every page.
-  let temporaryFailures=0
-  const unavailable=route=>{temporaryFailures++;return route.fulfill({status:503,body:''})}
-  await expect(page.locator('.thumb')).toHaveCount(3)
-  await page.route('**/slides/links',unavailable,{times:1})
-  await page.locator('.ribbon-tab-file').click()
-  let download
-  const receivePdf=file=>{download=file}
-  page.on('download',receivePdf)
-  try{
-    await page.getByRole('button',{name:'Export as PDF…',exact:true}).click()
-    // The editor clears its status after four seconds, before a download timeout.
-    const status=page.locator('.status-msg')
-    await expect.poll(async()=>{
-      if(download)return 'downloaded'
-      const message=(await status.allTextContents()).join(' ')
-      if(message.includes('PDF export failed'))throw new Error(message)
-      return message||'Waiting for PDF download'
-    },{timeout:30000}).toBe('downloaded')
-  }finally{
-    page.off('download',receivePdf)
+  async function expectRetriedRead(endpoint, action){
+    // Removing the last route while Chromium starts the immediate retry can
+    // strand that request. Keep interception active until the export settles.
+    const path='/slides/'+endpoint
+    let interruptedRead
+    const interruptOnce=route=>{
+      if(interruptedRead!==undefined)return route.continue()
+      interruptedRead=route.request().postData()
+      return route.fulfill({status:503,body:''})
+    }
+    await page.route('**'+path,interruptOnce)
+    try{
+      const [retry]=await Promise.all([
+        page.waitForResponse(response=>response.url().endsWith(path)&&response.status()===200&&response.request().postData()===interruptedRead),
+        action(),
+      ])
+      assert.ok(interruptedRead,'expected to interrupt a hyperlink read')
+      assert.equal(await retry.finished(),null)
+    }finally{
+      await page.unroute('**'+path,interruptOnce)
+    }
   }
-  assert.equal(download.suggestedFilename(),title+'.pdf')
-  await verify(await readFile(await download.path()))
-  assert.equal(temporaryFailures,1)
+  async function downloadAndVerify(){
+    await page.locator('.ribbon-tab-file').click()
+    let download
+    const receivePdf=file=>{download=file}
+    page.on('download',receivePdf)
+    try{
+      await page.getByRole('button',{name:'Export as PDF…',exact:true}).click()
+      // The editor clears its status after four seconds, before a download timeout.
+      const status=page.locator('.status-msg')
+      await expect.poll(async()=>{
+        if(download)return 'downloaded'
+        const message=(await status.allTextContents()).join(' ')
+        if(message.includes('PDF export failed'))throw new Error(message)
+        return message||'Waiting for PDF download'
+      },{timeout:30000}).toBe('downloaded')
+    }finally{
+      page.off('download',receivePdf)
+    }
+    assert.equal(download.suggestedFilename(),title+'.pdf')
+    await verify(await readFile(await download.path()))
+  }
+  await expect(page.locator('.thumb')).toHaveCount(3)
+  await downloadAndVerify()
+  await expectRetriedRead('links',downloadAndVerify)
   await captureSlidePrint(page)
   const failedDownloads=[]
   const trackDownload=file=>failedDownloads.push(file)
@@ -1721,25 +1742,16 @@ test('PowerPoint PDF links follow a rotated shape and its text to the visible de
   assert.equal(await page.evaluate(()=>window.printedSlides),undefined)
   await page.unroute('**/slides/run-links',blocked)
   page.off('download',trackDownload)
-  let interruptedRead
-  await page.route('**/slides/run-links',route=>{
-    if(interruptedRead!==undefined)return route.continue()
-    interruptedRead=route.request().postData()
-    return unavailable(route)
+  await expectRetriedRead('run-links',async()=>{
+    await page.locator('.ribbon-tab-file').click()
+    await page.getByRole('button',{name:'Save as searchable PDF…',exact:true}).click()
+    await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title),{timeout:25000}).toBe(title)
   })
-  await page.locator('.ribbon-tab-file').click()
-  const [retry]=await Promise.all([
-    page.waitForResponse(response=>response.url().endsWith('/slides/run-links')&&response.status()===200&&response.request().postData()===interruptedRead),
-    page.getByRole('button',{name:'Save as searchable PDF…',exact:true}).click(),
-  ])
-  assert.equal(await retry.finished(),null)
-  await expect.poll(()=>page.evaluate(()=>window.printedSlides?.title),{timeout:25000}).toBe(title)
   const preview=await page.context().newPage()
   try{
     await preview.setContent(await page.evaluate(()=>window.printedSlides.html))
     await verify(await preview.pdf({preferCSSPageSize:true,printBackground:true}))
   }finally{await preview.close()}
-  assert.equal(temporaryFailures,2)
   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
   assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
 })
