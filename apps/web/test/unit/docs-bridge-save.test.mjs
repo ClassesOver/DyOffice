@@ -5,6 +5,23 @@ import { readFile } from 'node:fs/promises'
 import { JSDOM } from 'jsdom'
 import { createDocsBridge } from '../../src/editors/docs-bridge.ts'
 
+test('Web Word keeps desktop snapshot line heights after font prefetch', async t => {
+  const { prefetchFaces, resolveDeclaredFace, setFontMetricsProvider } = await import('../../../docs/src/renderer/font-resolve.ts')
+  const host = { getState: () => ({ name: 'report.docx' }) }
+  const previousWindow = globalThis.window
+  globalThis.window = { desktop: createDocsBridge(host, 'file', { language: 'en' }, () => {}).api }
+  t.after(() => {
+    setFontMetricsProvider(undefined)
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+  })
+  const names = ['Times New Roman', 'Georgia']
+  const factors = () => names.map(name => resolveDeclaredFace(name)?.lineFactor)
+  assert.deepEqual(factors(), [1.1499, 1.1362])
+  await prefetchFaces(names)
+  assert.deepEqual(factors(), [1.1499, 1.1362])
+})
+
 test('a native save reporting newer metadata retains an unsaved UI state', async () => {
   const host = { getState: () => ({ name: 'a.docx', status: 'idle' }), save: async () => ({}) }
   const bridge = createDocsBridge(host, 'file', { language: 'en' }, () => {})

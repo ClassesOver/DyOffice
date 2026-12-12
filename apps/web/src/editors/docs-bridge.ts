@@ -171,7 +171,8 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
       if (!tabs || !(await tabs.list()).some(tab => tab.id === id && tab.kind === 'docs')) throw new Error(text.unavailable)
       await tabs.activate(id)
     },
-    fontMetrics: async () => null,
+    // Omit fontMetrics so Word uses its system snapshot. Returning null would
+    // report every face as missing and change line heights after prefetch.
     fontAliases: async () => ({}),
     consumeNewBlankDoc: async () => false,
     consumeAiDocContent: async () => {
