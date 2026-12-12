@@ -822,7 +822,8 @@ test('native Web PDF opens an internal link at its explicit destination',{skip:!
  await f.preferences.update(f.alice.token,{language:'en',autoSave:false})
  const pdf=await PDFDocument.create()
  const source=pdf.addPage([600,800]),target=pdf.addPage([600,2400])
- pdf.addPage([600,800])
+ // Leave enough room below the XYZ target to align it even in a tall viewport.
+ pdf.addPage([600,2400])
  const last=pdf.addPage([1800,120])
  last.drawText('End of report',{x:40,y:60,size:18})
  const outline=pdf.context.obj({Type:'Outlines',Count:1}),rootRef=pdf.context.register(outline)

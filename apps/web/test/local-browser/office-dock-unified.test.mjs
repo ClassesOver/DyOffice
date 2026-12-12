@@ -182,10 +182,17 @@ test('account assistant appearance updates all mounted editors and survives reop
    const sentence='Select this sentence to ask AI.'
    const paragraph=editor.locator('.tiptap.doc-page p').filter({hasText:sentence}).first()
    const body=editor.locator('.tiptap.doc-page[contenteditable="true"]').filter({hasText:sentence}).first()
-   await paragraph.click({position:{x:3,y:7}})
-   await body.press('Home')
-   await body.press('Shift+End')
-   await expect.poll(()=>paragraph.evaluate(node=>node.ownerDocument.getSelection()?.toString().trim())).toBe(sentence)
+   // A triple click selects this paragraph in one editor transaction. Home and
+   // Shift+End can race the selection restore when a hidden tab regains focus.
+   await paragraph.click({clickCount:3,position:{x:8,y:7}})
+   await expect.poll(()=>body.evaluate(node=>{
+    const {doc,selection}=node.editor.state
+    return {
+     focused:node.editor.isFocused,
+     model:doc.textBetween(selection.from,selection.to),
+     browser:node.ownerDocument.getSelection()?.toString().trim(),
+    }
+   })).toEqual({focused:true,model:sentence,browser:sentence})
   }else{
    const target=editor.locator(format==='xlsx'?'canvas[id^="univer-sheet-main-canvas"]':'.stage-rel').first()
    await expect(target).toBeVisible({timeout:15000})
@@ -211,13 +218,36 @@ test('account assistant appearance updates all mounted editors and survives reop
   }
   return editor.locator('.ai-ask-trigger').first()
  }
- for(const format of ['docx','xlsx','pptx'])await expect(await selectContent(format),format+' selection Ask AI default').toBeVisible()
+ async function checkAskTrigger(format,phase){
+  try{
+   const trigger=expect(await selectContent(format),format+' selection Ask AI '+phase)
+   if(phase==='disabled')await trigger.toHaveCount(0)
+   else await trigger.toBeVisible()
+  }catch(error){
+   if(format==='docx'){
+    const body=frame(appearanceFiles.docx).locator('.tiptap.doc-page[contenteditable="true"]').first()
+    const details=await body.evaluate(node=>{
+     const {state,view,isFocused}=node.editor
+     const {from,to}=state.selection
+     const doc=node.ownerDocument
+     return {
+      isFocused,from,to,model:state.doc.textBetween(from,to),
+      browser:doc.getSelection()?.toString(),end:view.coordsAtPos(to),
+      trigger:doc.querySelector('.ai-ask-trigger')?.getBoundingClientRect().toJSON()??null,
+     }
+    },undefined,{timeout:2000}).catch(err=>err.message)
+    t.diagnostic('Word Ask AI '+phase+' '+JSON.stringify(details))
+   }
+   throw error
+  }
+ }
+ for(const format of ['docx','xlsx','pptx'])await checkAskTrigger(format,'default')
  await page.getByRole('tab',{name:'首页',exact:true}).click()
  await setAssistantSwitch(page,'显示选区旁的「询问 AI」',false)
  for(const format of ['docx','xlsx','pptx']){
   const file=appearanceFiles[format]
   await expect(editorHtml(file)).toHaveAttribute('data-web-ai-show-ask-trigger','false')
-  await expect(await selectContent(format),format+' selection Ask AI disabled').toHaveCount(0)
+  await checkAskTrigger(format,'disabled')
  }
  const wordFile=appearanceFiles.docx
  await selectContent('docx')
@@ -229,7 +259,7 @@ test('account assistant appearance updates all mounted editors and survives reop
  for(const format of ['docx','xlsx','pptx']){
   const file=appearanceFiles[format]
   await expect(editorHtml(file)).toHaveAttribute('data-web-ai-show-ask-trigger','true')
-  await expect(await selectContent(format),format+' selection Ask AI restored').toBeVisible()
+  await checkAskTrigger(format,'restored')
   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
  }
  await page.getByRole('tab',{name:'首页',exact:true}).click()
