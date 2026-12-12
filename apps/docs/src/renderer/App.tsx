@@ -122,11 +122,7 @@ import type {
   OpenDocxResult,
 } from '../shared/ipc'
 import { AI_PROVIDERS } from '../shared/ipc'
-import {
-  buildMailMergeFiles,
-  type MailMergeRequest,
-  type MailMergeResponse,
-} from './mail-merge/output'
+import { writeMailMerge, type MailMergeRequest } from './mail-merge/output'
 import { ZoteroDocumentController } from './zotero/controller'
 import { AiPanel, aiRevisionAuthor, type DocsAssistantRecovery, type SetDocsImageAttachments } from './ai/AiPanel'
 import type { AiCommentsAccess, AiDocExtras, AiHeaderFooterAccess } from './ai/tools'
@@ -2699,35 +2695,10 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
 
   /** build the merged documents and write them where the user says */
   const mergeMailings = useCallback(
-    async (request: MailMergeRequest): Promise<MailMergeResponse> => {
-      try {
-        await waitForFullContent()
-        const current = fileCtxRef.current
-        if (mailMergeMaxBytes && !current.editor?.isEditable) return { ok: false, canceled: true }
-        const files = await buildMailMergeFiles(current, request, mailMergeMaxBytes ? {
-          bytes: mailMergeMaxBytes,
-          message: lang === 'zh' ? '合并文档总大小超过 64 MiB。' : 'The merged documents exceed 64 MiB.',
-        } : undefined)
-        if (mailMergeMaxBytes && !current.editor?.isEditable) return { ok: false, canceled: true }
-        if (files.length === 0) return { ok: false, error: t('appMergeNothingToWrite') }
-        const written = await window.desktop.writeMergeOutput({
-          mode: request.mode,
-          files: files.map((file) => ({
-            name: file.name,
-            data: file.bytes.buffer.slice(
-              file.bytes.byteOffset,
-              file.bytes.byteOffset + file.bytes.byteLength,
-            ) as ArrayBuffer,
-          })),
-        })
-        if (written.ok) {
-          setStatus(t('appMergeWritten', { n: written.count ?? files.length }))
-        }
-        return written
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
-      }
-    },
+    (request: MailMergeRequest) => writeMailMerge(() => fileCtxRef.current, request, mailMergeMaxBytes ? {
+      bytes: mailMergeMaxBytes,
+      message: lang === 'zh' ? '合并文档总大小超过 64 MiB。' : 'The merged documents exceed 64 MiB.',
+    } : undefined),
     [lang, mailMergeMaxBytes],
   )
 

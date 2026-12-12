@@ -12,6 +12,8 @@ import { blocksToPmDoc, pmDocOptions } from '../src/renderer/editor/convert'
 import { buildDocBytes, createDraftFileActions, noteDocumentSwapped, save, type FileActionContext } from '../src/renderer/file-actions'
 import { EMPTY_HF_VARIANTS } from '../src/renderer/doc-state'
 import { DraftLanding } from '../src/renderer/ai/doc-writer'
+import { writeMailMerge, type MailMergeRequest } from '../src/renderer/mail-merge/output'
+import type { MergeOutputFile } from '../src/shared/ipc'
 
 ;(globalThis as { CSS?: unknown }).CSS ??= { escape: (s: string) => s }
 
@@ -101,6 +103,41 @@ it('cancels an outstanding DOCX download on replacement before committing pendin
     expect(await copy.file('word/document.xml')!.async('string')).toContain('Replacement draft')
   } finally {
     window.removeEventListener('ai-docs-commit-tables', onCommit)
+  }
+})
+
+it('cancels a Web mail merge when the template changes while queued or while building the files', async () => {
+  const { editor, ctx } = await fixture(false)
+  const request: MailMergeRequest = {
+    mode: 'perRecord', records: [{ recipient: 'Ana' }, { recipient: 'Sam' }],
+    fields: ['recipient'], namePattern: 'recipient',
+  }
+  const output: MergeOutputFile[] = []
+  window.desktop.writeMergeOutput = async ({ files }) => {
+    output.push(...files)
+    return { ok: true, count: files.length }
+  }
+  const merge = () => writeMailMerge(() => ctx, request, { bytes: 64 * 1024 * 1024, message: 'limit' })
+  const queued = merge()
+  noteDocumentSwapped()
+  editor.commands.insertContent('New template')
+  expect(await queued).toEqual({ ok: false, canceled: true })
+  expect(output).toHaveLength(0)
+
+  let letter = 0
+  ctx.settleFontSettings = async () => {
+    if (++letter === 2) noteDocumentSwapped()
+    return ctx
+  }
+  expect(await merge()).toEqual({ ok: false, canceled: true })
+  expect(output).toHaveLength(0)
+  delete ctx.settleFontSettings
+
+  expect(await merge()).toEqual({ ok: true, count: 2 })
+  expect(output.map(file => file.name)).toEqual(['Ana.docx', 'Sam.docx'])
+  for (const file of output) {
+    const copy = await JSZip.loadAsync(file.data)
+    expect(await copy.file('word/document.xml')!.async('string')).toContain('New template')
   }
 })
 

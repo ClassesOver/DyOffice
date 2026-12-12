@@ -1112,9 +1112,9 @@ export function currentDocGeneration(): number {
 
 /** A canceled open also resolves its waiters. The same editor instance can
  * already contain a different document by the time a queued action resumes. */
-export function currentDocumentCheck(editor: Editor | null): () => boolean {
+export function currentDocumentCheck(editor: Editor | null, readContext?: () => FileActionContext): () => boolean {
   const generation = docGeneration
-  return () => generation === docGeneration && !editor?.isDestroyed
+  return () => generation === docGeneration && !editor?.isDestroyed && (!readContext || readContext().editor === editor)
 }
 
 /** Browser Save As and draft downloads read live React state after the last chunk. */
@@ -1122,13 +1122,9 @@ export function createDraftFileActions(
   editor: Editor,
   readContext: () => FileActionContext,
 ): Required<Pick<DocsEditorHandle, 'exportCopy' | 'serialize'>> {
-  const startRequest = () => {
-    const isCurrent = currentDocumentCheck(editor)
-    return () => isCurrent() && readContext().editor === editor
-  }
   return {
     async exportCopy(format, name, active) {
-      const isCurrent = startRequest()
+      const isCurrent = currentDocumentCheck(editor, readContext)
       const available = () => active() && isCurrent() && !hasDocumentWriterDraft(editor)
       await waitForFullContent()
       if (!available()) return false
@@ -1137,7 +1133,7 @@ export function createDraftFileActions(
       return exportTo(readContext(), name)
     },
     async serialize() {
-      const isCurrent = startRequest()
+      const isCurrent = currentDocumentCheck(editor, readContext)
       await waitForFullContent()
       if (!isCurrent()) return null
       window.dispatchEvent(new Event('ai-docs-commit-tables'))
