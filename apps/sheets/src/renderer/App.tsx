@@ -4041,10 +4041,7 @@ export function App({
             FILTER_COMMAND_PATTERN.test(event.id) || event.id === OPEN_FILTER_PANEL_OPERATION
           if (isFilter && subUnitId && state.filterOrigins.get(subUnitId)?.preserveOnly) {
             event.cancel = true
-            const lang = getLang()
-            setMessage(lang === 'zh' ? '已保留 Excel 的日期筛选。要修改筛选条件，请在 Excel 中打开。'
-              : lang === 'zh-TW' ? '已保留 Excel 的日期篩選。若要變更篩選條件，請在 Excel 中開啟。'
-                : 'The Excel date filter is preserved. To change it, open the file in Excel.')
+            setMessage(t('appDateFilterPreserved'))
             return
           }
           // Filtering only hides rows, so it is safe on the complete data

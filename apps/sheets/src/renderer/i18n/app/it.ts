@@ -367,6 +367,7 @@ export const it = {
     'Questo foglio contiene una tabella pivot — lo spostamento di intervalli non è ancora supportato.',
   appMergeOverTable:
     'La selezione si sovrappone a una tabella di Excel — l’unione di celle in una tabella non è ancora supportata.',
+  appDateFilterPreserved: 'Il filtro delle date di Excel è stato mantenuto. Per modificarlo, apri il file in Excel.',
   appFilterToggleFailed:
     'Il filtro non è stato applicato — seleziona prima l’intervallo con i tuoi dati.',
   appAutofillStreaming:

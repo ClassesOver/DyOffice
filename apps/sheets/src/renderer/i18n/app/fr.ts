@@ -376,6 +376,7 @@ export const fr = {
     "Cette feuille contient un tableau croisé dynamique — le déplacement de plages n'est pas encore pris en charge.",
   appMergeOverTable:
     'La sélection chevauche un tableau Excel — la fusion de cellules dans un tableau n’est pas encore prise en charge.',
+  appDateFilterPreserved: 'Le filtre de dates Excel est conservé. Pour le modifier, ouvrez le fichier dans Excel.',
   appFilterToggleFailed:
     'Le filtre n’a pas été appliqué — sélectionnez d’abord la plage qui contient vos données.',
   appAutofillStreaming:
