@@ -4,6 +4,7 @@ import {browserEditorTheme} from './browser-editor-theme'
 import {browserEditorAuthor} from './browser-editor-author'
 import {browserAutoSaveDefault} from './browser-autosave-default'
 import type {SettingsRequest} from '../../../../packages/browser-host/src/preferences'
+import { CJK_FAMILY_ALIASES } from '../../../../packages/i18n/src/font-names.ts'
 import {isRevisionRef} from '../../../../packages/web-contracts/src/api.ts'
 import {bytesBase64} from '../../../../packages/browser-host/src/analysis-image.ts'
 import {imageSize} from '../../../../packages/cli/src/formats/image-size.ts'
@@ -62,6 +63,25 @@ type ParentTabsWindow = Window & {
   dyofficeCompleteAiDocContent?: (fileId:string,result:AiDocCreationResult) => void
   dyofficeConsumeAiDocContent?: (fileId: string) => Promise<{title:string;html:string}|null>
   dyofficeCreateAiDoc?: (request:{type:'docx'|'pdf';title:string;content:string;file?:Blob}) => Promise<CreatedDocumentReceipt|void>
+}
+
+// Supply alternate spellings without enumerating local fonts. Word checks
+// each candidate against the browser before changing the CSS family.
+const fontKey = (name: string) => name.normalize('NFKC').trim().toLowerCase()
+const alternateNames = new Map<string, readonly string[]>()
+for (const [localized, aliases] of Object.entries(CJK_FAMILY_ALIASES)) {
+  const group = [...aliases, localized]
+  for (const name of group) alternateNames.set(fontKey(name), group.filter(other => other !== name))
+}
+
+async function fontAliases(names: readonly string[]) {
+  const result: Record<string, readonly string[]> = {}
+  for (const name of names.slice(0, 512)) {
+    if (typeof name !== 'string' || name.length > 256) continue
+    const aliases = alternateNames.get(fontKey(name))
+    if (aliases) result[name] = aliases
+  }
+  return result
 }
 
 /** A narrow compatibility bridge for the existing renderer. Opaque paths are
@@ -173,7 +193,7 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
     },
     // Omit fontMetrics so Word uses its system snapshot. Returning null would
     // report every face as missing and change line heights after prefetch.
-    fontAliases: async () => ({}),
+    fontAliases,
     consumeNewBlankDoc: async () => false,
     consumeAiDocContent: async () => {
       if(consumedAiDocContent)return null
