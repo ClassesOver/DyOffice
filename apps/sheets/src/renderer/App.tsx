@@ -81,6 +81,7 @@ import {
 } from './cell-font-fallback'
 import { isNumericIdentifierText } from './cell-warning'
 import { consumePendingUndoCarry, undoStackDepth } from './undo-carry'
+import { reportWorkbookOpened } from './workbook-ready'
 import { createSaveGate, shouldRunSaveTick } from './save-scheduler'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
@@ -5870,12 +5871,16 @@ export function App({
     threadStore.load(selected)
     threadPane.close()
     applyDefinedNames(univerRef.current, selected, state, hostRef.current !== undefined)
+    const runtime = univerRef.current
     const finishInitialRange = (): void => {
       if (lazyWorkbookRef.current !== state) return
       opts?.onInitialRangeLoaded?.()
-      hostRef.current?.onWorkbookOpened?.()
+      if (!hostRef.current?.onWorkbookOpened) return
+      if (!runtime) return hostRef.current.onOpenFailed?.()
+      void reportWorkbookOpened(runtime.univer, () =>
+        lazyWorkbookRef.current === state && univerRef.current === runtime ? hostRef.current : null,
+      )
     }
-    const runtime = univerRef.current
     if (runtime) {
       requestAnimationFrame(() => {
         const workbook = runtime.univerAPI.getActiveWorkbook()

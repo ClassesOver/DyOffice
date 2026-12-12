@@ -2754,7 +2754,18 @@ for (const reader of filterReaders) test(`streamed Sheets preserves saved mixed 
  const {file}=await importFile(f,f.alice.token,original,'mixed-date.xlsx')
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const page=await browser.newPage()
- await page.addInitScript(()=>{window.__genofficeDebugHooks=true})
+ await page.addInitScript(()=>{
+  window.__genofficeDebugHooks=true
+  // Capture the first ready signal. A later Playwright poll can miss an early
+  // announcement if the filter UI finishes registering in between.
+  const observer=new MutationObserver(()=>{
+   if(document.documentElement.dataset.documentLoading!=='ready')return
+   observer.disconnect()
+   const api=window.__genofficeDebug?.univerAPI
+   window.__renderedAtReady=!!api&&api.getCurrentLifecycleStage()>=api.Enum.LifecycleStages.Rendered
+  })
+  observer.observe(document,{subtree:true,attributeFilter:['data-document-loading']})
+ })
  await stubHomeHero(page)
  await page.goto(origin)
  await page.getByLabel('用户名',{exact:true}).fill('alice')
@@ -2764,7 +2775,11 @@ for (const reader of filterReaders) test(`streamed Sheets preserves saved mixed 
  const open=()=>page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
  await open()
  const editor=page.frameLocator(`iframe[data-document-id="${file.fileId}"]`),html=editor.locator('html')
- await expect(html).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ const expectReady=async()=>{
+  await expect(html).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+  assert.equal(await html.evaluate(()=>window.__renderedAtReady),true,'the filter UI must be rendered at first ready')
+ }
+ await expectReady()
  const visible=()=>html.evaluate(()=>{
   const sheet=window.__genofficeDebug?.univerAPI.getActiveWorkbook()?.getActiveSheet()
   return sheet&&[1,2,3,4].filter(row=>sheet.getSheet().getRowVisible(row)).map(row=>sheet.getRange(row,1,1,1).getValue())
@@ -2796,7 +2811,7 @@ for (const reader of filterReaders) test(`streamed Sheets preserves saved mixed 
  assert.match(savedXml,/<c\b[^>]*\br="C2"[^>]*>\s*<v>51<\/v>/)
  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
  await page.reload()
- await expect(html).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ await expectReady()
  await expect.poll(visible).toEqual(['date','literal','blank'])
  assert.equal(await html.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('C2').getValue()),51)
 })
