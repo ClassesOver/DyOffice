@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { Editor } from '@tiptap/core'
 import { editorExtensions } from '../src/renderer/editor/extensions'
+import { SCAN_THRESHOLD } from '../src/renderer/editor/find'
 import { FindPanel } from '../src/renderer/components/FindPanel'
 import type { PageLayout } from '../src/renderer/editor/goto'
 import { appendStreamedNodes } from '../src/renderer/file-actions'
@@ -31,7 +32,7 @@ beforeEach(() => {
   editor.commands.setTextSelection(1)
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
-afterEach(() => { window.removeEventListener('keydown', globalKey); act(() => root.unmount()); host.remove(); editor.destroy(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => { window.removeEventListener('keydown', globalKey); act(() => root.unmount()); host.remove(); editor.destroy(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 function change(input: HTMLInputElement | HTMLSelectElement, value: string) {
   act(() => {
     Object.getOwnPropertyDescriptor(input instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLSelectElement.prototype, 'value')!.set!.call(input, value)
@@ -42,18 +43,23 @@ function composition(input: HTMLElement, type: string) {
   act(() => { input.dispatchEvent(new CompositionEvent(type, { bubbles: true })) })
 }
 
-function openStreamingGoTo() {
+function streamParagraphs(text: (index: number) => string) {
   const chunks: Array<() => void> = []
   const content = Array.from({ length: PHASED_MIN_BLOCKS + 1 }, (_, i) => ({
-    type: 'docParagraph', content: [{ type: 'text', text: 'Paragraph ' + (i + 1) }],
+    type: 'docParagraph', content: [{ type: 'text', text: text(i) }],
   }))
   setContentPhased({
-    setContent: doc => editor.commands.setContent(doc),
+    setContent: doc => editor.chain().setMeta('addToHistory', false).setContent(doc).run(),
     appendNodes: nodes => appendStreamedNodes(editor, nodes),
     isDestroyed: () => editor.isDestroyed,
     resetHistory() {}, setLoading() {}, getDirty: () => false, setDirty() {},
   }, { type: 'doc', content }, chunk => chunks.push(chunk))
   editor.commands.setTextSelection(1)
+  return () => act(async () => { while (chunks.length) chunks.shift()!() })
+}
+
+function openStreamingGoTo() {
+  const finish = streamParagraphs(i => 'Paragraph ' + (i + 1))
   // Each page holds 32 paragraphs. The initial 64 blocks stop before page 3.
   const layout = vi.fn(() => {
     const blocks = Array.from(editor.view.dom.children, (el, top) => ({ el, top, height: 1 }))
@@ -69,7 +75,7 @@ function openStreamingGoTo() {
   })
   change(input, '3')
   press('Enter')
-  return { input, layout, press, finish: () => act(async () => { while (chunks.length) chunks.shift()!() }) }
+  return { input, layout, press, finish }
 }
 
 it('resolves only the latest Go To after the streamed pages have arrived', async () => {
@@ -95,6 +101,85 @@ it.each(['input', 'target', 'close', 'document'] as const)('discards pending Go 
     expect(layout).not.toHaveBeenCalled()
     expect(editor.state.selection.from).toBe(1)
   } finally { cancelPhasedContent() }
+})
+
+function openStreamingReplace() {
+  vi.useFakeTimers()
+  const finish = streamParagraphs(i => i === 0 ? 'needle first' : i === PHASED_MIN_BLOCKS ? 'needle last' : 'body')
+  act(() => root.render(createElement(FindPanel, { editor, onClose: close, focusReplaceNonce: 1 })))
+  const [search, replacement] = host.querySelectorAll<HTMLInputElement>('.find-input')
+  change(search, 'needle')
+  change(replacement, 'new')
+  return { search, replacement, finish }
+}
+
+it('keeps Replace All from editing just the first streamed chunk and undoes both ends together', async () => {
+  try {
+    const { finish } = openStreamingReplace()
+    act(() => { vi.advanceTimersByTime(170) })
+    const replaceAll = host.querySelectorAll<HTMLButtonElement>('.find-action')[1]
+    const count = () => host.querySelector('.find-count')?.textContent
+    act(() => replaceAll.click())
+    expect(editor.state.doc.firstChild?.textContent).toBe('needle first')
+    expect(replaceAll.disabled).toBe(true)
+    expect(count()).toBe('…')
+    await finish()
+    expect(count()).toBe('1/2')
+    expect(replaceAll.disabled).toBe(false)
+    const before = editor.state.doc
+    act(() => replaceAll.click())
+    expect(editor.state.doc.firstChild?.textContent).toBe('new first')
+    expect(editor.state.doc.lastChild?.textContent).toBe('new last')
+    act(() => { editor.commands.undo() })
+    expect(editor.state.doc.eq(before)).toBe(true)
+  } finally { cancelPhasedContent() }
+})
+
+it('honors Enter in Replace when the only hit has not streamed in yet', async () => {
+  try {
+    const { search, replacement, finish } = openStreamingReplace()
+    change(search, 'last')
+    act(() => replacement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    await finish()
+    expect(editor.state.doc.firstChild?.textContent).toBe('needle first')
+    expect(editor.state.doc.lastChild?.textContent).toBe('needle new')
+  } finally { cancelPhasedContent() }
+})
+
+it.each(['query', 'replacement', 'tab', 'close', 'cancel', 'edit', 'options'] as const)('drops a queued Replace on %s change', async reason => {
+  try {
+    const { search, replacement, finish } = openStreamingReplace()
+    act(() => replacement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    if (reason === 'query') change(search, 'body')
+    if (reason === 'replacement') change(replacement, 'another')
+    if (reason === 'tab') act(() => host.querySelector<HTMLButtonElement>('.find-tab')!.click())
+    if (reason === 'close') act(() => replacement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    if (reason === 'cancel') cancelPhasedContent()
+    if (reason === 'edit') act(() => { editor.commands.insertContentAt(8, 'edited ') })
+    if (reason === 'options') act(() => host.querySelector<HTMLButtonElement>('.find-opt')!.click())
+    await finish()
+    await act(async () => { await vi.advanceTimersByTimeAsync(170) })
+    expect(editor.state.doc.firstChild?.textContent).toBe(reason === 'edit' ? 'needle edited first' : 'needle first')
+    if (reason !== 'cancel') expect(editor.state.doc.lastChild?.textContent).toBe('needle last')
+  } finally { cancelPhasedContent() }
+})
+
+it('honors Next on a time-sliced rescan after an edit without skipping the first hit of a new query', async () => {
+  const threshold = SCAN_THRESHOLD.nodeSize
+  SCAN_THRESHOLD.nodeSize = 0
+  try {
+    act(() => root.render(createElement(FindPanel, { editor, onClose: close })))
+    const search = host.querySelector<HTMLInputElement>('.find-input')!
+    const next = () => act(async () => {
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    change(search, 'needle')
+    await next()
+    expect(host.querySelector('.find-count')?.textContent).toBe('1/2')
+    act(() => { editor.commands.insertContent('prefix ') })
+    await next()
+    expect(host.querySelector('.find-count')?.textContent).toBe('2/2')
+  } finally { SCAN_THRESHOLD.nodeSize = threshold }
 })
 
 for (const kind of ['find', 'replace', 'goto-number', 'goto-bookmark'] as const) {

@@ -4,6 +4,7 @@ import type { Editor } from '@tiptap/core'
 import { TextSelection, type Transaction } from '@tiptap/pm/state'
 import { useI18n, type StringKey } from '../i18n/locale'
 import { isPhasedContentPending, waitForCurrentContent } from '../phased-content'
+import { PHASED_APPEND } from '../editor/streaming-tail-guard'
 import { searchPluginKey } from '../editor/extensions'
 import {
   HIGHLIGHT_CAP,
@@ -38,6 +39,14 @@ export { foldCase } from '../editor/find'
 interface Range {
   from: number
   to: number
+}
+
+type MatchAction = (ranges: FindMatch[], queryChanged: boolean) => void
+
+interface PendingScan {
+  aborted: boolean
+  waitingForContent: boolean
+  onReady?: MatchAction
 }
 
 /** literal search over the editor (kept for callers that only need ranges) */
@@ -152,7 +161,20 @@ export function FindPanel({
   const gotoRequest = useRef(0)
   const indexRef = useRef(0)
   const matchesRef = useRef<FindMatch[]>([])
-  const scanTokenRef = useRef<{ aborted: boolean } | null>(null)
+  const scanTokenRef = useRef<PendingScan | null>(null)
+  const timerRef = useRef<number | null>(null)
+  const pendingKeepRef = useRef<'reset' | 'current'>('reset')
+
+  const cancelScan = useCallback(() => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    timerRef.current = null
+    if (scanTokenRef.current) scanTokenRef.current.aborted = true
+    scanTokenRef.current = null
+  }, [])
+
+  useLayoutEffect(() => () => {
+    if (scanTokenRef.current) delete scanTokenRef.current.onReady
+  }, [editor, tab, replacement])
 
   const options = useMemo<FindOptions>(
     () => ({ matchCase, wholeWord, mode, matchWidth }),
@@ -180,7 +202,7 @@ export function FindPanel({
   )
 
   const commit = useCallback(
-    (ranges: FindMatch[], keepIndex: number) => {
+    (ranges: FindMatch[], keepIndex = 0) => {
       const active = ranges.length === 0 ? 0 : Math.min(keepIndex, ranges.length - 1)
       setMatches(ranges)
       matchesRef.current = ranges
@@ -195,9 +217,8 @@ export function FindPanel({
   // rescan only updates matches/highlight; scrolling happens on explicit navigation.
   // Large documents scan in time slices; a newer scan aborts the one in flight.
   const refresh = useCallback(
-    (q: string, keepIndex = 0, opts: FindOptions = options): FindMatch[] | null => {
-      if (scanTokenRef.current) scanTokenRef.current.aborted = true
-      scanTokenRef.current = null
+    (q: string, keepIndex?: number, opts: FindOptions = options): FindMatch[] | null => {
+      cancelScan()
       setScanning(false)
       // hits of a superseded query must never drive Next / Replace
       matchesRef.current = []
@@ -211,47 +232,63 @@ export function FindPanel({
         return commit([], 0)
       }
       setError(null)
-      const doc = editor.state.doc
-      if (doc.nodeSize <= SCAN_THRESHOLD.nodeSize)
-        return commit(findInDoc(doc, compiled.query, opts), keepIndex)
-      const token = { aborted: false }
+      // A visible first chunk is not a complete set of matches. In particular,
+      // Replace All must never act on just the paragraphs mounted so far.
+      const streaming = isPhasedContentPending()
+      if (!streaming && editor.state.doc.nodeSize <= SCAN_THRESHOLD.nodeSize)
+        return commit(findInDoc(editor.state.doc, compiled.query, opts), keepIndex)
+      const token: PendingScan = { aborted: false, waitingForContent: streaming }
       scanTokenRef.current = token
       setScanning(true)
       setMatches([])
-      void findInDocAsync(doc, compiled.query, opts, token).then((found) => {
-        if (!found || scanTokenRef.current !== token) return
+      const scan = async () => {
+        if (streaming && !(await waitForCurrentContent())) return null
+        token.waitingForContent = false
+        if (token.aborted || editor.isDestroyed) return null
+        const doc = editor.state.doc
+        const found = await findInDocAsync(doc, compiled.query, opts, token)
+        return !editor.isDestroyed && doc === editor.state.doc ? found : null
+      }
+      void scan().then((found) => {
+        if (scanTokenRef.current !== token || editor.isDestroyed) return
         scanTokenRef.current = null
         setScanning(false)
+        if (!found) return
         commit(found, keepIndex)
+        token.onReady?.(found, keepIndex === undefined)
       })
       return null
     },
-    [editor, options, commit],
+    [editor, options, commit, cancelScan],
   )
 
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
-  const timerRef = useRef<number | null>(null)
-  const pendingKeepRef = useRef<'reset' | 'current'>('reset')
   const scheduleRefresh = useCallback((q: string, keep: 'reset' | 'current' = 'reset') => {
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    cancelScan()
+    matchesRef.current = []
+    setMatches([])
+    setScanning(!!q)
     pendingKeepRef.current = keep
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null
-      refreshRef.current(q, keep === 'current' ? indexRef.current : 0)
+      refreshRef.current(q, keep === 'current' ? indexRef.current : undefined)
     }, SCAN_DEBOUNCE_MS)
-  }, [])
-  /** run a pending debounced scan now (Enter right after typing must see fresh matches) */
-  const flushPending = useCallback(
-    (q: string) => {
-      if (timerRef.current === null) return null
-      window.clearTimeout(timerRef.current)
-      timerRef.current = null
-      const keep = pendingKeepRef.current
-      const ranges = refresh(q, keep === 'current' ? indexRef.current : 0)
-      return ranges ? { ranges, queryChanged: keep === 'reset' } : null
+  }, [cancelScan])
+  /** Enter flushes a debounce. If the full scan is still pending, only the
+   *  latest action for that scan may use its results. */
+  const withMatches = useCallback(
+    (run: MatchAction) => {
+      let reset = false
+      if (timerRef.current !== null) {
+        reset = pendingKeepRef.current === 'reset'
+        refresh(query, reset ? undefined : indexRef.current)
+      }
+      const scan = scanTokenRef.current
+      if (scan) scan.onReady = run
+      else run(matchesRef.current, reset)
     },
-    [refresh],
+    [query, refresh],
   )
 
   // the target field may not be mounted yet when the tab is switching: retry next frame
@@ -275,10 +312,7 @@ export function FindPanel({
 
   useEffect(() => {
     focusTabInput(tab)
-    return () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-      if (scanTokenRef.current) scanTokenRef.current.aborted = true
-    }
+    return cancelScan
     // mount only: later focus moves come from the nonces
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -309,7 +343,11 @@ export function FindPanel({
   const queryRef = useRef(query)
   queryRef.current = query
   useEffect(() => {
-    const onUpdate = () => {
+    const onUpdate = ({ transaction }: { transaction: Transaction }) => {
+      // The waiting scan already includes these appends. Actual edits still
+      // invalidate a queued replacement, even during a streamed open.
+      if (transaction.getMeta(PHASED_APPEND) && isPhasedContentPending() &&
+          (scanTokenRef.current?.waitingForContent || timerRef.current !== null)) return
       if (queryRef.current) scheduleRefresh(queryRef.current, 'current')
     }
     editor.on('update', onUpdate)
@@ -320,12 +358,10 @@ export function FindPanel({
 
   const close = useCallback(() => {
     gotoRequest.current++
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    timerRef.current = null
-    if (scanTokenRef.current) scanTokenRef.current.aborted = true
+    cancelScan()
     highlight([], 0)
     onClose()
-  }, [highlight, onClose])
+  }, [cancelScan, highlight, onClose])
 
   const setOption = (next: Partial<FindOptions>) => {
     const merged = { ...options, ...next }
@@ -347,20 +383,17 @@ export function FindPanel({
   )
 
   const step = useCallback(
-    (dir: 1 | -1) => {
-      const fresh = flushPending(query)
-      if (scanTokenRef.current) return
-      const ranges = fresh ? fresh.ranges : matchesRef.current
+    (dir: 1 | -1) => withMatches((ranges, queryChanged) => {
       if (ranges.length === 0) return
       // A flushed scan for a new query already landed on the first match — Enter should
       // visit it, not skip past it. A keep-current refresh (document changed underneath)
       // must still move in the requested direction from the refreshed position.
-      const next = fresh?.queryChanged
+      const next = queryChanged
         ? indexRef.current
         : (indexRef.current + dir + ranges.length) % ranges.length
       goTo(ranges, next)
-    },
-    [flushPending, query, goTo],
+    }),
+    [withMatches, goTo],
   )
 
   /** insert the replacement, splitting the block wherever the template had a paragraph mark */
@@ -384,13 +417,8 @@ export function FindPanel({
     [replacement, mode],
   )
 
-  const replaceOne = useCallback(() => {
+  const replaceOne = useCallback(() => withMatches((ranges) => {
     if (!editor.isEditable) return
-    // a pending debounced rescan means `matches` may describe the previous
-    // query or pre-edit positions — replacing those would edit the wrong text
-    const fresh = flushPending(query)
-    if (scanTokenRef.current) return
-    const ranges = fresh ? fresh.ranges : matchesRef.current
     const at = indexRef.current
     const m = ranges[at]
     if (!m) return
@@ -400,20 +428,17 @@ export function FindPanel({
     })
     const after = refresh(query, at)
     if (after && after.length > 0) scrollTo(after[Math.min(at, after.length - 1)])
-  }, [editor, flushPending, query, applyReplacement, refresh, scrollTo])
+  }), [editor, withMatches, query, applyReplacement, refresh, scrollTo])
 
-  const replaceAll = useCallback(() => {
+  const replaceAll = useCallback(() => withMatches((ranges) => {
     if (!editor.isEditable) return
-    const fresh = flushPending(query)
-    if (scanTokenRef.current) return
-    const ranges = fresh ? fresh.ranges : matchesRef.current
     if (ranges.length === 0) return
     editor.commands.command(({ tr }) => {
       for (const m of [...ranges].reverse()) applyReplacement(tr, m)
       return true
     })
     refresh(query)
-  }, [editor, flushPending, query, applyReplacement, refresh])
+  }), [editor, withMatches, query, applyReplacement, refresh])
 
   // ---- Go To ----
   const [target, setTarget] = useState<GoToTarget>('page')
