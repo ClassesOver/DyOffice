@@ -81,12 +81,19 @@ test('XLSX exports the current edit, rich text and booleans on the active sheet 
   await expect(button).toBeEnabled()
   await button.click()
  }
- await editor.locator('body').evaluate(()=>{
-  const book=window.__genofficeDebug.univerAPI.getActiveWorkbook()
-  book.getActiveSheet().getRange('A2').activate()
-  book.startEditing()
+ const canvas=editor.locator('canvas[id^="univer-sheet-main-canvas"]').first()
+ await expect.poll(()=>canvas.evaluate(()=>{
+  const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet()
+  return [sheet.getSheetName(),sheet.getRange('A2').getValue()]
+ })).toEqual(['本月数据','收入"甲"'])
+ const position=await canvas.evaluate(()=>{
+  const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet()
+  const rect=sheet.getRange('A2').getCellRect()
+  return {x:rect.x+rect.width/2,y:rect.y+rect.height/2}
  })
- await expect.poll(()=>editor.locator('body').evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().isCellEditing())).toBe(true)
+ await canvas.dblclick({position})
+ await expect.poll(()=>canvas.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().isCellEditing() &&
+  document.activeElement?.isContentEditable)).toBe(true)
  await page.keyboard.press('End')
  await page.keyboard.type('new')
  await openExport()
