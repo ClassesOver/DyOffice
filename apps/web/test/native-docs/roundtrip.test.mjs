@@ -124,10 +124,14 @@ test('Word pastes HTML character spacing from the browser clipboard into a saved
  await expect(editor).toBeVisible({timeout:30000})
  await editor.click()
  await page.keyboard.press('ControlOrMeta+Home')
- const pieces=[['Wide target',144],['Tight target',-30],['Normal target',0]]
+ const pieces=[['Wide target',144],['Tight target',-30],['Normal target',0],
+  ['Relative target',30,24],['Larger child',30,48],['Condensed child',-36,36]]
  await page.evaluate(async()=>{
   const html='<p style="letter-spacing:0.1in">Wide target<span style="letter-spacing:-2px">Tight target</span>'+
-   '<span style="letter-spacing:normal">Normal target</span></p>'
+   '<span style="letter-spacing:normal">Normal target</span>'+
+   '<span style="font-size:16px;letter-spacing:.125em">Relative target'+
+   '<span style="font-size:200%">Larger child</span>'+
+   '<span style="font-size:1.5em;letter-spacing:-.1em">Condensed child</span></span></p>'
   await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([html],{type:'text/html'})})])
  })
  await page.keyboard.press('ControlOrMeta+v')
@@ -139,10 +143,11 @@ test('Word pastes HTML character spacing from the browser clipboard into a saved
  const bytes=await f.files.readFile(f.alice.token,file.fileId,await revision())
  const saved=await parseDocx(bytes)
  const runs=saved.blocks.flatMap(block=>block.runs??[])
- for(const [text,spacing] of pieces){
+ for(const [text,spacing,size] of pieces){
   const run=runs.find(run=>run.text.includes(text))
   assert.ok(run,text)
   assert.equal(run.charSpacingTwips,spacing,text)
+  if(size!==undefined)assert.equal(run.sizeHalfPoints,size,text)
  }
  await page.reload()
  await expect(editor).toContainText(pasted,{timeout:30000})
