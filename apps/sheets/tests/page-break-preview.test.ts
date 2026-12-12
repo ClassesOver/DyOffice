@@ -8,11 +8,10 @@ import {
   recordStructuralOp,
 } from '../src/renderer/edit-journal'
 import {
-  computePageBoundaries,
   effectivePageBreaks,
   installPageBreakPreview,
-  printablePagePt,
 } from '../src/renderer/page-break-preview'
+import { printablePagePt } from '../src/renderer/print-layout'
 import { resolveEffectivePageSetup } from '../src/renderer/print-settings'
 import { t } from '../src/renderer/i18n/locale'
 import type { LazyWorkbookState, UniverRuntime, UniverWorksheet } from '../src/renderer/univer-state'
@@ -50,33 +49,86 @@ describe('printablePagePt', () => {
   })
 })
 
+type Layer = { className: string; children?: string }
+type LayerComponent = () => { props: Layer }
+
+function gridLayers(
+  setup: ReturnType<typeof resolveEffectivePageSetup>,
+  breaks: { rowBreaks: number[]; colBreaks: number[] },
+  rows: number, columns: number, rowHeight: number, columnWidth: number,
+) {
+  const layers: (Layer & { range: number[] })[] = []
+  const components = new Map<string, LayerComponent>()
+  const runtime = {
+    univerAPI: {
+      registerComponent(key: string, render: LayerComponent) {
+        components.set(key, render)
+        return { dispose() {} }
+      },
+    },
+  } as unknown as UniverRuntime
+  const worksheet = {
+    getLastRow: () => rows - 1, getLastColumn: () => columns - 1,
+    getRowHeight: () => rowHeight, getColumnWidth: () => columnWidth,
+    getRange: (...range: number[]) => range,
+    addFloatDomToRange(range: number[], { componentKey }: { componentKey: string }) {
+      layers.push({ range, ...components.get(componentKey)!().props })
+    },
+  } as unknown as UniverWorksheet
+  installPageBreakPreview(runtime, worksheet, setup, breaks, { rows, columns }, 'sheet')
+  return (name: string) => layers.filter(layer => layer.className.includes(name))
+}
+
 describe('page watermarks', () => {
+  it('reserves titles outside the print areas and confines breaks to each area', () => {
+    const setup = resolveEffectivePageSetup({}, { firstPageNumber: 7, pageOrder: 'overThenDown' }, {
+      printArea: 'Sheet1!$C$3:$E$5,Sheet1!$G$7',
+      printTitles: 'Sheet1!$1:$1,Sheet1!$A:$A',
+    })
+    const byClass = gridLayers(setup, { rowBreaks: [1, 3], colBreaks: [6] }, 11, 11, 320, 210)
+    expect(byClass('outline').map(layer => layer.range)).toEqual([[2, 2, 3, 3], [6, 6, 1, 1]])
+    expect(byClass('page-break-row')).toEqual([
+      { range: [3, 2, 1, 3], className: 'page-break-line page-break-row manual' },
+    ])
+    expect(byClass('page-break-col')).toEqual([
+      { range: [2, 4, 3, 1], className: 'page-break-line page-break-col' },
+    ])
+    const pages = byClass('watermark')
+    expect(pages.map(layer => layer.range)).toEqual([
+      [2, 2, 1, 2], [2, 4, 1, 1], [3, 2, 2, 2], [3, 4, 2, 1], [6, 6, 1, 1],
+    ])
+    expect(pages.map(layer => layer.children)).toEqual([7, 8, 9, 10, 11].map(page => t('appPageWatermark', { page })))
+  })
+
+  it('repeats the first row on later pages and keeps a separate titles-only area', () => {
+    const setup = resolveEffectivePageSetup({}, null, {
+      printArea: 'A1:C6,E1:F1',
+      printTitles: '1:1',
+    })
+    const byClass = gridLayers(setup, { rowBreaks: [], colBreaks: [] }, 6, 6, 320, 40)
+    expect(byClass('page-break-row').map(layer => layer.range)).toEqual([[3, 0, 1, 3], [5, 0, 1, 3]])
+    expect(byClass('watermark').map(layer => layer.range)).toEqual([
+      [1, 0, 2, 3], [3, 0, 2, 3], [5, 0, 1, 3], [0, 4, 1, 2],
+    ])
+  })
+
   it.each([
     ['overThenDown', [[0, 0], [0, 2], [0, 4], [1, 0], [1, 2], [1, 4]]],
     ['downThenOver', [[0, 0], [1, 0], [0, 2], [1, 2], [0, 4], [1, 4]]],
   ] as const)('numbers the sheet in %s order starting at its printed page number', (pageOrder, starts) => {
-    type WatermarkComponent = () => { props: { children: string } }
-    const components = new Map<string, WatermarkComponent>()
-    const labels: { start: number[]; text: string }[] = []
-    const runtime = {
-      univerAPI: {
-        registerComponent(key: string, render: WatermarkComponent) {
-          components.set(key, render)
-          return { dispose() {} }
-        },
-      },
-    } as unknown as UniverRuntime
-    const worksheet = {
-      getLastRow: () => 1, getLastColumn: () => 5,
-      getRowHeight: () => 20, getColumnWidth: () => 40,
-      getRange: (row: number, column: number) => [row, column],
-      addFloatDomToRange(start: number[], { componentKey }: { componentKey: string }) {
-        if (componentKey.includes('-page-')) labels.push({ start, text: components.get(componentKey)!().props.children })
-      },
-    } as unknown as UniverWorksheet
-    installPageBreakPreview(runtime, worksheet, resolveEffectivePageSetup({}, { pageOrder, firstPageNumber: 8 }, null),
-      { rowBreaks: [1], colBreaks: [2, 4] }, { rows: 2, columns: 6 }, 'sheet')
-    expect(labels).toEqual(starts.map((start, index) => ({ start, text: t('appPageWatermark', { page: 8 + index }) })))
+    const setup = resolveEffectivePageSetup({}, { pageOrder, firstPageNumber: 8 }, null)
+    const pages = gridLayers(setup, { rowBreaks: [1], colBreaks: [2, 4] }, 2, 6, 20, 40)('watermark')
+    expect(pages.map(layer => layer.range.slice(0, 2))).toEqual(starts)
+    expect(pages.map(layer => layer.children)).toEqual(starts.map((_, index) => t('appPageWatermark', { page: 8 + index })))
+  })
+
+  it('limits layers on a huge area without materializing every page', () => {
+    const setup = resolveEffectivePageSetup({}, null, { printArea: 'A1:XFD1048576' })
+    const byClass = gridLayers(setup, { rowBreaks: [], colBreaks: [] }, 1, 1, 1200, 1000)
+    expect(byClass('watermark')).toHaveLength(60)
+    expect(byClass('page-break-row')).toHaveLength(200)
+    expect(byClass('page-break-col')).toHaveLength(200)
+    expect(byClass('outline')[0]?.range).toEqual([0, 0, 20000, 2000])
   })
 })
 
@@ -106,34 +158,17 @@ describe('fit-to-height preview', () => {
   })
 })
 
-describe('computePageBoundaries', () => {
-  // 100px rows are 75pt scaled at 1; a 200pt page fits two rows.
-  const rows100 = () => 100
-
-  it('places automatic boundaries where the next row would overflow', () => {
-    const boundaries = computePageBoundaries(rows100, 7, 200, 1, [])
-    expect(boundaries).toEqual([
-      { index: 2, manual: false },
-      { index: 4, manual: false },
-      { index: 6, manual: false },
-    ])
-  })
-
-  it('manual breaks reset the accumulator and suppress the auto break there', () => {
-    const boundaries = computePageBoundaries(rows100, 6, 200, 1, [1])
-    expect(boundaries).toEqual([
-      { index: 1, manual: true },
-      { index: 3, manual: false },
-      { index: 5, manual: false },
-    ])
-  })
-
-  it('scale stretches page capacity and out-of-range manual ids are dropped', () => {
-    expect(computePageBoundaries(rows100, 4, 200, 0.5, [0, 9])).toEqual([])
-  })
-
-  it('an oversized single row never yields a boundary at index 0', () => {
-    expect(computePageBoundaries(() => 1000, 2, 200, 1, [])).toEqual([{ index: 1, manual: false }])
+describe('page break lines', () => {
+  // A4 with normal margins holds two 400px (300pt) rows at 100%.
+  it.each([
+    [7, 100, [], [[2, false], [4, false], [6, false]]],
+    [6, 100, [1], [[1, true], [3, false], [5, false]]],
+    [4, 50, [0, 9], []],
+    [2, 200, [], [[1, false]]],
+  ] as const)('respects the scale and manual breaks for %i rows at %i%%', (rows, scale, manual, expected) => {
+    const setup = resolveEffectivePageSetup({ scale }, null, null)
+    const layers = gridLayers(setup, { rowBreaks: [...manual], colBreaks: [] }, rows, 1, 400, 40)
+    expect(layers('page-break-row').map(({ range, className }) => [range[0], className.includes('manual')])).toEqual(expected)
   })
 })
 

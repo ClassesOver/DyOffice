@@ -1125,6 +1125,12 @@ test('Web XLSX preview and PDF honor saved whole-column, whole-row and cell prin
  const {page}=f
  await page.goto(f.origin+'/native-xlsx/?fileId='+file.fileId)
  await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+ await page.getByRole('button',{name:'View',exact:true}).click()
+ await page.getByRole('button',{name:'Page Break Preview',exact:true}).click()
+ await expect(page.locator('.page-break-outline')).toHaveCount(3,{timeout:15000})
+ await expect(page.locator('.page-break-watermark')).toHaveText(['Page 1','Page 2','Page 3'])
+ await page.getByRole('button',{name:'Normal',exact:true}).click()
+ await expect(page.locator('.page-break-outline, .page-break-watermark')).toHaveCount(0)
  await page.keyboard.press('ControlOrMeta+p')
  const dialog=page.getByRole('dialog',{name:'Print',exact:true})
  const pages=dialog.frameLocator('iframe[title="Print"]').locator('.page')

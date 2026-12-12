@@ -488,10 +488,11 @@ import {
   handlePageLayoutCommand as handlePageLayoutCommandImpl,
   openPrintPreviewHost,
   printSettingsSheetId,
+  sheetPageSetup,
   type PrintPreviewHost,
   type PageLayoutContext,
 } from './page-layout-actions'
-import { resolveEffectivePageSetup, resolveEffectivePrintFit } from './print-settings'
+import { resolveEffectivePrintFit } from './print-settings'
 import { captureActiveSheetCsv, handleExportCsv as handleExportCsvImpl, type CsvExportContext } from './csv-export'
 import { effectivePageBreaks, installPageBreakPreview } from './page-break-preview'
 import { mapProtectedRanges } from './protected-ranges'
@@ -5077,11 +5078,7 @@ export function App({
       installPageBreakPreview(
         runtime,
         worksheet,
-        resolveEffectivePageSetup(
-          state.editJournal.pageSetup.get(sheetId) ?? {},
-          state.sheetFilePageSetups.get(printSettingsSheetId(state, sheetId)) ?? null,
-          null,
-        ),
+        sheetPageSetup(state, sheetId),
         breaks,
         {
           rows: (fileSheet?.rowCount ?? 0) + netAxisDelta(ops, 'row'),

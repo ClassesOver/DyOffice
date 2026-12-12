@@ -380,6 +380,21 @@ export function printSettingsSheetId(state: LazyWorkbookState, sheetId: string):
     : resolveDuplicateSource(state.editJournal, sheetId) ?? sheetId
 }
 
+/// The grid, Print dialog and export all see the same saved names, shifted
+/// into the current sheet coordinates, with pending edits applied last.
+export function sheetPageSetup(
+  state: LazyWorkbookState | null,
+  sheetId: string,
+  journal: PageSetupJournalState = state?.editJournal.pageSetup.get(sheetId) ?? {},
+): EffectivePageSetup {
+  return resolveEffectivePageSetup(
+    journal,
+    state?.sheetFilePageSetups.get(printSettingsSheetId(state, sheetId)) ?? null,
+    state?.file.sheets.find(sheet => sheet.id === sheetId) ?? null,
+    state?.editJournal.structuralOps.get(sheetId) ?? [],
+  )
+}
+
 export async function openHeaderFooterEditor(ctx: PageLayoutContext): Promise<HeaderFooterEditor | null> {
   const state = ctx.lazyWorkbookRef.current
   if (!state) {
@@ -445,17 +460,8 @@ async function sheetPrintDocument(
   // defaults print as before.
   if (state) await ensureSheetFileState(state, printSettingsSheetId(state, sheetId), ctx.lazyWorkbookRef)
   const journal = { ...(state?.editJournal.pageSetup.get(sheetId) ?? {}), ...overrides }
-  const fileSetup = state ? state.sheetFilePageSetups.get(printSettingsSheetId(state, sheetId)) ?? null : null
   const fileSheet = state?.file.sheets.find((sheet) => sheet.id === sheetId)
-  const setup = resolveEffectivePageSetup(
-    journal,
-    fileSetup,
-    {
-      ...(fileSheet?.printArea === undefined ? {} : { printArea: fileSheet.printArea }),
-      ...(fileSheet?.printTitles === undefined ? {} : { printTitles: fileSheet.printTitles }),
-    },
-    state?.editJournal.structuralOps.get(sheetId) ?? [],
-  )
+  const setup = sheetPageSetup(state, sheetId, journal)
   const baseName = (state?.file.name ?? 'Book1').replace(/\.[^.]+$/, '')
   const chartSheet = fileSheet?.chartSheet === true
   const printGraphics = chartSheet || !setup.draft
@@ -566,15 +572,7 @@ export function createPrintPreviewHost(
   const browserPrintDialog = window.desktopApi.browserPrintDialog === true
   const fileSetup = state ? state.sheetFilePageSetups.get(printSettingsSheetId(state, sheetId)) ?? null : null
   const fileSheet = state?.file.sheets.find((sheet) => sheet.id === sheetId)
-  const setup = resolveEffectivePageSetup(
-    journal,
-    fileSetup,
-    {
-      ...(fileSheet?.printArea === undefined ? {} : { printArea: fileSheet.printArea }),
-      ...(fileSheet?.printTitles === undefined ? {} : { printTitles: fileSheet.printTitles }),
-    },
-    state?.editJournal.structuralOps.get(sheetId) ?? [],
-  )
+  const setup = sheetPageSetup(state, sheetId, journal)
   const chartSheet = fileSheet?.chartSheet === true
   const selectionAreas = chartSheet ? [] : selection?.areas ?? selectedPrintAreas(worksheet)
   const printableSheets = () =>

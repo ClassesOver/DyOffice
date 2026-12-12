@@ -131,15 +131,22 @@ function overlappingTitleBand(
   return []
 }
 
-export function planPrintPages(input: PaginationInput): PrintPage[] {
+export interface AreaBands {
+  readonly area: number
+  readonly rowBands: readonly IndexSpan[]
+  readonly columnBands: readonly IndexSpan[]
+}
+
+/// The grid needs the boundaries even when it only renders the first few
+/// page numbers. Keep the two axes separate until a page is requested.
+export function* planPrintBands(input: PaginationInput): Generator<AreaBands> {
   const rowCapacity =
     input.pageHeightPt - input.headingHeightPt - spanSize(input.titleRows, input.rowHeightPt)
   const columnCapacity =
     input.pageWidthPt - input.headingWidthPt - spanSize(input.titleColumns, input.columnWidthPt)
   const rowBreaks = new Set(input.rowBreaks)
   const colBreaks = new Set(input.colBreaks)
-  const pages: PrintPage[] = []
-  input.areas.forEach((area, areaIndex) => {
+  for (const [areaIndex, area] of input.areas.entries()) {
     const rows = bodyRows(area, input)
     const columns = bodyColumns(area, input)
     const rowBands = rows.length > 0
@@ -148,23 +155,28 @@ export function planPrintPages(input: PaginationInput): PrintPage[] {
     const columnBands = columns.length > 0
       ? bandIndices(columns, input.columnWidthPt, columnCapacity, colBreaks)
       : overlappingTitleBand(area.startColumn, area.endColumn, input.titleColumns, input.columnWidthPt)
-    if (rowBands.length === 0 || columnBands.length === 0) return
-    const page = (rowBand: IndexSpan, columnBand: IndexSpan): PrintPage => ({
-      area: areaIndex,
-      rowStart: rowBand.start,
-      rowEnd: rowBand.end,
-      colStart: columnBand.start,
-      colEnd: columnBand.end,
-    })
-    if (input.order === 'overThenDown') {
-      for (const rowBand of rowBands) {
-        for (const columnBand of columnBands) pages.push(page(rowBand, columnBand))
-      }
-    } else {
-      for (const columnBand of columnBands) {
-        for (const rowBand of rowBands) pages.push(page(rowBand, columnBand))
-      }
+    if (rowBands.length && columnBands.length) yield { area: areaIndex, rowBands, columnBands }
+  }
+}
+
+export function* pagesForArea(
+  { area, rowBands, columnBands }: AreaBands,
+  order: PaginationInput['order'],
+): Generator<PrintPage> {
+  const acrossFirst = order === 'overThenDown'
+  for (const outer of acrossFirst ? rowBands : columnBands) {
+    for (const inner of acrossFirst ? columnBands : rowBands) {
+      const row = acrossFirst ? outer : inner
+      const col = acrossFirst ? inner : outer
+      yield { area, rowStart: row.start, rowEnd: row.end, colStart: col.start, colEnd: col.end }
     }
-  })
+  }
+}
+
+export function planPrintPages(input: PaginationInput): PrintPage[] {
+  const pages: PrintPage[] = []
+  for (const area of planPrintBands(input)) {
+    for (const page of pagesForArea(area, input.order)) pages.push(page)
+  }
   return pages
 }
