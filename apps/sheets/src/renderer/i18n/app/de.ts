@@ -366,6 +366,7 @@ export const de = {
     'Dieses Blatt enthält eine PivotTable — das Verschieben von Bereichen wird noch nicht unterstützt.',
   appMergeOverTable:
     'Die Auswahl überschneidet sich mit einer Excel-Tabelle — das Verbinden von Zellen in einer Tabelle wird noch nicht unterstützt.',
+  appDateFilterPreserved: 'Der Datumsfilter aus Excel bleibt erhalten. Öffnen Sie die Datei in Excel, um ihn zu ändern.',
   appFilterToggleFailed:
     'Der Filter wurde nicht angewendet — wählen Sie zuerst den Bereich mit den Daten aus.',
   appAutofillStreaming:

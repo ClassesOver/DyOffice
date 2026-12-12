@@ -543,8 +543,14 @@ async function handleSaveOrExport(
 ): Promise<SaveOutcome> {
   const state = ctx.lazyWorkbookRef.current
   if (!state) return handlePreparedSave(ctx, mode, quiet, explicitTarget, defaultName, false)
-  await settleFormulas(ctx.univerRef.current)
-  await ctx.flushPendingChanges?.()
+  try {
+    await settleFormulas(ctx.univerRef.current)
+    await ctx.flushPendingChanges?.()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    ctx.setMessage(message)
+    return { ok: false, error: message }
+  }
   // A new in-cell edit may have started while calculation was pending.
   if (ctx.lazyWorkbookRef.current !== state || ctx.isCellEditing?.()) return { ok: false }
   // Recovery never replaces a runtime; ordinary in-place saves retain late edits.

@@ -8,7 +8,7 @@ export interface TurnRequest { format?: 'docx'|'xlsx'|'pptx'|'pdf'; system: stri
 export type TurnEvent = ({type:'progress'} & CodingProgress)
   | { type: 'delta' | 'reasoning'; text: string }
   | { type: 'tool_call'; id: string; name: string; input: Record<string, unknown>; signature?:string }
-  | { type: 'usage'; inputTokens?: number; outputTokens?: number }
+  | { type: 'usage'; inputTokens?: number; outputTokens?: number; cacheReadTokens?: number }
   | { type: 'stop_reason'; reason: string }
   | { type: 'error'; message: string; outcome?: 'failed' }
 export interface TurnDependencies<P extends TurnPermit> {
@@ -54,7 +54,15 @@ function normalize(event: TurnEvent): TurnEvent {
   else if (event.type === 'tool_call' && validId(event.id) && validId(event.name) && event.input && typeof event.input === 'object' && !Array.isArray(event.input)) clean = {type:event.type,id:event.id,name:event.name,input:event.input,...(typeof event.signature==='string'?{signature:event.signature}:{})}
   else if (event.type === 'stop_reason' && typeof event.reason === 'string') clean = {type:event.type,reason:event.reason}
   else if (event.type === 'error' && typeof event.message === 'string') clean = {type:event.type,message:event.message,...(event.outcome==='failed'?{outcome:event.outcome}:{})}
-  else if (event.type === 'usage' && [event.inputTokens,event.outputTokens].every(n=>n===undefined || Number.isSafeInteger(n) && n>=0)) clean = {type:'usage',...(event.inputTokens===undefined?{}:{inputTokens:event.inputTokens}),...(event.outputTokens===undefined?{}:{outputTokens:event.outputTokens})}
+  else if (event.type === 'usage') {
+    clean = {type:'usage'}
+    for (const key of ['inputTokens','outputTokens','cacheReadTokens'] as const) {
+      const count=event[key]
+      if(count===undefined)continue
+      if(!Number.isSafeInteger(count)||count<0)throw fail('AI turn unavailable')
+      clean[key]=count
+    }
+  }
   else throw fail('AI turn unavailable')
   const json = JSON.stringify(clean)
   if (new TextEncoder().encode(json).length > 256 * 1024) throw fail('AI turn unavailable')

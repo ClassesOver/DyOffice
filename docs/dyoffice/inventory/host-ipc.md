@@ -23,8 +23,8 @@
 | docs | 23 | 49 | 8 | 15 | 23 | 118 |
 | sheets | 25 | 43 | 26 | 11 | 11 | 116 |
 | slides | 160 | 46 | 1 | 7 | 12 | 226 |
-| pdf | 10 | 32 | 26 | 10 | 8 | 86 |
-| **all** | 218 | 170 | 61 | 43 | 54 | 546 |
+| pdf | 10 | 33 | 26 | 9 | 8 | 86 |
+| **all** | 218 | 171 | 61 | 42 | 54 | 546 |
 
 Lifecycle is derived from the IPC operations the preload member performs:
 `request` (invoke/sendSync), `subscription` (main→renderer events, returns an
@@ -83,7 +83,7 @@ renderer call sites resolved by symbol, including shared workspace packages.
 | `slides-presenter` | `browser-native` | 10 | T10 | Second window + BroadcastChannel (Presentation API where available) | Presenter/audience windows are coordinated through main today; same-origin windows can coordinate directly. |
 | `slides-deck-session` | `browser-native` | 126 | T10 | Deck session in a browser worker reusing pptx-ops; open/save through T06 | The deck model and journaled ops live in the Electron main process today. @genoffice/pptx-ops has no Node imports in src; @genoffice/pptx-engine has 3 Node-importing files that must be isolated before relocation. |
 | `pdf-signing` | `unsupported` | 5 | T11 | None; signature validity is displayed only | Signing uses OS certificate stores (system-certificates.ts execs platform tools) and node-forge private keys on the client machine. |
-| `pdf-ocr` | `unsupported` | 1 | T11 | None in first release | ocr.ts bridges to the operating system OCR engine. |
+| `pdf-ocr` | `server-api` | 1 | T11 | POST /api/v1/files/:fileId/pdf/ocr | The PDF editor submits a page image for local Tesseract recognition. The service checks file access and the current revision before and after recognition. |
 | `pdf-document-ops` | `isolated-worker` | 26 | T11 | PDF worker job reusing main-process code (pdf-lib + PDFium WASM on Node), output via T06 | Main-process PDF code uses pdf-lib, PDFium WASM, node:crypto and node:zlib. A browser port is possible later but is not assumed. |
 
 ## docs
@@ -411,7 +411,7 @@ renderer call sites resolved by symbol, including shared workspace packages.
 | `slidesApi.pasteSlide` | request | invoke `slides:paste-slide` | 1 | `browser-native` | `slides-deck-session` |
 | `slidesApi.repasteSlide` | request | invoke `slides:repaste-slide` | 1 | `browser-native` | `slides-deck-session` |
 | `slidesApi.hasSlideClipboard` | request | invoke `slides:has-slide-clipboard` | 2 | `browser-native` | `slides-deck-session` |
-| `slidesApi.clipboardProbe` | request | invoke `slides:clipboard-probe` | 3 | `browser-native` | `clipboard` |
+| `slidesApi.clipboardProbe` | request | invoke `slides:clipboard-probe` | 4 | `browser-native` | `clipboard` |
 | `slidesApi.deleteSlide` | request | invoke `slides:delete-slide` | 0 | `browser-native` | `slides-deck-session` |
 | `slidesApi.deleteSlides` | request | invoke `slides:delete-slides` | 1 | `browser-native` | `slides-deck-session` |
 | `slidesApi.duplicateSlides` | request | invoke `slides:duplicate-slides` | 1 | `browser-native` | `slides-deck-session` |
@@ -453,13 +453,13 @@ renderer call sites resolved by symbol, including shared workspace packages.
 | `slidesApi.applyTheme` | request | invoke `slides:apply-theme` | 1 | `browser-native` | `slides-deck-session` |
 | `slidesApi.setTransition` | request | invoke `slides:set-transition` | 1 | `browser-native` | `slides-deck-session` |
 | `slidesApi.getTransition` | request | invoke `slides:get-transition` | 4 | `browser-native` | `slides-deck-session` |
-| `slidesApi.getShowTiming` | request | invoke `slides:get-show-timing` | 4 | `browser-native` | `slides-deck-session` |
+| `slidesApi.getShowTiming` | request | invoke `slides:get-show-timing` | 3 | `browser-native` | `slides-deck-session` |
 | `slidesApi.setAdvanceTimes` | request | invoke `slides:set-advance-times` | 1 | `browser-native` | `slides-deck-session` |
 | `slidesApi.saveRecording` | request | invoke `slides:save-recording` | 1 | `browser-native` | `screen-capture` |
 | `slidesApi.clearNarration` | request | invoke `slides:clear-narration` | 1 | `browser-native` | `screen-capture` |
 | `slidesApi.microphoneAccess` | request | invoke `slides:microphone-access` | 1 | `browser-native` | `screen-capture` |
 | `slidesApi.recordingLimits` | local | — | 1 | `browser-native` | `slides-browser-media-lifecycle` |
-| `slidesApi.getAnimations` | request | invoke `slides:get-animations` | 6 | `browser-native` | `slides-deck-session` |
+| `slidesApi.getAnimations` | request | invoke `slides:get-animations` | 4 | `browser-native` | `slides-deck-session` |
 | `slidesApi.getShapeKeys` | request | invoke `slides:get-shape-keys` | 3 | `browser-native` | `slides-deck-session` |
 | `slidesApi.setAnimations` | request | invoke `slides:set-animations` | 1 | `browser-native` | `slides-deck-session` |
 | `slidesApi.setSlideHidden` | request | invoke `slides:set-hidden` | 0 | `browser-native` | `slides-deck-session` |
@@ -475,12 +475,12 @@ renderer call sites resolved by symbol, including shared workspace packages.
 | `slidesApi.moveSection` | request | invoke `slides:move-section` | 1 | `browser-native` | `slides-deck-session` |
 | `slidesApi.moveSlide` | request | invoke `slides:move-slide` | 1 | `browser-native` | `slides-deck-session` |
 | `slidesApi.moveSlides` | request | invoke `slides:move-slides` | 1 | `browser-native` | `slides-deck-session` |
-| `slidesApi.getNotes` | request | invoke `slides:get-notes` | 5 | `browser-native` | `slides-deck-session` |
+| `slidesApi.getNotes` | request | invoke `slides:get-notes` | 4 | `browser-native` | `slides-deck-session` |
 | `slidesApi.setNotes` | request | invoke `slides:set-notes` | 1 | `browser-native` | `slides-deck-session` |
 | `slidesApi.getComments` | request | invoke `slides:get-comments` | 1 | `browser-native` | `slides-deck-session` |
 | `slidesApi.addComment` | request | invoke `slides:add-comment` | 1 | `browser-native` | `slides-deck-session` |
 | `slidesApi.deleteComment` | request | invoke `slides:delete-comment` | 1 | `browser-native` | `slides-deck-session` |
-| `slidesApi.nativeClipboard` | request | invoke `slides:native-clipboard` | 4 | `browser-native` | `clipboard` |
+| `slidesApi.nativeClipboard` | request | invoke `slides:native-clipboard` | 2 | `browser-native` | `clipboard` |
 | `slidesApi.beginHistoryBatch` | request | invoke `slides:history-batch-begin` | 4 | `browser-native` | `slides-deck-session` |
 | `slidesApi.endHistoryBatch` | request | invoke `slides:history-batch-end` | 4 | `browser-native` | `slides-deck-session` |
 | `slidesApi.applyEditScript` | request | invoke `slides:apply-edit-script` | 1 | `browser-native` | `slides-deck-session` |
@@ -494,7 +494,7 @@ renderer call sites resolved by symbol, including shared workspace packages.
 | `slidesApi.pickExportVideoPath` | request | invoke `slides:pick-export-video-path` | 1 | `desktop-only` | `save-dialog-targets` |
 | `slidesApi.videoFileOpen` | request | invoke `slides:video-file-open` | 1 | `browser-native` | `download-outputs` |
 | `slidesApi.videoFileWrite` | request | invoke `slides:video-file-write` | 1 | `browser-native` | `download-outputs` |
-| `slidesApi.videoFileClose` | request | invoke `slides:video-file-close` | 2 | `browser-native` | `download-outputs` |
+| `slidesApi.videoFileClose` | request | invoke `slides:video-file-close` | 3 | `browser-native` | `download-outputs` |
 | `slidesApi.savePicture` | request | invoke `slides:save-picture` | 1 | `browser-native` | `download-outputs` |
 | `slidesApi.exportPdf` | request | invoke `slides:export-pdf` | 1 | `isolated-worker` | `pdf-export-chromium` |
 | `slidesApi.printSlides` | request | invoke `slides:print` | 1 | `browser-native` | `print` |
@@ -539,11 +539,11 @@ renderer call sites resolved by symbol, including shared workspace packages.
 | `slidesApi.loadStyleTemplate` | request | invoke `ai:load-style-template` | 1 | `server-api` | `personal-preferences` |
 | `slidesApi.presenterStart` | request | invoke `slides:presenter-start` | 1 | `browser-native` | `slides-presenter` |
 | `slidesApi.presenterSync` | notify | send `slides:presenter-sync` | 1 | `browser-native` | `slides-presenter` |
-| `slidesApi.presenterInk` | notify | send `slides:presenter-ink` | 6 | `browser-native` | `slides-presenter` |
+| `slidesApi.presenterInk` | notify | send `slides:presenter-ink` | 5 | `browser-native` | `slides-presenter` |
 | `slidesApi.presenterSwap` | request | invoke `slides:presenter-swap` | 1 | `browser-native` | `slides-presenter` |
 | `slidesApi.presenterEnd` | request | invoke `slides:presenter-end` | 1 | `browser-native` | `slides-presenter` |
 | `slidesApi.audienceReady` | request | invoke `slides:audience-ready` | 1 | `browser-native` | `slides-presenter` |
-| `slidesApi.audienceNav` | notify | send `slides:audience-nav` | 5 | `browser-native` | `slides-presenter` |
+| `slidesApi.audienceNav` | notify | send `slides:audience-nav` | 3 | `browser-native` | `slides-presenter` |
 | `slidesApi.onShowSync` | subscription | on `slides:show-sync` | 1 | `browser-native` | `slides-presenter` |
 | `slidesApi.onShowInk` | subscription | on `slides:show-ink` | 1 | `browser-native` | `slides-presenter` |
 | `slidesApi.onAudienceNav` | subscription | on `slides:audience-nav` | 1 | `browser-native` | `slides-presenter` |
@@ -581,7 +581,7 @@ renderer call sites resolved by symbol, including shared workspace packages.
 | `pdfApi.canDrawText` | request | invoke `$PDF_CHANNELS.canDrawText` | 1 | `isolated-worker` | `pdf-document-ops` |
 | `pdfApi.listPageImages` | request | invoke `$PDF_CHANNELS.listPageImages` | 2 | `isolated-worker` | `pdf-document-ops` |
 | `pdfApi.listStaticFormFills` | request | invoke `$PDF_CHANNELS.listStaticFormFills` | 1 | `isolated-worker` | `pdf-document-ops` |
-| `pdfApi.ocrPage` | request | invoke `$PDF_CHANNELS.ocrPage` | 1 | `unsupported` | `pdf-ocr` |
+| `pdfApi.ocrPage` | request | invoke `$PDF_CHANNELS.ocrPage` | 1 | `server-api` | `pdf-ocr` |
 | `pdfApi.pageImagePng` | request | invoke `$PDF_CHANNELS.pageImagePng` | 3 | `isolated-worker` | `pdf-document-ops` |
 | `pdfApi.pagePreviewPng` | request | invoke `$PDF_CHANNELS.pagePreviewPng` | 1 | `isolated-worker` | `pdf-document-ops` |
 | `pdfApi.extractPages` | request | invoke `$PDF_CHANNELS.extractPages` | 1 | `isolated-worker` | `pdf-document-ops` |

@@ -7,7 +7,7 @@ import type { RenderSlide } from '@genoffice/pptx-render'
 import type { ExportPdfPage } from '../shared/ipc'
 import { collectExportFontCss } from './export-fonts'
 import { rasterizeSlideNode, renderSlidesToPngBase64 } from './export-render'
-import { renderSlideToSvg } from './export-svg'
+import { renderSlideToSvg, type SvgExportOptions } from './export-svg'
 
 export interface PdfExportPages {
   pages: ExportPdfPage[]
@@ -18,6 +18,7 @@ export async function renderSlidesToPdfPages(
   slides: RenderSlide[],
   images: Map<string, HTMLImageElement>,
   maxOutputChars = Infinity,
+  options: Pick<SvgExportOptions, 'browserPdf'> = {},
 ): Promise<PdfExportPages> {
   const pages: ExportPdfPage[] = []
   const fonts = new Set<string>()
@@ -26,6 +27,7 @@ export async function renderSlidesToPdfPages(
     let content: ExportPdfPage
     try {
       const page = await renderSlideToSvg(slide, images, {
+        ...options,
         rasterizeNode: (node) => rasterizeSlideNode(node, slide, images),
         idPrefix: `p${i + 1}-`,
       })

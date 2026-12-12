@@ -10,6 +10,7 @@ export interface ShowMenuState {
   /** Current play-order position + total length */
   pos: number
   count: number
+  loop: boolean
   /** Whether the "end of show" screen is up */
   ended: boolean
   /** Whether the show still has an in-page animation step on the current slide */
@@ -35,7 +36,7 @@ export function buildShowMenu(
   return [
     {
       label: t('paneShowMenuNext'),
-      disabled: s.ended || (s.pos >= s.count - 1 && !s.pending),
+      disabled: s.ended || (s.pos >= s.count - 1 && !s.pending && !s.loop),
       onClick: a.next,
     },
     { label: t('paneShowMenuPrev'), disabled: !s.ended && s.pos <= 0, onClick: a.prev },

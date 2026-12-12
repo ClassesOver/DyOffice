@@ -6,6 +6,8 @@ import {fileURLToPath} from 'node:url'
 import {join} from 'node:path'
 import {expect} from '@playwright/test'
 import {PDFDocument} from 'pdf-lib'
+import {loadPdfium} from '../../../../packages/pdf2docx/tests/helpers/wasm.ts'
+import {buildMultilingualPdf,buildTablePdf} from '../../../../packages/pdf2docx/tests/helpers/fixtures.ts'
 import * as CFB from 'cfb'
 import JSZip from 'jszip'
 import {launchTestBrowser} from '../helpers/browser.mjs'
@@ -26,7 +28,7 @@ const built=Boolean(process.env.DYOFFICE_TEST_OFFICE_ASSETS||(
 ))
 
 const workbookImportWasi=process.env.DYOFFICE_TEST_XLSX_WASI_REFRESH_RUNNER
-test('workspace Sheets imports text into a selection with undo and save',{skip:!built,timeout:150000},async t=>{
+test('workspace Sheets imports text into a selection and saves a review thread with both authors',{skip:!built,timeout:150000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+10
  const origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
  await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:false,csvImportLimitMb:64})
@@ -54,6 +56,23 @@ test('workspace Sheets imports text into a selection with undo and save',{skip:!
  const editor=page.frameLocator(`iframe[data-document-id="${file.fileId}"]`),html=editor.locator('html')
  await expect(html).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  assert.equal(await html.evaluate(()=>window.desktopApi.getCsvImportLimit()),64)
+ await editor.getByRole('button',{name:'Insert',exact:true}).click()
+ await editor.getByRole('button',{name:/New Comment/}).click()
+ const pane=editor.locator('.threaded-comments-pane')
+ const composer=pane.getByPlaceholder('Start a conversation')
+ await composer.fill('请核对导入结果')
+ await composer.evaluate(input=>{
+  input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))
+  input.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true,isComposing:true}))
+ })
+ await expect(composer).toHaveValue('请核对导入结果')
+ await composer.evaluate(input=>{
+  input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}))
+  input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,cancelable:true}))
+ })
+ await expect(composer).toHaveValue('请核对导入结果')
+ await composer.press('Control+Enter')
+ await expect(pane.locator('.tc-author')).toHaveText('alice')
  const tab=page.getByRole('tab',{name:'text-import.xlsx',exact:true})
  await page.getByRole('tab',{name:'首页',exact:true}).click()
  await accountAction(page,'个人设置')
@@ -62,11 +81,17 @@ test('workspace Sheets imports text into a selection with undo and save',{skip:!
  const limit=settings.getByLabel('CSV 导入上限',{exact:true})
  await expect(limit).toHaveValue('64')
  await limit.selectOption('128')
+ await settings.getByLabel('文档作者',{exact:true}).fill('Workspace reviewer')
  await settings.getByRole('button',{name:'保存个人偏好',exact:true}).click()
  await expect(settings).toContainText('个人偏好已保存')
  await settings.getByRole('button',{name:'关闭个人设置',exact:true}).click()
  await tab.click()
  assert.equal(await html.evaluate(()=>window.desktopApi.getCsvImportLimit()),128)
+ assert.equal(await html.evaluate(()=>window.desktopApi.getUserDisplayName()),'Workspace reviewer')
+ await pane.getByPlaceholder('Reply…').fill('Import reviewed')
+ await pane.getByRole('button',{name:'Reply',exact:true}).click()
+ await expect(pane.locator('.tc-author')).toHaveText(['alice','Workspace reviewer'])
+ await pane.locator('.tc-close').click()
  await editor.getByRole('button',{name:'Data',exact:true}).click()
  const activate=cell=>html.evaluate((_node,cell)=>{window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange(cell).activate()},cell)
  const values=cells=>html.evaluate((_node,cells)=>{
@@ -108,6 +133,15 @@ test('workspace Sheets imports text into a selection with undo and save',{skip:!
  await page.keyboard.press('ControlOrMeta+s')
  await expect.poll(head,{timeout:30000}).not.toBe(file.revision)
  const zip=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await head()))
+ const persons=await zip.file('xl/persons/person.xml').async('string')
+ const thread=await zip.file('xl/threadedComments/threadedComment1.xml').async('string')
+ const savedAuthors=await page.evaluate(([persons,thread])=>{
+  const elements=(xml,name)=>Array.from(new DOMParser().parseFromString(xml,'application/xml').getElementsByTagNameNS('*',name))
+  const names=new Map(elements(persons,'person').map(el=>[el.getAttribute('id'),el.getAttribute('displayName')]))
+  return Object.fromEntries(elements(thread,'threadedComment').map(el=>[el.textContent.trim(),names.get(el.getAttribute('personId'))]))
+ },[persons,thread])
+ assert.equal(savedAuthors['请核对导入结果'],'alice')
+ assert.equal(savedAuthors['Import reviewed'],'Workspace reviewer')
  const xml=await zip.file('xl/worksheets/sheet1.xml').async('string')
  assert.match(xml,/<c\b[^>]*\br="C3"[^>]*>\s*<v>42<\/v>/)
  assert.match(xml,/<c\b[^>]*\br="K18"[^>]*>\s*<v>57<\/v>/)
@@ -115,6 +149,27 @@ test('workspace Sheets imports text into a selection with undo and save',{skip:!
  await expect.poll(()=>values(cells),{timeout:30000}).toEqual(imported)
  await expect.poll(()=>values(['J18','K18'])).toEqual(['A, B, C, D, E',57])
 })
+
+async function renameSpreadsheetTab(page,tab,stem,extension){
+ await tab.dblclick()
+ const input=page.locator('.tab-rename-input')
+ await input.fill(stem)
+ await input.press('Enter')
+ const name=stem+'.'+extension
+ const renamed=page.getByRole('tab',{name,exact:true})
+ await expect(renamed).toBeVisible()
+ return renamed
+}
+
+async function checkSavedTabDownload(page,tab,name,expected){
+ await tab.click({button:'right'})
+ const [download]=await Promise.all([
+  page.waitForEvent('download',{timeout:10000}),
+  page.getByRole('menuitem',{name:'下载已保存文件',exact:true}).click(),
+ ])
+ assert.equal(download.suggestedFilename(),name)
+ assert.deepEqual(await readFile(await download.path()),expected)
+}
 
 test('workspace opens and saves CSV with its original name and supports XLSX copies and AI CSV creation',{skip:!built,timeout:210000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+11
@@ -138,11 +193,12 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  await page.getByLabel('密码',{exact:true}).fill(password)
  await page.getByRole('button',{name:'登录',exact:true}).click()
  await expect(page.locator('.home')).toBeVisible()
+ await page.getByRole('treeitem',{name:/My files|个人文件/i}).first().click()
  await page.getByRole('button',{name:/^(打开本地文件|Open local files?)/i}).click()
  const upload=page.getByRole('dialog',{name:'上传文件',exact:true})
  const picker=upload.locator('input[type=file]')
  await expect(picker).toHaveAttribute('accept',/(?:^|,)\.csv(?:,|$)/)
- const original=Buffer.from('sep=;\r\nName;Code\r\nAlpha;007\r\n')
+ const original=Buffer.from('sep=|\rName|Code\rAlpha|007\r')
  await picker.setInputFiles({name:'Ledger.CSV',mimeType:'text/csv',buffer:original})
  await upload.getByRole('button',{name:'开始上传（1）',exact:true}).click()
  await expect(upload).toContainText('已完成 1',{timeout:60000})
@@ -162,6 +218,7 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  await expect.poll(values).toEqual(['Name','Alpha','007'])
  await workbook.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A2').setValue('Beta'))
  await expect.poll(values).toEqual(['Name','Beta','007'])
+ await checkSavedTabDownload(page,tab,file.name,original)
  const head=async()=>(await f.files.openFile(token,file.id)).file.revision
  const workspace=createWorkspaceService(f.transactions)
  const exports=await workspace.createFolder(token,{name:'Exports',parentId:null})
@@ -172,8 +229,40 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  await expect(csvCopyDialog).toContainText('CSV saves the current sheet')
  await csvCopyDialog.getByLabel('File name').fill('Ledger values.csv')
  await csvCopyDialog.getByRole('combobox',{name:'Folder',exact:true}).selectOption(exports.id)
+ const finishes=[]
+ let published
+ await page.route('**/api/v1/uploads/*/finish',async route=>{
+  finishes.push(route.request().url())
+  if(finishes.length===2){
+   const response=await route.fetch()
+   const result=await response.json()
+   return route.fulfill({response,json:{...result,file:{...result.file,sha256:'0'.repeat(64)}}})
+  }
+  if(finishes.length!==1)return route.continue()
+  const reply=await route.fetch()
+  assert.ok(reply.ok());published=(await reply.json()).file
+  await route.abort()
+ })
  await csvCopyDialog.getByRole('button',{name:'Save copy',exact:true}).click()
+ const confirmCopy=frame.getByRole('button',{name:'Confirm copy save',exact:true})
+ await expect(confirmCopy).toBeEnabled()
+ const [closePrompt]=await Promise.all([
+  page.waitForEvent('dialog',{timeout:5000}).then(async prompt=>{await prompt.dismiss();return {kind:prompt.type(),message:prompt.message()}}),
+  page.evaluate(id=>window.aiOfficeTabs.close(id),file.id),
+ ])
+ assert.deepEqual(closePrompt,{kind:'alert',message:'An operation in “Ledger.CSV” is in progress or awaiting confirmation. Check its status before closing.'})
+ await expect(tab).toHaveAttribute('aria-selected','true')
+ await confirmCopy.click()
+ await expect(frame.getByText('Could not confirm the copy. Check My files.',{exact:true})).toBeVisible()
+ await page.route('**/files/'+published.fileId+'/revisions/'+published.revision,route=>route.fulfill({json:{...published,sha256:'0'.repeat(64)}}),{times:1})
+ await confirmCopy.click()
+ await expect(frame.getByText('Could not confirm the copy. Check My files.',{exact:true})).toBeVisible()
+ await confirmCopy.click()
  await expect(frame.getByText('Saved copy: Ledger values.csv',{exact:true})).toBeVisible({timeout:30000})
+ assert.equal(finishes.length,3)
+ assert.equal(new Set(finishes).size,1)
+ await page.unroute('**/api/v1/uploads/*/finish')
+ assert.equal((await f.files.listFiles(token)).files.length,2)
  const csvCopy=(await f.files.listFiles(token)).files.find(item=>item.name==='Ledger values.csv')
  assert.ok(csvCopy)
  assert.ok((await workspace.listFiles(token,{folderId:exports.id})).files.some(item=>item.id===csvCopy.id))
@@ -197,6 +286,7 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  const copy=async()=> (await f.files.listFiles(token)).files.find(item=>item.name==='Ledger.xlsx')
  await expect(frame.getByText('Saved copy: Ledger.xlsx',{exact:true})).toBeVisible({timeout:30000})
  await expect.poll(async()=>Boolean(await copy()),{timeout:30000}).toBe(true)
+ await expect(page.locator('.recent-row').getByText('Ledger.xlsx',{exact:true})).toBeAttached()
  const xlsx=await copy()
  const zip=await JSZip.loadAsync(await f.files.readFile(token,xlsx.id,xlsx.revision))
  assert.match(await zip.file('xl/worksheets/sheet1.xml').async('string'),/Beta/)
@@ -209,6 +299,12 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  await page.reload()
  await expect(workbook).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  await expect.poll(values).toEqual(['Name','Beta','007'])
+ const renamedTab=await renameSpreadsheetTab(page,tab,'Revised ledger','CSV')
+ await checkSavedTabDownload(page,renamedTab,'Revised ledger.CSV',await f.files.readFile(token,file.id,await head()))
+ await renamedTab.focus()
+ await page.keyboard.press('ControlOrMeta+Shift+s')
+ await expect(csvCopyDialog.getByLabel('File name')).toHaveValue('Revised ledger.xlsx')
+ await csvCopyDialog.getByRole('button',{name:'Cancel',exact:true}).click()
 
  await page.getByRole('tab',{name:'首页',exact:true}).click()
  await page.getByRole('button',{name:/^(打开本地文件|Open local files?)/i}).click()
@@ -234,9 +330,9 @@ test('workspace opens and saves CSV with its original name and supports XLSX cop
  const sourceRevision=await blankHead()
  const generatedText='Label,Code\r\n"West, coast",007\r\n'
  const generated=await emptyWorkbook.evaluate((_node,content)=>window.desktopApi.createDocument({
-  type:'csv',title:'Ledger',content,
+  type:'csv',title:'Revised ledger',content,
  }),generatedText)
- assert.deepEqual(generated,{ok:true,name:'Ledger-2.csv'})
+ assert.deepEqual(generated,{ok:true,name:'Revised ledger-2.csv'})
  assert.equal(await blankHead(),sourceRevision)
  await expect(page.getByRole('tab',{name:generated.name,exact:true})).toHaveAttribute('aria-selected','true')
  const generatedFile=(await f.files.listFiles(token)).files.find(item=>item.name===generated.name)
@@ -299,16 +395,19 @@ test('workspace opens XLSM, writes cell edits and saves XLSM copies with the ori
   assert.match(await zip.file('[Content_Types].xml').async('string'),/sheet\.macroEnabled\.main\+xml/)
   assert.match(await zip.file('xl/worksheets/sheet1.xml').async('string'),/<c\b[^>]*r="A2"[^>]*>\s*<v>58<\/v>/)
  }
+ await checkSavedTabDownload(page,tab,file.name,await f.files.readFile(token,file.id,await head()))
  await verify(file.id,await head())
  assert.deepEqual(await f.files.readFile(token,file.id,file.revision),original)
+ const renamedTab=await renameSpreadsheetTab(page,tab,'Macro ledger','XLSM')
+ await checkSavedTabDownload(page,renamedTab,'Macro ledger.XLSM',await f.files.readFile(token,file.id,await head()))
  const workspace=createWorkspaceService(f.transactions)
  const parent=await workspace.createFolder(token,{name:'Reports',parentId:null})
  const folder=await workspace.createFolder(token,{name:'Macros',parentId:parent.id})
  await workspace.moveFile(token,file.id,{folderId:folder.id})
- await tab.focus()
+ await renamedTab.focus()
  await page.keyboard.press('ControlOrMeta+Shift+s')
  const dialog=editor.getByRole('dialog',{name:'Save a copy to your workspace'})
- await expect(dialog.getByLabel('File name')).toHaveValue('Ledger.xlsm')
+ await expect(dialog.getByLabel('File name')).toHaveValue('Macro ledger.xlsm')
  const location=dialog.getByRole('combobox',{name:'Folder',exact:true})
  await expect(location.getByRole('option',{name:'Reports / Macros',exact:true})).toHaveCount(1)
  await expect(location).toHaveValue(folder.id)
@@ -320,6 +419,208 @@ test('workspace opens XLSM, writes cell edits and saves XLSM copies with the ori
  assert.ok((await workspace.listFiles(token,{folderId:folder.id})).files.some(item=>item.id===copy.id))
  assert.equal(copy.format,'xlsm')
  await verify(copy.id,copy.revision)
+})
+
+for(const showFormulas of [false,true])test(`read-only workbook preview retains sparse cell coordinates after a download retry (formula view ${showFormulas})`,{skip:!built,timeout:45000},async t=>{
+ const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+24
+ const origin='http://localhost:'+port
+ const f=await fileFixture(t,{origin,localShellDirectory:officeBrowserAsset('local-shell')})
+ const zip=await JSZip.loadAsync(await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url)))
+ const sheet='xl/worksheets/sheet1.xml'
+ const rich='<is><r><t>北京</t></r><r><t xml:space="preserve"> 市</t></r><rPh sb="0" eb="2"><t>běijīng</t></rPh></is>'
+ const hiddenSheet='xl/worksheets/sheet2.xml'
+ zip.file('xl/workbook.xml',(await zip.file('xl/workbook.xml').async('string')).replace('</sheets>','<sheet name="Internal ledger" sheetId="2" state="veryHidden" r:id="rId3"/></sheets>'))
+ zip.file('xl/_rels/workbook.xml.rels',(await zip.file('xl/_rels/workbook.xml.rels').async('string')).replace('</Relationships>','<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>'))
+ zip.file('[Content_Types].xml',(await zip.file('[Content_Types].xml').async('string')).replace('</Types>','<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'))
+ zip.file(hiddenSheet,'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c t="str"><v>Internal ledger total</v></c></row></sheetData></worksheet>')
+ const rowXml='<row r="99" hidden="1"><c t="str"><v>Hidden detail</v></c></row><row r="100"><c r="G100" t="str"><v>Hidden column value</v></c><c r="AA100"><v>27</v></c><c r="AB100" t="inlineStr">'+rich+'</c><c r="AC100" t="b"><v>1</v></c></row>'
+ zip.file(sheet,(await zip.file(sheet).async('string')).replace('<sheetView workbookViewId="0"','<sheetView workbookViewId="0" rightToLeft="1" view="pageLayout" zoomScale="75" zoomScaleNormal="130" showGridLines="0" showFormulas="'+Number(showFormulas)+'"').replace('</cols>','<col min="7" max="26" hidden="true"/><col min="27" max="27" width="36" customWidth="1"/></cols>').replace('</sheetData>',rowXml+'</sheetData><mergeCells count="1"><mergeCell ref="AC100:AE102"/></mergeCells>'))
+ const rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+ zip.file('xl/workbook.xml',(await zip.file('xl/workbook.xml').async('string')).replace('<sheets>','<sheets><sheet name="Revenue chart" sheetId="3" r:id="chartTab"/>'))
+ zip.file('xl/_rels/workbook.xml.rels',(await zip.file('xl/_rels/workbook.xml.rels').async('string')).replace('</Relationships>',`<Relationship Id="chartTab" Type="${rel}/chartsheet" Target="chartsheets/sheet3.xml"/></Relationships>`))
+ zip.file('[Content_Types].xml',(await zip.file('[Content_Types].xml').async('string')).replace('</Types>','<Override PartName="/xl/chartsheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml"/></Types>'))
+ zip.file('xl/chartsheets/sheet3.xml',`<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${rel}"><drawing r:id="rId1"/></chartsheet>`)
+ const chartPath='xl/charts/chart1.xml'
+ const categories='<c:cat><c:multiLvlStrRef><c:f>Acceptance!$E$2:$F$3</c:f><c:multiLvlStrCache><c:ptCount val="2"/><c:lvl><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:lvl><c:lvl><c:pt idx="0"><c:v>2026</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef></c:cat>'
+ zip.file(chartPath,(await zip.file(chartPath).async('string')).replace('<c:val>',categories+'<c:val>').replace('<c:formatCode>General</c:formatCode>','<c:formatCode>$0.00</c:formatCode>'))
+ zip.file('xl/chartsheets/_rels/sheet3.xml.rels',await zip.file('xl/worksheets/_rels/sheet1.xml.rels').async('string'))
+ const bytes=await zip.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,bytes,'Sparse workbook.xlsx')
+ await f.app.listen({port,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage()
+ await stubHomeHero(page)
+ await page.goto(origin)
+ await page.getByLabel('用户名',{exact:true}).fill('alice')
+ await page.getByLabel('密码',{exact:true}).fill(password)
+ await page.getByRole('button',{name:'登录',exact:true}).click()
+ await expect(page.locator('.home')).toBeVisible()
+ const content='/api/v1/files/'+file.fileId+'/content?revision='+file.revision
+ await page.route(origin+content,route=>route.fulfill({status:503}),{times:1})
+ await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
+ await page.getByRole('button',{name:'重新加载预览'}).click()
+ const tables=page.locator('.document-preview-main table')
+ await expect(tables).toHaveCount(2)
+ const chart=tables.first()
+ await expect(chart.getByRole('columnheader')).toHaveText(['系列','类别','值'])
+ await expect(chart.getByRole('row').nth(1).getByRole('cell')).toHaveText(['Revenue','2026 / Q1','$12.50'])
+ await expect(chart.getByRole('row').nth(2).getByRole('cell')).toHaveText(['Revenue','2026 / Q2','$7.50'])
+ const grid=tables.nth(1)
+ await expect(grid).toHaveCSS('direction','rtl')
+ const widthRatio=await grid.evaluate(table=>table.getBoundingClientRect().width/table.offsetWidth)
+ assert.ok(Math.abs(widthRatio-1.3)<0.01,'normal-view table width at 130%: '+widthRatio)
+ const a=await grid.getByRole('columnheader',{name:'A',exact:true}).boundingBox()
+ const aa=await grid.getByRole('columnheader',{name:'AA',exact:true}).boundingBox()
+ assert.ok(a&&aa&&a.x>aa.x)
+ assert.ok(Math.abs(aa.width/a.width-2)<0.02,'AA should be twice as wide as A')
+ await expect(grid.getByRole('rowheader',{name:'99',exact:true})).toHaveCount(0)
+ await expect(page.locator('.document-preview-main')).not.toContainText(/Internal ledger|Hidden detail|Hidden column value/)
+ const data=grid.getByRole('row').filter({has:page.getByRole('rowheader',{name:'2',exact:true})})
+ await expect(data.getByRole('cell').nth(1)).toHaveText(showFormulas?'=A2*2':'999')
+ await expect(data.getByRole('cell').nth(2)).toHaveText('1/1/2024')
+ await expect(data.getByRole('cell').nth(3)).toHaveText('12.50%')
+ await expect(data.getByRole('cell').nth(4)).toHaveText('1234.57 kg')
+ await expect(grid.getByRole('columnheader').nth(6)).toHaveText('AA')
+ const row=grid.getByRole('row').filter({has:page.getByRole('rowheader',{name:'100',exact:true})})
+ await expect(row.getByRole('cell').nth(6)).toHaveCSS('border-top-style','none')
+ await expect(row.getByRole('cell').nth(6)).toHaveText('27')
+ await expect(row.getByRole('cell').nth(7)).toHaveText('北京 市')
+ await expect(row.getByRole('cell').nth(8)).toHaveText('TRUE')
+ await expect(row.getByRole('cell').nth(8)).toHaveCSS('direction','ltr')
+ await expect(row.getByRole('cell').nth(8)).toHaveAttribute('colspan','3')
+ await expect(row.getByRole('cell').nth(8)).toHaveAttribute('rowspan','3')
+ await expect(grid.getByRole('rowheader').last()).toHaveText('102')
+ await expect(grid.getByRole('columnheader').last()).toHaveText('AE')
+ await expect(page.locator('.document-preview-main a[download]')).toHaveAttribute('href',content)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
+})
+
+test('read-only presentation preview keeps formatted runs and line breaks in their paragraph',{skip:!built,timeout:45000},async t=>{
+ const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+35
+ const origin='http://localhost:'+port
+ const f=await fileFixture(t,{origin,localShellDirectory:officeBrowserAsset('local-shell')})
+ const zip=await JSZip.loadAsync(await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)))
+ const slide='ppt/slides/slide1.xml'
+ const title='<a:t>Acceptance title</a:t></a:r>'
+ const xml=await zip.file(slide).async('string')
+ assert.ok(xml.includes(title))
+ zip.file(slide,xml.replace(title,title+'<a:r><a:rPr b="1"/><a:t> Q4</a:t></a:r><a:br/><a:r><a:t>Forecast</a:t></a:r>'))
+ const bytes=await zip.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,bytes,'Forecast.pptx')
+ await f.app.listen({port,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage()
+ await stubHomeHero(page)
+ await page.goto(origin)
+ await page.getByLabel('用户名',{exact:true}).fill('alice')
+ await page.getByLabel('密码',{exact:true}).fill(password)
+ await page.getByRole('button',{name:'登录',exact:true}).click()
+ await expect(page.locator('.home')).toBeVisible()
+ const content='/api/v1/files/'+file.fileId+'/content?revision='+file.revision
+ await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
+ const cell=page.locator('.document-preview-main table').first().getByRole('cell').first()
+ await expect(cell).toBeVisible()
+ assert.equal(await cell.textContent(),'Acceptance title Q4\nForecast')
+ await expect(page.locator('.document-preview-main a[download]')).toHaveAttribute('href',content)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
+})
+
+test('read-only Word preview shows the current revision text and table without the native editor',{skip:!built,timeout:45000},async t=>{
+ const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+36
+ const origin='http://localhost:'+port
+ const f=await fileFixture(t,{origin,localShellDirectory:officeBrowserAsset('local-shell')})
+ const zip=await JSZip.loadAsync(await docxBytes())
+ const part='word/document.xml'
+ const doc=await zip.file(part).async('string')
+ assert.ok(doc.includes('<w:body>'))
+ zip.file(part,doc.replace('<w:body>',`<w:body><w:p><w:del w:id="0" w:author="Editor"><w:r><w:delText>Previous estimate</w:delText></w:r></w:del>
+  <w:r><w:rPr><w:strike/></w:rPr><w:t>Withdrawn offer</w:t></w:r></w:p><w:p><w:ins w:id="1" w:author="Editor"><w:r><w:t>Current forecast</w:t></w:r></w:ins></w:p>
+  <w:p><w:pPr><w:bidi/><w:jc w:val="start"/></w:pPr><w:r><w:t>2026 إجمالي</w:t></w:r></w:p>
+  <w:p><w:r><w:ruby><w:rubyPr><w:lid w:val="zh-CN"/></w:rubyPr><w:rt><w:r><w:t>yín háng</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>银行</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p>
+  <w:p><w:r><w:t>H</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r><w:r><w:t>O · cm</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/><w:dstrike/></w:rPr><w:t>3</w:t></w:r></w:p><w:tbl><w:tblPr><w:bidiVisual/></w:tblPr><w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/></w:tblGrid>
+  <w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>Q4 total</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Budget</w:t></w:r></w:p></w:tc></w:tr>
+  <w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc><w:p><w:r><w:t>الفعلي</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`))
+ const bytes=await zip.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,bytes,'Forecast.docx')
+ await f.app.listen({port,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage()
+ await stubHomeHero(page)
+ await page.goto(origin)
+ await page.getByLabel('用户名',{exact:true}).fill('alice')
+ await page.getByLabel('密码',{exact:true}).fill(password)
+ await page.getByRole('button',{name:'登录',exact:true}).click()
+ await expect(page.locator('.home')).toBeVisible()
+ const content='/api/v1/files/'+file.fileId+'/content?revision='+file.revision
+ await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
+ const article=page.getByRole('article',{name:'Word 正文'})
+ await expect(article.getByText('Current forecast',{exact:true})).toBeVisible()
+ await expect(article.getByText('Withdrawn offer',{exact:true})).toHaveCSS('text-decoration-line','line-through')
+ await expect(article.locator('sup s')).toHaveCSS('text-decoration-style','double')
+ const arabic=article.getByText('2026 إجمالي',{exact:true})
+ await expect(arabic).toHaveCSS('direction','rtl')
+ await expect(arabic).toHaveCSS('text-align','right')
+ const ruby=article.locator('ruby')
+ await expect(ruby).toHaveText('银行yín háng')
+ await expect(ruby.locator('rt')).toHaveAttribute('lang','zh-CN')
+ assert.ok(await ruby.evaluate(element=>{
+  const base=document.createRange()
+  base.selectNodeContents(element.firstChild)
+  return element.querySelector('rt').getBoundingClientRect().top<base.getBoundingClientRect().top
+ }))
+ await expect(article.locator('sub')).toHaveText('2')
+ await expect(article.locator('sup')).toHaveText('3')
+ const lower=await article.locator('sub').boundingBox(),upper=await article.locator('sup').boundingBox()
+ assert.ok(lower&&upper&&lower.y>upper.y)
+ const total=article.getByRole('cell',{name:'Q4 total'})
+ await expect(total).toHaveAttribute('rowspan','2')
+ await expect(total).toHaveAttribute('colspan','2')
+ const budget=await article.getByRole('cell',{name:'Budget',exact:true}).boundingBox()
+ const actualCell=article.getByRole('cell',{name:'الفعلي',exact:true})
+ await expect(actualCell.locator('p')).toHaveCSS('direction','rtl')
+ await expect(article.getByText('Budget',{exact:true})).toHaveCSS('direction','ltr')
+ const actual=await actualCell.boundingBox()
+ const totalBox=await total.boundingBox()
+ assert.ok(totalBox&&budget&&actual&&totalBox.x>budget.x&&budget.x===actual.x&&budget.y<actual.y)
+ await expect(article).not.toContainText('Previous estimate')
+ await expect(page.locator('.document-preview-main a[download]')).toHaveAttribute('href',content)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
+})
+
+test('Home downloads the original PDF when its native editor is unavailable',{skip:!built,timeout:45000},async t=>{
+ const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+37
+ const origin='http://localhost:'+port
+ const f=await fileFixture(t,{origin,localShellDirectory:officeBrowserAsset('local-shell')})
+ const pdf=await PDFDocument.create()
+ pdf.addPage().drawText('Archived report')
+ const bytes=Buffer.from(await pdf.save())
+ const {file}=await importFile(f,f.alice.token,bytes,'Archived report.pdf')
+ await f.app.listen({port,host:'127.0.0.1'})
+ const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
+ const page=await browser.newPage()
+ await stubHomeHero(page)
+ await page.goto(origin)
+ await page.getByLabel('用户名',{exact:true}).fill('alice')
+ await page.getByLabel('密码',{exact:true}).fill(password)
+ await page.getByRole('button',{name:'登录',exact:true}).click()
+ await expect(page.locator('.home')).toBeVisible()
+ const content='/api/v1/files/'+file.fileId+'/content?revision='+file.revision
+ await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
+ await expect(page.getByRole('alert')).toContainText('文件菜单中选择“下载原件”')
+ await page.getByRole('alert').getByRole('button',{name:'关闭'}).click()
+ await page.getByRole('treeitem',{name:/My files|个人文件/i}).first().click()
+ const row=page.locator('.recent-row').filter({has:page.getByText('Archived report.pdf',{exact:true})})
+ await row.locator('.more-btn').click()
+ const [download,response]=await Promise.all([
+  page.waitForEvent('download'),
+  page.waitForResponse(r=>r.url()===origin+content+'&download=1'),
+  page.getByRole('menuitem',{name:/下载原件|Download original/}).click(),
+ ])
+ assert.ok(response.ok())
+ assert.equal(download.suggestedFilename(),'Archived report.pdf')
+ assert.deepEqual(await readFile(await download.path()),bytes)
+ await expect(page.getByRole('tab',{name:'Archived report.pdf'})).toHaveCount(0)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
 })
 
 test('workspace accepts Ctrl+O as soon as Home mounts after sign-in',{skip:!built,timeout:30000},async t=>{
@@ -671,7 +972,7 @@ for(const family of ['OpenDocument','legacy Office','Hancom'])test(`workspace co
  }
 })
 
-test('workspace document theme updates the open Word and Excel canvases without saving either file',{skip:!built,timeout:120000},async t=>{
+test('workspace interface theme updates four open editors and document theme updates the Word and Excel canvases',{skip:!built,timeout:120000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+6
  const origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
  await f.preferences.update(f.alice.token,{language:'en',theme:'dark',documentTheme:'light',showAssistant:false})
@@ -682,15 +983,18 @@ test('workspace document theme updates the open Word and Excel canvases without 
  f.cleanup.unshift(()=>sheets.close())
  const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,
   origin,csrfKey:f.csrfKey,objectStore:f.objects,localShellDirectory:officeBrowserAsset('local-shell'),nativeDocsDirectory:officeBrowserAsset('docs'),
-  nativeSheetsDirectory:officeBrowserAsset('sheets'),...sheets,
+  nativeSheetsDirectory:officeBrowserAsset('sheets'),...sheets,nativePdfDirectory:officeBrowserAsset('pdf'),nativeSlidesDirectory:officeBrowserAsset('slides'),
+  slidesHost:{openSession(input){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}},
  })
  f.cleanup.unshift(()=>app.close())
  await app.listen({port,host:'127.0.0.1'})
- const originals=[await docxBytes(),await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url))]
+ const pdf=await PDFDocument.create();pdf.addPage([320,240]).drawText('Theme check')
+ const originals=[await docxBytes(),await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url)),await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)),Buffer.from(await pdf.save())]
  const files=[]
- for(const [index,name] of ['theme.docx','theme.xlsx'].entries())files.push((await importFile(f,f.alice.token,originals[index],name)).file)
+ for(const [index,name] of ['theme.docx','theme.xlsx','theme.pptx','theme.pdf'].entries())files.push((await importFile(f,f.alice.token,originals[index],name)).file)
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
- const page=await browser.newPage()
+ const context=await browser.newContext({colorScheme:'light'})
+ const page=await context.newPage()
  await stubHomeHero(page)
  await page.goto(origin)
  await page.getByLabel('用户名',{exact:true}).fill('alice')
@@ -698,35 +1002,53 @@ test('workspace document theme updates the open Word and Excel canvases without 
  await page.getByRole('button',{name:'登录',exact:true}).click()
  await expect(page.locator('.home')).toBeVisible()
  const frame=id=>page.frameLocator(`iframe[data-document-id="${id}"]`)
- for(const file of files){
+ for(const [index,file] of files.entries()){
   await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
   await expect(frame(file.fileId).locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
-  await expect(frame(file.fileId).locator('html')).toHaveAttribute('data-doc-theme','light')
+  if(index<2)await expect(frame(file.fileId).locator('html')).toHaveAttribute('data-doc-theme','light')
   await expect(frame(file.fileId).locator('html')).toHaveAttribute('data-theme','dark')
  }
  const word=frame(files[0].fileId).locator('.workspace').first(),excel=frame(files[1].fileId).locator('html')
  await expect(word).not.toHaveClass(/page-dark/)
  await expect(excel).not.toHaveClass(/univer-dark/)
- async function setTheme(documentTheme,lightUi=false){
+ async function setTheme(documentTheme,interfaceLabel){
   await page.getByRole('tab',{name:'首页',exact:true}).click()
   await accountAction(page,'个人设置')
   const settings=page.getByRole('dialog',{name:'个人设置',exact:true})
   await settingsTab(settings,'通用偏好')
-  if(lightUi){
-   const light=settings.getByRole('radio',{name:'浅色',exact:true})
-   await light.press('Space')
-   await expect(light).toBeChecked()
+  if(interfaceLabel){
+   const option=settings.getByRole('radio',{name:interfaceLabel,exact:true})
+   await option.press('Space')
+   await expect(option).toBeChecked()
   }
   await settings.getByLabel('文档主题',{exact:true}).selectOption(documentTheme)
   await settings.getByRole('button',{name:'保存个人偏好',exact:true}).click()
   await expect(settings).toContainText('个人偏好已保存')
   await settings.getByRole('button',{name:'关闭个人设置',exact:true}).click()
  }
- await setTheme('dark',true)
+ const standaloneFile=(await importFile(f,f.alice.token,originals[3],'standalone-theme.pdf')).file
+ const standalone=await context.newPage()
+ await standalone.goto(origin+'/native-pdf/?fileId='+standaloneFile.fileId)
+ const standaloneRoot=standalone.locator('html')
+ await expect(standaloneRoot).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ await expect(standaloneRoot).toHaveAttribute('data-theme','dark')
+ await standalone.evaluate(()=>window.pdfApi.onThemeChanged(theme=>{document.documentElement.dataset.observedTheme=theme}))
+ await setTheme('dark','浅色')
+ await expect(standaloneRoot).toHaveAttribute('data-observed-theme','light')
  await expect(page.locator('html')).toHaveAttribute('data-theme','light')
+ for(const file of files)await expect(frame(file.fileId).locator('html')).toHaveAttribute('data-theme','light')
+ assert.equal(await frame(files[2].fileId).locator('html').evaluate(()=>window.slidesApi.getTheme()),'light')
+ assert.equal(await frame(files[3].fileId).locator('html').evaluate(()=>window.pdfApi.getTheme()),'light')
  await expect(word).toHaveClass(/page-dark/)
  await expect(excel).toHaveClass(/univer-dark/)
- await setTheme('follow')
+ await setTheme('follow','跟随系统')
+ await expect(standaloneRoot).toHaveAttribute('data-observed-theme','system')
+ await expect(word).not.toHaveClass(/page-dark/)
+ await expect(excel).not.toHaveClass(/univer-dark/)
+ await page.emulateMedia({colorScheme:'dark'})
+ await expect(word).toHaveClass(/page-dark/)
+ await expect(excel).toHaveClass(/univer-dark/)
+ await page.emulateMedia({colorScheme:'light'})
  await expect(word).not.toHaveClass(/page-dark/)
  await expect(excel).not.toHaveClass(/univer-dark/)
  for(const [index,file] of files.entries()){
@@ -757,10 +1079,29 @@ test('workspace converts a PDF into named editable Office copies in the selected
  f.cleanup.unshift(()=>app.close())
  await app.listen({port,host:'127.0.0.1'})
  const pdf=await PDFDocument.create()
- pdf.addPage([600,800]).drawText('Quarterly revenue example',{x:65,y:710,size:18})
+ const summary=pdf.addPage([600,800])
+ summary.drawText('12.50 €',{x:65,y:470,size:14})
+ summary.drawText('$0.0050',{x:65,y:590,size:14})
+ summary.drawText('Quarterly revenue example',{x:65,y:710,size:18})
+ const [tablePage]=await pdf.copyPages(await PDFDocument.load(await buildTablePdf()),[0])
+ pdf.addPage(tablePage)
+ const hebrewFont=await readFile(new URL('../../../docs/src/renderer/fonts/DavidGO-Regular.ttf',import.meta.url))
+ // The PDF fixture positions glyphs left to right, including the two digits.
+ const hebrewPdf=await buildMultilingualPdf(await loadPdfium(),hebrewFont,[{text:'ןאכ 25 םוכס',x:300,y:700}])
+ const [hebrewPage]=await pdf.copyPages(await PDFDocument.load(hebrewPdf),[0])
+ pdf.addPage(hebrewPage)
+ const includeScan=process.env.DYOFFICE_TEST_PDF_OCR==='1'
+ if(includeScan){
+  const scan=await pdf.embedPng(await readFile(new URL('../../../../packages/pdf2docx/ocr-helper/fixtures/smoke-en.png',import.meta.url)))
+  pdf.addPage([scan.width/2,scan.height/2]).drawImage(scan,{x:0,y:0,width:scan.width/2,height:scan.height/2})
+ }
  const original=Buffer.from(await pdf.save()),{file}=await importFile(f,token,original,'Quarterly report.pdf')
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
- const page=await browser.newPage({viewport:{width:1440,height:1000}})
+ const context=await browser.newContext({viewport:{width:1440,height:1000}})
+ const limited=[]
+ context.on('response',response=>{if(response.status()===429)limited.push(new URL(response.url()).pathname)})
+ const page=await context.newPage()
+ await context.addInitScript(()=>{window.__genofficeDebugHooks=true})
  await stubHomeHero(page)
  const csrf=await(await page.request.get(origin+'/api/v1/auth/csrf')).json()
  assert.equal((await page.request.post(origin+'/api/v1/auth/login',{
@@ -780,6 +1121,7 @@ test('workspace converts a PDF into named editable Office copies in the selected
  await destination.getByRole('button',{name:'Cancel',exact:true}).click()
  assert.equal((await f.files.listFiles(token)).files.length,1)
 
+ const copies=[]
  let committed
  const finishes=[]
  await page.route('**/api/v1/uploads/*/finish',async route=>{
@@ -805,7 +1147,7 @@ test('workspace converts a PDF into named editable Office copies in the selected
   await destination.getByRole('combobox',{name:'Folder',exact:true}).selectOption(folder.id)
   await destination.getByRole('button',{name:'Save copy',exact:true}).click()
   if(format==='docx'){
-   const confirm=source.getByRole('button',{name:'确认副本保存结果',exact:true})
+   const confirm=source.getByRole('button',{name:'Confirm save outcome',exact:true})
    await expect(confirm).toBeVisible({timeout:30000})
    await confirm.click()
    await expect(page).toHaveURL(origin+'/#/file/'+committed.fileId)
@@ -816,23 +1158,161 @@ test('workspace converts a PDF into named editable Office copies in the selected
   const entry=(await workspace.listFiles(token,{folderId:folder.id})).files.find(item=>item.name===tabName)
   assert.ok(entry)
   const {file:saved}=await f.files.openFile(token,entry.id)
-  const archive=await JSZip.loadAsync(await f.files.readFile(token,entry.id,saved.revision))
+  const converted=await f.files.readFile(token,entry.id,saved.revision)
+  const archive=await JSZip.loadAsync(converted)
   const document=await archive.file(part).async('string')
   if(format==='pptx'){
    assert.match(await archive.file('ppt/presentation.xml').async('string'),/<p:sldSz\b[^>]*cx="10160000"[^>]*cy="7620000"/)
    assert.match(document,/<p:pic>/)
    assert.ok(archive.file(/^ppt\/media\/[^/]+\.png$/).length)
   }else assert.match(document,/Quarterly revenue example/)
-  await expect(frame(entry.id).locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+  const editor=frame(entry.id),html=editor.locator('html')
+  await expect(html,tabName).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+  copies.push({format,part,tabName,entry,saved,converted})
+ }
+ const displayedPrices=html=>html.evaluate(()=>{
+  const sheet=window.__genofficeDebug.univerAPI.getActiveWorkbook().getSheetByName('Page 1')
+  return ['A2','A3'].map(address=>{
+   const cell=sheet.getRange(address)
+   return [cell.getRawValue(),cell.getDisplayValue()]
+  })
+ })
+ // Univer renders the space before the currency as a non-breaking space.
+ const expectedPrices=[[0.005,'$0.0050'],[12.5,'12.50\u00a0€']]
+ const marker='Reviewed converted report'
+ const body='.tiptap.doc-page[contenteditable="true"]',notes='.notes-pane textarea'
+ for(const {format,part,tabName,entry,saved,converted} of copies){
+  const editor=frame(entry.id),html=editor.locator('html')
+  await page.getByRole('tab',{name:tabName,exact:true}).click()
+  if(format==='docx'){
+   if(includeScan){
+    const paragraph=editor.locator(body+' p').filter({hasText:/quick brown fox/i}).first()
+    await paragraph.click()
+    await page.keyboard.press('End')
+    await page.keyboard.insertText(' OCR verified')
+   }
+   const merged=editor.locator('td[colspan="2"]').filter({hasText:'wide merged cell'})
+   await merged.click()
+   await page.keyboard.press('End')
+   await page.keyboard.insertText(' verified')
+   await editor.locator(body).first().press('ControlOrMeta+Home')
+   await page.keyboard.press('Enter')
+   await page.keyboard.insertText(marker)
+   await expect(editor.locator('.dyoffice-docs-persistence-state')).toHaveAttribute('data-dirty','true')
+  }else if(format==='xlsx'){
+   await expect.poll(()=>displayedPrices(html)).toEqual(expectedPrices)
+   await html.evaluate(()=>{
+    const workbook=window.__genofficeDebug.univerAPI.getActiveWorkbook()
+    workbook.getActiveSheet().getRange('D4').setValue(517)
+    workbook.getSheetByName('Page 2').getRange('B3').setValue('Verified total')
+    workbook.setActiveSheet(workbook.getSheetByName('Page 3'))
+   })
+   const thirdCell=()=>html.evaluate(()=>{
+    const cell=window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A1')
+    return [cell.getValue(),cell.getHorizontalAlignment()]
+   })
+   // Univer's facade calls HorizontalAlign.RIGHT 'normal'.
+   await expect.poll(thirdCell).toEqual(['סכום 25 כאן','normal'])
+   await html.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A1').setFontWeight('bold'))
+  }else{
+   const thumbs=editor.locator('.thumb')
+   await thumbs.nth(1).click()
+   const target=await html.evaluate(async()=>{
+    const [,slide]=await window.slidesApi.getRenderSlides()
+    const table=slide.nodes.find(node=>node.type==='table')
+    const cell=table.cells.find(cell=>cell.row===1&&cell.col===1&&cell.gridSpan===2)
+    return {x:(table.box.x+cell.x+cell.w/2)/slide.widthPx,y:(table.box.y+cell.y+cell.h/2)/slide.heightPx}
+   })
+   const stage=await editor.locator('.stage-rel').boundingBox()
+   await page.mouse.dblclick(stage.x+target.x*stage.width,stage.y+target.y*stage.height)
+   const cellEditor=editor.locator('.slide-text-editor')
+   await expect(cellEditor).toBeFocused()
+   await expect(cellEditor).toContainText(/wide\s*merged\s*cell/)
+   await cellEditor.press('ControlOrMeta+a')
+   await page.keyboard.insertText('Verified total')
+   await cellEditor.press('Escape')
+   await expect(cellEditor).toHaveCount(0)
+   await thumbs.first().click()
+   await editor.locator(notes).fill(marker)
+   await editor.locator(notes).press('Tab')
+  }
+  await page.getByRole('tab',{name:tabName,exact:true}).focus()
+  await page.keyboard.press('ControlOrMeta+s')
+  const head=async()=>(await f.files.openFile(token,entry.id)).file.revision
+  await expect.poll(head,{timeout:30000}).not.toBe(saved.revision)
+  const edited=await JSZip.loadAsync(await f.files.readFile(token,entry.id,await head()))
+  const xml=await edited.file(part).async('string')
+  if(format==='docx'){
+   assert.match(xml,/Quarterly revenue example/)
+   assert.ok(xml.includes(marker))
+   assert.match(xml,/<w:gridSpan w:val="2"\s*\/>/)
+   assert.ok(xml.includes('wide merged cell verified'))
+  }else if(format==='xlsx'){
+   const tableSheet=await edited.file('xl/worksheets/sheet2.xml').async('string')
+   const rtlSheet=await edited.file('xl/worksheets/sheet3.xml').async('string')
+   assert.match(rtlSheet,/סכום 25 כאן/)
+   const styleIndex=Number(rtlSheet.match(/<c\b[^>]*\br="A1"[^>]*\bs="(\d+)"/)[1])
+   const styles=await edited.file('xl/styles.xml').async('string')
+   const cellXfs=styles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)[1]
+   assert.match(cellXfs.match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g)[styleIndex],/readingOrder="2"/)
+   assert.match(tableSheet,/<mergeCell ref="B3:C3"\s*\/>/)
+   assert.match(xml,/<c\b[^>]*\br="D4"[^>]*>\s*<v>517<\/v>/)
+  }else{
+   assert.match(xml,/<p:pic>/)
+   const tableSlide=await edited.file('ppt/slides/slide2.xml').async('string')
+   assert.match(tableSlide,/<a:tc\b[^>]*gridSpan="2"[^>]*>(?:(?!<\/a:tc>)[\s\S])*Verified total/)
+   assert.ok((await edited.file('ppt/notesSlides/notesSlide1.xml').async('string')).includes(marker))
+  }
+  assert.deepEqual(await f.files.readFile(token,entry.id,saved.revision),converted)
  }
  assert.equal((await f.files.listFiles(token)).files.length,4)
  await page.getByRole('tab',{name:'Quarterly report.pdf',exact:true}).click()
  await expect(source.locator('.dyoffice-pdf-persistence-state')).toHaveAttribute('data-dirty','true')
  assert.equal((await f.files.openFile(token,file.fileId)).file.revision,file.revision)
  assert.deepEqual(await f.files.readFile(token,file.fileId,file.revision),original)
+ await page.close()
+ for(const {format,entry} of copies){
+  const reopened=await context.newPage()
+  await stubHomeHero(reopened)
+  await reopened.goto(origin+'/#/file/'+entry.id)
+  const copy=reopened.frameLocator(`iframe[data-document-id="${entry.id}"]`)
+  await expect(copy.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+  if(format==='docx'){
+   if(includeScan)await expect(copy.locator(body+' p').filter({hasText:/quick brown fox/i}).first()).toContainText('OCR verified')
+   await expect(copy.locator('.tiptap.doc-page').first()).toContainText(marker)
+   await expect(copy.locator('td[colspan="2"]').filter({hasText:'wide merged cell verified'})).toHaveCount(1)
+  }else if(format==='xlsx'){
+   await expect.poll(()=>displayedPrices(copy.locator('html'))).toEqual(expectedPrices)
+   await expect.poll(()=>copy.locator('html').evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getSheetByName('Page 1').getRange('D4').getValue())).toBe(517)
+   await expect.poll(()=>copy.locator('html').evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getSheetByName('Page 2').getRange('B3').getValue())).toBe('Verified total')
+   await copy.locator('html').evaluate(()=>{
+    const workbook=window.__genofficeDebug.univerAPI.getActiveWorkbook()
+    workbook.setActiveSheet(workbook.getSheetByName('Page 3'))
+   })
+   await expect.poll(()=>copy.locator('html').evaluate(()=>{
+    const cell=window.__genofficeDebug.univerAPI.getActiveWorkbook().getSheetByName('Page 3').getRange('A1')
+    return [cell.getValue(),cell.getHorizontalAlignment(),cell.getCellStyleData()?.bl]
+   })).toEqual(['סכום 25 כאן','normal',1])
+  }else{
+   await expect(copy.locator(notes)).toHaveValue(marker)
+   const rtl=await copy.locator('html').evaluate(async()=>{
+    const slides=await window.slidesApi.getRenderSlides()
+    const line=slides[2].nodes.find(node=>node.text?.lines.length).text.lines[0]
+    return {direction:line.rtl,alignment:line.align,runs:line.runs.filter(run=>run.text.trim()).map(run=>[run.text,!!run.rtl])}
+   })
+   assert.deepEqual(rtl,{direction:true,alignment:'right',runs:[['כאן',true],['25',false],['סכום',true]]})
+   const cells=await copy.locator('html').evaluate(async()=>{
+    const slides=await window.slidesApi.getRenderSlides()
+    return slides[1].nodes.find(node=>node.type==='table').cells.map(cell=>cell.text?.lines.flatMap(line=>line.runs.map(run=>run.text)).join(''))
+   })
+   assert.ok(cells.includes('Verified total'))
+  }
+  await reopened.close()
+ }
+ assert.deepEqual(limited,[])
 })
 
-test('workspace PowerPoint exports a named PDF to a folder and reopens it',{skip:!built,timeout:120000},async t=>{
+test('workspace PowerPoint exports a named PDF to a folder and confirms a separate PPTX copy',{skip:!built,timeout:120000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+17
  const origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
  const token=f.alice.token,workspace=createWorkspaceService(f.transactions)
@@ -842,6 +1322,8 @@ test('workspace PowerPoint exports a named PDF to a folder and reopens it',{skip
  const deck=await JSZip.loadAsync(await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url)))
  const hidden='ppt/slides/slide2.xml'
  deck.file(hidden,(await deck.file(hidden).async('string')).replace(/<p:sld(?=\s)/,'<p:sld show="0"'))
+ const title='ppt/slides/slide1.xml'
+ deck.file(title,(await deck.file(title).async('string')).replace('<a:t></a:t>','<a:t>审阅意见</a:t>'))
  const original=await deck.generateAsync({type:'nodebuffer'})
  const {file}=await importFile(f,token,original,'Board review.pptx')
  await workspace.moveFile(token,file.fileId,{folderId:sourceFolder.id})
@@ -886,11 +1368,29 @@ test('workspace PowerPoint exports a named PDF to a folder and reopens it',{skip
  ])
  assert.equal(download.suggestedFilename(),'Local review.pdf')
  const local=await PDFDocument.load(await readFile(await download.path()))
+ assert.equal(local.getTitle(),'Local review')
  assert.equal(local.getPageCount(),1)
  assert.deepEqual(local.getPage(0).getSize(),{width:13.333*72,height:7.5*72})
  assert.equal((await f.files.listFiles(token)).files.length,1)
  await expect(source.locator('.status-msg')).toContainText('Local review.pdf')
 
+ const uploads=[]
+ const trackUpload=request=>{if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/files/uploads')uploads.push(request.url())}
+ page.on('request',trackUpload)
+ const missingLinks=route=>route.fulfill({status:503,body:''})
+ await page.route('**/slides/links',missingLinks)
+ await exportPdf()
+ await name.fill('Board proof')
+ await location.selectOption(folder.id)
+ await destination.getByRole('button',{name:'Save copy',exact:true}).click()
+ await expect(source.locator('.status-msg')).toContainText('PDF export failed')
+ assert.deepEqual(uploads,[])
+ assert.deepEqual((await workspace.listFiles(token,{folderId:folder.id})).files,[])
+ await page.unroute('**/slides/links',missingLinks)
+ page.off('request',trackUpload)
+
+ let blockedFonts=0
+ await page.route('**/*NotoSansCJKsc-Regular-subset*',route=>{blockedFonts++;return route.abort()})
  let committed
  const finishes=[]
  await page.route('**/api/v1/uploads/*/finish',async route=>{
@@ -902,28 +1402,54 @@ test('workspace PowerPoint exports a named PDF to a folder and reopens it',{skip
   await route.abort()
  })
  await exportPdf()
- await name.fill('Board proof')
+ const copyTitle='Board proof '+'x'.repeat(180)+' & 终稿📈'
+ await name.fill(copyTitle)
  await location.selectOption(folder.id)
  await destination.getByRole('button',{name:'Save copy',exact:true}).click()
  const confirm=source.getByRole('button',{name:'Confirm PDF save',exact:true})
  await expect(confirm).toBeVisible({timeout:25000})
+ await confirm.focus()
+ await page.keyboard.press('ControlOrMeta+Shift+s')
+ await expect(destination).toHaveCount(0)
  await confirm.click()
  await expect(page).toHaveURL(origin+'/#/file/'+committed.fileId)
  await expect(frame(committed.fileId).locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  assert.deepEqual(finishes,[finishes[0],finishes[0]])
  const files=(await workspace.listFiles(token,{folderId:folder.id})).files
- assert.deepEqual(files.map(item=>[item.id,item.name]),[[committed.fileId,'Board proof.pdf']])
- const output=await PDFDocument.load(await f.files.readFile(token,committed.fileId,committed.revision))
+ assert.deepEqual(files.map(item=>[item.id,item.name]),[[committed.fileId,copyTitle+'.pdf']])
+ const outputBytes=await f.files.readFile(token,committed.fileId,committed.revision)
+ const {renderPdfPages}=await import('../../server/src/pdf/raster.mjs')
+ const report=await renderPdfPages(outputBytes)
+ assert.match(report.pages[0].text,/Acceptance title/)
+ assert.ok(blockedFonts>0)
+ assert.match(report.pages[0].text,/审阅意见/)
+ const output=await PDFDocument.load(outputBytes)
+ assert.equal(output.getTitle(),copyTitle)
  assert.equal(output.getPageCount(),1)
  assert.deepEqual(output.getPage(0).getSize(),local.getPage(0).getSize())
  await page.getByRole('tab',{name:'Board review.pptx',exact:true}).click()
  await expect(notes).toHaveValue('Unsaved review note')
  await expect(source.locator('button.qa-btn[aria-label^="Save"]')).toBeEnabled()
+ committed=undefined
+ await notes.focus()
+ await page.keyboard.press('ControlOrMeta+Shift+s')
+ await name.fill('Board working copy')
+ await location.selectOption(folder.id)
+ await destination.getByRole('button',{name:'Save copy',exact:true}).click()
+ await source.getByRole('button',{name:'Confirm PowerPoint copy',exact:true}).click()
+ await expect(source.getByText('Saved copy: Board working copy.pptx',{exact:true})).toBeVisible()
+ await expect(page.getByRole('tab',{name:'Board review.pptx',exact:true})).toHaveAttribute('aria-selected','true')
+ assert.deepEqual(finishes,[finishes[0],finishes[0],finishes[2],finishes[2]])
+ assert.notEqual(finishes[0],finishes[2])
+ const workingCopy=(await workspace.listFiles(token,{folderId:folder.id})).files.find(item=>item.id===committed.fileId)
+ assert.equal(workingCopy?.name,'Board working copy.pptx')
+ const savedDeck=await JSZip.loadAsync(await f.files.readFile(token,committed.fileId,committed.revision))
+ assert.match(await savedDeck.file('ppt/notesSlides/notesSlide1.xml').async('string'),/Unsaved review note/)
  assert.equal((await f.files.openFile(token,file.fileId)).file.revision,file.revision)
  assert.deepEqual(await f.files.readFile(token,file.fileId,file.revision),original)
 })
 
-test('workspace file menus, shortcuts and tab recovery work across four native editors',{skip:!built,timeout:210000},async t=>{
+async function workspaceWithFourNativeEditors(t){
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)
  const origin='http://localhost:'+port
  const f=await fileFixture(t,{origin,buildApp:false})
@@ -977,8 +1503,6 @@ test('workspace file menus, shortcuts and tab recovery work across four native e
   await upload.getByRole('button',{name:'取消',exact:true}).press('Enter')
   await expect(upload).toBeHidden()
  }
- await page.keyboard.press('ControlOrMeta+o')
- await cancelUpload()
  const editorFrame=({file})=>page.locator(`.workspace-document-frame[data-document-id="${file.fileId}"]`)
  const frame=document=>editorFrame(document).contentFrame()
  const tabFor=documentName=>page.getByRole('tab',{name:documentName,exact:true})
@@ -994,14 +1518,24 @@ test('workspace file menus, shortcuts and tab recovery work across four native e
   await open.click()
   await expect(upload,document.name).toBeVisible()
  }
+ const openDocuments=async(selected=documents)=>{
+  for(const document of selected){
+   await page.evaluate(id=>{location.hash='#/file/'+id},document.file.fileId)
+   await expect(frame(document).locator('html'),document.name).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+  }
+ }
+ return {f,documents,page,upload,editorFrame,frame,tabFor,tabMenuItem,openFromFileMenu,cancelUpload,openDocuments}
+}
+
+test('workspace file menus and shortcuts target the active native editor',{skip:!built,timeout:210000},async t=>{
+ const {f,documents,page,editorFrame,frame,tabFor,tabMenuItem,openFromFileMenu,cancelUpload,openDocuments}=await workspaceWithFourNativeEditors(t)
+ await page.keyboard.press('ControlOrMeta+o')
+ await cancelUpload()
+ await openDocuments()
  const openFromEditor=async document=>{
   await frame(document).locator('button:enabled:visible').first().focus()
   await expect(editorFrame(document),document.name).toBeFocused()
   await page.keyboard.press('ControlOrMeta+o')
- }
- for(const document of documents){
-  await page.evaluate(id=>{location.hash='#/file/'+id},document.file.fileId)
-  await expect(frame(document).locator('html'),document.name).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  }
  for(const document of documents){
   const tab=page.getByRole('tab',{name:document.name,exact:true})
@@ -1011,6 +1545,23 @@ test('workspace file menus, shortcuts and tab recovery work across four native e
   await tab.focus()
   await expect(tab).toBeFocused()
   if(document.format==='docx'||document.format==='pptx'){
+   const find=frame(document).locator('.find-panel input:visible').first()
+   await page.keyboard.press('ControlOrMeta+f')
+   await expect(find,document.name).toBeFocused()
+   if(document.format==='docx'){
+    await find.fill('A filler 18')
+    await expect(frame(document).locator('.find-count')).toHaveText('1/1')
+   }else{
+    await find.fill('Acceptance title')
+    await find.press('Enter')
+    const position=frame(document).locator('.find-panel-status')
+    await expect(position).toHaveText('1 of 2')
+    await find.press('Enter')
+    await expect(position).toHaveText('2 of 2')
+   }
+   await find.press('Escape')
+   await expect(find).toHaveCount(0)
+   await tab.focus()
    const zoom=frame(document).locator('.zoom-value:visible')
    await page.keyboard.press('ControlOrMeta+0')
    await expect(zoom).toHaveText('100%')
@@ -1027,9 +1578,46 @@ test('workspace file menus, shortcuts and tab recovery work across four native e
    await expect(zoom).toHaveText('100%')
    await tab.focus()
   }
+  if(document.format==='xlsx'){
+   const panel=frame(document).locator('.find-replace-panel')
+   const find=panel.locator('input[list="fr-find-history"]')
+   await page.keyboard.press('ControlOrMeta+f')
+   await expect(find).toBeFocused()
+   await find.fill('Revenue')
+   await panel.getByRole('button',{name:'Find All',exact:true}).click()
+   await expect(panel.locator('tbody td')).toHaveText(['Acceptance','A1','Revenue'])
+   await find.press('Escape')
+   await expect(panel).toHaveCount(0)
+   await tab.focus()
+  }
+  if(document.format==='pdf'){
+   const zoom=frame(document).locator('.zoom-value:visible')
+   const percent=async()=>Number.parseInt(await zoom.innerText(),10)
+   await frame(document).locator('button:enabled:visible').first().focus()
+   await page.keyboard.press('ControlOrMeta+0')
+   const fitWidth=await percent()
+   await tab.focus()
+   await page.keyboard.press('ControlOrMeta+Minus')
+   await expect.poll(percent).toBeLessThan(fitWidth)
+   const smaller=await percent()
+   await page.keyboard.press('ControlOrMeta+Equal')
+   await expect.poll(percent).toBeGreaterThan(smaller)
+   await page.keyboard.press('ControlOrMeta+Minus')
+   await expect.poll(percent).toBe(smaller)
+   await page.keyboard.press('ControlOrMeta+0')
+   await expect.poll(percent).toBe(fitWidth)
+   const search=frame(document).locator('.pdf-search-input')
+   await page.keyboard.press('ControlOrMeta+f')
+   await expect(search).toBeFocused()
+   await search.fill('Workspace')
+   await expect(frame(document).locator('.pdf-search-count')).toHaveText('1 / 1')
+   await search.press('Escape')
+   await expect(search).toHaveCount(0)
+   await tab.focus()
+  }
   await page.keyboard.press('ControlOrMeta+p')
   const dialog=frame(document).locator(document.dialog)
-  await expect(dialog,document.name).toBeVisible()
+  await expect(dialog,document.name).toBeVisible({timeout:30000})
   for(const inactive of documents.filter(item=>item!==document)){
    await expect(frame(inactive).locator(inactive.dialog),inactive.name).toHaveCount(0)
   }
@@ -1064,6 +1652,66 @@ test('workspace file menus, shortcuts and tab recovery work across four native e
   assert.equal((await f.files.openFile(f.alice.token,document.file.fileId)).file.revision,document.file.revision)
  }
  assert.equal((await f.files.listFiles(f.alice.token)).files.length,documents.length)
+})
+
+for(const mac of [false,true])test(`workspace Word Go To navigates pages with the ${mac?'Mac':'Windows'} shortcut`,{skip:!built,timeout:90000},async t=>{
+ const {f,documents,page,frame,tabFor,openDocuments}=await workspaceWithFourNativeEditors(t)
+ const [word]=documents
+ await page.addInitScript(platform=>Object.defineProperty(navigator,'platform',{value:platform}),mac?'MacIntel':'Win32')
+ await page.reload()
+ await openDocuments([word])
+ const editor=frame(word),tab=tabFor(word.name),panel=editor.locator('.find-panel')
+ await tab.focus()
+ await page.keyboard.press(mac?'Alt+Meta+g':'Control+g')
+ await expect(panel.getByRole('tab',{name:'Go To',exact:true})).toHaveAttribute('aria-selected','true')
+ const destination=panel.locator('.find-goto-input')
+ await expect(destination).toBeFocused()
+ const currentPage=editor.locator('.status-page')
+ await destination.fill('3')
+ await destination.press('Enter')
+ await expect(currentPage).toHaveText(/^Page 3 of /)
+ await destination.fill('1')
+ await destination.press('Enter')
+ await expect(currentPage).toHaveText(/^Page 1 of /)
+ await destination.press('Escape')
+ await expect(panel).toHaveCount(0)
+ assert.equal((await f.files.openFile(f.alice.token,word.file.fileId)).file.revision,word.file.revision)
+})
+
+test('workspace Replace updates and reopens Word and Excel revisions',{skip:!built,timeout:150000},async t=>{
+ const {f,documents,page,frame,tabFor,openDocuments}=await workspaceWithFourNativeEditors(t)
+ const [word,sheet]=documents
+ await openDocuments([word,sheet])
+ for(const doc of [word,sheet]){
+  const isWord=doc===word,editor=frame(doc),tab=tabFor(doc.name)
+  await tab.click()
+  await tab.focus()
+  await page.keyboard.press('Control+h')
+  const panel=editor.locator(isWord?'.find-panel':'.find-replace-panel')
+  await expect(panel.getByRole('tab',{name:'Replace',exact:true})).toHaveAttribute('aria-selected','true')
+  const fields=panel.getByRole('textbox').or(panel.getByRole('combobox'))
+  await fields.first().fill(isWord?'A filler 18':'Revenue')
+  await fields.nth(1).fill(isWord?'Reviewed paragraph':'Reviewed revenue')
+  await panel.getByRole('button',{name:'Replace All',exact:true}).click()
+  if(isWord)await expect(editor.locator('.tiptap.doc-page').filter({hasText:'Reviewed paragraph'}).first()).toBeVisible()
+  else await expect(panel.getByRole('status')).toHaveText('Replaced 1 occurrence(s)')
+  await fields.first().press('Escape')
+  await expect(panel).toHaveCount(0)
+  const head=async()=>(await f.files.openFile(f.alice.token,doc.file.fileId)).file.revision
+  assert.equal(await head(),doc.file.revision)
+  await tab.focus()
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect.poll(head,{timeout:30000}).not.toBe(doc.file.revision)
+ }
+ await page.reload()
+ await openDocuments([word,sheet])
+ await expect(frame(word).locator('.tiptap.doc-page').filter({hasText:'Reviewed paragraph'}).first()).toHaveCount(1)
+ await expect.poll(()=>frame(sheet).locator('html').evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('A1').getValue())).toBe('Reviewed revenue')
+})
+
+test('workspace saves four native formats and recovers tabs and drafts',{skip:!built,timeout:210000},async t=>{
+ const {f,documents,page,upload,editorFrame,frame,tabFor,tabMenuItem,openFromFileMenu,openDocuments}=await workspaceWithFourNativeEditors(t)
+ await openDocuments()
  const heads=new Map(documents.map(({file})=>[file.fileId,file.revision]))
  const revision=async id=>(await f.files.openFile(f.alice.token,id)).file.revision
  for(const document of documents){
@@ -1105,6 +1753,26 @@ test('workspace file menus, shortcuts and tab recovery work across four native e
    verify=async bytes=>assert.equal((await PDFDocument.load(bytes)).getPage(0).getRotation().angle,90)
   }
   assert.equal(await revision(file.fileId),file.revision)
+  const started=performance.now(),requests=[]
+  const path='/api/v1/files/'+file.fileId+'/'
+  const record=(request,outcome)=>{
+   const pathname=new URL(request.url()).pathname
+   if(request.method()!=='POST'||!pathname.startsWith(path))return
+   const endpoint=pathname.slice(path.length)
+   if(['commits','uploads','sheets/uploads','slides/uploads','pdf/apply-ops/uploads'].includes(endpoint)){
+    requests.push([Math.round(performance.now()-started),endpoint,outcome])
+   }
+  }
+  const sent=request=>record(request,'sent')
+  const received=response=>record(response.request(),response.status())
+  const failed=request=>record(request,'failed')
+  page.on('request',sent).on('response',received).on('requestfailed',failed)
+  await editor.locator('html').evaluate(()=>{
+   window.__testSaveAccepted=null
+   window.addEventListener('dyoffice-save-document',event=>{
+    queueMicrotask(()=>{window.__testSaveAccepted=event.defaultPrevented})
+   },{once:true})
+  })
   await tab.focus()
   await expect(tab).toBeFocused()
   if(format==='pdf'||format==='pptx'){
@@ -1112,7 +1780,19 @@ test('workspace file menus, shortcuts and tab recovery work across four native e
    await (await tabMenuItem(document.name,'保存')).click()
    await expect(tab).toHaveAttribute('aria-selected','true')
   }else await page.keyboard.press('ControlOrMeta+s')
-  await expect.poll(()=>revision(file.fileId),{message:document.name,timeout:30000}).not.toBe(file.revision)
+  try{
+   await expect.poll(()=>revision(file.fileId),{message:document.name,timeout:30000}).not.toBe(file.revision)
+  }catch(error){
+   const state=await editorFrame(document).evaluate(frame=>{
+    const root=frame.contentDocument
+    return {accepted:frame.contentWindow?.__testSaveAccepted,loading:root?.documentElement.dataset.documentLoading,
+     status:root?.querySelector('.status-msg')?.textContent?.slice(0,160),tab:frame.ownerDocument.querySelector('[role=tab][aria-selected=true]')?.getAttribute('aria-label')}
+   },undefined,{timeout:2000}).catch(()=>({frameUnavailable:true}))
+   t.diagnostic(JSON.stringify({format,state,requests}))
+   throw error
+  }finally{
+   page.off('request',sent).off('response',received).off('requestfailed',failed)
+  }
   const saved=await revision(file.fileId)
   await verify(await f.files.readFile(f.alice.token,file.fileId,saved))
   heads.set(file.fileId,saved)
@@ -1143,7 +1823,7 @@ test('workspace file menus, shortcuts and tab recovery work across four native e
   const pendingPrompt=page.waitForEvent('dialog',{timeout:15000})
   const click=move.click()
   const dialog=await pendingPrompt
-  assert.equal(dialog.message(),'PDF 有未保存修改。保存并关闭？')
+  assert.equal(dialog.message(),`Save changes to “${pdfTab.name}” before closing? Cancel to keep this tab open.`)
   if(accept)await dialog.accept()
   else await dialog.dismiss()
   await click
@@ -1317,8 +1997,16 @@ test('pinned workspace tabs support copying, splitting and safe window moves',{s
  await expect(page.locator('.home')).toBeVisible()
  const tab=name=>page.getByRole('tab',{name,exact:true})
  const editor=name=>page.locator(`iframe[title="${name}"]`)
+ await page.route('**/native-pdf/?fileId='+files[0].fileId+'*',route=>route.fulfill({
+  status:503,contentType:'application/problem+json',body:JSON.stringify({type:'about:blank',title:'Service Unavailable',status:503}),
+ }),{times:1})
  for(let i=0;i<files.length;i++){
   await page.evaluate(id=>{location.hash='#/file/'+id},files[i].fileId)
+  if(i===0){
+   const failure=page.getByRole('alert').filter({hasText:'Unable to open document'})
+   await expect(failure).toContainText(names[i])
+   await failure.getByRole('button',{name:'Try again'}).click()
+  }
   await expect(editor(names[i]).contentFrame().locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
  }
  async function chooseTabMenuItem(label){
@@ -1443,7 +2131,7 @@ test('pinned workspace tabs support copying, splitting and safe window moves',{s
  const closePrompt=page.waitForEvent('dialog',{timeout:15000})
  const keyboardClose=tab(names[0]).press('Delete')
  const closeDialog=await closePrompt
- assert.equal(closeDialog.message(),'PDF 有未保存修改。保存并关闭？')
+ assert.equal(closeDialog.message(),`Save changes to “${names[0]}” before closing? Cancel to keep this tab open.`)
  await closeDialog.dismiss()
  await keyboardClose
  await expect(tab(names[0])).toBeFocused()
@@ -1498,7 +2186,7 @@ test('pinned workspace tabs support copying, splitting and safe window moves',{s
   const prompt=page.waitForEvent('dialog',{timeout:15000})
   const move=moveDocument()
   const dialog=await prompt
-  assert.equal(dialog.message(),'PDF 有未保存修改。保存并关闭？')
+  assert.equal(dialog.message(),`Save changes to “${names[0]}” before closing? Cancel to keep this tab open.`)
   if(accept)await dialog.accept()
   else await dialog.dismiss()
   await move
@@ -1544,7 +2232,7 @@ test('pinned workspace tabs support copying, splitting and safe window moves',{s
   const prompt=moved.waitForEvent('dialog',{timeout:15000})
   const click=action.click().catch(error=>{if(!moved.isClosed())throw error})
   const dialog=await prompt
-  assert.equal(dialog.message(),'PDF 有未保存修改。保存并关闭？')
+  assert.equal(dialog.message(),`Save changes to “${names[0]}” before closing? Cancel to keep this tab open.`)
   if(accept)await dialog.accept()
   else await dialog.dismiss()
   await click
@@ -1769,10 +2457,16 @@ test('idle workspace tabs release clean editors and wake on selection',{skip:!bu
   assert.equal((await f.preferences.get(f.bob.token)).sleepInactiveTabs,true)
   await settings.getByRole('button',{name:'关闭个人设置',exact:true}).click()
  }
+ const print=editor(names[1]).getByRole('dialog',{name:'Print',exact:true})
  await setSleeping(false)
  for(const [index,file] of files.entries()){
   await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
   await expect(editor(names[index]).locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+  if(index===1){
+   await editor(names[1]).getByRole('button',{name:'Pages',exact:true}).focus()
+   await page.keyboard.press('ControlOrMeta+p')
+   await print.getByRole('combobox').selectOption('even')
+  }
   if(index===0){
    await editor(names[0]).getByRole('button',{name:'Pages',exact:true}).click()
    await editor(names[0]).getByRole('button',{name:'Rotate right',exact:true}).click()
@@ -1783,12 +2477,20 @@ test('idle workspace tabs release clean editors and wake on selection',{skip:!bu
  await page.getByRole('menuitem',{name:'固定页签',exact:true}).click()
  await page.clock.fastForward(11*60_000)
  await expect(iframe(names[1])).toHaveCount(1)
+ async function showSplit(){
+  await tab(names[4]).click()
+  await tab(names[3]).click({button:'right'})
+  await page.getByRole('menuitem',{name:'并排查看',exact:true}).click()
+ }
  await setSleeping(true)
- await tab(names[4]).click()
- await tab(names[3]).click({button:'right'})
- await page.getByRole('menuitem',{name:'并排查看',exact:true}).click()
+ await showSplit()
  const order=await page.getByRole('tab').allTextContents()
  await page.clock.fastForward(61_000)
+ await tab(names[1]).click()
+ await expect(print.getByRole('combobox')).toHaveValue('even')
+ await print.getByRole('button',{name:'Cancel',exact:true}).click()
+ await showSplit()
+ await page.clock.fastForward(11*60_000)
  await expect(tab(names[1])).toHaveClass(/tab-dormant/)
  await expect(iframe(names[1])).toHaveCount(0)
  assert.deepEqual(await page.getByRole('tab').allTextContents(),order)
@@ -1875,7 +2577,15 @@ test('PPTX presenter opens a private synced audience window',{skip:!built,timeou
  })
  f.cleanup.unshift(()=>app.close())
  await app.listen({port,host:'127.0.0.1'})
- const bytes=await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url))
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+ const deck=new PptxGenJS()
+ const notes=['Ask for feedback before advancing.','Remind the team about the internal review.']
+ for(const [index,note] of notes.entries()){
+  const slide=deck.addSlide()
+  slide.addText('Slide '+(index+1),{x:1,y:1,w:5,h:1})
+  slide.addNotes(note)
+ }
+ const bytes=await deck.write({outputType:'nodebuffer'})
  const {file}=await importFile(f,f.alice.token,bytes,'presenter.pptx')
  const browser=await launchTestBrowser()
  f.cleanup.unshift(()=>browser.close())
@@ -1888,6 +2598,7 @@ test('PPTX presenter opens a private synced audience window',{skip:!built,timeou
  await page.getByRole('button',{name:'登录',exact:true}).click()
  const editor=page.frameLocator('iframe[title="presenter.pptx"]')
  await expect(editor.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ const canSleep=()=>editor.locator('html').evaluate(()=>window.dyofficeEditorCanSleep())
  const viewerFullscreen=()=>editor.locator('html').evaluate(()=>document.fullscreenElement===document.documentElement)
  const shellFullscreen=()=>page.evaluate(()=>document.fullscreenElement?.getAttribute('title')==='presenter.pptx')
  const begin=editor.getByRole('button',{name:'From Beginning',exact:true})
@@ -1907,6 +2618,7 @@ test('PPTX presenter opens a private synced audience window',{skip:!built,timeou
  await begin.click()
  await expect(slideshow.locator('canvas').first()).toBeVisible()
  assert.equal(await viewerFullscreen(),false)
+ assert.equal(await canSleep(),false)
  await slideshow.press('Escape')
  await expect(slideshow).toHaveCount(0)
  await editor.locator('html').evaluate(root=>Reflect.deleteProperty(root,'requestFullscreen'))
@@ -1920,11 +2632,37 @@ test('PPTX presenter opens a private synced audience window',{skip:!built,timeou
  const opener=presenter.getByRole('button',{name:'Open Audience Window',exact:true})
  await expect(opener).toBeVisible()
  await expect.poll(viewerFullscreen).toBe(true)
- const popup=page.context().waitForEvent('page')
- await opener.click()
- const audience=await popup
+ const hasInk=(view,x,y)=>view.locator('.ink-layer canvas').evaluate((canvas,[x,y])=>{
+  const pixels=canvas.getContext('2d').getImageData(Math.round(x*canvas.width)-2,Math.round(y*canvas.height)-2,5,5).data
+  return pixels.some((channel,index)=>index%4===3&&channel>0)
+ },[x,y])
+ const openAudience=async()=>{
+  const popup=page.context().waitForEvent('page')
+  await opener.click()
+  return popup
+ }
+ const stage=presenter.locator('.pv-stagebox')
+ const drawStroke=async()=>{
+  const bounds=await stage.boundingBox()
+  assert.ok(bounds)
+  await page.mouse.move(bounds.x+bounds.width/4,bounds.y+bounds.height/4)
+  await page.mouse.down()
+  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2,{steps:5})
+  await page.mouse.up()
+ }
+ await presenter.getByRole('button',{name:/^Pen/}).click()
+ await expect(stage).toBeVisible()
+ await drawStroke()
+ await expect.poll(()=>hasInk(presenter,0.375,0.375)).toBe(true)
+ let audience=await openAudience()
+ const checkNotes=async index=>{
+  await expect(presenter.locator('.pv-notes')).toContainText(notes[index])
+  for(const note of notes)await expect(audience.locator('body')).not.toContainText(note)
+ }
+ await checkNotes(0)
+ await expect.poll(()=>hasInk(audience,0.375,0.375)).toBe(true)
  await expect(audience.locator('.ss-stagebox canvas').first()).toBeVisible({timeout:30000})
- assert.equal(await editor.locator('html').evaluate(()=>window.dyofficeEditorCanSleep()),false)
+ assert.equal(await canSleep(),false)
  const size=await audience.locator('.ss-stagebox').boundingBox()
  assert.ok(size&&Math.abs(size.width/size.height-4/3)<0.02)
  assert.equal(await audience.evaluate(()=>window.opener),null)
@@ -1938,17 +2676,29 @@ test('PPTX presenter opens a private synced audience window',{skip:!built,timeou
  await expect(audience.locator('.ss-black')).toHaveCount(0)
  await audience.keyboard.press('ArrowRight')
  await expect(presenter.locator('.pv-nav-label')).toHaveText('Slide 2 of 2')
- await presenter.getByRole('button',{name:/^Pen/}).click()
- const stage=await presenter.locator('.pv-stagebox').boundingBox()
- assert.ok(stage)
- await page.mouse.move(stage.x+stage.width/4,stage.y+stage.height/4)
- await page.mouse.down()
- await page.mouse.move(stage.x+stage.width/2,stage.y+stage.height/2,{steps:5})
- await page.mouse.up()
- await expect.poll(()=>audience.locator('.ink-layer canvas').evaluate(canvas=>{
-  const ctx=canvas.getContext('2d')
-  return ctx&&ctx.getImageData(0,0,canvas.width,canvas.height).data.some((channel,index)=>index%4===3&&channel>0)
- })).toBe(true)
+ await checkNotes(1)
+ await expect.poll(()=>hasInk(audience,0.375,0.375)).toBe(false)
+ await drawStroke()
+ await expect.poll(()=>hasInk(audience,0.375,0.375)).toBe(true)
+ await audience.close()
+ await expect(presenter).toBeVisible()
+ assert.equal(await canSleep(),false)
+ const bounds=await stage.boundingBox()
+ assert.ok(bounds)
+ await page.mouse.click(bounds.x+bounds.width*0.75,bounds.y+bounds.height*0.25)
+ await expect.poll(()=>hasInk(presenter,0.75,0.25)).toBe(true)
+ audience=await openAudience()
+ await checkNotes(1)
+ await expect.poll(()=>hasInk(audience,0.375,0.375)).toBe(true)
+ await expect.poll(()=>hasInk(audience,0.75,0.25)).toBe(true)
+ await presenter.getByRole('button',{name:'Erase all ink on this slide'}).click()
+ await expect.poll(()=>hasInk(audience,0.375,0.375)).toBe(false)
+ await expect.poll(()=>hasInk(audience,0.75,0.25)).toBe(false)
+ await presenter.getByRole('button',{name:/^Laser pointer/}).click()
+ await stage.hover({position:{x:bounds.width/2,y:bounds.height/2}})
+ await expect(audience.locator('.ink-laser')).toBeVisible()
+ await opener.hover()
+ await expect(audience.locator('.ink-laser')).toHaveCount(0)
  const closed=audience.waitForEvent('close')
  // Keydown closes the popup before Playwright can dispatch keyup.
  await Promise.all([closed,audience.keyboard.press('Escape',{delay:250}).catch(error=>{
@@ -1956,7 +2706,7 @@ test('PPTX presenter opens a private synced audience window',{skip:!built,timeou
  })])
  await expect(presenter).toHaveCount(0)
  await expect.poll(shellFullscreen).toBe(false)
- assert.equal(await editor.locator('html').evaluate(()=>window.dyofficeEditorCanSleep()),true)
+ assert.equal(await canSleep(),true)
  await editor.getByRole('button',{name:'Presenter View',exact:true}).click()
  await expect.poll(viewerFullscreen).toBe(true)
  await presenter.getByRole('button',{name:/Use Slide Show$/}).click()
@@ -1969,13 +2719,18 @@ test('PPTX presenter opens a private synced audience window',{skip:!built,timeou
  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
 })
 
-test('streamed Sheets preserves saved mixed date filter visibility through edit and reopen',{skip:!built,timeout:120000},async t=>{
+const sheetsBuilt = built || Boolean(process.env.DYOFFICE_TEST_LOCAL_SHELL_DIRECTORY && process.env.DYOFFICE_TEST_SHEETS_DIST)
+const filterReaders = process.env.DYOFFICE_TEST_HOST_MANIFEST ? ['node','rust'] : ['node']
+for (const reader of filterReaders) test(`streamed Sheets preserves saved mixed date filter visibility through edit and reopen (${reader})`,{skip:!sheetsBuilt,timeout:120000},async t=>{
  const port=Number(process.env.DYOFFICE_TEST_WORKSPACE_PRINT_PORT??4479)+23
  const origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
  await f.preferences.update(f.alice.token,{language:'en',autoSave:false,showAssistant:false})
  const gateway=fileURLToPath(new URL('../../dist-sheets-server/',import.meta.url))
+ const manifest=reader==='rust'?JSON.parse(await readFile(process.env.DYOFFICE_TEST_HOST_MANIFEST,'utf8')):null
+ const engine=manifest?{DYOFFICE_NATIVE_BINARY:manifest.nativeBinary,DYOFFICE_NATIVE_SHA256:manifest.nativeSha256}
+  :{DYOFFICE_XLSX_NODE_ENGINE:join(gateway,'xlsx-node-engine.mjs')}
  const sheets=await configuredSheetsRuntime({DYOFFICE_AUTH_MODE:'local',DYOFFICE_SANDBOX_MODE:'subprocess',DYOFFICE_DEPLOYMENT_ID:f.deploymentId,
-  DYOFFICE_XLSX_NODE_ENGINE:join(gateway,'xlsx-node-engine.mjs'),DYOFFICE_XLSX_GATEWAY_RUNNER:join(gateway,'gateway-process.mjs'),DYOFFICE_NATIVE_XLSX_DIRECTORY:officeBrowserAsset('sheets'),
+  ...engine,DYOFFICE_XLSX_GATEWAY_RUNNER:join(gateway,'gateway-process.mjs'),DYOFFICE_NATIVE_XLSX_DIRECTORY:officeBrowserAsset('sheets'),
  },{enabled:true})
  f.cleanup.unshift(()=>sheets.close())
  const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,
@@ -1984,7 +2739,7 @@ test('streamed Sheets preserves saved mixed date filter visibility through edit 
  await app.listen({port,host:'127.0.0.1'})
  const zip=await JSZip.loadAsync(await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url)))
  const part='xl/worksheets/sheet1.xml'
- const filter='<autoFilter ref="A1:B5"><filterColumn colId="0"><filters blank="1"><filter val="Open &amp; ready"/><dateGroupItem year="2026" month="2" dateTimeGrouping="month"/></filters></filterColumn></autoFilter>'
+ const filter='<autoFilter xmlns:ext="urn:fixture-extension" ext:ref="C1:C5" ref="A1:B5"><filterColumn ext:colId="7" colId="0"><filters blank="1"><filter val="Open &amp; ready"/><dateGroupItem year="2026" month="2" dateTimeGrouping="month"/></filters></filterColumn></autoFilter>'
  const text=(cell,value)=>'<c r="'+cell+'" t="inlineStr"><is><t>'+value+'</t></is></c>'
  const rows='<row r="1">'+text('A1','Value')+text('B1','ID')+'</row>'+
   '<row r="2"><c r="A2" s="1"><v>46068</v></c>'+text('B2','date')+'</row>'+
@@ -1995,10 +2750,22 @@ test('streamed Sheets preserves saved mixed date filter visibility through edit 
  const xml=await zip.file(part).async('string')
  zip.file(part,xml.replace('<dimension ref="A1:F3"/>','<dimension ref="A1:ZZ20000"/>')
   .replace(/<sheetData>[\s\S]*?<\/sheetData>/,'<sheetData>'+rows+'</sheetData>'+filter))
- const {file}=await importFile(f,f.alice.token,await zip.generateAsync({type:'nodebuffer'}),'mixed-date.xlsx')
+ const original=await zip.generateAsync({type:'nodebuffer'})
+ const {file}=await importFile(f,f.alice.token,original,'mixed-date.xlsx')
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const page=await browser.newPage()
- await page.addInitScript(()=>{window.__genofficeDebugHooks=true})
+ await page.addInitScript(()=>{
+  window.__genofficeDebugHooks=true
+  // Capture the first ready signal. A later Playwright poll can miss an early
+  // announcement if the filter UI finishes registering in between.
+  const observer=new MutationObserver(()=>{
+   if(document.documentElement.dataset.documentLoading!=='ready')return
+   observer.disconnect()
+   const api=window.__genofficeDebug?.univerAPI
+   window.__renderedAtReady=!!api&&api.getCurrentLifecycleStage()>=api.Enum.LifecycleStages.Rendered
+  })
+  observer.observe(document,{subtree:true,attributeFilter:['data-document-loading']})
+ })
  await stubHomeHero(page)
  await page.goto(origin)
  await page.getByLabel('用户名',{exact:true}).fill('alice')
@@ -2008,7 +2775,11 @@ test('streamed Sheets preserves saved mixed date filter visibility through edit 
  const open=()=>page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
  await open()
  const editor=page.frameLocator(`iframe[data-document-id="${file.fileId}"]`),html=editor.locator('html')
- await expect(html).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ const expectReady=async()=>{
+  await expect(html).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+  assert.equal(await html.evaluate(()=>window.__renderedAtReady),true,'the filter UI must be rendered at first ready')
+ }
+ await expectReady()
  const visible=()=>html.evaluate(()=>{
   const sheet=window.__genofficeDebug?.univerAPI.getActiveWorkbook()?.getActiveSheet()
   return sheet&&[1,2,3,4].filter(row=>sheet.getSheet().getRowVisible(row)).map(row=>sheet.getRange(row,1,1,1).getValue())
@@ -2038,7 +2809,9 @@ test('streamed Sheets preserves saved mixed date filter visibility through edit 
  assert.ok(savedXml.includes(filter))
  assert.match(savedXml,/<row\b[^>]*\br="5"[^>]*\bhidden="1"/)
  assert.match(savedXml,/<c\b[^>]*\br="C2"[^>]*>\s*<v>51<\/v>/)
+ assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),original)
  await page.reload()
- await expect(html).toHaveAttribute('data-document-loading','ready',{timeout:30000})
+ await expectReady()
  await expect.poll(visible).toEqual(['date','literal','blank'])
+ assert.equal(await html.evaluate(()=>window.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet().getRange('C2').getValue()),51)
 })

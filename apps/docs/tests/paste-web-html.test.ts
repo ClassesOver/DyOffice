@@ -4,6 +4,8 @@
  * generic-only family chains leave runs font-less — both pasted in the theme
  * font instead of the surrounding text's font.
  */
+import { generateParagraphXml } from '@genoffice/docx-engine'
+import { inlineToRuns } from '../src/renderer/editor/convert'
 import { Editor } from '@tiptap/core'
 import { DOMParser as PmDOMParser, Fragment } from '@tiptap/pm/model'
 import { describe, expect, it } from 'vitest'
@@ -84,6 +86,75 @@ describe('pushDownWebInlineStyles', () => {
     for (const run of runs) expect(run.attrs).toMatchObject({ font: 'Roboto' })
     expect(runs[2]!.attrs).toMatchObject({ color: '0000FF' })
     editor.destroy()
+  })
+
+  it('inherits absolute letter spacing and preserves explicit resets in pasted text', () => {
+    const editor = makeEditor()
+    const html = pushDownWebInlineStyles(
+      '<p style="letter-spacing:0.1in">wide<span style="letter-spacing:-2px">tight</span>' +
+      '<span style="letter-spacing:0pt">zero</span><span style="letter-spacing:normal">normal</span></p>',
+    )
+    const paragraph = parseHtml(editor, html).firstChild!
+    const runs = inlineToRuns(paragraph.content.toJSON())
+    expect(runs.map(run => [run.text, run.charSpacingTwips])).toEqual([
+      ['wide', 144], ['tight', -30], ['zeronormal', 0],
+    ])
+    const xml = generateParagraphXml({ type: 'paragraph', runs }, {
+      headingStyleIds: new Map(), allocateHyperlinkRel: () => 'rId1',
+    })
+    expect(Array.from(xml.matchAll(/<w:spacing w:val="(-?\d+)"\/>/g), match => match[1])).toEqual(['144', '-30', '0'])
+    editor.destroy()
+  })
+
+  it('computes em spacing at the declaring font size before inheriting it', () => {
+    const editor = makeEditor()
+    try {
+      const html = pushDownWebInlineStyles(
+        '<p style="font-size:16px;letter-spacing:.125em">Base' +
+        '<span style="font-size:200%">Child</span>' +
+        '<span style="font-size:1.5em;letter-spacing:-.1em">Custom</span>' +
+        '<span style="font-size:125%;letter-spacing:normal">Reset</span></p>',
+      )
+      const runs = inlineToRuns(parseHtml(editor, html).firstChild!.content.toJSON())
+      expect(runs.map(run => [run.text, run.sizeHalfPoints, run.charSpacingTwips])).toEqual([
+        ['Base', 24, 30], ['Child', 48, 30], ['Custom', 36, -36], ['Reset', 30, 0],
+      ])
+      const xml = generateParagraphXml({ type: 'paragraph', runs }, {
+        headingStyleIds: new Map(), allocateHyperlinkRel: () => 'rId1',
+      })
+      expect(Array.from(xml.matchAll(/<w:spacing w:val="(-?\d+)"\/>/g), match => match[1])).toEqual(['30', '30', '-36', '0'])
+    } finally { editor.destroy() }
+  })
+
+  it('resolves nested relative sizes once and leaves spacing without a source size unspecified', () => {
+    const editor = makeEditor()
+    try {
+      const html = pushDownWebInlineStyles(
+        '<div style="letter-spacing:.1em"><p style="font-size:12pt">Unknown' +
+        '<span style="font-size:125%"><b style="font-size:2em;letter-spacing:.1em">Nested</b>' +
+        '<span style="letter-spacing:.1em">Sibling</span></span></p></div>',
+      )
+      const runs = runStyles(parseHtml(editor, html))
+      expect(runs.map(run => [run.text, run.attrs?.sizeHalfPoints, run.attrs?.charSpacingTwips])).toEqual([
+        ['Unknown', 24, null], ['Nested', 60, 60], ['Sibling', 30, 30],
+      ])
+    } finally { editor.destroy() }
+  })
+
+  it('keeps a standalone span and explicit CSS inheritance or resets', () => {
+    const editor = makeEditor()
+    try {
+      const single = pushDownWebInlineStyles('<span style="font-size:10pt;letter-spacing:.2em">Plain</span>')
+      expect(runStyles(parseHtml(editor, single))[0]!.attrs).toMatchObject({ charSpacingTwips: 40 })
+      const html = pushDownWebInlineStyles(
+        '<p><span style="letter-spacing:0em">Zero</span>' +
+        '<span style="font-size:10pt;letter-spacing:.2em">' +
+        '<span style="font-size:inherit;letter-spacing:unset">Inherited</span>' +
+        '<span style="letter-spacing:initial">Reset</span></span></p>',
+      )
+      expect(runStyles(parseHtml(editor, html)).map(run => [run.text, run.attrs?.charSpacingTwips]))
+        .toEqual([['Zero', 0], ['Inherited', 40], ['Reset', 0]])
+    } finally { editor.destroy() }
   })
 
   it('leaves table subtrees alone', () => {

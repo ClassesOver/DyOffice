@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
-import { clipSheetXml, xlsxToText } from '../src/xlsx'
+import { clipSheetXml, extractXlsxText, sheetXmlByteLimit, xlsxToText } from '../src/xlsx'
 
 const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 
@@ -82,6 +82,23 @@ describe('xlsxToText maxChars', () => {
     expect(text).toContain('p1\n')
     expect(text).toContain('p100\n')
     expect(text).not.toContain('p50000')
+  })
+
+  it('distinguishes a complete XML part at the byte limit from an incomplete prefix', async () => {
+    const budget = 2_000
+    const body = rows(1, 'row')
+    const zip = await JSZip.loadAsync(await workbook([body]))
+    const part = 'xl/worksheets/sheet1.xml'
+    const xml = await zip.file(part)!.async('string')
+    const padding = ' '.repeat(sheetXmlByteLimit(budget) - Buffer.byteLength(xml))
+    for (const suffix of ['', rows(1, 'omitted')]) {
+      zip.file(part, xml.replace('</sheetData>', padding + suffix + '</sheetData>'))
+      const bytes = await zip.generateAsync({ type: 'uint8array' })
+      expect(await extractXlsxText(bytes, { maxChars: budget })).toEqual({
+        text: '# S1\nrow1',
+        truncated: suffix.length > 0,
+      })
+    }
   })
 
   it('reads a later sheet when the first one is small', async () => {

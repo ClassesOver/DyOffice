@@ -53,6 +53,11 @@ describe('parseFileToText: plain-text formats', () => {
     expect(await parseFileToText(be)).toEqual({ ok: true, kind: 'text', text: 'héllo be' })
   })
 
+  it('preserves UTF-16LE code units and ignores an incomplete trailing byte', async () => {
+    const bytes = Buffer.from([0xff, 0xfe, 0xff, 0xfe, 0, 0xd8, 0x61, 0, 0x42])
+    expect((await parseBytesToText('sample.txt', bytes)).text).toBe('\ufeff\ud800a')
+  })
+
   it('rejects only a BOM-declared UTF-32 file, whose encoding cannot be decoded', async () => {
     const utf32 = writeFixture(
       'utf32le.txt',

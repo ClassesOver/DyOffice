@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ActionCtx } from '../src/renderer/action-context'
-import { saveRehearseTimings } from '../src/renderer/show-actions'
+import { playCustomShow, saveRehearseTimings, startPresenterView, startRecordShow, startRehearseShow, startSlideShow } from '../src/renderer/show-actions'
 import { toggleScreenRecord } from '../src/renderer/insert-actions'
+
+vi.mock('../src/renderer/clipboard-actions', () => ({ insertExternalImage: vi.fn() }))
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -15,6 +17,29 @@ function context(setPendingRehearse: ReturnType<typeof vi.fn>, setDirty = vi.fn(
     setStatus,
   } as unknown as ActionCtx
 }
+
+describe('launching shows during a cell edit', () => {
+  it.each([
+    ['normal', (ctx: ActionCtx) => startSlideShow(ctx, false), { startAt: 2 }],
+    ['presenter', (ctx: ActionCtx) => startPresenterView(ctx, true), { startAt: 1 }],
+    ['rehearse', startRehearseShow, { startAt: 1, rehearse: true }],
+    ['record', (ctx: ActionCtx) => startRecordShow(ctx, false), { startAt: 2, record: true }],
+    ['custom', (ctx: ActionCtx) => playCustomShow(ctx, { id: 'x', name: 'Review', slideIndices: [2, 1] }), { startAt: 2, customOrder: [2, 1] }],
+  ] as const)('%s waits for the edit before opening', async (mode, launch, expected) => {
+    const requestShowFullScreen = vi.fn()
+    vi.stubGlobal('slidesApi', { requestShowFullScreen })
+    const ready = { slides: [{ hidden: true }, {}, {}], current: 2, setCtxMenu: vi.fn(),
+      setSlideShow: vi.fn(), setPresenter: vi.fn() } as unknown as ActionCtx
+    const prepareEditedShow = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(ready)
+    const ctx = { ...ready, editingCell: { sourceId: 'table', row: 0, col: 0 }, prepareEditedShow }
+    await launch(ctx)
+    expect(requestShowFullScreen).not.toHaveBeenCalled()
+    await launch(ctx)
+    expect(requestShowFullScreen).toHaveBeenCalledOnce()
+    expect(mode === 'presenter' ? ready.setPresenter : ready.setSlideShow).toHaveBeenCalledWith(expected)
+    document.body.classList.remove('show-curtain')
+  })
+})
 
 describe('saveRehearseTimings', () => {
   it('keeps failed timings and reports failure so the user can retry', async () => {

@@ -78,12 +78,13 @@ describe('create_document tool', () => {
   })
 
   it('reports workspace storage when the host returns a workspace destination', async () => {
-    const createDocument = vi.fn(async () => ({ ok: true, destination: 'workspace' as const }))
+    const createDocument = vi.fn(async () => ({ ok: true, destination: 'workspace' as const, name: 'Summary-2.pdf' }))
     const exec = await runWithDesktop(createDocument, {
       type: 'pdf',
       title: 'Summary',
       content: '<p>Body</p>',
     })
+    expect(exec.output).toContain('Summary-2.pdf')
     expect(exec.output).toContain('workspace')
     expect(exec.output).not.toContain('default folder')
   })

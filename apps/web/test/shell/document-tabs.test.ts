@@ -27,6 +27,59 @@ test('idle sleep preserves the tab and skips dirty, pinned and visible editors',
  expect(tabs.renderedDocuments()).toEqual([a,b,c,d])
 })
 
+test('visiting a background tab during a sweep restarts its idle interval',async()=>{
+ let clock=0
+ const tabs=createDocumentTabs({now:()=>clock})
+ for(const file of [a,b,c])tabs.open(file)
+ let finish!:()=>void
+ tabs.setSleepGuard(a.id,()=>new Promise<boolean>(resolve=>{finish=()=>resolve(true)}))
+ const sleepB=vi.fn(()=>true)
+ tabs.setSleepGuard(b.id,sleepB)
+ clock=20
+ const policy={maxLiveTabs:1,idleMs:10}
+ const sweep=tabs.sleepIdleTabs(policy)
+ await Promise.resolve()
+ tabs.activate(b.id);tabs.activate(c.id)
+ finish()
+ expect(await sweep).toEqual([a.id])
+ expect(sleepB).not.toHaveBeenCalled()
+ clock+=10
+ expect(await tabs.sleepIdleTabs(policy)).toEqual([b.id])
+})
+
+test('a tab revisited during its own release wakes with a fresh editor',async()=>{
+ let clock=0
+ const tabs=createDocumentTabs({now:()=>clock})
+ tabs.open(a);tabs.open(b)
+ let finish!:()=>void
+ tabs.setSleepGuard(a.id,()=>new Promise<boolean>(resolve=>{finish=()=>resolve(true)}))
+ clock=20
+ const sweep=tabs.sleepIdleTabs({maxLiveTabs:1,idleMs:10})
+ await Promise.resolve()
+ tabs.activate(a.id);tabs.activate(b.id)
+ finish()
+ expect(await sweep).toEqual([])
+ expect(tabs.renderedDocuments()).toEqual([a,b])
+ expect(tabs.renderGeneration(a.id)).toBe(1)
+})
+
+test('closing another tab during release keeps the remaining editors within the live cap',async()=>{
+ let clock=0
+ const tabs=createDocumentTabs({now:()=>clock})
+ for(const file of [a,b,c])tabs.open(file)
+ tabs.setGuard(b.id,()=>true)
+ let finish!:()=>void
+ tabs.setSleepGuard(a.id,()=>new Promise<boolean>(resolve=>{finish=()=>resolve(true)}))
+ clock=20
+ const sweep=tabs.sleepIdleTabs({maxLiveTabs:2,idleMs:10})
+ await Promise.resolve()
+ expect(await tabs.close(b.id)).toBe(true)
+ finish()
+ expect(await sweep).toEqual([])
+ expect(tabs.renderedDocuments()).toEqual([a,c])
+ expect(tabs.renderGeneration(a.id)).toBe(1)
+})
+
 test('selecting a split pane during disposal remounts it after release',async()=>{
  let clock=0
  const tabs=createDocumentTabs({now:()=>clock})

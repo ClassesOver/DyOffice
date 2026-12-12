@@ -27,7 +27,7 @@ import {
 } from '@genoffice/xlsx-gateway/domain/cell-address'
 import { fillDisplayColor, resolveStyleColor } from '@genoffice/xlsx-gateway/domain/style-color'
 import { renameRefSheet, splitSheetRef } from '@genoffice/xlsx-gateway/domain/chart-visual'
-import type { PrintTitleSpan } from '@genoffice/xlsx-gateway/gateway/xlsx-page-setup'
+import { formatPrintTitleSpan, parsePrintTitleSpan, type PrintTitleSpan } from '@genoffice/xlsx-gateway/gateway/xlsx-page-setup'
 import { CHART_CATEGORY_WIRE_MAX, CHART_TEXT_WIRE_MAX } from '../shared/desktop-api'
 import { MAX_GRID_COLUMNS, MAX_GRID_ROWS } from '@genoffice/xlsx-gateway/shared/grid-bounds'
 import { ADDABLE_SHAPE_TYPES } from '@genoffice/xlsx-gateway/shared/shape-types'
@@ -583,6 +583,8 @@ export function recordSheetDuplicate(
   if (sourceOps && sourceOps.length > 0) {
     journal.structuralOps.set(sheetId, [...sourceOps])
   }
+  const sourceSetup = journal.pageSetup.get(sourceSheetId)
+  if (sourceSetup) journal.pageSetup.set(sheetId, structuredClone(sourceSetup))
   const sourceTabColor = journal.sheets.tabColor.get(sourceSheetId)
   if (sourceTabColor !== undefined) journal.sheets.tabColor.set(sheetId, sourceTabColor)
 }
@@ -679,9 +681,23 @@ export function isSheetRemoved(journal: EditJournal, sheetId: string): boolean {
   return journal.sheets.removed.has(sheetId)
 }
 
-export function recordSheetOrderChange(journal: EditJournal): void {
+export function recordSheetOrderChange(
+  journal: EditJournal,
+  savedOrder: readonly string[],
+  currentOrder: readonly string[],
+): void {
   mutationAdmission(journal).assertWritable()
-  journal.sheets.orderDirty = true
+  // Add/remove operations already send the full tab order. A separate reorder
+  // is needed only when the surviving original sheets changed relative order.
+  const positions = new Map(savedOrder.map((id, i) => [id, i]))
+  let previous = -1
+  journal.sheets.orderDirty = currentOrder.some(id => {
+    const position = positions.get(id)
+    if (position === undefined) return false
+    if (position < previous) return true
+    previous = position
+    return false
+  })
 }
 
 export function recordSheetHidden(
@@ -1663,6 +1679,11 @@ export function shiftPrintTitleSpan(
 }
 
 export function shiftPrintArea(ref: string, ops: readonly StructuralJournalOp[]): string | null {
+  const span = parsePrintTitleSpan(ref)
+  if (span) {
+    const shifted = shiftPrintTitleSpan(span, ops)
+    return shifted ? formatPrintTitleSpan(shifted) : null
+  }
   let area
   try {
     area = parseRange(ref)
@@ -2891,15 +2912,41 @@ export function journalFingerprint(value: unknown): string {
   )
 }
 
-function journalEntries(journal: EditJournal): Map<string, string> {
+// These collections are keyed by worksheet ID. Other maps (for example,
+// chartEdits) use package paths or object IDs and must retain their entries.
+const sheetKeyedJournalPaths = new Set([
+  '/cells', '/bulkConstantFills', '/structuralOps', '/sheets/added', '/sheets/removed',
+  '/sheets/renamed', '/sheets/hidden', '/sheets/tabColor', '/filterDirty', '/cfDirty',
+  '/dvDirty', '/sheetProtection', '/protectedRangesDirty', '/hyperlinks', '/pageSetup', '/noteDirty',
+])
+
+function journalEntries(journal: EditJournal, forSave = false): Map<string, string> {
+  // Keep the raw journal for Undo and concurrent-save checks. A sheet that was
+  // added and removed has no representation in the saved workbook.
+  const omitted = forSave && journal.sheets.removed.size
+    ? new Set([...journal.sheets.removed].filter(id => journal.sheets.added.has(id)))
+    : undefined
+  const omittedVersionPaths = new Set<string>()
+  const belongsToOmittedSheet = (value: unknown) =>
+    !!omitted?.size && !!value && typeof value === 'object' && 'sheetId' in value &&
+    typeof value.sheetId === 'string' && omitted.has(value.sheetId)
   const entries = new Map<string, string>()
   const visit = (value: unknown, path: string): void => {
     if (value instanceof Map) {
-      for (const [key, child] of value) visit(child, `${path}/${JSON.stringify(key)}`)
+      for (const [key, child] of value) {
+        if (omitted?.has(key) && sheetKeyedJournalPaths.has(path)) continue
+        if (!belongsToOmittedSheet(child)) visit(child, `${path}/${JSON.stringify(key)}`)
+      }
     } else if (value instanceof Set) {
-      for (const key of value) entries.set(`${path}/${JSON.stringify(key)}`, 'true')
+      for (const key of value) {
+        const entryPath = `${path}/${JSON.stringify(key)}`
+        if (omitted?.has(key) && sheetKeyedJournalPaths.has(path)) omittedVersionPaths.add(entryPath)
+        else entries.set(entryPath, 'true')
+      }
     } else if (Array.isArray(value)) {
-      value.forEach((child, index) => entries.set(`${path}/${index}`, JSON.stringify(child)))
+      const visible = omitted?.size ? value.filter(child => !belongsToOmittedSheet(child) &&
+        !(path === '/pivotAdds' && omitted.has(child.sourceSheetId))) : value
+      visible.forEach((child, index) => entries.set(`${path}/${index}`, JSON.stringify(child)))
     } else if (value && typeof value === 'object' && (path === '' || path === '/sheets')) {
       for (const [key, child] of Object.entries(value)) visit(child, `${path}/${key}`)
     } else {
@@ -2908,7 +2955,7 @@ function journalEntries(journal: EditJournal): Map<string, string> {
   }
   visit(journal, '')
   for (const [path, version] of journalChangeVersions.get(journal) ?? [])
-    entries.set(`${path}/version`, String(version))
+    if (!omittedVersionPaths.has(path)) entries.set(`${path}/version`, String(version))
   return entries
 }
 
@@ -2919,7 +2966,7 @@ export function snapshotJournal(journal: EditJournal): EditJournal {
 }
 
 export function acknowledgeJournal(journal: EditJournal, snapshot: EditJournal): void {
-  savedJournalEntries.set(journal, journalEntries(snapshot))
+  savedJournalEntries.set(journal, journalEntries(snapshot, true))
   savedJournals.set(journal, snapshot)
 }
 
@@ -2953,7 +3000,7 @@ export function hasLateNonCellChanges(journal: EditJournal, snapshot: EditJourna
 export function journalSize(journal: EditJournal): number {
   const saved = savedJournalEntries.get(journal)
   if (saved) {
-    const current = journalEntries(journal)
+    const current = journalEntries(journal, true)
     let changed = 0
     for (const [key, value] of current) if (saved.get(key) !== value) changed++
     for (const key of saved.keys()) if (!current.has(key)) changed++

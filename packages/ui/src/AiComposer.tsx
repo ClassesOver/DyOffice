@@ -34,6 +34,7 @@ export function AiComposer({
   textareaRef,
   onChange,
   onSend,
+  sendDisabled = false,
   onQueue,
   queuePlaceholder,
   onStop,
@@ -66,6 +67,7 @@ export function AiComposer({
   readonly textareaRef?: React.RefObject<HTMLTextAreaElement | null> | undefined
   readonly onChange: (next: string) => void
   readonly onSend: () => void
+  readonly sendDisabled?: boolean | undefined
   /** while busy, Enter queues the draft instead of sending (MiniMax-style queue) */
   readonly onQueue?: (() => void) | undefined
   /** placeholder shown while busy and queueing is available, naming the Enter/Esc swap */
@@ -78,7 +80,7 @@ export function AiComposer({
 }): React.JSX.Element {
   const innerRef = useRef<HTMLTextAreaElement | null>(null)
   const ref = textareaRef ?? innerRef
-  const canSend = value.trim().length > 0 && !busy
+  const canSend = value.trim().length > 0 && !busy && !sendDisabled
   const ime = useImeEnterGuard()
   const { spellcheck } = useAiPanelPrefs()
 

@@ -3895,7 +3895,7 @@ export const ImageCopyExtension = Extension.create({
       // cut deletes only AFTER the clipboard write is confirmed, and only if
       // the same picture is still selected — a failed write must not lose data
       void write.then((ok) => {
-        if (!ok || !cut || !view.editable) return
+        if (!ok || !cut || view.isDestroyed || !view.editable) return
         const cur = view.state.selection
         if (cur instanceof NodeSelection && cur.from === sel.from && cur.node === node) {
           view.dispatch(view.state.tr.deleteSelection().scrollIntoView())
@@ -3906,6 +3906,22 @@ export const ImageCopyExtension = Extension.create({
     return [
       new Plugin({
         key: new PluginKey('imageClipboardCopy'),
+        view(view) {
+          // Chromium can send copy/cut to the body when the selected picture
+          // is noneditable, even while the editor still owns keyboard focus.
+          const doc = view.dom.ownerDocument
+          const onClipboard = (event: ClipboardEvent) => {
+            if (event.target === doc.body && !event.defaultPrevented && view.hasFocus()) {
+              copyImage(view, event, event.type === 'cut')
+            }
+          }
+          doc.addEventListener('copy', onClipboard)
+          doc.addEventListener('cut', onClipboard)
+          return { destroy() {
+            doc.removeEventListener('copy', onClipboard)
+            doc.removeEventListener('cut', onClipboard)
+          } }
+        },
         props: {
           handleDOMEvents: {
             copy: (view, event) => copyImage(view, event as ClipboardEvent, false),

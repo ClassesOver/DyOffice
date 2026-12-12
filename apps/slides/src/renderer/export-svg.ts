@@ -69,6 +69,8 @@ export interface NodeRaster {
 export interface SvgExportOptions {
   /** Rasterize a node the vector backend cannot draw; null keeps it out of the page. */
   rasterizeNode?: (node: RenderNode) => Promise<NodeRaster | null>
+  /** The direct browser writer needs embedded PNG/JPEGs, object indices, and run advances. */
+  browserPdf?: boolean
   /** Def id prefix: every page shares one print document, so ids must not repeat across pages */
   idPrefix?: string
 }
@@ -127,26 +129,32 @@ function splitAlpha(color: string): { color: string; opacity?: number } {
 }
 
 const hrefCache = new WeakMap<object, string>()
+const pdfImageCache = new WeakMap<object, string>()
 
 /** data: URL for an image source; non-data sources (blob:, protocol URLs) are re-encoded. */
-function imageHref(src: ImageSource): string | null {
-  const hit = hrefCache.get(src)
+function imageHref(src: ImageSource, pngJpegOnly: boolean): string | null {
+  const cache = pngJpegOnly ? pdfImageCache : hrefCache
+  const hit = cache.get(src)
   if (hit) return hit
   let out: string | null = null
   if (src instanceof HTMLCanvasElement) {
     if (src.width && src.height) out = src.toDataURL('image/png')
   } else {
     const s = src.currentSrc || src.src
-    if (s.startsWith('data:')) out = s
+    if (s.startsWith('data:') && (!pngJpegOnly || /^data:image\/(?:png|jpeg);base64,/i.test(s))) out = s
     else if (src.naturalWidth && src.naturalHeight) {
       const cv = document.createElement('canvas')
-      cv.width = src.naturalWidth
-      cv.height = src.naturalHeight
-      cv.getContext('2d')?.drawImage(src, 0, 0)
+      const scale = pngJpegOnly ? Math.min(1, 8192 / Math.max(src.naturalWidth, src.naturalHeight),
+        Math.sqrt(16_000_000 / (src.naturalWidth * src.naturalHeight))) : 1
+      cv.width = Math.max(1, Math.round(src.naturalWidth * scale))
+      cv.height = Math.max(1, Math.round(src.naturalHeight * scale))
+      const context = cv.getContext('2d')
+      if (!context) throw Error('Cannot render slide picture')
+      context.drawImage(src, 0, 0, cv.width, cv.height)
       out = cv.toDataURL('image/png')
     }
   }
-  if (out) hrefCache.set(src, out)
+  if (out) cache.set(src, out)
   return out
 }
 
@@ -316,6 +324,7 @@ class PageBuilder {
     readonly images: Map<string, HTMLImageElement>,
     readonly rasters: Map<string, NodeRaster>,
     private readonly idPrefix: string,
+    readonly browserPdf: boolean,
   ) {}
 
   id(kind: string): string {
@@ -373,7 +382,7 @@ class PageBuilder {
 
   /** A shape-sized image used as a fill: no-repeat pattern anchored at the shape origin. */
   imagePattern(src: ImageSource, w: number, h: number, o: Origin, repeat = false): string | null {
-    const href = imageHref(src)
+    const href = imageHref(src, this.browserPdf)
     if (!href) return null
     const id = this.id('pt')
     const size = srcSize(src)
@@ -458,6 +467,23 @@ class PageBuilder {
       default:
         return null
     }
+  }
+
+  background(fill: RenderFill | undefined, width: number, height: number): string {
+    // A stretched bitmap covers the page once. PDF readers can draw it directly
+    // without interpreting an SVG image pattern as a PDF tiling pattern.
+    if (this.browserPdf && fill?.kind === 'image' && fill.mode !== 'tile' && fill.dataUrl) {
+      const img = this.images.get(fill.dataUrl)
+      if (img && !isDegenerateImage(img)) {
+        const source = processedImage(img, fill.dataUrl, fill) as ImageSource
+        const image = fill.fillRect
+          ? insetFillTile(source, processedImageKey(fill.dataUrl, fill), fill.fillRect)
+          : source
+        return this.image(image, { width, height, opacity: fill.alpha })
+      }
+    }
+    const paint = this.fillPaint(fill, width, height)
+    return el('rect', { width, height, ...(paint ? this.fillAttrs(paint) : { fill: '#ffffff' }) })
   }
 
   fillAttrs(paint: Paint | null): Record<string, string | number | undefined> {
@@ -566,7 +592,7 @@ class PageBuilder {
   }
 
   image(src: ImageSource, a: Record<string, string | number | undefined>): string {
-    const href = imageHref(src)
+    const href = imageHref(src, this.browserPdf)
     if (!href) return ''
     return el('image', { href, preserveAspectRatio: 'none', ...a })
   }
@@ -749,6 +775,7 @@ function glyphText(
     direction: g.direction,
     'unicode-bidi': g.direction ? 'bidi-override' : undefined,
     textLength: fitWidth > 0 ? fitWidth : undefined,
+    'data-advance': b.browserPdf && !fitWidth ? run.widthPx : undefined,
     lengthAdjust: fitWidth > 0 ? 'spacingAndGlyphs' : undefined,
     'xml:space': 'preserve',
     transform: rotation ? `rotate(${n(rotation)} ${n(x0)} ${n(y0)})` : undefined,
@@ -876,6 +903,10 @@ function textBody(
       }
     }
   }
+  if (b.browserPdf) {
+    if (extrusion) extrusion = el('g', { 'aria-hidden': 'true' }, extrusion)
+    if (reflections) reflections = el('g', { 'aria-hidden': 'true' }, reflections)
+  }
   return highlights + extrusion + body + reflections
 }
 
@@ -931,7 +962,7 @@ function emitPicture(b: PageBuilder, pic: PictureRenderNode): string {
     const crop = 'crop' in cropProps ? cropProps.crop : undefined
     if (crop && !tiny) {
       // Konva crop: a source sub-rect stretched into the destination box
-      const href = imageHref(drawn)
+      const href = imageHref(drawn, b.browserPdf)
       const size = srcSize(drawn)
       if (href) {
         const scale = size.w / Math.max(srcSize(img).w, 1)
@@ -1563,13 +1594,15 @@ function reflectionCopy(
   return `<g${attrs({
     transform: `translate(0 ${n(2 * h + refl.distPx)}) scale(1 -1)`,
     opacity: refl.startAlpha,
+    'aria-hidden': b.browserPdf ? 'true' : undefined,
     mask: `url(#${maskId})`,
     filter,
   })}>${body}</g>`
 }
 
-function staticNode(b: PageBuilder, node: RenderNode, flip: FlipParity): string {
-  return `<g transform="${boxTransform(node.box)}">${nodeBody(b, node, flip)}</g>`
+function staticNode(b: PageBuilder, node: RenderNode, flip: FlipParity, index?: number): string {
+  const label = index === undefined ? '' : ` data-slide-node="${index}"`
+  return `<g${label} transform="${boxTransform(node.box)}">${nodeBody(b, node, flip)}</g>`
 }
 
 /** Nodes the vector backend hands to the raster fallback up front. */
@@ -1613,26 +1646,22 @@ export async function renderSlideToSvg(
     if (rasters.has(node.id) || !opts.rasterizeNode) return
     const r = await opts.rasterizeNode(node)
     if (r) rasters.set(node.id, r)
+    else if (opts.browserPdf) throw new Error('A slide element could not be rendered')
   }
   for (const node of slide.nodes) if (needsRaster(node)) await rasterize(node)
 
   const build = (): { b: PageBuilder; body: string; failed: RenderNode[] } => {
-    const b = new PageBuilder(images, rasters, opts.idPrefix ?? '')
+    const b = new PageBuilder(images, rasters, opts.idPrefix ?? '', opts.browserPdf === true)
     const failed: RenderNode[] = []
-    const bg = b.fillPaint(slide.background, slide.widthPx, slide.heightPx)
-    let body = el('rect', {
-      width: slide.widthPx,
-      height: slide.heightPx,
-      ...(bg ? b.fillAttrs(bg) : { fill: '#ffffff' }),
-    })
-    for (const node of slide.nodes) {
+    let body = b.background(slide.background, slide.widthPx, slide.heightPx)
+    for (const [index, node] of slide.nodes.entries()) {
       const r = rasters.get(node.id)
       if (r) {
         body += rasterElement(r)
         continue
       }
       try {
-        body += staticNode(b, node, { h: false, v: false })
+        body += staticNode(b, node, { h: false, v: false }, opts.browserPdf ? index : undefined)
       } catch {
         failed.push(node)
       }

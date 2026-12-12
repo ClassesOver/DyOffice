@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { formatAddress } from '@genoffice/xlsx-gateway/domain/cell-address'
 
+import { useImeEnterGuard } from '@genoffice/ui'
 import { useI18n } from './i18n/locale'
 import { spellcheckEnabled } from './spellcheck-pref'
 import type { ThreadHover } from './threaded-comment-marker'
@@ -59,6 +60,7 @@ function Composer({
   readonly onCancel?: () => void
 }): React.JSX.Element {
   const { t } = useI18n()
+  const ime = useImeEnterGuard()
   const [text, setText] = useState(initial)
   const submit = (): void => {
     const trimmed = text.trim()
@@ -79,7 +81,13 @@ function Composer({
         // docs' header/footer editors
         spellCheck={spellcheckEnabled()}
         onChange={(event) => setText(event.target.value)}
+        onCompositionStart={ime.handleCompositionStart}
+        onCompositionEnd={ime.handleCompositionEnd}
         onKeyDown={(event) => {
+          if ((event.key === 'Enter' || event.key === 'Escape') && ime.isImeConfirm(event.nativeEvent)) {
+            event.stopPropagation()
+            return
+          }
           if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
             event.preventDefault()
             submit()

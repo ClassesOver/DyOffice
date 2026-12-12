@@ -312,6 +312,7 @@ export interface CreateDocumentResult {
   ok: boolean
   /** the created file, when it is written directly (pdf/md); docx opens as a new tab that saves itself */
   path?: string
+  name?: string
   destination?: 'workspace'
   error?: string
 }
@@ -737,7 +738,7 @@ export interface DesktopApi {
   ): Promise<{ text: string; totalChars: number; offset: number }>
 
   /** absolute path of a File dropped onto the window (Electron webUtils) */
-  getPathForFile(file: File): string
+  getPathForFile(file: File, source?: 'clipboard'): string
   /** View → New Tab: open another docs tab, optionally loading the same document */
   openNewTab(openPath?: string | null): Promise<void>
   /** open any shell-routed document path (an AI answer's filenav citation) */

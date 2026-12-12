@@ -1,3 +1,4 @@
+import type { BrowserImageFolderExport, BrowserImageExport, BrowserPageExport } from './browser-page-export'
 import { assistantHoldsKeyboard } from '@genoffice/ui'
 import {completeCreatedDocumentBoot} from './ai/created-document-boot'
 import { PHASED_APPEND } from './editor/streaming-tail-guard'
@@ -43,10 +44,12 @@ import { setFieldInstr, toggleAllFieldCodes, type FieldRange } from './editor/fi
 import { linkTarget } from './editor/link-actions'
 import { FieldDialog } from './components/FieldDialog'
 import { markdownPasteHtml } from './editor/markdown-paste'
+import { PERSISTABLE_IMAGE_URL } from './editor/persistable-image'
 import { pasteTextSlice, singleCellPasteText } from './editor/paste-text'
-import { insertBlobImage, pasteHtmlWithRemoteImages, pasteRemoteImages } from './editor/paste-actions'
+import { insertBlobImages, pasteHtmlWithRemoteImages, pasteRemoteImages } from './editor/paste-actions'
 import {
   imageFilesFromDataTransfer,
+  insertImageFilesAt,
   insertImageFilesAtCoords,
   isImageFileDrag,
 } from './editor/image-drop'
@@ -119,11 +122,7 @@ import type {
   OpenDocxResult,
 } from '../shared/ipc'
 import { AI_PROVIDERS } from '../shared/ipc'
-import {
-  buildMailMergeFiles,
-  type MailMergeRequest,
-  type MailMergeResponse,
-} from './mail-merge/output'
+import { writeMailMerge, type MailMergeRequest } from './mail-merge/output'
 import { ZoteroDocumentController } from './zotero/controller'
 import { AiPanel, aiRevisionAuthor, type DocsAssistantRecovery, type SetDocsImageAttachments } from './ai/AiPanel'
 import type { AiCommentsAccess, AiDocExtras, AiHeaderFooterAccess } from './ai/tools'
@@ -164,10 +163,10 @@ import { AiAskPopover } from './components/AiAskPopover'
 import { EDIT_QUEUE_MAX, selectionForAnchor, type DocsEditQueueItem } from './ai/edit-queue'
 import { addQueueAnchor, clearQueueAnchors, removeQueueAnchors } from './editor/ai-queue-anchors'
 import {
-  asianCharCount,
   countWords,
   documentTextForWordCount,
-  nonAsianWordCount,
+  readWordCountStats,
+  type DocStats,
   selectedWordCount,
 } from './word-count'
 import { CommentsPanel } from './components/CommentsPanel'
@@ -426,7 +425,7 @@ import {
 import { deleteRow, deleteTable, mergeCells } from '@tiptap/pm/tables'
 import { PromptModal } from './components/PromptModal'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
-import { WordCountDialog, type DocStats } from './components/WordCountDialog'
+import { WordCountDialog } from './components/WordCountDialog'
 import { AutoCorrectDialog } from './components/AutoCorrectDialog'
 import { PreferencesDialog } from './components/PreferencesDialog'
 import { applyCase, nextCaseMode, selectionText } from './editor/case-transform'
@@ -529,7 +528,7 @@ import {
 } from './doc-state'
 import {
   applyAiDocContent as applyAiDocContentImpl,
-  exportPdf as exportPdfImpl,
+  exportPaginated,
   exportHtml as exportHtmlImpl,
   exportMarkdown as exportMarkdownImpl,
   exportImages as exportImagesImpl,
@@ -540,10 +539,9 @@ import {
   suggestedSaveAsName,
   currentDocGeneration,
   writeRecoveryCopy as writeRecoveryCopyImpl,
-  buildDocBytes,
-  type BrowserPdfExport,
+  createDraftFileActions,
   type FileActionContext,
-  type PendingPdfExport,
+  type PendingPageExport,
 } from './file-actions'
 import { BlockIndex } from './pagination-index'
 import { isPhasedContentPending, waitForFullContent } from './phased-content'
@@ -817,7 +815,7 @@ function shadowPlanDiff(
 
 export type DocsNamedCopy = (propose: (suggest: NonNullable<Parameters<typeof suggestedSaveAsName>[1]>) => Promise<string>) => Promise<void>
 
-export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions?: React.ReactNode; saveStatus?: React.ReactNode; setImageAttachments?: SetDocsImageAttachments; desktopActionsAvailable?: boolean; openPasswordAvailable?: boolean; mailMergeMaxBytes?: number; openWorkspaceFile?: () => boolean; saveAsCopy?:()=>Promise<boolean>; canSaveAsCopy?:boolean; namedCopy?: DocsNamedCopy; bodyCollaboration?: boolean; syncBody?:()=>Promise<boolean>; onCollabEditor?: (editor: import('@tiptap/core').Editor | null) => void; readOnly: boolean; assistantAvailable: boolean; getSupportedCreateDocumentTypes?: () => readonly import('../shared/ipc').CreateDocumentType[]; resolveKnowledgeCitation?: (path: string) => string | undefined; externalAssistant?: {id:string;activity:React.ReactNode}; onHandoffReady?: (runner: import('./file-actions').OfficeHandoffRunner | null) => void; assistant?: {sourceSkill?: import('@genoffice/agent-core').AgentSkill; transport: import('@genoffice/agent-core').AgentTransport; modelPicker: React.ReactNode; mediaCapabilities?: {imageGeneration: boolean; mediaAnalysis: boolean; imageAnalysis?: boolean}; workspace?: import('@genoffice/ui').AssistantWorkspace; extraSkills?: readonly import('@genoffice/agent-core').AgentSkill[]; agents?: readonly import('@genoffice/ui').AssistantParticipant[]; onManageAgents?: () => void; control?: import('@genoffice/ui').AssistantControl | undefined} & DocsAssistantRecovery; recoveryRevision?: string | undefined; preferenceScope: string; onEditorReady?(handle: import('./file-actions').DocsEditorHandle | null): void; lifecycle: import('./file-actions').DocsHostLifecycle; onDocumentEdited(): void; onOpenFailed(): void } } = {}) {
+export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions?: React.ReactNode; saveStatus?: React.ReactNode; setImageAttachments?: SetDocsImageAttachments; desktopActionsAvailable?: boolean; exportPageImages?: BrowserImageExport; pageImageFolder?: BrowserImageFolderExport; openPasswordAvailable?: boolean; mailMergeMaxBytes?: number; openWorkspaceFile?: () => boolean; saveAsCopy?:()=>Promise<boolean>; canSaveAsCopy?:boolean; namedCopy?: DocsNamedCopy; bodyCollaboration?: boolean; syncBody?:()=>Promise<boolean>; onCollabEditor?: (editor: import('@tiptap/core').Editor | null) => void; readOnly: boolean; assistantAvailable: boolean; getSupportedCreateDocumentTypes?: () => readonly import('../shared/ipc').CreateDocumentType[]; resolveKnowledgeCitation?: (path: string) => string | undefined; externalAssistant?: {id:string;activity:React.ReactNode}; onHandoffReady?: (runner: import('./file-actions').OfficeHandoffRunner | null) => void; assistant?: {sourceSkill?: import('@genoffice/agent-core').AgentSkill; transport: import('@genoffice/agent-core').AgentTransport; modelPicker: React.ReactNode; mediaCapabilities?: {imageGeneration: boolean; mediaAnalysis: boolean; imageAnalysis?: boolean}; workspace?: import('@genoffice/ui').AssistantWorkspace; extraSkills?: readonly import('@genoffice/agent-core').AgentSkill[]; agents?: readonly import('@genoffice/ui').AssistantParticipant[]; onManageAgents?: () => void; control?: import('@genoffice/ui').AssistantControl | undefined} & DocsAssistantRecovery; recoveryRevision?: string | undefined; preferenceScope: string; onEditorReady?(handle: import('./file-actions').DocsEditorHandle | null): void; lifecycle: import('./file-actions').DocsHostLifecycle; onDocumentEdited(): void; onOpenFailed(): void } } = {}) {
   // subscribe to language switches for re-render; strings all go through module-level t, so memoized callbacks never capture stale closures
   const { lang } = useI18n()
   const [doc, setDoc] = useState<DocState | null>(null)
@@ -1444,6 +1442,7 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
         // image instead of pasting nothing (our parse rules are data:-only).
         let htmlImgSrcs: string[] = []
         let htmlHasText = false
+        let copiedWordPicture = false
         if (html) {
           try {
             const imgDom = new window.DOMParser().parseFromString(html, 'text/html')
@@ -1451,6 +1450,8 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
               .map((img) => img.getAttribute('src')?.trim() ?? '')
               .filter(Boolean)
             htmlHasText = (imgDom.body.textContent ?? '').trim().length > 0
+            copiedWordPicture = !htmlHasText && htmlImgSrcs.length === 1 &&
+              PERSISTABLE_IMAGE_URL.test(htmlImgSrcs[0]!) && !!imgDom.querySelector('img[data-image-meta]')
           } catch {
             /* unparseable html: treat as not-an-image copy */
           }
@@ -1516,15 +1517,24 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
             /* fall back to default paste on parse failure */
           }
         }
+        // Let the parsed Word picture retain its display layout and original encoding.
+        if (copiedWordPicture) return false
+        const text = data.getData('text/plain')
+        if (ed && !html && !text.trim() && data.files?.length) {
+          const files = imageFilesFromDataTransfer(data)
+          if (files.length) {
+            void insertImageFilesAt(ed, files).catch(error => console.error('image paste failed', error))
+            return true
+          }
+        }
         const imageFile = [...data.items]
           .find((item) => item.type.startsWith('image/'))
           ?.getAsFile()
-        const text = data.getData('text/plain')
         // image-only copies keep the bitmap even when text/plain carries the
         // source URL (browser "Copy image" does that) — Word pastes the picture
         if (imageFile && (!text.trim() || imageOnlyHtml)) {
           const ed = editorRef.current
-          if (ed) insertBlobImage(ed, imageFile)
+          if (ed) void insertBlobImages(ed, [imageFile])
           return true
         }
         // bitmap-less web image copy: load the referenced image through the
@@ -2281,7 +2291,7 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
   }, [splitView, editor])
 
   // Mixed-paper menu export: after the preview mounts and renders, the merge export resumes automatically
-  const pendingMixedExportRef = useRef<PendingPdfExport | false>(false)
+  const pendingMixedExportRef = useRef<PendingPageExport | false>(false)
   // deferrals bump this so the effect re-arms even when the preview is already open
   const [pendingExportTick, setPendingExportTick] = useState(0)
   // Print dialog (Word-style preview + range); the pagination preview is its print source
@@ -2685,35 +2695,10 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
 
   /** build the merged documents and write them where the user says */
   const mergeMailings = useCallback(
-    async (request: MailMergeRequest): Promise<MailMergeResponse> => {
-      try {
-        await waitForFullContent()
-        const current = fileCtxRef.current
-        if (mailMergeMaxBytes && !current.editor?.isEditable) return { ok: false, canceled: true }
-        const files = await buildMailMergeFiles(current, request, mailMergeMaxBytes ? {
-          bytes: mailMergeMaxBytes,
-          message: lang === 'zh' ? '合并文档总大小超过 64 MiB。' : 'The merged documents exceed 64 MiB.',
-        } : undefined)
-        if (mailMergeMaxBytes && !current.editor?.isEditable) return { ok: false, canceled: true }
-        if (files.length === 0) return { ok: false, error: t('appMergeNothingToWrite') }
-        const written = await window.desktop.writeMergeOutput({
-          mode: request.mode,
-          files: files.map((file) => ({
-            name: file.name,
-            data: file.bytes.buffer.slice(
-              file.bytes.byteOffset,
-              file.bytes.byteOffset + file.bytes.byteLength,
-            ) as ArrayBuffer,
-          })),
-        })
-        if (written.ok) {
-          setStatus(t('appMergeWritten', { n: written.count ?? files.length }))
-        }
-        return written
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
-      }
-    },
+    (request: MailMergeRequest) => writeMailMerge(() => fileCtxRef.current, request, mailMergeMaxBytes ? {
+      bytes: mailMergeMaxBytes,
+      message: lang === 'zh' ? '合并文档总大小超过 64 MiB。' : 'The merged documents exceed 64 MiB.',
+    } : undefined),
     [lang, mailMergeMaxBytes],
   )
 
@@ -3237,9 +3222,9 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
   }, [pgNumModal, sections, activeSection, editor])
 
   const exportPdf = useCallback(
-    (outPath?: string, browser?: BrowserPdfExport) => {
+    (outPath?: string, browser?: BrowserPageExport) => {
       const generation = currentDocGeneration()
-      return exportPdfImpl(fileCtxRef.current, outPath, browser ?? (desktopActionsAvailable === false
+      return exportPaginated(fileCtxRef.current, outPath, browser ?? (desktopActionsAvailable === false
         ? { active: () => currentDocGeneration() === generation }
         : undefined))
     },
@@ -3253,7 +3238,23 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
     (outPath?: string) => exportMarkdownImpl(fileCtxRef.current, outPath),
     [],
   )
-  const exportImages = useCallback(() => exportImagesImpl(fileCtxRef.current), [])
+  const exportPageImages = host?.exportPageImages
+  const pageImageFolder = host?.pageImageFolder
+  const exportImages = useCallback(async (toFolder = false) => {
+    if (!exportPageImages) return desktopActionsAvailable === false ? false : exportImagesImpl(fileCtxRef.current)
+    const generation = currentDocGeneration()
+    const active = () => currentDocGeneration() === generation
+    const render = (images: BrowserImageExport) => active()
+      ? exportPaginated(fileCtxRef.current, undefined, {active, images})
+      : Promise.resolve(false)
+    if (!toFolder) return render(exportPageImages)
+    try {
+      return await pageImageFolder?.run(render) ?? false
+    } catch (error) {
+      setStatus(t('appExportImagesFailed', { error: error instanceof Error ? error.message : String(error) }))
+      return false
+    }
+  }, [desktopActionsAvailable, exportPageImages, pageImageFolder])
   const printDoc = useCallback(() => printDocImpl(fileCtxRef.current), [])
 
   // for real-device verification: trigger export directly via CDP (same as __pageDebug)
@@ -3299,7 +3300,7 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
       // preview dismissed while the export was parked: settle as canceled
       pendingMixedExportRef.current = false
       pending.resolve(false)
-      setStatus(t('appExportPdfCanceled'))
+      setStatus(pending.browser?.images ? '' : t('appExportPdfCanceled'))
       return
     }
     // The ref keeps holding `pending` while the wait runs; every settle path
@@ -3321,14 +3322,14 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
         if (!document.querySelector('.pagination-preview')) {
           if (!claim()) return
           pending.resolve(false)
-          setStatus(t('appExportPdfCanceled'))
+          setStatus(pending.browser?.images ? '' : t('appExportPdfCanceled'))
           return
         }
       }
       if (!claim()) return
       if (!document.querySelector('.pv-page')) {
         pending.resolve(false)
-        setStatus(t('appExportPdfFailed', { error: 'pagination preview produced no pages' }))
+        setStatus(t(pending.browser?.images ? 'appExportImagesFailed' : 'appExportPdfFailed', { error: 'pagination preview produced no pages' }))
         return
       }
       setExportLocksPreview(true)
@@ -6177,39 +6178,14 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
     }
   }, [editor, doc, docLoading])
 
-  /** Word word-count dialog: pages/lines estimated from the current layout */
-  const openStats = useCallback(() => {
+  const openStats = useCallback(async () => {
     if (!editor) return
-    const text = documentTextForWordCount(editor.state.doc)
-    const pm = document.querySelector('.ProseMirror')
-    const zoomFactor = zoom / 100
-    let lines = 0
-    if (pm) {
-      for (const el of Array.from(pm.children) as HTMLElement[]) {
-        const cs = getComputedStyle(el)
-        let lh = parseFloat(cs.lineHeight)
-        if (!Number.isFinite(lh) || lh <= 0) lh = (parseFloat(cs.fontSize) || 15) * 1.2
-        lines += Math.max(1, Math.round(el.getBoundingClientRect().height / zoomFactor / lh))
-      }
-    }
-    // Word's paragraph figure counts non-empty paragraphs, including those
-    // inside table cells (descendants, not just top-level children)
-    let paragraphs = 0
-    editor.state.doc.descendants((node) => {
-      if (node.isTextblock && documentTextForWordCount(node).trim() !== '') paragraphs++
-      return true
+    const next = await readWordCountStats(editor, (fresh) => {
+      const layout = layoutNow(fresh)
+      return { pages: layout ? visiblePageCount(layout.slices) : pageInfo.total, zoom: zoomLiveRef.current }
     })
-    setStats({
-      pages: pageInfo.total,
-      words: countWords(text),
-      asianChars: asianCharCount(text),
-      nonAsianWords: nonAsianWordCount(text),
-      charsNoSpace: text.replace(/\s/g, '').length,
-      charsWithSpace: text.replace(/\n/g, '').length,
-      paragraphs,
-      lines,
-    })
-  }, [editor, zoom, pageInfo.total])
+    if (next && editorRef.current === editor && !editor.isDestroyed) setStats(next)
+  }, [editor, pageInfo.total, layoutNow])
 
   // Review > Editor, the Tools menu and Word's F7 all run the same AI proofread
   // behind the one-time whole-document-rewrite acknowledgement
@@ -6273,25 +6249,12 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
         const { from,to } = current.state.selection
         return { from,to,text: current.state.doc.textBetween(from,to,'\n') }
       },
-      async exportCopy(format, name, active) {
-        await waitForFullContent()
-        if (!active() || editor.isDestroyed || editorRef.current !== editor || hasDocumentWriterDraft(editor)) return false
-        if (format === 'pdf') return exportPdf(name, {
-          active: () => active() && !editor.isDestroyed && editorRef.current === editor && !hasDocumentWriterDraft(editor),
-        })
-        const exportTo = format === 'html' ? exportHtmlImpl : exportMarkdownImpl
-        return exportTo(fileCtxRef.current, name)
-      },
-      async serialize() {
-        await waitForFullContent()
-        window.dispatchEvent(new Event('ai-docs-commit-tables'))
-        return buildDocBytes(fileCtxRef.current)
-      },
+      ...createDraftFileActions(editor, () => fileCtxRef.current),
       save: () => host.readOnly ? Promise.resolve(false) : save(false),
       isDirty: () => isDocDirty(fileCtxRef.current),
     })
     return () => host.onEditorReady?.(null)
-  },[host?.onEditorReady,host?.readOnly,editor,!!doc,tornDown,save,exportPdf])
+  },[host?.onEditorReady,host?.readOnly,editor,!!doc,tornDown,save])
 
   // close guard: the main process queries dirty state before closing a tab/window; choosing "Save" runs a full save and reports back
   useEffect(() => {
@@ -8483,6 +8446,8 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
       <Ribbon
         embeddedDocument={host?.embeddedDocument === true}
         desktopActionsAvailable={desktopActionsAvailable}
+        pageImageFolder={pageImageFolder && {label:pageImageFolder.label, run:() => { void exportImages(true) }}}
+        imageExportAvailable={desktopActionsAvailable !== false || !!exportPageImages}
         mailMergeAvailable={desktopActionsAvailable !== false || !!mailMergeMaxBytes}
         compareAvailable={desktopActionsAvailable !== false || !!window.desktop.pickComparisonDocx}
         openAvailable={desktopActionsAvailable !== false || !!host?.openWorkspaceFile}
@@ -8658,7 +8623,7 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
                 focusFindNonce={findFocusInput}
                 focusReplaceNonce={findFocusReplace}
                 focusGoToNonce={findFocusGoTo}
-                layout={() => pageLayoutRef.current}
+                layout={layoutNow}
               />
             )}
             {doc && showNav && (

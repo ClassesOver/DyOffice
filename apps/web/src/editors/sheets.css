@@ -9,3 +9,8 @@
 .dyoffice-native-sheets:has(.dialog-backdrop, [role='dialog'][aria-modal='true']) > .document-notifications * {
   pointer-events: none;
 }
+
+/* Keep the active cell's floating editor below the open ribbon menu. */
+.dyoffice-native-sheets:has(.file-tab-wrap > .file-menu) .sheet-body {
+  isolation: isolate;
+}

@@ -27,6 +27,9 @@
       "@genoffice/pptx-engine/custgeom": [
         "../../../packages/pptx-engine/src/custgeom.ts"
       ],
+      "@genoffice/pptx-engine/slide-visibility": [
+        "../../../packages/pptx-engine/src/slide-visibility.ts"
+      ],
       "@genoffice/pptx-engine/table-grid": [
         "../../../packages/pptx-engine/src/table-grid.ts"
       ],
@@ -74,6 +77,9 @@
       ],
       "jszip": [
         "./node_modules/jszip"
+      ],
+      "fast-diff": [
+        "./node_modules/fast-diff"
       ],
       "fast-xml-parser": [
         "./node_modules/fast-xml-parser"

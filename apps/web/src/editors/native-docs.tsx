@@ -9,12 +9,14 @@ import type {Editor} from '@tiptap/core'
 import {documentHandoffPeer} from './document-handoff-peer'
 import {reportDocumentLoading,registerDisplayedRevision} from './document-loading-state'
 import {LocalDraftCopy} from './local-draft-copy'
-import type {DraftCopyAuthority} from './draft-copy-authority'
+import {confirmDraftCopy,preparedCopyContent,uploadDraftCopyContent,type PendingDraftCopy,type DraftCopyAuthority} from './draft-copy-authority'
 import {DocumentNotifications} from './document-notifications'
-import {createEditorCloseLifecycle} from './editor-close-lifecycle'
+import {editorDocumentName,editorCloseDialogs,createEditorCloseLifecycle} from './editor-close-lifecycle'
 import {createAnalysisDocumentTarget} from '../../../../packages/browser-host/src/analysis-document-target.ts'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { imageDirectoryPicker } from './page-image-folder'
+import type { BrowserImageFolderExport, BrowserImageExport } from '../../../docs/src/renderer/browser-page-export'
 import { App, type DocsNamedCopy } from '../../../docs/src/renderer/App'
 import { PasswordDialog } from '../../../docs/src/renderer/components/PasswordDialog'
 import { LocaleProvider, setModuleLang } from '../../../docs/src/renderer/i18n/locale'
@@ -97,6 +99,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
   let continuationRevision:()=>string|undefined=()=>undefined
   const embeddedDocument=guest && window.parent!==window && new URLSearchParams(location.search).get('dshEmbed')==='1'
   const opened = await host.open(fileId)
+  const getDocumentName=()=>editorDocumentName(window,()=>host.getState(fileId).name)
   if (opened.format !== 'docx') throw new Error(messages.zh.failed)
   const signed=opened.officeSignatureProtected===true,initiallyProtected=opened.documentPasswordProtected===true
   let protectedSession=initiallyProtected
@@ -112,7 +115,6 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
   const initiallyUnlocked=!initiallyProtected||!!unlockedBytes
   setModuleLang(locale); document.documentElement.lang = locale
   applyBrowserEditorTheme(document.documentElement, prefs)
-  setAuthorName(prefs.authorName ?? '')
   let wordSync:ReturnType<typeof joinWordCollab>|undefined, syncState:WordSyncState=signed||initiallyProtected?'unavailable':'joining'
   let collabEditor:Editor|null=null, collabProtected=initiallyProtected, resumeCollab=false
   let peerSaveTimer:ReturnType<typeof setTimeout>|undefined
@@ -151,6 +153,34 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         // 第二个浏览器从不抢占整文件写锁，收到远端正文的租约持有者落盘。
         peerSaveTimer=setTimeout(()=>{if(!disposed&&!closing&&host.getState(fileId).lease&&editorHandle?.isDirty())void editorHandle.save()},1200)
       },checkWriter)
+  }
+  const canExportImages = () => documentLoaded && !disposed && !closing && host.getState(fileId).status !== 'unauthorized'
+  const pageImageExporter = (directory?: FileSystemDirectoryHandle): BrowserImageExport =>
+    async (pages, name, fonts, strutFaces, currentDocument) => {
+      const { exportDocsPageImages } = await import('./docs-page-images')
+      return exportDocsPageImages(directory && {directory, language:locale}, pages, name, fonts, strutFaces,
+        () => currentDocument() && canExportImages())
+    }
+  const exportPageImages = pageImageExporter()
+  const pickFolder = imageDirectoryPicker(window)
+  let exportingImageFolder = false
+  const pageImageFolder: BrowserImageFolderExport | undefined = pickFolder && {
+    label: locale === 'zh' ? '将页面图片保存到文件夹…' : 'Save page images to folder…',
+    async run(render) {
+      if (exportingImageFolder || !canExportImages()) return false
+      exportingImageFolder = true
+      try {
+        let directory: FileSystemDirectoryHandle
+        try { directory = await pickFolder({mode:'readwrite'}) }
+        catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') return false
+          throw error
+        }
+        return canExportImages() && await render(pageImageExporter(directory))
+      } finally {
+        exportingImageFolder = false
+      }
+    },
   }
   const bridge = createDocsBridge(host,fileId,prefs,() => changed(),guest ? async () => null : undefined,{
     ...(initiallyProtected?{takeUnlockedBytes:()=>{const bytes=unlockedBytes;unlockedBytes=undefined;return bytes}}:{}),
@@ -230,7 +260,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
   const assistantAvailable = Boolean(assistant?.available)
   const copyLifetime = new AbortController()
   let copying = false, copyNotice: {message:string;failed:boolean} | undefined
-  let pendingCopy: {upload:string;name:string}|undefined
+  let pendingCopy: PendingDraftCopy|undefined
   let mailMergeOutput: ReturnType<typeof createMailMergeWorkspaceOutput> | undefined
   let mailMergeNotice: {message:string;failed:boolean} | undefined
   const confirmMergeMessage=locale==='en'
@@ -242,10 +272,16 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
       mailMergeNotice={failed:false,message:en?`Saved ${result.count} merged documents.`:`已保存 ${result.count} 份合并文档。`}
       return result
     }
-    const error=mailMergeOutput?.hasPending()?confirmMergeMessage
+    const recovery=mailMergeOutput?.recovery()
+    if(recovery?.kind==='resume'){
+      const message=en?`Saved ${recovery.count} of ${recovery.total} merged documents.`:`已保存 ${recovery.count} 份合并文档，共 ${recovery.total} 份。`
+      mailMergeNotice={failed:true,message}
+      return {...result,error:message+(en?' Close the mail merge panel to resume or stop.':'关闭邮件合并面板后可继续或停止。')}
+    }
+    const message=recovery?.kind==='confirm'?confirmMergeMessage
       :en?`The mail merge stopped after saving ${result.count} documents.`:`邮件合并保存已停止，已保存 ${result.count} 份文档。`
-    mailMergeNotice={failed:true,message:error}
-    return {...result,error}
+    mailMergeNotice={failed:true,message}
+    return {...result,error:message}
   }
   async function saveMailMergeOutput(input:MergeOutputRequest):Promise<MergeOutputResponse> {
     const request=draftAuthority.request,signal=copyLifetime.signal
@@ -256,7 +292,8 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         current.lease?.editorId===lease.editorId&&current.lease.leaseEpoch===lease.leaseEpoch&&
         !['conflict','unknown','unauthorized'].includes(current.status)
     }
-    if(mailMergeOutput?.hasPending())return {ok:false,error:confirmMergeMessage}
+    const recovery=mailMergeOutput?.recovery()
+    if(recovery)return reportMailMerge({ok:false,count:recovery.count})
     if(!request||copying||!active())return {ok:false,canceled:true}
     copying=true;mailMergeNotice=undefined;changed()
     try{
@@ -275,17 +312,22 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
       if(destination.download)return await downloadMailMerge({...input,files},source.name,signal)
       if(!await draftAuthority.verify()||!active())return reportMailMerge({ok:false,count:0})
       mailMergeOutput??=createMailMergeWorkspaceOutput({fileId,name:source.name,request,getRevision:()=>host.getState(fileId).revision.revision})
-      return reportMailMerge(await mailMergeOutput.publish(files,destination.folderId,active,signal))
+      return reportMailMerge(await mailMergeOutput.publish(files,{folderId:destination.folderId,uniqueName:folderOnly},active,signal))
     }catch{
       return signal.aborted?{ok:false,canceled:true}:reportMailMerge({ok:false,count:0})
     }finally{copying=false;if(!disposed)changed()}
   }
-  async function confirmMailMergeSave(){
-    if(copying||disposed||closing||!mailMergeOutput?.hasPending())return
+  async function retryMailMergeSave(){
+    if(copying||disposed||closing||!mailMergeOutput?.recovery())return
     copying=true;changed()
     try{
-      if(await draftAuthority.verify())reportMailMerge(await mailMergeOutput.confirm(copyLifetime.signal))
+      if(await draftAuthority.verify())reportMailMerge(await mailMergeOutput.retry(copyLifetime.signal))
     }finally{copying=false;if(!disposed)changed()}
+  }
+  function stopRemainingMailMerge(){
+    if(copying||!mailMergeNotice||!mailMergeOutput?.stopRemaining())return
+    mailMergeNotice={...mailMergeNotice,failed:false}
+    changed()
   }
   const canSaveCopy = () => documentLoaded && !guest && canEdit() && !closing &&
     !disposed && !!draftEditor && !!draftAuthority.request && draftAuthority.current() &&
@@ -315,7 +357,9 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         return false
       }
       if(retry){
-        ({name,upload}=retry)
+        name=retry.name
+        upload=retry.upload
+        pendingCopy=retry
       }else{
         if(!editor||!active())return false
         const chosen = await selectDestination?.(request,signal)
@@ -330,23 +374,23 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         if(managedCopy)source=host.getState(fileId)
         const bytes = await editor.serialize()
         if (!bytes?.byteLength || bytes.byteLength > 32*1024*1024 || !await draftAuthority.verify() || !active()) throw Error('Draft snapshot unavailable')
-        const {uploadId} = managedCopy
+        const staged:{uploadId:string;fileId:string;content?:PendingDraftCopy['content']} = managedCopy
           ? await host.stageDocxDraftCopy(fileId,name,bytes,chosen.folderId)
-          : await request<{uploadId:string}>('/api/v1/files/uploads','POST',{name,size:bytes.byteLength,folderId:chosen.folderId},signal)
-        upload = '/api/v1/uploads/'+encodeURIComponent(uploadId)
+          : await request<{uploadId:string;fileId:string}>('/api/v1/files/uploads','POST',{name,size:bytes.byteLength,folderId:chosen.folderId},signal)
+        upload = '/api/v1/uploads/'+encodeURIComponent(staged.uploadId)
         if (!active()) throw Error('Draft session ended')
-        if(!managedCopy)await request(upload+'/content','PUT',new Blob([bytes.slice().buffer as ArrayBuffer]),signal)
+        const copyContent=managedCopy?preparedCopyContent(staged.content):await uploadDraftCopyContent(request,staged.uploadId,new Blob([bytes.slice().buffer as ArrayBuffer]),signal)
         if (!active()) throw Error('Draft session ended')
+        pendingCopy={upload,name,fileId:staged.fileId,content:copyContent}
       }
       // A finish retry addresses the same upload and returns the original file.
-      pendingCopy = {upload,name}
-      await request(upload+'/finish','POST',undefined,signal)
+      await confirmDraftCopy(pendingCopy,fileId,draftAuthority,signal)
       pendingCopy=undefined
       copyNotice = {message:en?`Saved copy: ${name}`:`已保存副本：${name}`,failed:false}
       return true
     } catch(error) {
       const status=(error as {status?:number}).status
-      if(pendingCopy&&status&&status>=400&&status<500&&status!==408&&status!==429)pendingCopy=undefined
+      if(pendingCopy&&!pendingCopy.receipt&&status===410)pendingCopy=undefined
       if (upload && !pendingCopy && !signal.aborted) await request(upload,'DELETE',undefined,signal).catch(()=>{})
       if (!signal.aborted) copyNotice = {message:pendingCopy
         ? (en?`The save of “${pendingCopy.name}” is unconfirmed. Confirm the original request with its original password setting.`:`“${pendingCopy.name}”的保存结果尚未确认。确认原请求时会沿用当时的密码设置。`)
@@ -359,7 +403,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
   }
   const canCopyLocalDraft=()=>!signed&&(passwordProtected()? !guest&&!citationMode : !host.hasDocxPasswordChange(fileId))
   const sealRecoveryDraft=(bytes:Uint8Array)=>host.sealDocxRecovery(fileId,bytes)
-  const saveAsCopy = () => saveCopy((request,signal) => confirmWorkspaceCopy(host.getState(fileId).name,{locale,signal,request,fileId,documentExports:!protectedView()&&!!draftEditor?.exportCopy}))
+  const saveAsCopy = () => saveCopy((request,signal) => confirmWorkspaceCopy(getDocumentName(),{locale,signal,request,fileId,documentExports:!protectedView()&&!!draftEditor?.exportCopy}))
   const nameCopy: DocsNamedCopy = async propose => {
     const modelId = assistant?.selected()
     if (!assistant?.available || !modelId || pendingCopy || protectedView()) return
@@ -418,7 +462,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
       if (editor.isDirty() || local.dirty || local.status !== 'idle' || local.nativeSaveOutcome !== 'accepted' || current.status !== 'idle' || !current.lease || current.revision.fileId !== receipt.fileId || current.revision.revision !== receipt.revision || current.revision.sha256 !== receipt.sha256 || current.revision.size !== receipt.size) throw new Error(text.saveFailed)
       const anchor = document.createElement('a')
       anchor.href = `/api/v1/files/${fileId}/content?revision=${receipt.revision}&download=1`
-      anchor.download = host.getState(fileId).name
+      anchor.download = getDocumentName()
       anchor.hidden = true; element.append(anchor); anchor.click(); anchor.remove()
     } catch { if (!disposed) actionError = text.saveFailed }
     finally { downloading = false; if (!disposed) changed() }
@@ -630,7 +674,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
       <div className="file-menu-sep" />
       <button className="dyoffice-docs-save-download" title={text.saveDownloadVersionHint} disabled={!loaded || failed || !editorHandle || !state.lease || state.status !== 'idle' || downloading} onClick={() => { void saveAndDownload() }}>{text.saveDownload}</button>
       {canCopyLocalDraft()&&<LocalDraftCopy
-        name={state.name} locale={locale} authority={draftAuthority} seal={encrypted?sealRecoveryDraft:undefined}
+        name={getDocumentName()} locale={locale} authority={draftAuthority} seal={encrypted?sealRecoveryDraft:undefined}
         getEditor={()=>!disposed&&!closing&&loaded&&!failed&&host.getState(fileId).status!=='unauthorized'&&
           canCopyLocalDraft()&&encrypted===passwordProtected()&&(!encrypted||host.canSealDocxRecovery(fileId))?draftEditor:null}
       />}
@@ -661,7 +705,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         }
       }finally{unlocking=false;if(!disposed){setPassword('');setUnlockBusy(false)}}
     }
-    const unlockDialog=passwordPrompt&&<PasswordDialog title={unlocked?(en?'Unlock editing':'解锁编辑'):(en?'Open password-protected document':'打开受密码保护的文档')} body={state.name} label={en?'Password':'密码'} value={password} error={unlockError} busy={unlockBusy} maxLength={255} submitLabel={unlocked?(en?'Unlock':'解锁'):(en?'Open':'打开')} cancelLabel={en?'Cancel':'取消'} onChange={setPassword} onSubmit={()=>void unlock()} onCancel={()=>{if(!unlocking){setPassword('');setPasswordPrompt(false)}}}/>
+    const unlockDialog=passwordPrompt&&<PasswordDialog title={unlocked?(en?'Unlock editing':'解锁编辑'):(en?'Open password-protected document':'打开受密码保护的文档')} body={getDocumentName()} label={en?'Password':'密码'} value={password} error={unlockError} busy={unlockBusy} maxLength={255} submitLabel={unlocked?(en?'Unlock':'解锁'):(en?'Open':'打开')} cancelLabel={en?'Cancel':'取消'} onChange={setPassword} onSubmit={()=>void unlock()} onCancel={()=>{if(!unlocking){setPassword('');setPasswordPrompt(false)}}}/>
     if(!unlocked){
       return <div className="dyoffice-native-docs">
         <DocumentNotifications locale={locale} items={[{id:'document-locked',level:'warning',title:en?'Password-protected document':'受密码保护的文档',message:en?'Enter the open password to read this document.':'输入打开密码后可阅读此文档。',actions:<>
@@ -671,6 +715,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
         {unlockDialog}
       </div>
     }
+    const mergeRecovery=mailMergeOutput?.recovery()
     return <div className="dyoffice-native-docs">
       <DocumentNotifications locale={locale} items={[
         ...(citationMode ? [{id:'citation',level:'info' as const,title:en?'Cited version':'引用版本',message:en?'The saved source is open in read-only mode.':'当前引用展示已保存的只读版本。'}] : []),
@@ -684,16 +729,22 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
       </>}] : []),
         ...(notice ? [{id:'version',level:'info' as const,title:locale === 'zh' ? '版本同步' : 'Version updates',message:notice}] : []),
         ...(copyNotice ? [{id:'named-copy',level:copyNotice.failed?'error' as const:'info' as const,title:locale==='zh'?'另存副本':'Save a copy',message:copyNotice.message,actions:pendingCopy&&<button type="button" onClick={()=>void saveCopy()}>{en?'Confirm copy save':'确认副本保存结果'}</button>}] : []),
-        ...(mailMergeNotice ? [{id:'mail-merge-output',level:mailMergeNotice.failed?'error' as const:'info' as const,title:en?'Mail merge':'邮件合并',message:mailMergeNotice.message,actions:mailMergeOutput?.hasPending()&&<button type="button" disabled={copying} onClick={()=>void confirmMailMergeSave()}>{en?'Confirm mail merge save':'确认邮件合并保存'}</button>}] : []),
+        ...(mailMergeNotice ? [{id:'mail-merge-output',level:mailMergeNotice.failed?'error' as const:'info' as const,title:en?'Mail merge':'邮件合并',message:mailMergeNotice.message,actions:mergeRecovery&&<>
+          <button type="button" disabled={copying} onClick={()=>void retryMailMergeSave()}>{mergeRecovery.kind==='confirm'
+            ? (en?'Confirm mail merge save':'确认邮件合并保存') : (en?'Resume mail merge':'继续邮件合并')}</button>
+          {mergeRecovery.kind==='resume'&&<button type="button" disabled={copying} onClick={stopRemainingMailMerge}>{en?'Stop remaining documents':'停止保存剩余文档'}</button>}
+        </>}] : []),
       ]} />
       {unlockDialog}
-      <App host={{ embeddedDocument,fileActions,saveStatus,setImageAttachments,desktopActionsAvailable:false,openPasswordAvailable:!guest&&canEdit()&&!!draftAuthority.proof&&!!state.lease,mailMergeMaxBytes:BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES,openWorkspaceFile,getSupportedCreateDocumentTypes:()=>bridge.supportedCreateDocumentTypes,resolveKnowledgeCitation:bridge.resolveKnowledgeCitation,saveAsCopy,canSaveAsCopy:loaded&&!failed&&!copying&&!pendingCopy&&canSaveCopy(),namedCopy:!privateView&&loaded&&!failed&&!copying&&!pendingCopy&&assistant?.available&&canSaveCopy()?nameCopy:undefined,onCollabEditor,syncBody,bodyCollaboration:bodyFollower,readOnly: !loaded || failed || !state.lease || !canEdit() || local.takingOver || !['active','unavailable'].includes(syncState),assistantAvailable:!citationMode&&!noAssistant&&(assistantAvailable||!!(job&&assistant?.available)),assistant:noAssistant?undefined:assistant,recoveryRevision:continuationRevision(),externalAssistant:noAssistant?undefined:externalAssistant,preferenceScope: fileId,onEditorReady: registerDraftEditor,onHandoffReady:registerOfficeHandoff,lifecycle: { ...bridge.lifecycle,canStartSave:()=>!copying||!host.hasDocxPasswordChange(fileId),afterSave(ok,reasons){bridge.lifecycle.afterSave(ok,reasons);if(resumeCollab)queueMicrotask(resumeWordAfterPasswordRemoval)},wordSyncActive:()=>syncState==='active',documentOpened() { bridge.lifecycle.documentOpened(); documentLoaded=true; setLoaded(true) } },onDocumentEdited: bridge.lifecycle.edited,onOpenFailed: () => {documentLoaded=false; setFailed(true); reportDocumentLoading('error')} }} />
+      <App host={{ embeddedDocument,fileActions,saveStatus,setImageAttachments,pageImageFolder:loaded&&!failed&&state.status!=='unauthorized'?pageImageFolder:undefined,exportPageImages:loaded&&!failed&&state.status!=='unauthorized'?exportPageImages:undefined,desktopActionsAvailable:false,openPasswordAvailable:!guest&&canEdit()&&!!draftAuthority.proof&&!!state.lease,mailMergeMaxBytes:BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES,openWorkspaceFile,getSupportedCreateDocumentTypes:()=>bridge.supportedCreateDocumentTypes,resolveKnowledgeCitation:bridge.resolveKnowledgeCitation,saveAsCopy,canSaveAsCopy:loaded&&!failed&&!copying&&!pendingCopy&&canSaveCopy(),namedCopy:!privateView&&loaded&&!failed&&!copying&&!pendingCopy&&assistant?.available&&canSaveCopy()?nameCopy:undefined,onCollabEditor,syncBody,bodyCollaboration:bodyFollower,readOnly: !loaded || failed || !state.lease || !canEdit() || local.takingOver || !['active','unavailable'].includes(syncState),assistantAvailable:!citationMode&&!noAssistant&&(assistantAvailable||!!(job&&assistant?.available)),assistant:noAssistant?undefined:assistant,recoveryRevision:continuationRevision(),externalAssistant:noAssistant?undefined:externalAssistant,preferenceScope: fileId,onEditorReady: registerDraftEditor,onHandoffReady:registerOfficeHandoff,lifecycle: { ...bridge.lifecycle,canStartSave:()=>!copying||!host.hasDocxPasswordChange(fileId),afterSave(ok,reasons){bridge.lifecycle.afterSave(ok,reasons);if(resumeCollab)queueMicrotask(resumeWordAfterPasswordRemoval)},wordSyncActive:()=>syncState==='active',documentOpened() { bridge.lifecycle.documentOpened(); documentLoaded=true; setLoaded(true) } },onDocumentEdited: bridge.lifecycle.edited,onOpenFailed: () => {documentLoaded=false; setFailed(true); reportDocumentLoading('error')} }} />
     </div>
   }
   reportDocumentLoading(initiallyUnlocked?'rendering':'ready')
+  const stopAuthor = bridge.api.onAuthorNameChanged(setAuthorName)
+  setAuthorName(await bridge.api.getAuthorName())
   const root = createRoot(element)
   root.render(<LocaleProvider initial={locale}><NativeDocument /></LocaleProvider>)
-  const closeState=()=>({dirty:!host.getState(fileId).lease&&syncState==='active'&&wordSync ? wordSync.pending() : !!editorHandle?.isDirty()||bridge.getState().dirty,blocked:unlocking||downloading||copying||mailMergeOutput?.hasPending()===true||bridge.getState().takingOver||['unknown','saving'].includes(host.getState(fileId).status)||!!bridge.waitForSave()})
+  const closeState=()=>({dirty:!host.getState(fileId).lease&&syncState==='active'&&wordSync ? wordSync.pending() : !!editorHandle?.isDirty()||bridge.getState().dirty,blocked:exportingImageFolder||unlocking||downloading||copying||!!pendingCopy||mailMergeOutput?.recovery()?.kind==='confirm'||bridge.getState().takingOver||['unknown','saving'].includes(host.getState(fileId).status)||!!bridge.waitForSave()})
   registerDisplayedRevision(()=>{
     const state=closeState(),current=host.getState(fileId)
     const revision=current.revision.revision
@@ -704,10 +755,11 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
     if (closeState().dirty || closeState().blocked) { event.preventDefault(); event.returnValue = '' }
   }
   window.addEventListener('beforeunload',beforeUnload)
-  const cleanup=()=>{if(disposed)return;disposed=true;unlockedBytes=undefined;if(passwordProtected())void host.closeDocxEdit(fileId).catch(()=>{});clearTimeout(grantExpiry);copyLifetime.abort();clearTimeout(peerSaveTimer);wordSync?.dispose();stopFollowup?.();stopExternalWriting?.();unregisterAnalysis?.();analysisTarget.dispose();window.removeEventListener('beforeunload',beforeUnload);imageAttachments.set([]);assistant?.dispose();realtime.dispose();stop();unsubscribe();root.unmount();bridge.dispose()}
-  const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:bridge.waitForSave,save:()=>editorHandle?.save()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;element.inert=value;if(!value)changed()},confirm:()=>window.confirm('文档有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>window.alert('保存仍在进行或结果待确认，请先在文档中核对后再关闭。')})
+  const cleanup=()=>{if(disposed)return;disposed=true;stopAuthor();unlockedBytes=undefined;if(passwordProtected())void host.closeDocxEdit(fileId).catch(()=>{});clearTimeout(grantExpiry);copyLifetime.abort();clearTimeout(peerSaveTimer);wordSync?.dispose();stopFollowup?.();stopExternalWriting?.();unregisterAnalysis?.();analysisTarget.dispose();window.removeEventListener('beforeunload',beforeUnload);imageAttachments.set([]);assistant?.dispose();realtime.dispose();stop();unsubscribe();root.unmount();bridge.dispose()}
+  const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:bridge.waitForSave,save:()=>editorHandle?.save()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;element.inert=value;if(!value)changed()},...editorCloseDialogs(window,locale,()=>host.getState(fileId).name)})
   return {
     canClose:lifecycle.canClose,
+    canSleep:()=>!copying&&!pendingCopy&&!mailMergeOutput?.recovery(),
     dispose:lifecycle.dispose,
     unload(){void host.releaseLease(fileId,true).catch(()=>{});cleanup()},
     getSelection: () => editorHandle?.getSelection() ?? null,

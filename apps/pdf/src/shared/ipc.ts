@@ -10,6 +10,9 @@ export type { PrinterOption }
 /** largest slice readFileChunk hands over IPC; the renderer loops over them */
 export const PDF_READ_CHUNK_BYTES = 8 * 1024 * 1024
 
+/** Maximum base64 PNG length accepted by Web PDF recognition. */
+export const MAX_OCR_BASE64 = 12 * 1024 * 1024
+
 export type PdfDefaultZoom = 'width' | 'page' | 'last'
 
 export const PDF_CHANNELS = {
@@ -690,6 +693,8 @@ export interface ImageEditFailure {
 export interface FormValueInput {
   name: string
   kind: 'text' | 'checkbox' | 'radio' | 'choice'
+  /** Complete selection for a multiple-choice list. */
+  values?: readonly string[]
   /** For radio: selected exportValue; for choice: selected option; empty string clears selection */
   value?: string
   checked?: boolean

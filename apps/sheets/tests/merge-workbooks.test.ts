@@ -1,6 +1,6 @@
 /** Merge-workbooks helpers: Excel-style name dedupe and IPC chunk sizing. */
-import { describe, expect, it } from 'vitest'
-import { chunkRowsFor, dedupeSheetName } from '../src/renderer/merge-workbooks'
+import { describe, expect, it, vi } from 'vitest'
+import { chunkRowsFor, dedupeSheetName, mergeSourcesIntoCurrent } from '../src/renderer/merge-workbooks'
 
 describe('dedupeSheetName', () => {
   it('keeps an unused name', () => {
@@ -28,6 +28,14 @@ describe('dedupeSheetName', () => {
     expect(tenth).toHaveLength(31)
   })
 
+  it('keeps Unicode characters intact when making room for a suffix', () => {
+    const stem = '表'.repeat(26)
+    const name = stem + '📊汇总'
+    expect(dedupeSheetName(name, new Set([name]))).toBe(stem + ' (2)')
+    const fits = '表'.repeat(25) + '📊'
+    expect(dedupeSheetName(fits + '汇总', new Set([fits + '汇总']))).toBe(fits + ' (2)')
+  })
+
   it('drops whitespace or an apostrophe exposed at the cut', () => {
     const spaceAtCut = 'Quarterly Budget Review 26 ABCD' // 31 chars, the cut lands after a space
     expect(spaceAtCut).toHaveLength(31)
@@ -48,4 +56,51 @@ describe('chunkRowsFor', () => {
     expect(chunkRowsFor(50) * 50).toBeLessThanOrEqual(20_000)
     expect(chunkRowsFor(16_384)).toBe(1)
   })
+})
+
+it('rolls back this merge when a later sheet write fails and can retry with the original names', async () => {
+  const makeSheet = (id: string, name: string) => ({ getSheetId: () => id, getSheetName: () => name })
+  const original = makeSheet('original', 'Current')
+  const sheets = [original]
+  const workbook = {
+    getId: () => 'target', getActiveSheet: () => original, getSheets: () => sheets,
+  }
+  let fail = true
+  const commands = {
+    syncExecuteCommand(_id: string, { sheet }: { sheet: { id: string; name: string } }) {
+      sheets.push(makeSheet(sheet.id, sheet.name))
+      return true
+    },
+    async executeCommand(id: string, { subUnitId }: { subUnitId: string }) {
+      if (id === 'sheet.command.remove-sheet') {
+        const index = sheets.findIndex(sheet => sheet.getSheetId() === subUnitId)
+        expect(index).toBeGreaterThan(0)
+        sheets.splice(index, 1)
+        return true
+      }
+      return !(fail && sheets.length === 3 && id === 'sheet.command.set-range-values')
+    },
+  }
+  const source = {
+    sessionId: 'source', name: 'source.xlsx', styles: [],
+    sheets: ['First', 'Second'].map(name => ({id:name, name, rowCount:1, columnCount:1, freeze:null})),
+  }
+  const closeWorkbook = vi.fn(async () => {})
+  vi.stubGlobal('window', { desktopApi: {
+    readWorkbookRange: async () => ({ cells:[{row:0,column:0,value:5}], rows:[], merges:[], indexingComplete:true }),
+    closeWorkbook,
+  } })
+  const deps = {runtime:{univerAPI:{getActiveWorkbook:()=>workbook},univer:{__getInjector:()=>({get:()=>commands})}},
+    lazyWorkbookRef:{current:null},setMessage:vi.fn()}
+  const run = () => mergeSourcesIntoCurrent(deps as never, [source as never])
+  try {
+    await expect(run()).rejects.toThrow()
+    expect(sheets).toEqual([original])
+    expect(closeWorkbook).toHaveBeenCalledWith('source')
+    fail = false
+    expect((await run()).sheetNames).toEqual(['First', 'Second'])
+    expect(sheets.map(sheet => sheet.getSheetName())).toEqual(['Current', 'First', 'Second'])
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

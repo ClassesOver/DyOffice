@@ -1,11 +1,13 @@
 // The AI panel stays mounted while collapsed (rail only),
 // so the conversation, draft, and in-flight runs survive collapse/expand.
+import { assistantHasPendingWork } from '../../../packages/ui/src/assistant-pending-work'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Editor } from '@tiptap/core'
 import { editorExtensions } from '../src/renderer/editor/extensions'
 import { t } from '../src/renderer/i18n/locale'
+import * as phasedContent from '../src/renderer/phased-content'
 import { AiPanel } from '../src/renderer/ai/AiPanel'
 import { AI_PROVIDERS, type AiSettings } from '../src/shared/ipc'
 import type { AgentStreamRequest, AgentTransport, HarnessCheckpoint } from '@genoffice/agent-core'
@@ -94,12 +96,16 @@ describe('AiPanel collapse', () => {
     expect(container.querySelector('.ai-input-box textarea')).toBeNull()
     expect(container.querySelector('.ai-rail')).not.toBeNull()
 
+    expect(assistantHasPendingWork()).toBe(true)
+
     // expand: the draft is still there
     act(() => root.render(createElement(AiPanel, panelProps(editor, { open: true }))))
     const restored = container.querySelector<HTMLTextAreaElement>('.ai-input-box textarea')
     expect(restored).not.toBeNull()
     expect(restored!.value).toBe('unsent draft')
 
+    typeInto(restored!, '')
+    expect(assistantHasPendingWork()).toBe(false)
     cleanup()
     editor.destroy()
   })
@@ -118,6 +124,41 @@ describe('AiPanel collapse', () => {
 
     cleanup()
     editor.destroy()
+  })
+})
+
+describe('Word assistant send preparation', () => {
+  it.each(['', 'New draft'])('releases Stop immediately while waiting for document content, with composer %j', async nextDraft => {
+    let release!: () => void
+    const wait = vi.spyOn(phasedContent, 'waitForFullContent').mockImplementationOnce(
+      () => new Promise<void>(resolve => { release = resolve }),
+    )
+    const editor = createEditor()
+    const transport = { stream: vi.fn(() => ({ cancel() {} })) }
+    const panel = mount(createElement(AiPanel, panelProps(editor, { transport })))
+    try {
+      const textarea = panel.container.querySelector<HTMLTextAreaElement>('.ai-input-box textarea')!
+      const button = (selector: string) => panel.container.querySelector<HTMLButtonElement>(selector)!
+      const original = '  Check this paragraph  '
+      typeInto(textarea, original)
+      await act(async () => button('.ai-send-btn').click())
+      expect(wait).toHaveBeenCalledOnce()
+      if (nextDraft) typeInto(textarea, nextDraft)
+      act(() => button('.ai-stop-btn').click())
+      expect(panel.container.querySelector('.ai-stop-btn')).toBeNull()
+      expect(textarea.value).toBe(nextDraft || original)
+      expect(transport.stream).not.toHaveBeenCalled()
+      await act(async () => button('.ai-send-btn').click())
+      expect(transport.stream).toHaveBeenCalledOnce()
+      await act(async () => release())
+      expect(transport.stream).toHaveBeenCalledOnce()
+      expect(panel.container.querySelector('.ai-stop-btn')).not.toBeNull()
+    } finally {
+      release?.()
+      wait.mockRestore()
+      panel.cleanup()
+      editor.destroy()
+    }
   })
 })
 
@@ -224,7 +265,7 @@ describe('AiPanel Harness continuation', () => {
         expect(beginRun).toHaveBeenCalledExactlyOnceWith('original-model')
         expect(requests).toHaveLength(1)
         expect(requests[0]?.messages).toEqual([...checkpoint.messages, { role: 'tool', results: [result] }])
-        expect(finish).toHaveBeenCalledExactlyOnceWith('The total is 42.', false)
+        expect(finish).toHaveBeenCalledExactlyOnceWith('The total is 42.', false, undefined)
       }
       // The workspace transcript owns the original reply after refresh.
       expect(panel.container.querySelector('.ai-msg-assistant')).toBeNull()

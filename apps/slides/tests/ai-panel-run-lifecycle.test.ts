@@ -246,6 +246,89 @@ describe('AiPanel agent run lifecycle (slides)', () => {
     expect(container.querySelector(`button[aria-label="${t('aiStop')}"]`)).not.toBeNull()
   })
 
+  it('restores the Web composer and shows a retryable error when preparation fails', async () => {
+    vi.mocked(window.slidesApi.beginHistoryBatch).mockRejectedValueOnce(new Error('Batch unavailable'))
+    const { container } = mount(createElement(AiPanel, panelProps({ transport: {} })))
+    const composer = container.querySelector('textarea')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(composer, 'Review slide one')
+      composer.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const send = () => container.querySelector<HTMLButtonElement>(`button[aria-label="${t('aiSend')}"]`)!.click()
+    act(send)
+    await flushEffects()
+    expect(agentHarness.run).not.toHaveBeenCalled()
+    expect(composer.value).toBe('Review slide one')
+    expect(container.textContent).toContain('Batch unavailable')
+    act(send)
+    await flushEffects()
+    expect(agentHarness.run).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a newer draft when the previous request fails during preparation', async () => {
+    let rejectBatch!: (error: Error) => void
+    vi.mocked(window.slidesApi.beginHistoryBatch).mockReturnValueOnce(new Promise((_,reject) => { rejectBatch = reject }))
+    const { container } = mount(createElement(AiPanel, panelProps({ transport: {} })))
+    const composer = container.querySelector('textarea')!
+    const type = (text: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(composer, text)
+      composer.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    type('First request')
+    act(() => container.querySelector<HTMLButtonElement>(`button[aria-label="${t('aiSend')}"]`)!.click())
+    await flushEffects()
+    type('New draft')
+    await act(async () => rejectBatch(new Error('Batch unavailable')))
+    expect(composer.value).toBe('New draft')
+    expect(container.textContent).toContain('Batch unavailable')
+    expect(agentHarness.run).not.toHaveBeenCalled()
+  })
+
+  it('stops an unsent Web request while the undo batch is opening', async () => {
+    let opened!: (value: boolean) => void
+    vi.mocked(window.slidesApi.beginHistoryBatch).mockReturnValueOnce(new Promise(resolve => { opened = resolve }))
+    const endRun = vi.fn()
+    const { container } = mount(createElement(AiPanel, panelProps({
+      transport: {}, assistantControl: { beginRun: () => 'turn', endRun, register: () => () => {} },
+    })))
+    const composer = container.querySelector('textarea')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(composer, 'Review this deck')
+      composer.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const click = (label: string) => act(() => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click())
+    click(t('aiSend'))
+    await flushEffects()
+    click(t('aiStop'))
+    await act(async () => opened(true))
+    expect(agentHarness.run).not.toHaveBeenCalled()
+    expect(window.slidesApi.endHistoryBatch).toHaveBeenCalledOnce()
+    expect(endRun).toHaveBeenCalledWith('turn', expect.objectContaining({ cancelled: true, failed: false }))
+    expect(composer.value).toBe('Review this deck')
+    click(t('aiSend'))
+    await flushEffects()
+    expect(agentHarness.run).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a late preparation error and the previous draft out of a new chat', async () => {
+    let fail!: (error: Error) => void
+    const onBeforeRun = () => new Promise<void>((_, reject) => { fail = reject })
+    const { container } = mount(createElement(AiPanel, panelProps({ transport: {}, onBeforeRun })))
+    const composer = container.querySelector('textarea')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(composer, 'Old draft')
+      composer.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    act(() => container.querySelector<HTMLButtonElement>(`button[aria-label="${t('aiSend')}"]`)!.click())
+    await flushEffects()
+    act(() => container.querySelector<HTMLButtonElement>(`button[aria-label="${t('aiNewChat')}"]`)!.click())
+    await act(async () => fail(new Error('Old request failed')))
+    expect(composer.value).toBe('')
+    expect(container.textContent).not.toContain('Old draft')
+    expect(container.textContent).not.toContain('Old request failed')
+    expect(agentHarness.run).not.toHaveBeenCalled()
+  })
+
   it('does not start a pre-reset instruction when its delayed preparation completes', async () => {
     let finishPrevious!: () => void
     const before = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { finishPrevious = resolve }))

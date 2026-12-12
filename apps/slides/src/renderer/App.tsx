@@ -4,7 +4,6 @@ import {createAnalysisSaveConsent} from '../../../../packages/browser-host/src/a
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   GroupRenderNode,
-  RenderFill,
   RenderNode,
   RenderSlide,
   ShapeRenderNode,
@@ -48,13 +47,14 @@ import { useVisibleThumbs } from './use-visible-thumbs'
 import { MasterView } from './MasterView'
 import {
   TextEditOverlay,
+  type FlushCanvasEdit,
   firstFontFamily,
   liveAlign,
   liveBulletChar,
   liveRtl,
 } from './TextEditOverlay'
 import { CropOverlay } from './CropOverlay'
-import { createImageLoader } from './image-loader'
+import { createImageLoader, slideImageUrls } from './image-loader'
 import { runHeadlessPdfExport } from './headless-export'
 import { syncPrivateFonts } from './doc-fonts'
 import { toPickerHex } from './color-input'
@@ -77,7 +77,7 @@ import { CustomShowDialog } from './components/CustomShowDialog'
 import { PrintDialog } from './components/PrintDialog'
 import { ExportVideoDialog } from './components/ExportVideoDialog'
 import { FindReplaceDialog } from './components/FindReplaceDialog'
-import { formatClock, type CustomShow } from './slideshow-utils'
+import { formatClock, type CustomShow, type PresenterPlayback } from './slideshow-utils'
 import { customShowPaths, customShowIndexes, readLegacyShows, type LegacyShows } from './custom-shows'
 import type { CustomShowInfo } from '../shared/ipc'
 import { ContextMenu } from './components/ContextMenu'
@@ -99,7 +99,7 @@ import {
 } from './ai/edit-queue'
 import { FormatBackgroundPane, type BgPaneOp } from './components/FormatBackgroundPane'
 import { FormatPane } from './components/FormatPane'
-import { CommentsPane } from './components/CommentsPane'
+import { CommentsPane, useSlideCommentDraft } from './components/CommentsPane'
 import { AnimationPane } from './components/AnimationPane'
 import { AnimPreviewOverlay } from './components/AnimatedSlide'
 import { EquationDialog, HeaderFooterDialog, LinkDialog } from './components/InsertDialogs'
@@ -165,7 +165,7 @@ import * as redactActions from './redact-actions'
 import * as arrangeActions from './arrange-actions'
 import * as tableActions from './table-actions'
 import * as styleActions from './style-actions'
-import { handleGlobalKeydown, slideRailHasFocus } from './keyboard-actions'
+import { handleGlobalKeydown, inTextField, slideRailHasFocus } from './keyboard-actions'
 import { clickSelection, currentAfterHistory, normalizeSelection } from '../shared/slide-selection'
 import {
   notesDraftIndex,
@@ -197,6 +197,22 @@ const PREVIEWABLE_TRANSITIONS: TransitionKind[] = [
 const THUMBS_W_KEY = 'ai-slides-thumbs-width'
 const THUMBS_W_DEFAULT = 120
 const THUMBS_W_MIN = 110
+
+type ClipboardTarget = 'caret' | 'range' | 'plain-selection' | 'slides' | 'objects'
+
+function clipboardTarget(previous?: ClipboardTarget): ClipboardTarget {
+  const el = document.activeElement
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+    if (el.selectionStart !== null && el.selectionStart !== el.selectionEnd) return el.readOnly ? 'plain-selection' : 'range'
+    return 'caret'
+  }
+  const selectedText = window.getSelection()?.isCollapsed === false
+  if (el instanceof HTMLElement && el.isContentEditable) return selectedText ? 'range' : 'caret'
+  if (selectedText) return 'plain-selection'
+  // Keyboard focus can enter the ribbon from the rail. Keep its slide selection actionable.
+  if (slideRailHasFocus() || (previous === 'slides' && el?.closest('.ribbon'))) return 'slides'
+  return 'objects'
+}
 
 function clampThumbsW(w: number): number {
   return Math.min(Math.max(w, THUMBS_W_MIN), Math.min(400, Math.round(window.innerWidth * 0.4)))
@@ -374,6 +390,7 @@ export interface SlidesEditorHandle {
   waitForSave(): Promise<void> | undefined
   /** True when the session or the local speaker notes have unsaved changes. */
   isDirty(): boolean
+  isPresenting(): boolean
   /** A background continuation may use this saved deck without flushing any local drafts. */
   canContinueAssistant(): boolean
   /** Re-fetch the deck from the session (takeover/refresh path); false when the session is unreachable. */
@@ -382,14 +399,22 @@ export interface SlidesEditorHandle {
 
 /** Optional host seam: everything keeps desktop-IPC behavior when absent. */
 export interface SlidesAppHost {
+  getDocumentName?: () => string
   openWorkspaceFile?: () => boolean
   saveDownload?: React.ReactNode
   downloadImages?: fileActions.SlideImageDownload
+  imageExportSignal?: AbortSignal
+  imageFolderExport?: {
+    pngLabel: string
+    jpgLabel: string
+    run: (render: (write: fileActions.SlideImageDownload) => Promise<void>) => Promise<void>
+  }
   browserPdfExport?: fileActions.BrowserSlidePdfExport
   searchablePdf?: {label:string; print:fileActions.BrowserSlidePdfPrint}
   namedCopy?: fileActions.SlidesNamedCopy
   saveAsCopy?: fileActions.SlidesNamedCopy['save']
   canSaveAsCopy?: boolean
+  readPresentationStyle?: import('./ai/slides-skill').DeckAccess['readSidecar']
   hasGeneratedName?:()=>boolean
   analysisGeneration?:()=>number|null
   runAnalysis?:(ops:unknown[],check:()=>boolean,adopt:(slides:RenderSlide[])=>void)=>Promise<boolean>
@@ -398,6 +423,9 @@ export interface SlidesAppHost {
   readBrowserPaste?: (transfer: DataTransfer) => ReturnType<Window['slidesApi']['clipboardExternal']>
   /** Saves commit in place without dialogs (the Web workspace). */
   inPlaceSave?: boolean
+  pickVideoSaveFile?: fileActions.PickVideoSaveFile
+  /** Preview preset adjustments and freeform paths on the canvas until release. */
+  localAdjustPreview?: boolean
   /** Maximum speaker notes length accepted by this host. */
   notesTextLimit?: number
   mediaFileSizeLimit?: number
@@ -746,6 +774,8 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   const [loadedNotes, setLoadedNotes] = useState<(LoadedNotes & { key: NotesKey }) | null>(null)
   const notesLoadedRef = useRef(loadedNotes)
   const notesWriteRef = useRef<Promise<string | void> | null>(null)
+  const notesReadRef = useRef<{ key: NotesKey } | null>(null)
+  const notesWritingKey = useRef<NotesKey | null>(null)
   const notesReconcileRef = useRef<Promise<void> | null>(null)
   const updateNotesDrafts = useCallback((edit: (drafts: Map<NotesKey, PendingNotes>) => void) => {
     const drafts = new Map(notesDraftsRef.current)
@@ -756,7 +786,11 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   const loadNotes = useCallback((entry: typeof loadedNotes) => {
     notesLoadedRef.current = entry
     setLoadedNotes(entry)
-  }, [])
+    // Typing can precede the first read. Only a confirmed baseline can establish a no-op.
+    if (entry && notesWritingKey.current !== entry.key && notesDraftsRef.current.get(entry.key)?.text === entry.text) {
+      updateNotesDrafts(drafts => drafts.delete(entry.key))
+    }
+  }, [updateNotesDrafts])
   /** Notes pane height (px): default shows ~4 lines (PowerPoint-like), drag-resizable */
   const [notesHeight, setNotesHeight] = useState(100)
   const notesDragRef = useRef<{ startY: number; startH: number } | null>(null)
@@ -787,7 +821,13 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     window.addEventListener('mouseup', onUp)
   }, [])
   // ── Review tab: comments ────────────────────────────────────────────────
-  const [comments, setComments] = useState<SlideComment[]>([])
+  const commentPart = slides[current]?.partPath
+  const commentTarget = useMemo(() => ({ path, current, commentPart }), [path, current, commentPart])
+  const activeCommentTarget = useRef(commentTarget)
+  activeCommentTarget.current = commentTarget
+  const commentWriteVersion = useRef(0)
+  const [commentList, setCommentList] = useState<{ target: typeof commentTarget; items: SlideComment[] }>()
+  const comments = commentList?.target === commentTarget ? commentList.items : []
   const [showComments, setShowComments] = useState(false)
   const [commentsFocusNonce, setCommentsFocusNonce] = useState(0)
   /** Notes/comments must be re-fetched after undo/redo (they're not in RenderSlide) */
@@ -888,10 +928,12 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       // if the user keeps editing. An unchanged failed write is retried by Save.
       for (let pass = 0; pass < 2; pass++) {
         for (const [key, pending] of notesDraftsRef.current) {
-          if (attempted.has(pending)) continue
+          if (attempted.has(pending) || notesDraftsRef.current.get(key) !== pending) continue
           const index = notesDraftIndex(pending, ctxRef.current.slides)
           if (index >= 0 && limit != null && pending.text.length > limit) continue
           let stored: string | undefined
+          notesWritingKey.current = key
+          if (notesReadRef.current?.key === key) notesReadRef.current = null
           try {
             if (index >= 0 && await window.slidesApi.setNotes({ slideIndex: index, text: pending.text })) {
               setDirty(true)
@@ -904,8 +946,12 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
             }
           } catch {
             // Keep the draft for an explicit retry.
+          } finally {
+            notesWritingKey.current = null
           }
           if (stored === undefined && index >= 0) {
+            // A lost receipt can leave the old baseline stale. Verify it on the next read.
+            if (notesLoadedRef.current?.key === key) loadNotes(null)
             if (notesDraftsRef.current.get(key) === pending) {
               const failed = { ...pending, writeFailed: true }
               attempted.add(failed)
@@ -914,7 +960,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
           } else {
             updateNotesDrafts(drafts => {
               const live = drafts.get(key)
-              if (live === pending) drafts.delete(key)
+              if (live === pending || (live && live.text === stored)) drafts.delete(key)
               else if (live && stored !== undefined) drafts.set(key, { ...live, base: stored })
             })
           }
@@ -1271,6 +1317,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
         if(!ctx.slide||generation==null||(!forSave&&(hostRef.current?.readOnly||analysisSaving.current>0))||ctx.editingActiveRef.current||notesDraftsRef.current.size||ctx.masterItems||effectsInFlight.current||mouseDownRef.current)return null
         return {identity:ctx.slides,slideId:ctx.slide.partPath??'',index:ctx.current,selection:JSON.stringify(ctx.selectedIds),generation,width:ctx.slide.widthPx,height:ctx.slide.heightPx,scale:ctx.slide.scale}
       },hold:()=>analysisConsent.current.hold(),run:async(ops,check)=>{analysisApplying.current=true;try{return await (hostRef.current?.runAnalysis?.(ops,check,all=>flushSync(()=>ctxRef.current.applyDeck(all,ctxRef.current.current)))??false)}finally{analysisApplying.current=false}}})},
+      isPresenting: () => !!(ctxRef.current.slideShow || ctxRef.current.presenter),
       isDirty: () => dirtyRef.current || notesDraftsRef.current.size > 0 || !!customShowDraftRef.current?.changed,
       canContinueAssistant: () => !dirtyRef.current && !editingActiveRef.current && !notesDraftsRef.current.size &&
         !ctxRef.current.masterItems && !effectsInFlight.current && !mouseDownRef.current &&
@@ -1382,18 +1429,51 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   const nameWithAi = useCallback(async () => {
     if (await commitCustomShows()) await fileActions.nameWithAi(() => ctxRef.current, hostRef.current?.namedCopy)
   }, [commitCustomShows])
+  const flushCanvasEdit = useRef<FlushCanvasEdit | null>(null)
+  const finishCanvasEdit = useCallback(async (
+    failure: 'appEditCommitPending' | 'appPrintFailed' | 'appExportPdfFailed' | 'appExportImagesFailed' | 'appExportVideoFailed',
+  ) => {
+    const flush = flushCanvasEdit.current
+    if (!flush) return true
+    try {
+      if (await flush() !== false) {
+        // The receipt schedules the React update. Exporters read ctxRef, so
+        // also wait for the render that adopts the new slide and closes the overlay.
+        return fileActions.waitForActiveEdit(ctxRef.current)
+      }
+      const message = t('appEditCommitPending')
+      setStatus(message)
+      showToast(message, 'error')
+    } catch (error) {
+      const message = t(failure, { error: String(error) })
+      setStatus(message)
+      showToast(message, 'error')
+    }
+    return false
+  }, [])
   const exportingImages = useRef(false)
-  const exportImages = useCallback(async (format: 'png' | 'jpg' = 'png') => {
+  const exportImages = useCallback(async (format: 'png' | 'jpg' = 'png', toFolder = false) => {
     if (exportingImages.current) return
     exportingImages.current = true
-    try { await fileActions.exportImages(ctxRef.current, format, hostRef.current?.downloadImages) }
-    finally { exportingImages.current = false }
-  }, [])
+    const host = hostRef.current
+    const render = async (write?: fileActions.SlideImageDownload) => {
+      if (await finishCanvasEdit('appExportImagesFailed')) {
+        await fileActions.exportImages(ctxRef.current, format, write, host?.imageExportSignal)
+      }
+    }
+    try {
+      if (toFolder) await host?.imageFolderExport?.run(render)
+      else await render(host?.downloadImages)
+    } catch (error) {
+      setStatus(t('appExportImagesFailed', {error: String(error)}))
+    } finally { exportingImages.current = false }
+  }, [finishCanvasEdit])
   const exportingPdf = useRef(false)
   const exportPdf = useCallback(async (searchable = false) => {
     if (exportingPdf.current) return
     exportingPdf.current = true
     try {
+      if (!await finishCanvasEdit(searchable ? 'appPrintFailed' : 'appExportPdfFailed')) return
       const host = hostRef.current
       if (searchable) {
         if (host?.searchablePdf) await fileActions.printSearchablePdf(ctxRef.current,host.searchablePdf.print)
@@ -1402,8 +1482,11 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       }
     }
     finally { exportingPdf.current = false }
-  }, [])
+  }, [finishCanvasEdit])
   const [videoDlgOpen, setVideoDlgOpen] = useState(false)
+  const openVideoExport = useCallback(async () => {
+    if (await finishCanvasEdit('appExportVideoFailed')) setVideoDlgOpen(true)
+  }, [finishCanvasEdit])
 
   // Headless export mode (--headless-export): this renderer lives in a hidden
   // window whose only job is to run the File menu's PDF export against a path
@@ -1436,18 +1519,13 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   }, [])
 
   const [printDlgOpen, setPrintDlgOpen] = useState(false)
-
-  /** Whether focus is in a text input (input/textarea/contentEditable) — these cases use native undo/delete */
-  const inTextField = () => {
-    const el = document.activeElement as HTMLElement | null
-    return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
-  }
-
-  // Text dragged in plain DOM (e.g. AI panel) focuses body; canvas shape selection stays collapsed
-  const hasDomTextSelection = () => {
-    const sel = window.getSelection()
-    return !!sel && !sel.isCollapsed
-  }
+  const openPrint = useCallback(async () => {
+    if (await finishCanvasEdit('appPrintFailed')) setPrintDlgOpen(true)
+  }, [finishCanvasEdit])
+  const readSlideNotes = useCallback(async (index: number, page: RenderSlide) => {
+    const draft = notesDraftsRef.current.get(page.partPath ?? index)
+    return draft ? draft.text : window.slidesApi.getNotes(index)
+  }, [])
 
   /** Apply the full slides set after undo/redo, keeping the current slide when it still exists. */
   const applyHistoryResult = useCallback(
@@ -1985,8 +2063,19 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     [],
   )
 
-  const copySelected = useCallback(() => clipboardActions.copySelected(ctxRef.current), [])
-  const cutSelected = useCallback(() => clipboardActions.cutSelected(ctxRef.current), [])
+  const [clipboardFocus, setClipboardFocus] = useState<ClipboardTarget>(() => clipboardTarget())
+  useEffect(() => {
+    const update = () => setClipboardFocus(previous => clipboardTarget(previous))
+    const afterBlur = () => queueMicrotask(update)
+    document.addEventListener('focusin', update)
+    document.addEventListener('focusout', afterBlur)
+    document.addEventListener('selectionchange', update)
+    return () => {
+      document.removeEventListener('focusin', update)
+      document.removeEventListener('focusout', afterBlur)
+      document.removeEventListener('selectionchange', update)
+    }
+  }, [])
 
   // The clipboard lives in the main process, so a slide copied here can be pasted
   // into any other open deck.
@@ -2003,10 +2092,27 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     [],
   )
 
-  const pasteClipboard = useCallback(() => {
+  const runClipboard = useCallback(async (op: 'cut' | 'copy' | 'paste') => {
     const { target, canInsert } = slideInputTarget()
-    return clipboardActions.pasteClipboard(target, undefined, canInsert)
-  }, [slideInputTarget])
+    if (op !== 'copy' && !canInsert()) return
+    const focus = clipboardTarget(clipboardFocus)
+    if (focus === 'range' || focus === 'caret' || (focus === 'plain-selection' && op === 'copy')) {
+      if (focus === 'caret' && op !== 'paste') return
+      await window.slidesApi.nativeClipboard(op)
+      if (op !== 'paste') setHasClipboard(await window.slidesApi.clipboardProbe())
+      return
+    }
+    if (target.masterItems || focus === 'plain-selection') return
+    if (op === 'paste') {
+      return clipboardActions.pasteClipboard(target, undefined, () => canInsert() && clipboardTarget(focus) === focus)
+    }
+    if (focus === 'slides') {
+      if (op === 'cut') return slideActions.cutSlides(target, target.selectedSlides)
+      return clipboardActions.copySlides(target, target.selectedSlides)
+    }
+    if (op === 'cut') return clipboardActions.cutSelected(target)
+    return clipboardActions.copySelected(target)
+  }, [clipboardFocus, slideInputTarget])
   const duplicateSelected = useCallback(
     (ids: string[], dxPx = 16, dyPx = 16) =>
       clipboardActions.duplicateSelected(ctxRef.current, ids, dxPx, dyPx),
@@ -2285,6 +2391,13 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   }, [])
 
   // ── Slide show tab (show-actions.ts): start show / presenter view / hide slide ──
+  const showRequest = useRef(0)
+  const prepareEditedShow = useCallback(async () => {
+    const request = ++showRequest.current
+    if (!await finishCanvasEdit('appEditCommitPending') || request !== showRequest.current) return null
+    return ctxRef.current
+  }, [finishCanvasEdit])
+
   const startSlideShow = useCallback(
     (fromStart: boolean) => showActions.startSlideShow(ctxRef.current, fromStart),
     [],
@@ -2381,7 +2494,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     [],
   )
   const switchPresenterToShow = useCallback(
-    (lastIndex: number) => showActions.switchPresenterToShow(ctxRef.current, lastIndex),
+    (lastIndex: number, playback: PresenterPlayback) => showActions.switchPresenterToShow(ctxRef.current, lastIndex, playback),
     [],
   )
   const toggleHidden = useCallback(
@@ -2428,16 +2541,19 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   // collapsed add-notes bar shows the current slide's first note line
   useEffect(() => {
     if (!hasDoc) return
-    let cancelled = false
+    const read = { key: notesKey }
+    notesReadRef.current = read
     const flushed = analysisSaving.current ? undefined : flushNotes()
     void Promise.resolve(flushed)
-      .then(() => window.slidesApi.getNotes(current))
-      .then((t) => {
-        if (!cancelled) loadNotes({ key: notesKey, index: current, text: t })
+      .then(async () => {
+        if (notesReadRef.current !== read) return
+        const text = await window.slidesApi.getNotes(current)
+        // A save may have loaded newer text while this read was in flight.
+        if (notesReadRef.current === read) loadNotes({ key: notesKey, index: current, text })
       })
       .catch(() => { /* Keep any local draft if the notes read fails. */ })
     return () => {
-      cancelled = true
+      if (notesReadRef.current === read) notesReadRef.current = null
     }
   }, [hasDoc, current, notesKey, path, annotationsNonce, flushNotes, loadNotes])
 
@@ -2446,6 +2562,11 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       updateNotesDrafts(drafts => {
         const previous = drafts.get(notesKey)
         const loaded = notesLoadedRef.current
+        // While a write is pending the server may already have replaced this baseline.
+        if (loaded?.key === notesKey && loaded.text === text && notesWritingKey.current !== notesKey) {
+          drafts.delete(notesKey)
+          return
+        }
         drafts.set(notesKey, startNotesDraft(
           previous ?? null,
           loaded?.key === notesKey ? loaded : null,
@@ -2460,44 +2581,61 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
   // ── Comments: fetch the current page's list on page switch/document change/undo (the ribbon badge uses it too) ──────────
   useEffect(() => {
-    if (!hasDoc) {
-      setComments([])
-      return
-    }
+    if (!hasDoc) return
     let cancelled = false
-    void window.slidesApi.getComments(current).then((c) => {
-      if (!cancelled) setComments(c)
+    const version = commentWriteVersion.current
+    void window.slidesApi.getComments(commentTarget.current).then(items => {
+      if (!cancelled && activeCommentTarget.current === commentTarget && version === commentWriteVersion.current) {
+        setCommentList({ target: commentTarget, items })
+      }
+    }).catch(error => {
+      if (!cancelled && activeCommentTarget.current === commentTarget) setStatus(error instanceof Error ? error.message : String(error))
     })
-    return () => {
-      cancelled = true
-    }
-  }, [hasDoc, current, path, annotationsNonce])
+    return () => { cancelled = true }
+  }, [hasDoc, commentTarget, annotationsNonce])
+
+  const showChangedComments = useCallback((items: SlideComment[]) => {
+    if (activeCommentTarget.current !== commentTarget) return
+    commentWriteVersion.current++
+    setCommentList({ target: commentTarget, items })
+  }, [commentTarget])
 
   const addComment = useCallback(
     async (text: string) => {
-      const r = await window.slidesApi.addComment({ slideIndex: current, text })
-      if (r) {
-        setComments(r)
+      try {
+        const r = await window.slidesApi.addComment({ slideIndex: current, text })
+        if (!r) return false
+        showChangedComments(r)
         setDirty(true)
         setStatus(t('appStatusCommentAdded'))
+        return true
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : String(error))
+        return false
       }
     },
-    [current],
+    [current, showChangedComments, t],
   )
+
+  const commentDraft = useSlideCommentDraft(documentOpenEpoch.current, commentPart ?? current, addComment)
 
   const deleteComment = useCallback(
     async (c: SlideComment) => {
-      const r = await window.slidesApi.deleteComment({
-        slideIndex: current,
-        authorId: c.authorId,
-        idx: c.idx,
-      })
-      if (r) {
-        setComments(r)
-        setDirty(true)
+      try {
+        const r = await window.slidesApi.deleteComment({
+          slideIndex: current,
+          authorId: c.authorId,
+          idx: c.idx,
+        })
+        if (r) {
+          showChangedComments(r)
+          setDirty(true)
+        }
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : String(error))
       }
     },
-    [current],
+    [current, showChangedComments],
   )
 
   const openComments = useCallback((focus: boolean) => {
@@ -2517,15 +2655,23 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   }, [])
 
   // ── Master editing view (full-screen overlay; edits go through slides:master-* IPC) ────────────
+  const enteringMaster = useRef(false)
   const enterMasterView = useCallback(async () => {
-    if (!hasDoc) return
-    setEditing(null)
-    setEditingCell(null)
-    setSelectedIds([])
-    setCtxMenu(null)
-    const r = await window.slidesApi.masterEnter(FIT_WIDTH)
-    if (r?.items.length) setMasterItems(r.items)
-  }, [hasDoc])
+    if (!hasDoc || enteringMaster.current) return
+    enteringMaster.current = true
+    try {
+      if (!await finishCanvasEdit('appEditCommitPending')) return
+      const r = await window.slidesApi.masterEnter(FIT_WIDTH)
+      if (!r?.items.length || flushCanvasEdit.current) return
+      setSelectedIds([])
+      setCtxMenu(null)
+      setMasterItems(r.items)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), 'error')
+    } finally {
+      enteringMaster.current = false
+    }
+  }, [hasDoc, finishCanvasEdit])
 
   const closeMasterView = useCallback(async () => {
     const all = await window.slidesApi.masterClose()
@@ -2776,26 +2922,15 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       else if (cmd === 'export-pdf') void exportPdf()
       else if (cmd === 'export-images') void exportImages('png')
       else if (cmd === 'export-images-jpg') void exportImages('jpg')
-      else if (cmd === 'export-video') setVideoDlgOpen(true)
-      else if (cmd === 'print') setPrintDlgOpen(true)
+      else if (cmd === 'export-video') void openVideoExport()
+      else if (cmd === 'print') void openPrint()
       // Through the preview path so the zoom pivots on the viewport center, not the scroll origin
       else if (cmd === 'zoom-in') previewZoom(nextPreset)
       else if (cmd === 'zoom-out') previewZoom(prevPreset)
       else if (cmd === 'zoom-reset') previewZoom(1)
       else if (cmd === 'undo') void undo()
       else if (cmd === 'redo') void redo()
-      else if (cmd === 'cut') {
-        if (editing || inTextField() || hasDomTextSelection())
-          void window.slidesApi.nativeClipboard('cut')
-        else void cutSelected()
-      } else if (cmd === 'copy') {
-        if (editing || inTextField() || hasDomTextSelection())
-          void window.slidesApi.nativeClipboard('copy')
-        else void copySelected()
-      } else if (cmd === 'paste') {
-        if (editing || inTextField()) void window.slidesApi.nativeClipboard('paste')
-        else void pasteClipboard()
-      }
+      else if (cmd === 'cut' || cmd === 'copy' || cmd === 'paste') void runClipboard(cmd)
     })
   }, [
     openDialog,
@@ -2804,55 +2939,16 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     nameWithAi,
     exportPdf,
     exportImages,
+    openVideoExport,
+    openPrint,
     undo,
     redo,
-    editing,
-    cutSelected,
-    copySelected,
-    pasteClipboard,
+    runClipboard,
     masterItems,
     previewZoom,
   ])
 
-  // Load images (dataUrl → HTMLImageElement): picture elements + picture fills + background images
-  // (recursing into group children and decoration nodes). Walk all pages so thumbnails get
-  // background images/pictures of non-current pages (otherwise unvisited pages' thumbnails are blank).
-  useEffect(() => {
-    if (slides.length === 0) return
-    const urls = new Set<string>()
-    const addFillUrl = (fill: RenderFill | undefined) => {
-      if (fill && fill.kind === 'image' && fill.dataUrl) urls.add(fill.dataUrl)
-    }
-    const addBulletUrls = (
-      text: { lines: Array<{ runs: Array<{ image?: string }> }> } | undefined,
-    ) => {
-      for (const l of text?.lines ?? []) for (const r of l.runs) if (r.image) urls.add(r.image)
-    }
-    const walk = (nodes: readonly RenderNode[]) => {
-      for (const n of nodes) {
-        if (n.type === 'picture' && n.dataUrl) urls.add(n.dataUrl)
-        if (n.type === 'shape' || n.type === 'text') {
-          if (n.fill) addFillUrl(n.fill)
-          addBulletUrls(n.text)
-        }
-        if (n.type === 'chart') {
-          addFillUrl((n as { bgFill?: RenderFill }).bgFill)
-          for (const b of (n as { bars: Array<{ fill?: RenderFill }> }).bars)
-            if (b.fill) addFillUrl(b.fill)
-        }
-        if (n.type === 'group' && Array.isArray(n.children)) walk(n.children)
-        if (n.type === 'table' && Array.isArray(n.cells)) {
-          for (const c of n.cells) {
-            if (c.fill) addFillUrl(c.fill)
-            addBulletUrls(c.text)
-          }
-        }
-      }
-    }
-    for (const s of slides) {
-      addFillUrl(s.background)
-      walk(s.nodes)
-    }
+  const getImageLoader = useCallback(() => {
     if (!imageLoaderRef.current) {
       imageLoaderRef.current = createImageLoader((entries) => {
         setImages((prev) => {
@@ -2862,8 +2958,17 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
         })
       })
     }
-    imageLoaderRef.current.load(urls)
-  }, [slides])
+    return imageLoaderRef.current
+  }, [])
+
+  const loadExportImages = useCallback(
+    (pages: RenderSlide[], signal?: AbortSignal) => getImageLoader().forExport(slideImageUrls(pages), signal),
+    [getImageLoader],
+  )
+
+  useEffect(() => {
+    if (slides.length) getImageLoader().load(slideImageUrls(slides))
+  }, [slides, getImageLoader])
   // Dispose on unmount and clear the ref so a remount (e.g. React Strict Mode's
   // dev double-mount) lazily recreates a fresh loader instead of reusing a disposed one.
   useEffect(
@@ -2896,6 +3001,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       if (brushMode) return // the click already applied the format brush
       if (hostRef.current?.readOnly) return // read-only host: the API layer fences mutations anyway
       const isChild = enteredGroupNode?.children.some((c) => c.sourceId === sourceId)
+      setEditingCell(null)
       setEditing({ sourceId, caret, ...(isChild ? { groupId: enteredGroupNode!.sourceId } : {}) })
     },
     [enteredGroupNode, brushMode],
@@ -2971,36 +3077,38 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     [],
   )
   const commitCellEdit = useCallback(
-    (paragraphs: EditParagraph[]) => tableActions.commitCellEdit(ctxRef.current, paragraphs),
-    [],
+    (paragraphs: EditParagraph[], acceptSnapshot: () => boolean) =>
+      tableActions.commitCellEdit({current, editingCell, applySlide, setEditingCell}, paragraphs, acceptSnapshot),
+    [current, editingCell, applySlide],
   )
   const navigateCell = useCallback(
-    (paragraphs: EditParagraph[] | null, dir: 1 | -1) =>
-      tableActions.navigateCell(ctxRef.current, paragraphs, dir),
+    (paragraphs: EditParagraph[] | null, dir: 1 | -1, acceptSnapshot: () => boolean) =>
+      tableActions.navigateCell(() => ctxRef.current, paragraphs, dir, acceptSnapshot),
     [],
   )
   const nextPlaceholder = useCallback(
-    (paragraphs: EditParagraph[] | null) =>
-      placeholderNav.nextPlaceholder(ctxRef.current, paragraphs),
+    (paragraphs: EditParagraph[] | null, acceptSnapshot: () => boolean) =>
+      placeholderNav.nextPlaceholder(() => ctxRef.current, paragraphs, acceptSnapshot),
     [],
   )
 
   // PowerPoint drops a click-to-type text box the user leaves without typing
   const discardEmptyTextBox = useCallback(async () => {
-    if (!editing) return
+    if (!editing) return false
     const updated = await window.slidesApi.deleteElement({
       slideIndex: current,
       sourceId: editing.sourceId,
     })
-    if (!updated) return
+    if (!updated) return false
     applySlide(current, updated)
     setEditing(null)
     setSelectedIds([])
+    return true
   }, [editing, current, applySlide])
 
   const commitEdit = useCallback(
-    async (paragraphs: EditParagraph[]) => {
-      if (!editing) return
+    async (paragraphs: EditParagraph[], acceptSnapshot: () => boolean = () => true) => {
+      if (!editing) return false
       if (editing.discardIfEmpty && paragraphsBlank(paragraphs)) return discardEmptyTextBox()
       const updated = await window.slidesApi.editText({
         slideIndex: current,
@@ -3010,11 +3118,14 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       })
       // A null receipt is a rejected edit, not a completed commit. Keep the
       // overlay (and its draft) alive so save cannot flush stale slide data.
-      if (!updated) return
+      if (!updated) return false
       setSlides((s) => s.map((sl, i) => (i === current ? updated : sl)))
       setDirty(true)
-      setEditing(null)
-      setSelectedIds([editing.sourceId]) // Back to shape-selected state after committing
+      if (ctxRef.current.editing === editing && acceptSnapshot()) {
+        setEditing(null)
+        setSelectedIds([editing.sourceId])
+      }
+      return true
     },
     [editing, current, discardEmptyTextBox],
   )
@@ -3118,7 +3229,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       const now = performance.now()
       if (preview && now - adjustLastSent.current < 80) return
       adjustLastSent.current = now
-      void window.slidesApi
+      return window.slidesApi
         .setShapeAdjust({
           slideIndex: current,
           sourceId,
@@ -3131,6 +3242,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
             setDirty(true)
           }
         })
+        .catch(error => setStatus(error instanceof Error ? error.message : String(error)))
     },
     [current],
   )
@@ -3142,7 +3254,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
   const sendEditPoints = useCallback((commit: EditPointsCommit, preview: boolean) => {
     editPointsPreview.current.note(commit, preview)
     const { slideIndex } = commit
-    void window.slidesApi
+    return window.slidesApi
       .setShapeGeometry({
         slideIndex,
         sourceId: commit.sourceId,
@@ -3156,6 +3268,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
           setDirty(true)
         }
       })
+      .catch(error => setStatus(error instanceof Error ? error.message : String(error)))
   }, [])
   const commitEditPoints = useCallback(
     (sourceId: string, path: { w: number; h: number; cmds: PathCmd[] }, preview: boolean) => {
@@ -3163,7 +3276,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       const now = performance.now()
       if (preview && now - editPointsLastSent.current < 80) return
       editPointsLastSent.current = now
-      sendEditPoints({ slideIndex: current, sourceId, path, fitWidthPx: renderedSlideWidth }, preview)
+      return sendEditPoints({ slideIndex: current, sourceId, path, fitWidthPx: renderedSlideWidth }, preview)
     },
     [current, renderedSlideWidth, sendEditPoints],
   )
@@ -3551,6 +3664,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
   // Refresh the action-module context every render so extracted actions never see stale state
   ctxRef.current = {
+    ...(host?.getDocumentName && { getDocumentName: host.getDocumentName }),
     slides,
     setSlides,
     current,
@@ -3563,6 +3677,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     setDirty,
     setStatus,
     images,
+    loadExportImages,
     selectedIds,
     setSelectedIds,
     editing,
@@ -3628,7 +3743,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     setChartDataDialogInit,
     setChartDataDialogOpen,
     setFindOpen,
-    setPrintDlgOpen,
+    openPrint,
     openAskPopover,
     zoom,
     setZoom,
@@ -3643,6 +3758,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
     recorderRef,
     setRecording,
     editingActiveRef,
+    prepareEditedShow,
     applySlide,
     applyDeck,
     flushNotes,
@@ -3727,6 +3843,12 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
       }
     })
 
+  const copySelection = clipboardFocus === 'slides' ? !masterItems && selectedSlides.length > 0
+    : clipboardFocus === 'objects' ? !masterItems && selectedIds.length > 0
+    : clipboardFocus !== 'caret'
+  const cutSelection = !hostReadOnly && copySelection && clipboardFocus !== 'plain-selection' &&
+    (clipboardFocus !== 'slides' || selectedSlides.length < slides.length)
+
   return (
     <div className="app">
       <ToastHost />
@@ -3756,10 +3878,15 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
         printAvailable={!host?.inPlaceSave || window.slidesApi.browserPrintDialog === true}
         onExportPdf={() => void exportPdf()}
         searchablePdf={host?.searchablePdf ? {label:host.searchablePdf.label,run:() => void exportPdf(true)} : undefined}
-        onPrint={() => setPrintDlgOpen(true)}
+        onPrint={openPrint}
         onExportImages={() => void exportImages('png')}
         onExportImagesJpg={() => void exportImages('jpg')}
-        onExportVideo={() => setVideoDlgOpen(true)}
+        imageFolderExport={host?.imageFolderExport && {
+          pngLabel: host.imageFolderExport.pngLabel,
+          jpgLabel: host.imageFolderExport.jpgLabel,
+          run: format => void exportImages(format, true),
+        }}
+        onExportVideo={openVideoExport}
         onFormat={onFormat}
         zoom={zoom}
         onZoom={previewZoom}
@@ -3790,10 +3917,13 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
         }
         hasSelection={selectedIds.length > 0}
         hasTextSelection={hasTextSelection}
-        canPaste={hasClipboard}
-        onCopy={() => void copySelected()}
-        onCut={() => void cutSelected()}
-        onPaste={() => void pasteClipboard()}
+        canCopy={copySelection}
+        canCut={cutSelection}
+        canPaste={!hostReadOnly && hasClipboard && clipboardFocus !== 'plain-selection' &&
+          (!masterItems || clipboardFocus === 'caret' || clipboardFocus === 'range')}
+        onCopy={() => void runClipboard('copy')}
+        onCut={() => void runClipboard('cut')}
+        onPaste={() => void runClipboard('paste')}
         hasBrushFormat={brushFormat !== null}
         brushMode={brushMode}
         onFormatBrushClick={onFormatBrushClick}
@@ -4080,6 +4210,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
             {aiSettings ? (
               <AiPanel
                 groupByRequest={!!host}
+                readPresentationStyle={host?.readPresentationStyle}
                 transport={host?.assistant?.transport}
                 modelPicker={host?.assistant?.modelPicker}
                 assistantWorkspace={host?.assistant?.workspace}
@@ -4559,9 +4690,10 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
                               if (!files.length) return
                               e.preventDefault()
                               const rect = e.currentTarget.getBoundingClientRect()
+                              // Picture and media insertion both take drop coordinates at FIT_WIDTH.
                               const at = {
-                                x: ((e.clientX - rect.left) / rect.width) * slide.widthPx,
-                                y: ((e.clientY - rect.top) / rect.height) * slide.heightPx,
+                                x: ((e.clientX - rect.left) / rect.width) * FIT_WIDTH,
+                                y: ((e.clientY - rect.top) / rect.height) * FIT_WIDTH * (slide.heightPx / slide.widthPx),
                               }
                               const mediaHost = hostRef.current
                               if (mediaHost?.readOnly) return
@@ -4604,9 +4736,10 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
                                 drawKindRef.current = null
                                 setDrawKind(null)
                               }}
-                              onAdjust={onAdjust}
+                              localShapePreview={host?.localAdjustPreview}
+                              onAdjust={hostReadOnly ? undefined : onAdjust}
                               editPoints={editPointsTarget}
-                              onEditPoints={commitEditPoints}
+                              onEditPoints={hostReadOnly ? undefined : commitEditPoints}
                               onEditPointsVertex={(vertex) =>
                                 setEditPointsTarget((prev) => (prev ? { ...prev, vertex } : prev))
                               }
@@ -4702,15 +4835,16 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
                                 caretPoint={editing.caret}
                                 replaceWith={editing.replaceWith}
                                 selectAll={editing.selectAll}
+                                flushRef={flushCanvasEdit}
                                 onCommit={commitEdit}
                                 onCancel={() => {
-                                  if (editing.discardIfEmpty) void discardEmptyTextBox()
-                                  else setEditing(null)
+                                  if (editing.discardIfEmpty) return discardEmptyTextBox()
+                                  setEditing(null)
                                 }}
                                 onNextPlaceholder={
                                   isMac
                                     ? undefined
-                                    : (paragraphs) => void nextPlaceholder(paragraphs)
+                                    : nextPlaceholder
                                 }
                                 onFollowLink={followRunLink}
                                 frameColor={selectionChromeColor(slide, images, editNode.box)}
@@ -4727,9 +4861,10 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
                               <TextEditOverlay
                                 node={cellEditNode}
                                 scale={slide.scale}
+                                flushRef={flushCanvasEdit}
                                 onCommit={commitCellEdit}
                                 onCancel={() => setEditingCell(null)}
-                                onTabNav={(paragraphs, dir) => void navigateCell(paragraphs, dir)}
+                                onTabNav={navigateCell}
                                 onFollowLink={followRunLink}
                                 frameColor={selectionChromeColor(slide, images, cellEditNode.box)}
                                 zoom={zoom}
@@ -4959,7 +5094,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
                     slideIndex={current}
                     comments={comments}
                     focusNonce={commentsFocusNonce}
-                    onAdd={(text) => void addComment(text)}
+                    draft={commentDraft}
                     onDelete={(c) => void deleteComment(c)}
                     onCollapse={() => setShowComments(false)}
                   />
@@ -5010,7 +5145,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
         <MasterView
           key={masterItems[0]?.partPath}
           initialItems={masterItems}
-          onClose={() => void closeMasterView()}
+          onClose={closeMasterView}
         />
       )}
 
@@ -5019,6 +5154,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
           slides={slides}
           images={images}
           startAt={slideShow.startAt}
+          playback={slideShow.playback}
           customOrder={slideShow.customOrder}
           rehearseMode={slideShow.rehearse}
           onRehearseDone={onRehearseDone}
@@ -5030,6 +5166,7 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
       {presenter && slides.length > 0 && (
         <PresenterView
+          readNotes={readSlideNotes}
           slides={slides}
           images={images}
           startAt={presenter.startAt}
@@ -5128,6 +5265,8 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
       {printDlgOpen && (
         <PrintDialog
+          readNotes={readSlideNotes}
+          loadExportImages={window.slidesApi.browserPrintDialog ? loadExportImages : undefined}
           slides={slides}
           images={images}
           current={current}
@@ -5154,9 +5293,10 @@ export function App({ host }: { host?: SlidesAppHost } = {}) {
 
       {videoDlgOpen && (
         <ExportVideoDialog
-          slideCount={slides.length}
-          run={(opts, onProgress, signal) =>
-            fileActions.exportVideoFile(ctxRef.current, opts, onProgress, signal, host?.inPlaceSave === true)
+          slides={slides}
+          canSaveToFile={!!host?.pickVideoSaveFile}
+          run={(opts, onProgress, signal, saveToFile) =>
+            fileActions.exportVideoFile(ctxRef.current, opts, onProgress, signal, host?.inPlaceSave === true, saveToFile ? host?.pickVideoSaveFile : undefined)
           }
           onClose={() => setVideoDlgOpen(false)}
         />

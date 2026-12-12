@@ -148,9 +148,11 @@ export function registerFileRoutes(app: FastifyInstance, files: FileService, ses
       if (type !== 'application/octet-stream') throw authError(415)
       return files.receiveUpload(token(request), id, (request.body as Buffer | undefined) ?? Buffer.alloc(0))
     })))
-    api.post('/api/v1/uploads/:id/finish', { bodyLimit: 4096, schema: { params, querystring: emptyQuery } }, (request, reply) => transfer(request, reply, async () => {
+    api.post<{Params:{id:string}; Querystring:{uniqueName?:'1'}}>('/api/v1/uploads/:id/finish', { bodyLimit: 4096, schema: {
+      params, querystring: { type:'object', additionalProperties:false, properties:{uniqueName:{type:'string',enum:['1']}} },
+    } }, (request, reply) => transfer(request, reply, async () => {
       if (request.body !== undefined) throw authError(400)
-      return files.finishUpload(token(request), (request.params as { id: string }).id)
+      return files.finishUpload(token(request), request.params.id, undefined, {uniqueGeneratedName:request.query.uniqueName==='1'})
     }))
     api.post('/api/v1/ai/xlsx-documents', { bodyLimit: 16*1024*1024, schema: { querystring: emptyQuery, body: { type:'object',additionalProperties:false,required:['title','content'],properties:{title:{type:'string',minLength:1,maxLength:200},sheetName:{type:'string',minLength:1,maxLength:31},content:{type:'string',minLength:1,maxLength:15*1024*1024},layout:sheetLayout} } } }, (request,reply) => transfer(request,reply,async()=>{
       if(files.capabilities.xlsx!=='editable')throw authError(415)

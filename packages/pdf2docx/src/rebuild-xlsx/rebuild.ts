@@ -292,6 +292,16 @@ function cellBorder(
   return undefined
 }
 
+function textAlignment(block: TextBlock | undefined): AlignmentSpec {
+  const align: AlignmentSpec = {}
+  if (block?.dir === 'rtl') {
+    align.rtl = true
+    align.horizontal = 'right'
+  }
+  if (block && block.align !== 'left') align.horizontal = block.align
+  return align
+}
+
 function emitTable(
   sheet: SheetBuilder,
   styles: StylePool,
@@ -343,14 +353,13 @@ function emitTable(
         )
       }
 
-      const text = cell.blocks.map(flattenBlockText).join('\n')
+      const paragraphs = cell.blocks.map(flattenBlockText)
+      const text = paragraphs.join('\n')
       const parsed = parseCellValue(text)
-      const align: AlignmentSpec = { vertical: cell.vAlign ?? 'top' }
+      const first = paragraphs.findIndex(paragraph => paragraph.trim() !== '')
+      const align = parsed.kind === 'text' ? textAlignment(cell.blocks[first]) : {}
+      align.vertical = cell.vAlign ?? 'top'
       if (text.includes('\n')) align.wrapText = true
-      if (parsed.kind === 'text') {
-        const blockAlign = cell.blocks[0]?.align
-        if (blockAlign === 'center' || blockAlign === 'right') align.horizontal = blockAlign
-      }
       const style: CellStyleSpec = { align }
       const font = dominantFont(cell.blocks)
       if (font && Object.keys(font).length > 0) style.font = font
@@ -397,7 +406,10 @@ function emitTextRow(sheet: SheetBuilder, styles: StylePool, block: TextBlock): 
   const style: CellStyleSpec = {}
   const font = dominantFont([block])
   if (font && Object.keys(font).length > 0) style.font = font
-  if (text.includes('\n')) style.align = { wrapText: true }
+  if (parsed.kind === 'text') {
+    style.align = textAlignment(block)
+    if (text.includes('\n')) style.align.wrapText = true
+  }
   if (parsed.kind === 'number' && parsed.numFmt !== 'General') style.numFmt = parsed.numFmt
   const col = slotOf(sheet.slots, block.box.x0)
   const spec: SheetCell = { row: sheet.row, col, styleId: styles.cellXf(style) }

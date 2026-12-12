@@ -4,6 +4,7 @@ import { createHash, randomUUID, randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
 import { createIdentityStore } from '../../server/src/db/identity.ts'
+import { loadMigrations } from '../../server/src/db/migration-manifest.ts'
 import { createPasswordService } from '../../server/src/modules/auth/passwords.ts'
 import { createAccountService } from '../../server/src/modules/auth/service.ts'
 import { createSessionService } from '../../server/src/modules/auth/sessions.ts'
@@ -82,4 +83,31 @@ test('revision migration preserves a v5 imported file, immutable object, quota a
   assert.equal((await pool.query('SELECT current_revision FROM files WHERE id=$1',[fileId])).rows[0].current_revision,revision)
   assert.equal(Number((await pool.query('SELECT stored_bytes FROM storage_accounts WHERE deployment_id=$1 AND owner_id=$2',[deploymentId,user.id])).rows[0].stored_bytes),bytes.length)
   assert.deepEqual(await objects.readVerified(reference),bytes)
+})
+
+test('an existing file-thread migration at version 75 upgrades without replaying its ALTER TABLE', async t => {
+  const connectionString = process.env.DYOFFICE_TEST_DATABASE_URL
+  assert.match(new URL(connectionString).pathname, /^\/dyoffice_test(?:_[a-z0-9_]+)?$/)
+  const schema = 'thread_upgrade_' + randomUUID().replaceAll('-', '')
+  const admin = new Pool({ connectionString })
+  await admin.query('CREATE SCHEMA ' + schema)
+  const pool = new Pool({ connectionString, options: '-c search_path=' + schema })
+  t.after(async () => {
+    try { await pool.end(); await admin.query('DROP SCHEMA ' + schema + ' CASCADE') }
+    finally { await admin.end() }
+  })
+  const migrations = await loadMigrations()
+  await pool.query('CREATE TABLE identity_migrations(version integer PRIMARY KEY,sha256 text NOT NULL)')
+  // Seed the real v75 schema and migration history, without applying later SQL.
+  for (const migration of migrations.filter(m => m.version <= 75)) {
+    await pool.query(migration.sql)
+    await pool.query('INSERT INTO identity_migrations VALUES($1,$2)', [migration.version, migration.digest])
+  }
+  const db = createIdentityStore(pool)
+  await db.migrate()
+  await db.assertCurrent()
+  await db.migrate()
+  await pool.query('SELECT assistant_chat_thread FROM files LIMIT 0')
+  await pool.query('SELECT selection_quote, thread FROM file_assistant_messages LIMIT 0')
+  await pool.query('SELECT presentation_style FROM workspace_file_state LIMIT 0')
 })

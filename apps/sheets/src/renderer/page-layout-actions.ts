@@ -6,6 +6,8 @@
  * page-layout view), everything lands in the saved file.
  */
 import { isMetafileMime, metafileToDataUrl } from '@genoffice/docx-engine/metafile'
+import { RANGE_TYPE } from '@univerjs/core'
+import { MAX_GRID_ROWS } from '@genoffice/xlsx-gateway/shared/grid-bounds'
 import { iconMap } from '@univerjs/preset-sheets-conditional-formatting'
 import type { PrinterInfo, WorkbookExportPdfRequest } from '../shared/desktop-api'
 import type { FWorksheet } from '@univerjs/sheets/facade'
@@ -18,6 +20,7 @@ import {
   isSheetRemoved,
   journalSize,
   recordPageSetup,
+  resolveDuplicateSource,
   recordThemeColors,
   recordThemeFonts,
   type HeaderFooterParts,
@@ -49,7 +52,7 @@ import {
 import { settleVisualNodes, snapshotPrintVisuals, snapshotSheetVisuals } from './print-visuals'
 import { sheetIsRightToLeft } from './sheet-rtl-view'
 import { installedVisualFrames, type InstalledVisualFrame } from './WorkbookVisuals'
-import type { LazyWorkbookState, UniverRuntime } from './univer-state'
+import type { ActiveWorkbook, LazyWorkbookState, UniverRuntime } from './univer-state'
 
 const PAPER_NAMES: Record<string, string> = {
   1: 'Letter',
@@ -96,9 +99,11 @@ const PAGE_SETUP_OP_FIELDS = new Set([
 
 function selectedPrintAreas(worksheet: FWorksheet | null | undefined): string[] {
   return (worksheet?.getSelection()?.getActiveRangeList() ?? []).map((range) => {
-    const row = range.getRow()
-    const column = range.getColumn()
-    return `${columnLabel(column)}${row + 1}:${columnLabel(column + range.getWidth() - 1)}${row + range.getHeight()}`
+    const { startRow, endRow, startColumn, endColumn, rangeType } = range.getRange()
+    if (rangeType === RANGE_TYPE.ALL) return `1:${MAX_GRID_ROWS}`
+    if (rangeType === RANGE_TYPE.ROW) return `${startRow + 1}:${endRow + 1}`
+    if (rangeType === RANGE_TYPE.COLUMN) return `${columnLabel(startColumn)}:${columnLabel(endColumn)}`
+    return `${columnLabel(startColumn)}${startRow + 1}:${columnLabel(endColumn)}${endRow + 1}`
   })
 }
 
@@ -367,6 +372,29 @@ function sameHeaderFooter(a: HeaderFooterParts | null, b: HeaderFooterParts | nu
   )
 }
 
+// A copy gets its own file part on save. Until then its unchanged print
+// settings come from the worksheet part it was copied from.
+export function printSettingsSheetId(state: LazyWorkbookState, sheetId: string): string {
+  return state.sheetFilePageSetups.has(sheetId)
+    ? sheetId
+    : resolveDuplicateSource(state.editJournal, sheetId) ?? sheetId
+}
+
+/// The grid, Print dialog and export all see the same saved names, shifted
+/// into the current sheet coordinates, with pending edits applied last.
+export function sheetPageSetup(
+  state: LazyWorkbookState | null,
+  sheetId: string,
+  journal: PageSetupJournalState = state?.editJournal.pageSetup.get(sheetId) ?? {},
+): EffectivePageSetup {
+  return resolveEffectivePageSetup(
+    journal,
+    state?.sheetFilePageSetups.get(printSettingsSheetId(state, sheetId)) ?? null,
+    state?.file.sheets.find(sheet => sheet.id === sheetId) ?? null,
+    state?.editJournal.structuralOps.get(sheetId) ?? [],
+  )
+}
+
 export async function openHeaderFooterEditor(ctx: PageLayoutContext): Promise<HeaderFooterEditor | null> {
   const state = ctx.lazyWorkbookRef.current
   if (!state) {
@@ -379,7 +407,7 @@ export async function openHeaderFooterEditor(ctx: PageLayoutContext): Promise<He
     ?.getSheetId()
   const sheetId = activeSheetId()
   if (!sheetId || isSheetRemoved(state.editJournal, sheetId) ||
-      !(await ensureSheetFileState(state, sheetId, ctx.lazyWorkbookRef))) {
+      !(await ensureSheetFileState(state, printSettingsSheetId(state, sheetId), ctx.lazyWorkbookRef))) {
     ctx.setMessage(t('appActiveSheetUnavailable'))
     return null
   }
@@ -388,7 +416,7 @@ export async function openHeaderFooterEditor(ctx: PageLayoutContext): Promise<He
     !isSheetRemoved(state.editJournal, sheetId)
   if (!isCurrent()) return null
 
-  const saved = state.sheetFilePageSetups.get(sheetId)
+  const saved = state.sheetFilePageSetups.get(printSettingsSheetId(state, sheetId))
   const pending = state.editJournal.pageSetup.get(sheetId)
   const header = pending?.header === undefined
     ? decodeHeaderFooter(saved?.oddHeader ?? '', true)
@@ -430,19 +458,10 @@ async function sheetPrintDocument(
   // page setup (and manual breaks) would print with the defaults instead of
   // the file's. Index it on demand; when that does not finish in time, the
   // defaults print as before.
-  if (state) await ensureSheetFileState(state, sheetId, ctx.lazyWorkbookRef)
+  if (state) await ensureSheetFileState(state, printSettingsSheetId(state, sheetId), ctx.lazyWorkbookRef)
   const journal = { ...(state?.editJournal.pageSetup.get(sheetId) ?? {}), ...overrides }
-  const fileSetup = state?.sheetFilePageSetups.get(sheetId) ?? null
   const fileSheet = state?.file.sheets.find((sheet) => sheet.id === sheetId)
-  const setup = resolveEffectivePageSetup(
-    journal,
-    fileSetup,
-    {
-      ...(fileSheet?.printArea === undefined ? {} : { printArea: fileSheet.printArea }),
-      ...(fileSheet?.printTitles === undefined ? {} : { printTitles: fileSheet.printTitles }),
-    },
-    state?.editJournal.structuralOps.get(sheetId) ?? [],
-  )
+  const setup = sheetPageSetup(state, sheetId, journal)
   const baseName = (state?.file.name ?? 'Book1').replace(/\.[^.]+$/, '')
   const chartSheet = fileSheet?.chartSheet === true
   const printGraphics = chartSheet || !setup.draft
@@ -531,7 +550,10 @@ export interface PrintPreviewHost {
 }
 
 /// null (after a status message) when the workbook is not ready to print.
-export function createPrintPreviewHost(ctx: PageLayoutContext): PrintPreviewHost | null {
+export function createPrintPreviewHost(
+  ctx: PageLayoutContext,
+  selection?: { sheetId: string; areas: readonly string[] },
+): PrintPreviewHost | null {
   const runtime = ctx.univerRef.current
   const workbook = runtime?.univerAPI.getActiveWorkbook()
   const worksheet = workbook?.getActiveSheet()
@@ -545,21 +567,14 @@ export function createPrintPreviewHost(ctx: PageLayoutContext): PrintPreviewHost
     return null
   }
   const sheetId = worksheet.getSheetId()
+  if (selection && selection.sheetId !== sheetId) return null
   const journal = state?.editJournal.pageSetup.get(sheetId) ?? {}
   const browserPrintDialog = window.desktopApi.browserPrintDialog === true
-  const fileSetup = state?.sheetFilePageSetups.get(sheetId) ?? null
+  const fileSetup = state ? state.sheetFilePageSetups.get(printSettingsSheetId(state, sheetId)) ?? null : null
   const fileSheet = state?.file.sheets.find((sheet) => sheet.id === sheetId)
-  const setup = resolveEffectivePageSetup(
-    journal,
-    fileSetup,
-    {
-      ...(fileSheet?.printArea === undefined ? {} : { printArea: fileSheet.printArea }),
-      ...(fileSheet?.printTitles === undefined ? {} : { printTitles: fileSheet.printTitles }),
-    },
-    state?.editJournal.structuralOps.get(sheetId) ?? [],
-  )
+  const setup = sheetPageSetup(state, sheetId, journal)
   const chartSheet = fileSheet?.chartSheet === true
-  const selectionAreas = chartSheet ? [] : selectedPrintAreas(worksheet)
+  const selectionAreas = chartSheet ? [] : selection?.areas ?? selectedPrintAreas(worksheet)
   const printableSheets = () =>
     workbook
       .getSheets()
@@ -671,6 +686,41 @@ async function loadWorkbookForPrint(
   return true
 }
 
+async function prepareWorkbookForPrint(
+  ctx: PageLayoutContext,
+  state: LazyWorkbookState | null,
+  messages: { readonly notLoaded: string; readonly failed: string },
+): Promise<ActiveWorkbook | null> {
+  const runtime = ctx.univerRef.current
+  const workbook = runtime?.univerAPI.getActiveWorkbook()
+  if (!runtime || !workbook?.getActiveSheet()) {
+    ctx.setMessage(t('appActiveSheetUnavailable'))
+    return null
+  }
+  const id = workbook.getId()
+  const stillCurrent = () =>
+    ctx.univerRef.current === runtime &&
+    ctx.lazyWorkbookRef.current === state &&
+    runtime.univerAPI.getActiveWorkbook()?.getId() === id
+  try {
+    if (workbook.isCellEditing()) {
+      const accepted = await workbook.endEditingAsync(true)
+      if (!stillCurrent()) return null
+      if (!accepted) {
+        ctx.setMessage(messages.failed)
+        return null
+      }
+    }
+    if (state && !(await loadWorkbookForPrint(ctx, state, messages))) return null
+    if (!stillCurrent()) return null
+    await settleFormulas(runtime)
+    return stillCurrent() ? workbook : null
+  } catch {
+    if (stillCurrent()) ctx.setMessage(messages.failed)
+    return null
+  }
+}
+
 /// File → Print: loads a streamed workbook and settles its formulas first,
 /// then opens the Print dialog's host; null (after a status message) when it
 /// cannot be opened.
@@ -678,24 +728,23 @@ export async function openPrintPreviewHost(
   ctx: PageLayoutContext,
 ): Promise<PrintPreviewHost | null> {
   const state = ctx.lazyWorkbookRef.current
-  if (state && !state.flags.preloadComplete) {
-    if (!ctx.univerRef.current?.univerAPI.getActiveWorkbook()?.getActiveSheet()) {
-      ctx.setMessage(t('appActiveSheetUnavailable'))
-      return null
+  // Accepting the cell edit can advance the grid selection to the next row.
+  const sheet = ctx.univerRef.current?.univerAPI.getActiveWorkbook()?.getActiveSheet()
+  const selection = sheet ? { sheetId: sheet.getSheetId(), areas: selectedPrintAreas(sheet) } : undefined
+  const workbook = await prepareWorkbookForPrint(ctx, state, {
+    notLoaded: t('appPrintNeedsFullLoad'),
+    failed: t('appPrintFailed'),
+  })
+  if (!workbook) return null
+  const activeId = workbook.getActiveSheet()?.getSheetId()
+  if (state && activeId) {
+    const settingsId = printSettingsSheetId(state, activeId)
+    if (settingsId !== activeId || state.file.sheets.some(sheet => sheet.id === activeId && sheet.chartSheet)) {
+      await ensureSheetFileState(state, settingsId, ctx.lazyWorkbookRef)
     }
-    const loaded = await loadWorkbookForPrint(ctx, state, {
-      notLoaded: t('appPrintNeedsFullLoad'),
-      failed: t('appPrintFailed'),
-    })
-    if (!loaded) return null
-  }
-  await settleFormulas(ctx.univerRef.current)
-  const activeId = ctx.univerRef.current?.univerAPI.getActiveWorkbook()?.getActiveSheet()?.getSheetId()
-  if (state && activeId && state.file.sheets.some((sheet) => sheet.id === activeId && sheet.chartSheet)) {
-    await ensureSheetFileState(state, activeId, ctx.lazyWorkbookRef)
   }
   if (ctx.lazyWorkbookRef.current !== state) return null
-  return createPrintPreviewHost(ctx)
+  return createPrintPreviewHost(ctx, selection)
 }
 
 /// The active sheet laid out as print HTML with its Page Layout settings, or
@@ -704,28 +753,17 @@ async function activeSheetPrintPayload(
   ctx: PageLayoutContext,
   messages: { readonly notLoaded: string; readonly preparing: string; readonly failed: string },
 ): Promise<WorkbookExportPdfRequest | null> {
-  const activeSheet = () => ctx.univerRef.current?.univerAPI.getActiveWorkbook()?.getActiveSheet()
-  if (!activeSheet()) {
-    ctx.setMessage(t('appActiveSheetUnavailable'))
-    return null
-  }
   const state = ctx.lazyWorkbookRef.current
-  if (state && !(await loadWorkbookForPrint(ctx, state, messages))) return null
-  await settleFormulas(ctx.univerRef.current)
-
-  // The load and the formula pass awaited: take the sheet again, it may have
-  // changed meanwhile.
-  const worksheet = activeSheet()
-  if (!worksheet) {
-    ctx.setMessage(t('appActiveSheetUnavailable'))
-    return null
-  }
-  if (ctx.lazyWorkbookRef.current !== state) return null
+  const workbook = await prepareWorkbookForPrint(ctx, state, messages)
+  const worksheet = workbook?.getActiveSheet()
+  if (!worksheet) return null
 
   ctx.setMessage(messages.preparing)
   const sheetId = worksheet.getSheetId()
   const document = await sheetPrintDocument(ctx, state, worksheet, {}, null, new Date(), true)
-  if (ctx.lazyWorkbookRef.current !== state || activeSheet()?.getSheetId() !== sheetId) return null
+  const current = ctx.univerRef.current?.univerAPI.getActiveWorkbook()
+  if (ctx.lazyWorkbookRef.current !== state || current?.getId() !== workbook?.getId() ||
+      current?.getActiveSheet()?.getSheetId() !== sheetId) return null
   return printRequest([document], `${document.fileName}.pdf`)
 }
 
@@ -735,25 +773,10 @@ async function workbookPrintPayload(
   ctx: PageLayoutContext,
   messages: { readonly notLoaded: string; readonly preparing: string; readonly failed: string },
 ): Promise<WorkbookExportPdfRequest | null> {
-  const workbook = ctx.univerRef.current?.univerAPI.getActiveWorkbook()
-  if (!workbook?.getActiveSheet()) {
-    ctx.setMessage(t('appActiveSheetUnavailable'))
-    return null
-  }
   const state = ctx.lazyWorkbookRef.current
-  if (state && !(await loadWorkbookForPrint(ctx, state, messages))) return null
-
-  // The load awaited: take the workbook again, it may have changed meanwhile.
-  const current = ctx.univerRef.current?.univerAPI.getActiveWorkbook()
-  if (!current?.getActiveSheet()) {
-    ctx.setMessage(t('appActiveSheetUnavailable'))
-    return null
-  }
-  if (ctx.lazyWorkbookRef.current !== state) return null
-
+  const current = await prepareWorkbookForPrint(ctx, state, messages)
+  if (!current) return null
   ctx.setMessage(messages.preparing)
-  await settleFormulas(ctx.univerRef.current)
-
   const activeId = current.getActiveSheet()?.getSheetId()
   const sheets = current
     .getSheets()

@@ -25,7 +25,7 @@ import {createGlobalConfigService} from '../../server/src/modules/admin/service.
 import {createSkillService} from '../../server/src/modules/skills/service.ts'
 import {mockProviderNetwork} from '../helpers/provider-network.mjs'
 
-test('four real Office editors share assistant chrome and retain drafts across collapse and an early stream failure',{timeout:240000},async t=>{
+async function dockWorkspace(t){
  const directory=await mkdtemp(join(tmpdir(),'dyoffice-dock-'))
  let app,browser,server
  t.after(async()=>{
@@ -58,9 +58,7 @@ test('four real Office editors share assistant chrome and retain drafts across c
  }
  const slidesHost={openSession(input){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}}
  const pdf=await PDFDocument.create();pdf.addPage([400,300]).drawText('Office assistant layout')
- const files={}
  const fixtures=[['docx',await docxBytes()],['xlsx',await readFile(new URL('../fixtures/sheets/acceptance.xlsx',import.meta.url))],['pptx',await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url))],['pdf',Buffer.from(await pdf.save())]]
- for(const [format,bytes] of fixtures)files[format]=(await importFile(f,f.alice.token,bytes,'dock.'+format)).file
  app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,rateLimit:{max:5000,windowMs:60000},globalConfigKeyring:keyring,providerGateway:{mode:'shared'},codingHarnesses:false,nativeDocsDirectory:dist('docs'),nativeSheetsDirectory:dist('sheets'),nativeSlidesDirectory:dist('slides'),nativePdfDirectory:dist('pdf'),localShellDirectory:dist('local-shell'),sheetsNative,sheetsPlanner,sheetsPackageReader,slidesHost})
  browser=await launchTestBrowser()
  const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1440,height:1000}})
@@ -77,6 +75,239 @@ test('four real Office editors share assistant chrome and retain drafts across c
  const {csrfToken}=await (await page.request.get(origin+'/api/v1/auth/csrf')).json()
  assert.equal((await page.request.post(origin+'/api/v1/auth/login',{headers:{origin,'x-csrf-token':csrfToken},data:{username:'alice',password}})).status(),200)
  await mkdir('test-results/office-dock-unified',{recursive:true})
+ return {f,fixtures,context,page,errors,turns,origin}
+}
+
+async function setAssistantSwitch(page,name,enabled){
+ await accountAction(page,'个人设置')
+ const settings=page.getByRole('dialog',{name:'个人设置',exact:true})
+ await settingsTab(settings,'通用偏好')
+ const toggle=settings.getByRole('switch',{name,exact:true})
+ await expect(toggle).toBeEnabled()
+ await expect(toggle).toBeChecked({checked:!enabled})
+ await toggle.setChecked(enabled)
+ await settings.getByRole('button',{name:'保存个人偏好',exact:true}).click()
+ await expect(settings).toContainText('个人偏好已保存')
+ await settings.getByRole('button',{name:'关闭个人设置',exact:true}).click()
+}
+
+test('account assistant appearance updates all mounted editors and survives reopen',{timeout:240000},async t=>{
+ const {f,fixtures,context,page,origin,errors,turns}=await dockWorkspace(t)
+ await context.addInitScript(()=>{window.__genofficeDebugHooks=true})
+ const appearanceFiles={}
+ for(const [format,bytes] of fixtures)appearanceFiles[format]=(await importFile(f,f.alice.token,format==='docx'?await backgroundDocumentBytes('docx','Select this sentence to ask AI.'):bytes,'appearance.'+format)).file
+ await f.preferences.update(f.alice.token,{aiFontSize:'large',aiSpellcheck:false})
+ await page.goto(origin)
+ await expect(page.locator('.home')).toBeVisible()
+ const frame=file=>page.frameLocator(`iframe[data-document-id="${file.fileId}"]`)
+ const editorHtml=file=>frame(file).locator('html')
+ const composer=file=>frame(file).locator('.ai-composer textarea').first()
+ for(const [format,file] of Object.entries(appearanceFiles)){
+  await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
+  await expect(editorHtml(file)).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+  await expect(editorHtml(file)).toHaveAttribute('data-ai-font-size','large')
+  const rail=frame(file).locator(format==='xlsx'?'.expand-copilot':'.ai-rail').first()
+  await expect.poll(async()=>await rail.isVisible()||await composer(file).isVisible(),{timeout:15000}).toBe(true)
+  await expect(rail).toBeVisible()
+  await rail.click()
+  await expect(composer(file)).toHaveJSProperty('spellcheck',false)
+  const movePanel=frame(file).locator('.ai-panel-side-button')
+  await expect(movePanel).toBeVisible()
+  if(format==='xlsx'){
+   await movePanel.click()
+   await expect(editorHtml(file)).toHaveAttribute('data-ai-panel-side','right')
+   await movePanel.click()
+   await expect(editorHtml(file)).toHaveAttribute('data-ai-panel-side','left')
+  }
+  if(format==='pptx'){
+   await movePanel.click()
+   await expect(editorHtml(file)).toHaveAttribute('data-ai-panel-side','right')
+   await expect(editorHtml(file)).toHaveAttribute('data-ai-font-size','large')
+   await expect(composer(file)).toHaveJSProperty('spellcheck',false)
+  }
+ }
+ await composer(appearanceFiles.pdf).fill('Draft before preference change')
+ await page.getByRole('tab',{name:'首页',exact:true}).click()
+ async function saveAppearance(font,spellcheck,custom,side){
+  await accountAction(page,'个人设置')
+  const settings=page.getByRole('dialog',{name:'个人设置',exact:true})
+  await settingsTab(settings,'通用偏好')
+  await settings.getByLabel('AI 助手字号',{exact:true}).selectOption(font)
+  if(custom!==undefined)await settings.getByLabel('自定义助手字号',{exact:true}).selectOption(String(custom))
+  if(side!==undefined)await settings.getByLabel('AI 助手位置',{exact:true}).selectOption(side)
+  await settings.getByRole('switch',{name:'AI 助手拼写检查',exact:true}).setChecked(spellcheck)
+  await settings.getByRole('button',{name:'保存个人偏好',exact:true}).click()
+  await expect(settings).toContainText('个人偏好已保存')
+  await settings.getByRole('button',{name:'关闭个人设置',exact:true}).click()
+ }
+ await saveAppearance('custom',true,21)
+ for(const [format,file] of Object.entries(appearanceFiles)){
+  await expect(editorHtml(file)).toHaveAttribute('data-ai-panel-side','right')
+  await expect(frame(file).locator(format==='xlsx'?'.sheet-body > .copilot':'.ai-dock').first()).toHaveCSS('order','1')
+  await expect(editorHtml(file)).toHaveAttribute('data-ai-font-size','custom')
+  await expect(frame(file).locator('.ai-composer').first()).toHaveCSS('zoom','1.5')
+  await expect(composer(file)).toHaveJSProperty('spellcheck',true)
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+ }
+ await expect(composer(appearanceFiles.pdf)).toHaveValue('Draft before preference change')
+ const reopened=await context.newPage()
+ try{
+  await reopened.goto(origin+'/native-pdf/?fileId='+appearanceFiles.pdf.fileId,{waitUntil:'commit'})
+  await expect(reopened.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+  await expect(reopened.locator('html')).toHaveAttribute('data-ai-font-size','custom')
+  await expect(reopened.locator('html')).toHaveAttribute('data-ai-panel-side','right')
+  await reopened.locator('.ai-rail').first().click()
+  await reopened.locator('.ai-panel-side-button').click()
+  await expect(reopened.locator('html')).toHaveAttribute('data-ai-panel-side','left')
+  assert.equal((await f.preferences.get(f.alice.token)).aiPanelSide,'left')
+  for(const file of Object.values(appearanceFiles))await expect(editorHtml(file)).toHaveAttribute('data-ai-panel-side','left')
+  await reopened.locator('.ai-panel-side-button').click()
+  await expect(reopened.locator('html')).toHaveAttribute('data-ai-panel-side','right')
+  await page.bringToFront()
+  await saveAppearance('default',true,undefined,'left')
+  await expect(reopened.locator('html')).toHaveAttribute('data-ai-panel-side','left')
+  await expect(reopened.locator('html')).not.toHaveAttribute('data-ai-font-size',/./)
+ }finally{await reopened.close()}
+ for(const file of Object.values(appearanceFiles)){
+  await expect(editorHtml(file)).toHaveAttribute('data-ai-panel-side','left')
+  await expect(editorHtml(file)).not.toHaveAttribute('data-ai-font-size',/./)
+ }
+ let sheetSelection=0
+ async function selectContent(format){
+  const file=appearanceFiles[format], editor=frame(file)
+  const tab=page.getByRole('tab',{name:'appearance.'+format,exact:true})
+  await tab.click()
+  await expect(tab).toHaveAttribute('aria-selected','true')
+  if(format==='docx'){
+   const sentence='Select this sentence to ask AI.'
+   const paragraph=editor.locator('.tiptap.doc-page p').filter({hasText:sentence}).first()
+   const body=editor.locator('.tiptap.doc-page[contenteditable="true"]').filter({hasText:sentence}).first()
+   await paragraph.click({position:{x:3,y:7}})
+   await body.press('Home')
+   await body.press('Shift+End')
+   await expect.poll(()=>paragraph.evaluate(node=>node.ownerDocument.getSelection()?.toString().trim())).toBe(sentence)
+  }else{
+   const target=editor.locator(format==='xlsx'?'canvas[id^="univer-sheet-main-canvas"]':'.stage-rel').first()
+   await expect(target).toBeVisible({timeout:15000})
+   if(format==='xlsx'){
+    // Keep the three distinct selections above the floating chart starting at row 6.
+    const expected=['A2:B3','B1:C2','A1:C3'][sheetSelection++]
+    const [sourcePosition,targetPosition]=await target.evaluate((canvas,addresses)=>{
+     const sheet=canvas.ownerDocument.defaultView.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveSheet()
+     return addresses.map(address=>{
+      const rect=sheet.getRange(address).getCellRect()
+      return {x:rect.x+rect.width/2,y:rect.y+rect.height/2}
+     })
+    },expected.split(':'))
+    await target.dragTo(target,{sourcePosition,targetPosition,steps:8})
+    await expect.poll(()=>target.evaluate(host=>host.ownerDocument.defaultView.__genofficeDebug.univerAPI.getActiveWorkbook().getActiveRange()?.getA1Notation())).toBe(expected)
+   }else{
+    const box=await target.boundingBox()
+    assert.ok(box,'PowerPoint editor selection surface')
+    // Clear the previous selection, then select the title on the acceptance slide.
+    await page.mouse.click(box.x+box.width*.85,box.y+box.height*.8)
+    await page.mouse.click(box.x+box.width*.12,box.y+box.height*.2)
+   }
+  }
+  return editor.locator('.ai-ask-trigger').first()
+ }
+ for(const format of ['docx','xlsx','pptx'])await expect(await selectContent(format),format+' selection Ask AI default').toBeVisible()
+ await page.getByRole('tab',{name:'首页',exact:true}).click()
+ await setAssistantSwitch(page,'显示选区旁的「询问 AI」',false)
+ for(const format of ['docx','xlsx','pptx']){
+  const file=appearanceFiles[format]
+  await expect(editorHtml(file)).toHaveAttribute('data-web-ai-show-ask-trigger','false')
+  await expect(await selectContent(format),format+' selection Ask AI disabled').toHaveCount(0)
+ }
+ const wordFile=appearanceFiles.docx
+ await selectContent('docx')
+ await frame(wordFile).locator('.ai-panel-collapse').first().click()
+ await frame(wordFile).locator('.ai-rail').first().click()
+ await expect(composer(wordFile)).toBeVisible()
+ await page.getByRole('tab',{name:'首页',exact:true}).click()
+ await setAssistantSwitch(page,'显示选区旁的「询问 AI」',true)
+ for(const format of ['docx','xlsx','pptx']){
+  const file=appearanceFiles[format]
+  await expect(editorHtml(file)).toHaveAttribute('data-web-ai-show-ask-trigger','true')
+  await expect(await selectContent(format),format+' selection Ask AI restored').toBeVisible()
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+ }
+ await page.getByRole('tab',{name:'首页',exact:true}).click()
+ await setAssistantSwitch(page,'显示 AI 助手',false)
+ const railFor=(format,file)=>frame(file).locator(format==='xlsx'?'.expand-copilot':'.ai-rail').first()
+ for(const [format,file] of Object.entries(appearanceFiles)){
+  await expect(editorHtml(file)).toHaveAttribute('data-web-ai-show-sidebar','false')
+  await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
+  const editor=frame(file)
+  const entry=editor.locator('[data-ribbon-body]').getByRole('button',{name:'AI 助手',exact:true})
+  await expect(entry).toBeEnabled()
+  await expect(railFor(format,file)).toBeHidden()
+  await expect(composer(file)).toBeHidden()
+  await entry.click()
+  await expect(composer(file)).toBeVisible()
+  if(format==='pdf')await expect(composer(file)).toHaveValue('Draft before preference change')
+  await entry.click()
+  await expect(composer(file)).toBeHidden()
+  await expect(railFor(format,file)).toBeHidden()
+ }
+ await page.getByRole('tab',{name:'首页',exact:true}).click()
+ await setAssistantSwitch(page,'显示 AI 助手',true)
+ for(const [format,file] of Object.entries(appearanceFiles)){
+  await expect(editorHtml(file)).toHaveAttribute('data-web-ai-show-sidebar','true')
+  await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
+  await expect(railFor(format,file)).toBeVisible()
+  await expect(composer(file)).toBeHidden()
+  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+ }
+ await page.getByRole('tab',{name:'首页',exact:true}).click()
+ await page.reload()
+ await expect(page.locator('.home')).toBeVisible()
+ assert.deepEqual(errors,[])
+ assert.equal(turns.length,0)
+})
+
+test('new Office documents restore the saved assistant startup preference',{timeout:240000},async t=>{
+ const {f,fixtures,context,page,origin,errors,turns}=await dockWorkspace(t)
+ await page.goto(origin)
+ await expect(page.locator('.home')).toBeVisible()
+ const setStartup=enabled=>setAssistantSwitch(page,'在新文档中恢复 AI 助手',enabled)
+ await setStartup(true)
+ const fresh=await context.newPage()
+ const freshComposer=fresh.locator('.ai-composer textarea').first()
+ async function openFresh(format,bytes,name){
+  const {file}=await importFile(f,f.alice.token,bytes,name+'.'+format)
+  const response=await fresh.goto(origin+'/native-'+format+'/?fileId='+file.fileId,{waitUntil:'commit'})
+  assert.equal(response?.status(),200,format+' native editor response')
+  await expect(fresh.locator('html'),format+' native editor ready').toHaveAttribute('data-document-loading','ready',{timeout:45000})
+ }
+ try{
+  for(const [format,bytes] of fixtures){
+   await openFresh(format,bytes,'assistant-startup')
+   await expect(freshComposer).toBeVisible({timeout:15000})
+  }
+  const [word,wordBytes]=fixtures[0]
+  await openFresh(word,wordBytes,'assistant-collapse')
+  await fresh.locator('.ai-panel-collapse').first().click()
+  await openFresh(word,wordBytes,'assistant-remembered')
+  await expect(fresh.locator('.ai-rail').first()).toBeVisible({timeout:15000})
+  await fresh.locator('.ai-rail').first().click()
+  await expect(freshComposer).toBeVisible()
+  await setStartup(false)
+  await expect(freshComposer).toBeVisible()
+  await openFresh(word,wordBytes,'assistant-disabled')
+  await expect(fresh.locator('.ai-rail').first()).toBeVisible({timeout:15000})
+ }finally{
+  await fresh.close()
+  await page.bringToFront()
+ }
+ assert.deepEqual(errors,[])
+ assert.equal(turns.length,0)
+})
+
+test('four real Office editors share assistant chrome and retain drafts across collapse and an early stream failure',{timeout:240000},async t=>{
+ const {f,fixtures,page,origin,errors,turns}=await dockWorkspace(t)
+ const files={}
+ for(const [format,bytes] of fixtures)files[format]=(await importFile(f,f.alice.token,bytes,'dock.'+format)).file
  const metrics=[]
  const network=mockProviderNetwork(t,[Buffer.from('data: {"choices":[{"delta":{"content":"Office connection recovered"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')],{status:attempt=>attempt%2===1?429:200})
  let delayedFailure
@@ -91,208 +322,6 @@ test('four real Office editors share assistant chrome and retain drafts across c
    return route.fulfill({contentType:'text/event-stream',body:'event: delta\ndata: {"text":"Partial model reply"}\n\nevent: error\ndata: {"reason":"AI_TURN_TIMED_OUT","message":"The model response timed out."}\n\nevent: done\ndata: {}\n\n'})
   }
   return route.continue()
- })
- await t.test('account assistant appearance updates all mounted editors and survives reopen',async()=>{
-  const appearanceFiles={}
-  for(const [format,bytes] of fixtures)appearanceFiles[format]=(await importFile(f,f.alice.token,format==='docx'?await backgroundDocumentBytes('docx','Select this sentence to ask AI.'):bytes,'appearance.'+format)).file
-  await f.preferences.update(f.alice.token,{aiFontSize:'large',aiSpellcheck:false})
-  await page.goto(origin)
-  await expect(page.locator('.home')).toBeVisible()
-  const frame=file=>page.frameLocator(`iframe[data-document-id="${file.fileId}"]`)
-  const editorHtml=file=>frame(file).locator('html')
-  const composer=file=>frame(file).locator('.ai-composer textarea').first()
-  for(const [format,file] of Object.entries(appearanceFiles)){
-   await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
-   await expect(editorHtml(file)).toHaveAttribute('data-document-loading','ready',{timeout:45000})
-   await expect(editorHtml(file)).toHaveAttribute('data-ai-font-size','large')
-   const rail=frame(file).locator(format==='xlsx'?'.expand-copilot':'.ai-rail').first()
-   await expect.poll(async()=>await rail.isVisible()||await composer(file).isVisible(),{timeout:15000}).toBe(true)
-   await expect(rail).toBeVisible()
-   await rail.click()
-   await expect(composer(file)).toHaveJSProperty('spellcheck',false)
-   const movePanel=frame(file).locator('.ai-panel-side-button')
-   await expect(movePanel).toBeVisible()
-   if(format==='xlsx'){
-    await movePanel.click()
-    await expect(editorHtml(file)).toHaveAttribute('data-ai-panel-side','right')
-    await movePanel.click()
-    await expect(editorHtml(file)).toHaveAttribute('data-ai-panel-side','left')
-   }
-   if(format==='pptx'){
-    await movePanel.click()
-    await expect(editorHtml(file)).toHaveAttribute('data-ai-panel-side','right')
-    await expect(editorHtml(file)).toHaveAttribute('data-ai-font-size','large')
-    await expect(composer(file)).toHaveJSProperty('spellcheck',false)
-   }
-  }
-  await composer(appearanceFiles.pdf).fill('Draft before preference change')
-  await page.getByRole('tab',{name:'首页',exact:true}).click()
-  async function saveAppearance(font,spellcheck,custom,side){
-   await accountAction(page,'个人设置')
-   const settings=page.getByRole('dialog',{name:'个人设置',exact:true})
-   await settingsTab(settings,'通用偏好')
-   await settings.getByLabel('AI 助手字号',{exact:true}).selectOption(font)
-   if(custom!==undefined)await settings.getByLabel('自定义助手字号',{exact:true}).selectOption(String(custom))
-   if(side!==undefined)await settings.getByLabel('AI 助手位置',{exact:true}).selectOption(side)
-   await settings.getByRole('switch',{name:'AI 助手拼写检查',exact:true}).setChecked(spellcheck)
-   await settings.getByRole('button',{name:'保存个人偏好',exact:true}).click()
-   await expect(settings).toContainText('个人偏好已保存')
-   await settings.getByRole('button',{name:'关闭个人设置',exact:true}).click()
-  }
-  await saveAppearance('custom',true,21)
-  for(const [format,file] of Object.entries(appearanceFiles)){
-   await expect(editorHtml(file)).toHaveAttribute('data-ai-panel-side','right')
-   await expect(frame(file).locator(format==='xlsx'?'.sheet-body > .copilot':'.ai-dock').first()).toHaveCSS('order','1')
-   await expect(editorHtml(file)).toHaveAttribute('data-ai-font-size','custom')
-   await expect(frame(file).locator('.ai-composer').first()).toHaveCSS('zoom','1.5')
-   await expect(composer(file)).toHaveJSProperty('spellcheck',true)
-   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
-  }
-  await expect(composer(appearanceFiles.pdf)).toHaveValue('Draft before preference change')
-  const reopened=await context.newPage()
-  try{
-   await reopened.goto(origin+'/native-pdf/?fileId='+appearanceFiles.pdf.fileId,{waitUntil:'commit'})
-   await expect(reopened.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
-   await expect(reopened.locator('html')).toHaveAttribute('data-ai-font-size','custom')
-   await expect(reopened.locator('html')).toHaveAttribute('data-ai-panel-side','right')
-   await reopened.locator('.ai-rail').first().click()
-   await reopened.locator('.ai-panel-side-button').click()
-   await expect(reopened.locator('html')).toHaveAttribute('data-ai-panel-side','left')
-   assert.equal((await f.preferences.get(f.alice.token)).aiPanelSide,'left')
-   for(const file of Object.values(appearanceFiles))await expect(editorHtml(file)).toHaveAttribute('data-ai-panel-side','left')
-   await reopened.locator('.ai-panel-side-button').click()
-   await expect(reopened.locator('html')).toHaveAttribute('data-ai-panel-side','right')
-   await page.bringToFront()
-   await saveAppearance('default',true,undefined,'left')
-   await expect(reopened.locator('html')).toHaveAttribute('data-ai-panel-side','left')
-   await expect(reopened.locator('html')).not.toHaveAttribute('data-ai-font-size',/./)
-  }finally{await reopened.close()}
-  for(const file of Object.values(appearanceFiles)){
-   await expect(editorHtml(file)).toHaveAttribute('data-ai-panel-side','left')
-   await expect(editorHtml(file)).not.toHaveAttribute('data-ai-font-size',/./)
-  }
-  async function setAssistantSwitch(name,enabled){
-   await accountAction(page,'个人设置')
-   const settings=page.getByRole('dialog',{name:'个人设置',exact:true})
-   await settingsTab(settings,'通用偏好')
-   await settings.getByRole('switch',{name,exact:true}).setChecked(enabled)
-   await settings.getByRole('button',{name:'保存个人偏好',exact:true}).click()
-   await expect(settings).toContainText('个人偏好已保存')
-   await settings.getByRole('button',{name:'关闭个人设置',exact:true}).click()
-  }
-  const setStartup=enabled=>setAssistantSwitch('在新文档中恢复 AI 助手',enabled)
-  let sheetSelection=0
-  async function selectContent(format){
-   const file=appearanceFiles[format], editor=frame(file)
-   await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
-   if(format==='docx'){
-    const paragraph=editor.locator('.tiptap.doc-page p').filter({hasText:/\S/}).first()
-    await paragraph.click({position:{x:3,y:7}})
-    await page.keyboard.press('Home')
-    await page.keyboard.press('Shift+End')
-    await expect.poll(()=>paragraph.evaluate(node=>node.ownerDocument.getSelection()?.toString().trim())).toMatch(/\S/)
-   }else{
-    const target=editor.locator(format==='xlsx'?'#univer-container canvas':'.stage-rel').first()
-    await expect(target).toBeVisible()
-    const box=await target.boundingBox()
-    assert.ok(box,format+' editor selection surface')
-    if(format==='xlsx'){
-     // Drag across multiple real cells so the grid opens its selection chip.
-     await page.mouse.move(box.x+105,box.y+52)
-     await page.mouse.down()
-     await page.mouse.move(box.x+245,box.y+99+24*sheetSelection++,{steps:8})
-     await page.mouse.up()
-    }else{
-     // Clear the previous selection, then select the title on the acceptance slide.
-     await page.mouse.click(box.x+box.width*.85,box.y+box.height*.8)
-     await page.mouse.click(box.x+box.width*.12,box.y+box.height*.2)
-    }
-   }
-   return editor.locator('.ai-ask-trigger').first()
-  }
-  for(const format of ['docx','xlsx','pptx'])await expect(await selectContent(format),format+' selection Ask AI default').toBeVisible()
-  await page.getByRole('tab',{name:'首页',exact:true}).click()
-  await setAssistantSwitch('显示选区旁的「询问 AI」',false)
-  for(const format of ['docx','xlsx','pptx']){
-   const file=appearanceFiles[format]
-   await expect(editorHtml(file)).toHaveAttribute('data-web-ai-show-ask-trigger','false')
-   await expect(await selectContent(format),format+' selection Ask AI disabled').toHaveCount(0)
-  }
-  const wordFile=appearanceFiles.docx
-  await selectContent('docx')
-  await frame(wordFile).locator('.ai-panel-collapse').first().click()
-  await frame(wordFile).locator('.ai-rail').first().click()
-  await expect(composer(wordFile)).toBeVisible()
-  await page.getByRole('tab',{name:'首页',exact:true}).click()
-  await setAssistantSwitch('显示选区旁的「询问 AI」',true)
-  for(const format of ['docx','xlsx','pptx']){
-   const file=appearanceFiles[format]
-   await expect(editorHtml(file)).toHaveAttribute('data-web-ai-show-ask-trigger','true')
-   await expect(await selectContent(format),format+' selection Ask AI restored').toBeVisible()
-   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
-  }
-  await page.getByRole('tab',{name:'首页',exact:true}).click()
-  await setAssistantSwitch('显示 AI 助手',false)
-  const railFor=(format,file)=>frame(file).locator(format==='xlsx'?'.expand-copilot':'.ai-rail').first()
-  for(const [format,file] of Object.entries(appearanceFiles)){
-   await expect(editorHtml(file)).toHaveAttribute('data-web-ai-show-sidebar','false')
-   await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
-   const editor=frame(file)
-   const entry=editor.locator('[data-ribbon-body]').getByRole('button',{name:'AI 助手',exact:true})
-   await expect(entry).toBeEnabled()
-   await expect(railFor(format,file)).toBeHidden()
-   await expect(composer(file)).toBeHidden()
-   await entry.click()
-   await expect(composer(file)).toBeVisible()
-   if(format==='pdf')await expect(composer(file)).toHaveValue('Draft before preference change')
-   await entry.click()
-   await expect(composer(file)).toBeHidden()
-   await expect(railFor(format,file)).toBeHidden()
-  }
-  await page.getByRole('tab',{name:'首页',exact:true}).click()
-  await setAssistantSwitch('显示 AI 助手',true)
-  for(const [format,file] of Object.entries(appearanceFiles)){
-   await expect(editorHtml(file)).toHaveAttribute('data-web-ai-show-sidebar','true')
-   await page.evaluate(id=>{location.hash='#/file/'+id},file.fileId)
-   await expect(railFor(format,file)).toBeVisible()
-   await expect(composer(file)).toBeHidden()
-   assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
-  }
-  await page.getByRole('tab',{name:'首页',exact:true}).click()
-  await page.reload()
-  await expect(page.locator('.home')).toBeVisible()
-  await setStartup(true)
-  const fresh=await context.newPage()
-  let startupEnabled=true
-  const freshComposer=fresh.locator('.ai-composer textarea').first()
-  async function openFresh(format,bytes,name){
-   const {file}=await importFile(f,f.alice.token,bytes,name+'.'+format)
-   const response=await fresh.goto(origin+'/native-'+format+'/?fileId='+file.fileId,{waitUntil:'commit'})
-   assert.equal(response?.status(),200,format+' native editor response')
-   await expect(fresh.locator('html'),format+' native editor ready').toHaveAttribute('data-document-loading','ready',{timeout:45000})
-  }
-  try{
-   for(const [format,bytes] of fixtures){
-    await openFresh(format,bytes,'assistant-startup')
-    await expect(freshComposer).toBeVisible({timeout:15000})
-   }
-   const [word,wordBytes]=fixtures[0]
-   await openFresh(word,wordBytes,'assistant-collapse')
-   await fresh.locator('.ai-panel-collapse').first().click()
-   await openFresh(word,wordBytes,'assistant-remembered')
-   await expect(fresh.locator('.ai-rail').first()).toBeVisible({timeout:15000})
-   await fresh.locator('.ai-rail').first().click()
-   await expect(freshComposer).toBeVisible()
-   await setStartup(false)
-   startupEnabled=false
-   await expect(freshComposer).toBeVisible()
-   await openFresh(word,wordBytes,'assistant-disabled')
-   await expect(fresh.locator('.ai-rail').first()).toBeVisible({timeout:15000})
-  }finally{
-   await fresh.close()
-   await page.bringToFront()
-   if(startupEnabled)await f.preferences.update(f.alice.token,{aiOpenInNewDocs:false})
-  }
  })
  for(const format of ['docx','xlsx','pptx','pdf']){
   if(format==='pdf')await f.preferences.update(f.alice.token,{theme:'dark'})

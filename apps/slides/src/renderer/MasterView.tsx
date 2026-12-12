@@ -8,7 +8,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { RenderFill, RenderNode, RenderSlide, ShapeRenderNode } from '@genoffice/pptx-render'
 import { SlideCanvas } from './SlideCanvas'
 import { SlideThumb } from './SlideThumb'
-import { TextEditOverlay } from './TextEditOverlay'
+import { TextEditOverlay, type FlushCanvasEdit } from './TextEditOverlay'
 import { armColorInput } from './color-input'
 import { ContextMenu, type CtxItem } from './components/ContextMenu'
 import { ShapeGalleryContent } from './components/ShapeGalleryPopover'
@@ -19,15 +19,19 @@ import { textBoxInsertSpec } from './textbox-insert'
 import type { EditParagraph, MasterPartItem } from '../shared/ipc'
 import { t } from './i18n/locale'
 import { setImageSource } from './image-loader'
+import { showToast } from './components/toast-bus'
 
 interface Props {
   initialItems: MasterPartItem[]
-  onClose: () => void
+  onClose: () => Promise<void>
 }
 
 export function MasterView({ initialItems, onClose }: Props) {
   const [items, setItems] = useState(initialItems)
   const [sel, setSel] = useState(0)
+  const [switchingPart, setSwitchingPart] = useState(false)
+  const requestedPart = useRef<number | 'close' | null>(null)
+  const flushText = useRef<FlushCanvasEdit | null>(null)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [editing, setEditing] = useState<{
     sourceId: string
@@ -81,19 +85,51 @@ export function MasterView({ initialItems, onClose }: Props) {
   }, [items])
 
   const selectPart = useCallback(
-    async (i: number) => {
-      if (i === sel) return
-      const it = items[i]
-      if (!it) return
-      setEditing(null)
-      setSelectedIds([])
-      const rs = await window.slidesApi.masterOpen(it.partPath)
-      if (rs) {
-        setItems((prev) => prev.map((x, k) => (k === i ? { ...x, slide: rs } : x)))
-        setSel(i)
+    async (i: number | 'close') => {
+      if (requestedPart.current !== null) {
+        requestedPart.current = i
+        return
+      }
+      if (i !== 'close' && (i === sel || !items[i])) return
+      requestedPart.current = i
+      setSwitchingPart(true)
+      try {
+        if (await flushText.current?.() === false) {
+          showToast(t('appEditCommitPending'), 'error')
+          return
+        }
+        setEditing(null)
+        setSelectedIds([])
+        setCtxMenu(null)
+        // The native editor has one active master part. Finish each open
+        // before dispatching the most recent thumbnail selection.
+        while (requestedPart.current !== null) {
+          const target: number | 'close' = requestedPart.current
+          if (target === 'close') {
+            await onClose()
+            break
+          }
+          let updated: RenderSlide | null
+          try {
+            updated = await window.slidesApi.masterOpen(items[target]!.partPath)
+          } catch (error) {
+            if (requestedPart.current !== target) continue
+            throw error
+          }
+          if (updated) {
+            setItems(prev => prev.map((item, index) => index === target ? { ...item, slide: updated } : item))
+            setSel(target)
+          }
+          if (requestedPart.current === target) break
+        }
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : String(error), 'error')
+      } finally {
+        requestedPart.current = null
+        setSwitchingPart(false)
       }
     },
-    [sel, items],
+    [sel, items, onClose],
   )
 
   const onTransform = useCallback(
@@ -119,13 +155,16 @@ export function MasterView({ initialItems, onClose }: Props) {
   )
 
   const commitEdit = useCallback(
-    async (paragraphs: EditParagraph[]) => {
-      if (!editing) return
-      applyCurrent(
-        await window.slidesApi.masterEditText({ sourceId: editing.sourceId, paragraphs }),
-      )
-      setEditing(null)
-      setSelectedIds([editing.sourceId])
+    async (paragraphs: EditParagraph[], acceptSnapshot: () => boolean) => {
+      if (!editing) return false
+      const updated = await window.slidesApi.masterEditText({ sourceId: editing.sourceId, paragraphs })
+      if (!updated) return false
+      applyCurrent(updated)
+      if (acceptSnapshot()) {
+        setEditing(null)
+        setSelectedIds([editing.sourceId])
+      }
+      return true
     },
     [editing, applyCurrent],
   )
@@ -272,7 +311,7 @@ export function MasterView({ initialItems, onClose }: Props) {
     <div className="master-view">
       <div className="master-bar">
         <span className="master-bar-title">{t('appMasterTitle')}</span>
-        <div className="master-tools" ref={toolsRef}>
+        <div className="master-tools" ref={toolsRef} inert={switchingPart}>
           <button
             className={`master-tool ${drawKind === 'textbox' ? 'active' : ''}`}
             data-tip={t('appMasterInsertTextBox')}
@@ -303,7 +342,7 @@ export function MasterView({ initialItems, onClose }: Props) {
             )}
           </div>
         </div>
-        <button className="master-close-btn" onClick={onClose}>
+        <button className="master-close-btn" onClick={() => void selectPart('close')}>
           {t('appMasterClose')}
         </button>
       </div>
@@ -329,7 +368,7 @@ export function MasterView({ initialItems, onClose }: Props) {
             </div>
           ))}
         </div>
-        <div className="master-stage">
+        <div className="master-stage" inert={switchingPart}>
           <div
             className="stage-rel"
             style={{ position: 'relative', width: slide.widthPx, height: slide.heightPx }}
@@ -369,6 +408,7 @@ export function MasterView({ initialItems, onClose }: Props) {
                 node={editNode}
                 scale={slide.scale}
                 caretPoint={editing.caret}
+                flushRef={flushText}
                 onCommit={commitEdit}
                 onCancel={() => setEditing(null)}
               />

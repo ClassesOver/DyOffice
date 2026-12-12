@@ -39,17 +39,20 @@ for await (const chunk of process.stdin) {
   const scriptSha = await fileSha256(scriptPath)
   const deploymentId = randomUUID()
 
-  const badRunner = createCrossPlatformProcess({
-    binary: process.execPath,
-    sha256: execSha,
-    deploymentId,
-    script: { path: scriptPath, sha256: '0'.repeat(64) },
-    allowedCommands: ['gateway_package'],
-  })
-  await assert.rejects(
-    () => badRunner.run(Buffer.from('workbook-bytes'), async () => {}),
-    { code: 'UNTRUSTED_BINARY' },
-  )
+  const incorrectHash = '0'.repeat(64)
+  for (const [binaryHash, bundleHash] of [[incorrectHash, scriptSha], [execSha, incorrectHash]]) {
+    const badRunner = createCrossPlatformProcess({
+      binary: process.execPath,
+      sha256: binaryHash,
+      deploymentId,
+      script: { path: scriptPath, sha256: bundleHash },
+      allowedCommands: ['gateway_package'],
+    })
+    await assert.rejects(
+      () => badRunner.run(Buffer.from('workbook-bytes'), async () => {}),
+      { code: 'UNTRUSTED_BINARY' },
+    )
+  }
 
   const runner = createCrossPlatformProcess({
     binary: process.execPath,

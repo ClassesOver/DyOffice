@@ -144,14 +144,14 @@ test('AI create_document delegates CSV and XLSX output to the authenticated shel
  const {createSheetsBridge}=await import(pathToFileURL(outfile).href)
  const previous=globalThis.window,received=[]
  globalThis.window={parent:{
-  dyofficeCreateAiXlsx:async input=>received.push(input),
+  dyofficeCreateAiXlsx:async input=>{received.push(input);return 'Quarterly-2.xlsx'},
   dyofficeCreateAiCsv:async input=>{received.push(input);return 'Quarterly-2.csv'},
  }}
  t.after(()=>{globalThis.window=previous})
  const bridge=createSheetsBridge({},'unused',{language:'en',theme:'light'});t.after(()=>bridge.dispose())
  assert.deepEqual(bridge.supportedCreateDocumentTypes,['xlsx','csv'])
  const result=await bridge.api.createDocument({type:'xlsx',title:'Quarterly',sheetName:'Results',content:'Name,Value\nA,42'})
- assert.deepEqual(result,{ok:true})
+ assert.deepEqual(result,{ok:true,name:'Quarterly-2.xlsx'})
  assert.deepEqual(received,[{title:'Quarterly',sheetName:'Results',content:'Name,Value\nA,42'}])
  assert.deepEqual(await bridge.api.createDocument({type:'csv',title:'Quarterly',content:'Name,Value\nA,007'}),{ok:true,name:'Quarterly-2.csv'})
  assert.deepEqual(received.at(-1),{title:'Quarterly',content:'Name,Value\nA,007'})
@@ -171,14 +171,14 @@ test('AI XLSX create_document generates a real PDF before uploading it through t
  const {createSheetsBridge}=await import(pathToFileURL(outfile).href)
  const {JSDOM}=await import('jsdom'),{PDFDocument}=await import('pdf-lib')
  const previous=globalThis.window,previousParser=globalThis.DOMParser,received=[]
- globalThis.window={parent:{dyofficeCreateAiDoc:async input=>received.push(input)}}
+ globalThis.window={parent:{dyofficeCreateAiDoc:async input=>{received.push(input);return {name:"季度报告-2.pdf"}}}}
  globalThis.DOMParser=new JSDOM('').window.DOMParser
  t.after(()=>{globalThis.window=previous;if(previousParser===undefined)delete globalThis.DOMParser;else globalThis.DOMParser=previousParser})
  const font=await readFile(new URL('../../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2',import.meta.url))
  const fetchImpl=async()=>new Response(font)
  const bridge=createSheetsBridge({},'unused',{language:'en',theme:'light'},{fetchImpl});t.after(()=>bridge.dispose())
  const result=await bridge.api.createDocument({type:'pdf',title:'季度报告',content:'<h1>经营结果</h1><p>收入增长 12%。</p>'})
- assert.deepEqual(result,{ok:true})
+ assert.deepEqual(result,{ok:true,name:'季度报告-2.pdf'})
  assert.deepEqual(bridge.supportedCreateDocumentTypes,['csv','pdf'])
  assert.equal((await bridge.api.createDocument({type:'docx',title:'Unsupported report',content:'<p>Do not write</p>'})).ok,false)
  assert.equal(received.length,1)
@@ -198,9 +198,11 @@ for(const mode of ['attachment','manual']) test(`Web XLSX ${mode} merge sessions
  const inspection={entryCount:1,sheets:[{id:'sheet-1',name:'Acceptance',rowCount:2,columnCount:6,columnWidths:[],defaultRowHeight:null,defaultColumnWidth:null,freeze:null,hidden:false,tabColor:null,showGridLines:true,tables:[],comments:[],pivotRanges:[]}],styles:[],dxfStyles:[],visuals:[],definedNames:[]}
  const rangeData={cells:[{row:1,column:0,value:12.5}],rows:[],merges:[],hyperlinks:[],conditionalRules:[],autoFilter:null,autoFilterColumns:[],dataValidations:[],sheetProtection:null,rowBreaks:[],colBreaks:[],pageSetup:null,protectedRanges:[],indexedThroughRow:1,indexingComplete:true}
  const calls=[],csrfToken='a'.repeat(43)
+ let leaseEpoch=1,takeoverDuringOpen=false
  const fetchImpl=async(path,init={})=>{
   calls.push({path,init})
   if(path==='/api/v1/auth/csrf')return new Response(JSON.stringify({csrfToken}),{headers:{'content-type':'application/json'}})
+  if(takeoverDuringOpen&&path.includes('/merge-sources/open?'))leaseEpoch++
   if(path.includes('/merge-sources/open?'))return new Response(JSON.stringify({...inspection,sessionId:sourceSession,name:'source.xlsx',sha256:'a'.repeat(64),fileBytes:bytes.length,readOnly:true,needsSaveAs:false,automaticRecoveryDisabled:true}),{headers:{'content-type':'application/json'}})
   if(path.endsWith('/merge-sources/range')){
    const {range}=JSON.parse(init.body)
@@ -213,7 +215,7 @@ for(const mode of ['attachment','manual']) test(`Web XLSX ${mode} merge sessions
   if(path.endsWith('/merge-sources/close'))return new Response('{}',{headers:{'content-type':'application/json'}})
   throw new Error(`Unexpected request: ${path}`)
  }
- const host={getState:()=>({revision:{revision:'current-revision',sha256:'b'.repeat(64),size:1},name:'current.xlsx',lease:{}})}
+ const host={getState:()=>({revision:{revision:'current-revision',sha256:'b'.repeat(64),size:1},name:'current.xlsx',lease:{editorId:'editor',leaseEpoch}})}
  const file=new File([bytes],'source.xlsx')
  const attachments=createWebAttachments(async()=>({ok:true,kind:'text',text:'partial workbook text',truncated:true}))
  t.after(()=>attachments.dispose())
@@ -238,4 +240,63 @@ for(const mode of ['attachment','manual']) test(`Web XLSX ${mode} merge sessions
  assert.equal(uploads[0].init.headers['x-csrf-token'],csrfToken)
  assert.ok(calls.some(call=>call.path.endsWith('/merge-sources/range')))
  assert.ok(calls.some(call=>call.path.endsWith('/merge-sources/close')))
+ calls.length=0
+ takeoverDuringOpen=true
+ const reopen=()=>mode==='manual'?bridge.api.selectWorkbooksForMerge():bridge.api.openWorkbooksForMerge([attachmentPath])
+ await assert.rejects(reopen,{code:'CONFLICT'})
+ const closes=calls.filter(call=>call.path.endsWith('/merge-sources/close'))
+ assert.equal(closes.length,1)
+ assert.equal(JSON.parse(closes[0].init.body).sessionId,sourceSession)
+})
+
+test('manual merge identifies the rejected source and validates the batch before opening files',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'dyoffice-merge-errors-'))
+ t.after(()=>rm(dir,{recursive:true,force:true}))
+ const outfile=join(dir,'bridge.mjs')
+ await build({entryPoints:[fileURLToPath(new URL('../../src/editors/sheets-bridge.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',outfile,logLevel:'silent'})
+ const {createSheetsBridge}=await import(pathToFileURL(outfile).href)
+ const host={getState:()=>({revision:{revision:'current'},lease:{}})}
+ const good=new File(['a,b'],'good.csv')
+ let files=[],uploads=0
+ const fetchImpl=async path=>{
+  if(path==='/api/v1/auth/csrf')return Response.json({csrfToken:'a'.repeat(43)})
+  assert.ok(path.includes('/merge-sources/open?'))
+  uploads++
+  return new Response(null,{status:413})
+ }
+ const bridge=createSheetsBridge(host,'current-file',{language:'zh'},{fetchImpl,pickMergeFiles:async()=>files})
+ t.after(()=>bridge.dispose())
+ for(const [file,message] of [[new File([],'空表.xlsx'),'“空表.xlsx”是空文件。'],[new File(['abc'],'附件.pdf'),'合并不支持“附件.pdf”的文件类型。']]){
+  files=[good,file]
+  await assert.rejects(()=>bridge.api.selectWorkbooksForMerge(),{message})
+ }
+ assert.equal(uploads,0)
+ files=[good]
+ await assert.rejects(()=>bridge.api.selectWorkbooksForMerge(),{code:'PAYLOAD_TOO_LARGE',message:'“good.csv”超过了合并大小限制。'})
+ assert.equal(uploads,1)
+})
+
+test('assistant merge keeps the original revision and editor lease while resolving attachments',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'dyoffice-merge-takeover-'))
+ t.after(()=>rm(dir,{recursive:true,force:true}))
+ const outfile=join(dir,'bridge.mjs')
+ await build({entryPoints:[fileURLToPath(new URL('../../src/editors/sheets-bridge.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',outfile,logLevel:'silent'})
+ const {createSheetsBridge}=await import(pathToFileURL(outfile).href)
+ const original={revision:{revision:'r1'},lease:{editorId:'first',leaseEpoch:1}}
+ for(const changed of [
+  {...original,revision:{revision:'r2'}},
+  {...original,lease:{editorId:'second',leaseEpoch:1}},
+  {...original,lease:{editorId:'first',leaseEpoch:2}},
+  {...original,lease:null},
+ ]){
+  let state=original,requests=0
+  const bridge=createSheetsBridge({getState:()=>state},'current-file',{language:'en'},{
+   getAttachmentFile:async()=>{state=changed;return new File(['a,b'],'source.csv')},
+   fetchImpl:async()=>{requests++;return new Response(null,{status:503})},
+  })
+  try{
+   await assert.rejects(()=>bridge.api.openWorkbooksForMerge(['web-attachment:source']),{code:'CONFLICT'})
+   assert.equal(requests,0)
+  }finally{bridge.dispose()}
+ }
 })

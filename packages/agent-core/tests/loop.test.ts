@@ -1170,7 +1170,7 @@ describe('AgentLoop', () => {
     expect(placeholder.text).not.toBe('') // providers reject empty assistant content blocks
   })
 
-  it('after tools mutate, an empty final model turn still stores non-empty history for follow-ups', async () => {
+  it.each(['', '  \n'])('after tools mutate, a blank final model turn still stores non-empty history for follow-ups', async blank => {
     // Regression for genoffice#12 / #22: first AI prompt mutates via tools with no
     // prose, second prompt must not inherit an empty assistant content block.
     const transport = scriptedTransport([
@@ -1178,7 +1178,7 @@ describe('AgentLoop', () => {
         cb.onToolCall({ id: 't1', name: 'do_thing', input: { a: 1 } })
         cb.onDone()
       },
-      (cb) => cb.onDone(), // model returns no text after tools
+      (cb) => { cb.onDelta(blank); cb.onDone() }, // no visible prose after tools
       (cb) => {
         cb.onDelta('second prompt ok')
         cb.onDone()
@@ -1197,7 +1197,7 @@ describe('AgentLoop', () => {
     // onDone reports the raw (empty) turn text so app UIs keep their own
     // localized fallbacks; only the history entry gets the placeholder.
     expect(onDone).toHaveBeenCalledWith({
-      text: '',
+      text: blank,
       cancelled: false,
       turnLimit: false,
     })

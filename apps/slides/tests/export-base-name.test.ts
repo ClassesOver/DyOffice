@@ -36,6 +36,14 @@ describe('baseName', () => {
 })
 
 describe('exportBaseName', () => {
+  it('reads the workspace title again after a tab rename', () => {
+    let name = 'First draft.pptx'
+    const ctx = { ...ctxWithPath('/workspace/import.pptx'), getDocumentName: () => name }
+    expect(exportBaseName(ctx)).toBe('First draft')
+    name = 'Board review.PPTX'
+    expect(exportBaseName(ctx)).toBe('Board review')
+  })
+
   it('strips the .pptx extension from a Windows session path', () => {
     // op.baseName reaches main as join(dir, `${baseName}-01.png`)
     expect(exportBaseName(ctxWithPath('C:\\Users\\me\\deck.pptx'))).toBe('deck')

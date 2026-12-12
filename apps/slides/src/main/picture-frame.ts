@@ -4,6 +4,9 @@ import type { Size } from './video-size'
 /** PowerPoint for Mac lays untagged bitmaps out at 2 px per point; Windows at 96 dpi. */
 export const DEFAULT_PICTURE_DPI = typeof process !== 'undefined' && process.platform === 'darwin' ? 144 : 96
 
+/** Minimum short side at the insertion viewport when pasting or dropping an external picture. */
+export const MIN_PASTED_PICTURE_PX = 24
+
 const EMU_PER_PT = 12700
 /** Measured cap: every oversize landscape picture came in exactly 8.5 in wide. */
 const OVERSIZE_FIT_WIDTH_EMU = 612 * EMU_PER_PT

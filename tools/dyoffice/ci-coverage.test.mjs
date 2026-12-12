@@ -53,6 +53,10 @@ test('native Sheets gate builds original renderer and Rust and runs real edit-sa
  const job=workflow.split('\n  native-sheets:')[1]
  assert.ok(job,'native Sheets job required')
  for(const command of ['npm ci --ignore-scripts --include=dev','npm run build:web:native -- --with-probe','npm run build:sheets --workspace=@dyoffice/web','npx tsc -p apps/web/tsconfig.sheets.json','sudo --preserve-env=PATH,DYOFFICE_TEST_HOST_MANIFEST,DYOFFICE_TEST_DATABASE_URL,PLAYWRIGHT_BROWSERS_PATH npm run test:native-sheets --workspace=@dyoffice/web','npx vitest run --root packages/xlsx-gateway --maxWorkers=1','npx vitest run --root apps/sheets --maxWorkers=1 tests/defined-name-recalculation.test.ts']) assert.ok(job.includes('run: '+command),command)
+ const rendererRuns = job.split('\n').filter(line => line.includes('run: npx vitest run --root apps/sheets')).join(' ')
+ for (const suite of ['page-break-preview', 'print-paginate', 'print-scale', 'print-settings']) {
+   assert.ok(rendererRuns.includes('tests/' + suite + '.test.ts'), 'missing Excel printing regression: ' + suite)
+ }
  assert.match(job,/node-version: '22\.23\.5'/)
  assert.match(job,/playwright install chromium --with-deps/)
  assert.match(job,/PLAYWRIGHT_BROWSERS_PATH:.*github.workspace/)

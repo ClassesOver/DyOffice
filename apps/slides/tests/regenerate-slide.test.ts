@@ -64,6 +64,39 @@ describe('regenerate_slide', () => {
     expect(regenerateSlide).not.toHaveBeenCalled()
   })
 
+  it('uses the reopened presentation style for the page design', async () => {
+    const generatePageLocal = genOk()
+    const styleSkill = 'Navy headings on cream'
+    const skill = createSlidesSkill(
+      mkAccess([page], {
+        readSidecar: async () => ({ topic: 'Planning', styleSkill }),
+        regenerateSlide: async () => ({ ok: true }),
+        generatePageLocal,
+      }),
+    )
+    const result = await skill.executeTool!(
+      call('regenerate_slide', { slideIndex: 0, brief: 'Update the plan' }),
+    )
+    expect(result.mutated).toBe(true)
+    expect(generatePageLocal).toHaveBeenCalledWith(expect.objectContaining({ style: styleSkill }))
+  })
+
+  it('still redoes the page when the optional presentation style cannot be read', async () => {
+    const generatePageLocal = genOk()
+    const skill = createSlidesSkill(
+      mkAccess([page], {
+        readSidecar: vi.fn().mockRejectedValue(new Error('Style unavailable')),
+        regenerateSlide: async () => ({ ok: true }),
+        generatePageLocal,
+      }),
+    )
+    const result = await skill.executeTool!(
+      call('regenerate_slide', { slideIndex: 0, brief: 'Update the plan' }),
+    )
+    expect(result.mutated).toBe(true)
+    expect(generatePageLocal).toHaveBeenCalledWith(expect.objectContaining({ style: '' }))
+  })
+
   it('empty brief → errors', async () => {
     const skill = createSlidesSkill(
       mkAccess([page], {

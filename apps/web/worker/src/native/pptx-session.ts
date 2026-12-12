@@ -1,20 +1,24 @@
+import {AUTO_NUMBER_SCHEMES} from '../../../../../packages/ppt2pptx/src/text-style'
+import {webpDimensions} from '../../../shared/webp-dimensions'
+import {MAX_PPTX_IMAGE_BASE64, MAX_PPTX_IMAGE_BYTES, pictureBulletBase64Length, MAX_RENDER_SLIDES, PPTX_OPERATION_BYTES, withinPptxBatchLimit} from '../../../shared/pptx-operation-batch.ts'
 import {isSelfContainedGlb} from '../../../../slides/src/shared/model3d-glb'
 import {decodeInkPayload,encodeInkPayload,INK_NAME_PREFIX,MAX_INK_PAYLOAD_BYTES} from '../../../../slides/src/shared/ink-payload'
 import {WEB_NOTES_TEXT_LIMIT} from '../../../../slides/src/shared/notes-draft'
 import {safeExternalUrl} from '../../../../../packages/electron-utils/src/safe-external-url'
 import {sniffImageMime} from '../../../../slides/src/main/media-mime.ts'
+import {writeEditedTextAutofit} from '../../../../slides/src/main/text-autofit'
 import {pictureFrame} from '../../../../slides/src/main/picture-frame.ts'
 import {tiffToPng} from '../../../../slides/src/main/tiff-decode.ts'
 import type {CustomShowInfo} from '@genoffice/pptx-engine'
 import type {AnimationItem,RunLink,SlidePresentationInfo} from './pptx-session-host'
-import {getCustomShows,getRunLinks,getSlideTransition,getSlideAdvanceTime,getSlideShapeKeys,getSections,narrationSpids,readHeaderFooter,MAX_INSERT_TABLE_DIM,NAMED_ACTIONS} from '@genoffice/pptx-engine'
+import {getCustomShows,getRunLinks,getSlideTransition,getSlideAdvanceTime,getSlideShowSettings,getSlideShapeKeys,getSections,narrationSpids,readHeaderFooter,MAX_INSERT_TABLE_DIM,NAMED_ACTIONS} from '@genoffice/pptx-engine'
 import type {LinkTarget as LinkTargetOp} from '@genoffice/pptx-engine'
-import { openPptx, savePptx, getChartElementData, getSlideLinks, getSlideAnimations, elementSpid, parseTheme, getSlideNotes, getSlideComments, materializeSlide, listSlideLayouts, builtinLayoutInfos, shouldOfferBuiltinLayouts, type OpenedPptx, type SectionInfo, type Slide, type SlideSize, type SlideComment } from '@genoffice/pptx-engine'
+import { openPptx, savePptx, getChartElementData, getSlideLinks, getSlideAnimations, elementSpid, parseTheme, getSlideNotes, getSlideComments, materializeSlide, listSlideLayouts, builtinLayoutInfos, builtinLayoutKey, shouldOfferBuiltinLayouts, type OpenedPptx, type SectionInfo, type Slide, type TextElement, type SlideSize, type SlideComment } from '@genoffice/pptx-engine'
 import { matchesElementRef } from '@genoffice/pptx-engine/identity'
 import { runTxn, elementDurableId, slideDurableId, type Op, type OpRecord } from '@genoffice/pptx-ops'
 import { markChartEditable } from '@genoffice/pptx-engine'
 import { listMasterParts, parseMasterPart, type MasterPartInfo } from '@genoffice/pptx-engine'
-import { buildRenderSlide, imageDpiFromBytes, imageSizeFromBytes, type RenderSlide } from '@genoffice/pptx-render'
+import { buildRenderSlide, makeViewport, imageDpiFromBytes, imageSizeFromBytes, type RenderSlide } from '@genoffice/pptx-render'
 import { coverCropFractions } from '@genoffice/pipelines/slides'
 import { buildPagePptx, parsePageSpec } from '@genoffice/pipelines/slides'
 import { extractMergeSlideSource, type MergeSlideSource } from '@genoffice/pptx-engine'
@@ -23,10 +27,10 @@ import { PNG } from 'pngjs'
 import { JpegImage } from 'pdfjs-dist/image_decoders/pdf.image_decoders.mjs'
 import { randomUUID } from 'node:crypto'
 import { inflateSync } from 'node:zlib'
-import { MAX_SLIDES_CLIPBOARD_BYTES, type PptxChildSession, type SlidesPasteView, type SlidesCopyCommand, type SlidesPasteCommand, type SlidesImageCommand, type SlidesModel3dCommand, type SlidesImagePayload, type SlidesApplyView } from './pptx-session-host.ts'
+import { MAX_SLIDES_CLIPBOARD_BYTES, type PptxChildSession, type SlidesPasteView, type SlidesCopyCommand, type SlidesPasteCommand, type SlidesImageCommand, type SlidesModel3dCommand, type SlidesImagePayload, type SlidesApplyView, type SlidesApplyOptions } from './pptx-session-host.ts'
 import { copySlide, copyElementData, hasSlideNumberField, planSlidePastes, type SlideBundle } from '@genoffice/pptx-engine'
 import {embeddedMediaData, mediaInsertOp, recordingOps} from './pptx-media'
-import {readEmbeddedTypefaces} from './pptx-fonts'
+import {readPresentationFonts} from './pptx-fonts'
 import {verifyPptxModificationPassword} from './pptx-modify-password'
 
 /** In-process reuse seam, NOT an authenticated service, durable revision ledger or sandbox.
@@ -43,7 +47,7 @@ export interface SlidesCreatedEntry { slide: number; index: number; id: string }
 export interface SlidesApplyResult {
   generation: number; stateGeneration: number; canUndo: boolean; canRedo: boolean
   records: OpRecord[]; slideIds: string[]; paths: string[]; sections: SectionInfo[]; created: SlidesCreatedEntry[]
-  transaction: { applied: boolean; dryRun?: boolean; plan?: string[]; failures?: Array<{ index: number; error: string }>; records?: Array<{op:{op:string};slideId?:string;created?:string[]}> }
+  transaction: SlidesApplyView['transaction']
 }
 export interface SlidesStepResult { generation: number; stateGeneration: number; canUndo: boolean; canRedo: boolean; slides: RenderSlide[]; sections: SectionInfo[] }
 export interface SlidesOutline { count: number; size: SlideSize; slideIds: string[]; paths: string[]; sections: SectionInfo[]; defaultFont?: string; writeProtected?: true }
@@ -64,7 +68,7 @@ export interface PptxSelection {
 export interface PptxSession extends Pick<PptxChildSession, 'copyClipboard'|'mediaData'|'applyRecording'|'insertMedia'|'model3dData'|'editModel3d'|'fontFaces'|'fontData'|'unlockEditing'> {
   pasteClipboard(expectedGeneration:number,input:SlidesPasteCommand,signal?:AbortSignal):Promise<SlidesPasteView<RenderSlide>|null>
   selection(expectedGeneration: number, slide: number, elementId?: string, signal?: AbortSignal): Promise<PptxSelection>
-  apply(expectedGeneration: number, ops: unknown, signal?: AbortSignal, options?: { isolation?: 'atomic' | 'per_op'; dryRun?: boolean }): Promise<SlidesApplyResult>
+  apply(expectedGeneration: number, ops: unknown, signal?: AbortSignal, options?: SlidesApplyOptions): Promise<SlidesApplyResult>
   editChart(expectedGeneration:number,slide:number,sourceId:string,patch:Record<string,unknown>,signal?:AbortSignal):Promise<{generation:number;stateGeneration:number;canUndo:boolean;canRedo:boolean;slide:RenderSlide;sourceId:string}>
   generatePage(expectedGeneration:number,specJson:string,images:Array<{url:string;bytes:Uint8Array;ext:string}>,signal?:AbortSignal):Promise<{marker:string;imageFailures:string[];imageWarnings:string[]}>
   landGeneratedPages(expectedGeneration:number,markers:string[],mode:'replace'|'append'|'replace_at'|'insert_at',atIndex?:number,signal?:AbortSignal):Promise<SlidesApplyResult>
@@ -86,6 +90,7 @@ export interface PptxSession extends Pick<PptxChildSession, 'copyClipboard'|'med
   masterParts(expectedGeneration: number, fitWidthPx?: number, signal?: AbortSignal): Promise<SlidesMasterView[]>
   applyMaster(expectedGeneration: number, partPath: string, operation: unknown, fitWidthPx?: number, signal?: AbortSignal): Promise<SlidesMasterEditResult>
   customShows(expectedGeneration: number, signal?: AbortSignal): Promise<CustomShowInfo[]>
+  renderUpdate(expectedGeneration: number, indexes: number[], signal?: AbortSignal): Promise<{order:string[]; slides:RenderSlide[]}>
   renderAll(expectedGeneration: number, fitWidthPx?: number, signal?: AbortSignal): Promise<RenderSlide[]>
   outline(expectedGeneration: number, signal?: AbortSignal): Promise<SlidesOutline>
   exportBytes(expectedGeneration: number, signal?: AbortSignal): Promise<{generation:number;bytes:Uint8Array}>
@@ -94,8 +99,8 @@ export interface PptxSession extends Pick<PptxChildSession, 'copyClipboard'|'med
 }
 const DECK_LINK_PROTOCOLS=['http:','https:','mailto:'] as const
 const MAX_INPUT = 32 * 1024 * 1024
-const MAX_PAYLOAD = 256 * 1024
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const MAX_PAYLOAD = PPTX_OPERATION_BYTES
+const MAX_IMAGE_BYTES = MAX_PPTX_IMAGE_BYTES
 const MAX_IMAGE_DATA_URL = 'data:image/jpeg;base64,'.length + Math.ceil(MAX_IMAGE_BYTES / 3) * 4
 const MAX_ANALYSIS_PICTURE_PIXELS = 8 * 1024 * 1024
 const MAX_TIFF_PIXELS = 16 * 1024 * 1024
@@ -104,7 +109,6 @@ const ZIP_LIMITS = {maxParts:1500, maxPartBytes:8*1024*1024, maxTotalBytes:64*10
 // Undo history is whole-deck snapshots (slides deep, archive entries shallow): bound both the
 // count and the estimated retained bytes so a hostile deck cannot grow the session without limit.
 const MAX_HISTORY = 8, MAX_HISTORY_BYTES = 16 * 1024 * 1024
-const MAX_RENDER_SLIDES = 200
 const MAX_GENERATED_BYTES=64*1024*1024,MAX_GENERATED_PAGES=200,GENERATED_PAGE_TTL_MS=30*60_000
 const MIN_FIT_WIDTH_PX = 320, MAX_FIT_WIDTH_PX = 4096, DEFAULT_FIT_WIDTH_PX = 960
 const EMU_MAX = 2147483647, ROT_DEG_MAX = 35791
@@ -256,7 +260,7 @@ const OP_FIELDS: Record<string, readonly string[]> = {
   addElement: ['op','target','offset','kind','paragraphs','fill','stroke','bodyPr','adjustments'],
   addPicture: ['op','target','offset','bytes','ext','descr'],
   deleteElement: ['op','target'],
-  setTransform: ['op','target','box','absBox','rotDeg','group','resizeTableGrid'],
+  setTransform: ['op','target','box','absBox','groupLocalBox','rotDeg','group','resizeTableGrid'],
   reorderElement: ['op','target','dir'],
   groupElements: ['op','target','els'],
   ungroupElement: ['op','target'],
@@ -318,8 +322,9 @@ const OP_FIELDS: Record<string, readonly string[]> = {
   deleteComment: ['op','target','authorId','idx'],
 }
 const ADDING_SLIDES = new Set(['addBlankSlide','addSlideWithLayout','duplicateSlide','insertSlidePptx'])
-const PARAGRAPH_KEYS = ['runs','align','level','srcPara','bullet','bulletChar','lineSpacingPct','spaceBeforePt','spaceAfterPt','rtl']
+const PARAGRAPH_KEYS = ['runs','align','level','srcPara','bullet','bulletChar','bulletFont','bulletImage','numType','startAt','lineSpacingPct','spaceBeforePt','spaceAfterPt','rtl']
 const RUN_KEYS = ['text','bold','italic','underline','strike','fontSize','fontFamily','color','baseline','srcRun','link','redact']
+const INSERT_RUN_KEYS = [...RUN_KEYS, 'field', 'outline']
 function aborted(signal?: AbortSignal) { if (signal?.aborted) throw new Error('ABORTED') }
 function record(value: unknown): value is Record<string,unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -365,11 +370,21 @@ function angle(value: unknown, field: string) {
 function checkFillPatch(value: unknown) {
   if (typeof value === 'string') { if (value !== 'none' && !isHexColor(value)) throw new Error('INVALID_FILL'); return }
   if (!record(value)) throw new Error('INVALID_FILL')
-  keys(value, ['stops','angle','radial','path'])
+  keys(value, ['stops','angle','radial','path','fillTo'])
   gradientStops(value.stops, 'INVALID_FILL')
   if (value.angle !== undefined) angle(value.angle, 'INVALID_FILL')
   if (value.radial !== undefined && typeof value.radial !== 'boolean') throw new Error('INVALID_FILL')
   if (value.path !== undefined && !['circle','rect','shape'].some(path=>path===value.path)) throw new Error('INVALID_FILL')
+  if (value.fillTo !== undefined) {
+    const rect = value.fillTo
+    if (!record(rect)) throw new Error('INVALID_FILL')
+    const edges = ['l','t','r','b']
+    keys(rect, edges)
+    for (const edge of edges) {
+      const inset = rect[edge]
+      if (typeof inset !== 'number' || !Number.isFinite(inset) || inset < 0 || inset > 1) throw new Error('INVALID_FILL')
+    }
+  }
 }
 function checkStrokePatch(value: unknown, allowGradient: boolean) {
   if (value === null) { if (allowGradient) return; throw new Error('INVALID_STROKE') }
@@ -402,7 +417,25 @@ function checkRunLink(value: unknown) {
   }
   throw new Error('INVALID_RUN')
 }
-function checkParagraphs(value: unknown) {
+function checkPictureBullet(format: Record<string, unknown>) {
+  if (format.bullet !== 'blip' && format.bulletImage === undefined) return
+  const image = format.bulletImage
+  if (format.bullet !== 'blip' || !record(image) || typeof image.base64 !== 'string' ||
+      typeof image.ext !== 'string' || !image.base64.length || image.base64.length > MAX_PPTX_IMAGE_BASE64) throw Error('INVALID_MEDIA')
+  keys(image, ['base64', 'ext'])
+  const ext = image.ext.toLowerCase()
+  const bytes = Buffer.from(image.base64, 'base64')
+  if (bytes.length > MAX_IMAGE_BYTES || bytes.toString('base64') !== image.base64 ||
+      !['png','jpg','jpeg','gif','webp','bmp','tif','tiff'].includes(ext)) throw Error('INVALID_MEDIA')
+  if (ext === 'webp') {
+    let size: ReturnType<typeof webpDimensions>
+    try { size = webpDimensions(bytes) } catch { throw Error('INVALID_MEDIA') }
+    if (size.width > 100_000 || size.height > 100_000 || size.width * size.height > 100_000_000) throw Error('INVALID_MEDIA')
+  } else {
+    imageContent({bytes, ext})
+  }
+}
+function checkParagraphs(value: unknown, operation: 'setText' | 'setTableCell' | 'addElement') {
   if (!Array.isArray(value) || value.length > 1000) throw new Error('INVALID_PARAGRAPHS')
   for (const paragraph of value) {
     if (!record(paragraph)) throw new Error('INVALID_PARAGRAPHS')
@@ -410,8 +443,13 @@ function checkParagraphs(value: unknown) {
     if (paragraph.align !== undefined && !['left','center','right','justify'].includes(paragraph.align as string)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.level !== undefined && (!Number.isSafeInteger(paragraph.level) || (paragraph.level as number) < 0 || (paragraph.level as number) > 8)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.srcPara !== undefined && (!Number.isSafeInteger(paragraph.srcPara) || (paragraph.srcPara as number) < 0)) throw new Error('INVALID_PARAGRAPHS')
-    if (paragraph.bullet !== undefined && !['char','number','none'].some(kind=>kind===paragraph.bullet)) throw new Error('INVALID_PARAGRAPHS')
+    if (operation === 'setText') checkPictureBullet(paragraph)
+    else if (paragraph.bulletImage !== undefined || paragraph.bullet === 'blip') throw Error('INVALID_PARAGRAPHS')
+    if (paragraph.bullet !== undefined && !['char','number','none','blip'].some(kind=>kind===paragraph.bullet)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.bulletChar !== undefined && (typeof paragraph.bulletChar !== 'string' || Array.from(paragraph.bulletChar).length !== 1)) throw new Error('INVALID_PARAGRAPHS')
+    if (paragraph.bulletFont !== undefined && (typeof paragraph.bulletFont !== 'string' || !paragraph.bulletFont || paragraph.bulletFont.length > 256)) throw new Error('INVALID_PARAGRAPHS')
+    if (paragraph.numType !== undefined && !(AUTO_NUMBER_SCHEMES as readonly unknown[]).includes(paragraph.numType)) throw new Error('INVALID_PARAGRAPHS')
+    if (paragraph.startAt !== undefined && (typeof paragraph.startAt !== 'number' || !Number.isInteger(paragraph.startAt) || paragraph.startAt < 1 || paragraph.startAt > 32767)) throw new Error('INVALID_PARAGRAPHS')
     if (paragraph.rtl !== undefined && typeof paragraph.rtl !== 'boolean') throw new Error('INVALID_PARAGRAPHS')
     for (const [field,max] of Object.entries({lineSpacingPct:13200,spaceBeforePt:1584,spaceAfterPt:1584})) {
       const amount=paragraph[field]
@@ -420,7 +458,16 @@ function checkParagraphs(value: unknown) {
     if (!Array.isArray(paragraph.runs) || paragraph.runs.length > 1000) throw new Error('INVALID_PARAGRAPHS')
     for (const run of paragraph.runs) {
       if (!record(run) || typeof run.text !== 'string') throw new Error('INVALID_RUN')
-      keys(run, RUN_KEYS)
+      keys(run, operation === 'addElement' ? INSERT_RUN_KEYS : RUN_KEYS)
+      if (run.field !== undefined && (typeof run.field !== 'string' || !run.field.trim() ||
+          run.field.length > 256 || /[\u0000-\u001f]/u.test(run.field))) throw new Error('INVALID_RUN')
+      if (run.outline !== undefined) {
+        const outline = run.outline
+        if (!record(outline)) throw new Error('INVALID_RUN')
+        keys(outline, ['color','widthEmu'])
+        if (!isHexColor(outline.color) || typeof outline.widthEmu !== 'number' ||
+            !Number.isSafeInteger(outline.widthEmu) || outline.widthEmu < 0 || outline.widthEmu > 20116800) throw new Error('INVALID_RUN')
+      }
       for (const flag of ['bold','italic','underline','strike']) if (run[flag] !== undefined && typeof run[flag] !== 'boolean') throw new Error('INVALID_RUN')
       if (run.fontSize !== undefined && (typeof run.fontSize !== 'number' || !Number.isFinite(run.fontSize) || (run.fontSize as number) <= 0 || (run.fontSize as number) > 4000)) throw new Error('INVALID_RUN')
       if (run.fontFamily !== undefined && (typeof run.fontFamily !== 'string' || (run.fontFamily as string).length > 256)) throw new Error('INVALID_RUN')
@@ -456,21 +503,24 @@ function checkTableGrid(value: Record<string,unknown>) {
   }
 }
 function checkLayoutRef(value: unknown) {
+  if (builtinLayoutKey(value)) return
   if (Number.isSafeInteger(value) && (value as number) >= 0) return
   if (typeof value === 'string' && value.length > 0 && value.length <= 512 && /^[\w./ -]+$/.test(value)) return
   throw new Error('INVALID_LAYOUT')
 }
 /** Copy the batch and validate its fields before scheduling a mutation. One inline
  * PNG or JPEG can share the transaction with its provenance text box. */
-function captureOps(input: unknown, allowAnalysisPicture=false): Op[] {
-  if (!Array.isArray(input) || input.length === 0 || input.length > 200 ||
-    (input.length>100&&!input.every(value=>record(value)&&(value.op==='setTransition'||value.op==='setAdvanceTime')))) {
-    throw new Error('OPS_LIMIT')
-  }
+function captureOps(input: unknown, isolation?: 'atomic' | 'per_op'): Op[] {
+  if (!Array.isArray(input) || input.length === 0) throw new Error('OPS_LIMIT')
+  const allowAnalysisPicture = isolation === 'atomic'
   let json: string
   try { json=JSON.stringify(input) } catch { throw new Error('INVALID_OPS') }
   const payloadBytes = Buffer.byteLength(json)
   if (payloadBytes > MAX_PAYLOAD + MAX_IMAGE_DATA_URL) throw new Error('PAYLOAD_LIMIT')
+  const bulletBytes = input.reduce<number>((total, op) => total + pictureBulletBase64Length(op), 0)
+  if (bulletBytes > MAX_PPTX_IMAGE_BASE64) throw Error('PAYLOAD_LIMIT')
+  if (input.length > 2 && payloadBytes - bulletBytes > MAX_PAYLOAD) throw new Error('PAYLOAD_LIMIT')
+  if (!withinPptxBatchLimit(input,isolation)) throw new Error('OPS_LIMIT')
   const captured: unknown[]=JSON.parse(json)
   let pictureBytes = 0
   for (const value of captured) {
@@ -495,7 +545,7 @@ function captureOps(input: unknown, allowAnalysisPicture=false): Op[] {
         break
       case 'setText':
       case 'setTableCell':
-        checkParagraphs(value.paragraphs)
+        checkParagraphs(value.paragraphs, value.op)
         break
       case 'addTable':
         checkTableGrid(value)
@@ -533,16 +583,16 @@ function captureOps(input: unknown, allowAnalysisPicture=false): Op[] {
       case 'addElement':
         geometry(value.offset, 'INVALID_GEOMETRY')
         if (typeof value.kind !== 'string' || !/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(value.kind)) throw new Error('INVALID_KIND')
-        if (value.paragraphs !== undefined) checkParagraphs(value.paragraphs)
+        if (value.paragraphs !== undefined) checkParagraphs(value.paragraphs, value.op)
         if (value.fill !== undefined && !isHexColor(value.fill)) throw new Error('INVALID_FILL')
         if (value.stroke !== undefined) checkStrokePatch(value.stroke, false)
         if (value.adjustments !== undefined && (!record(value.adjustments) || Object.entries(value.adjustments).some(([name, amount]) => !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) || !emu(amount)))) throw new Error('INVALID_GEOMETRY')
         break
       case 'setTransform':
         if(value.resizeTableGrid!==undefined&&typeof value.resizeTableGrid!=='boolean')throw new Error('INVALID_GEOMETRY')
-        if (value.absBox !== undefined) {
-          if (!value.group || value.box !== undefined) throw new Error('UNSUPPORTED_FIELD')
-          geometry(value.absBox, 'INVALID_GEOMETRY')
+        if (value.absBox !== undefined || value.groupLocalBox !== undefined) {
+          if (!value.group || value.box !== undefined || (value.absBox !== undefined && value.groupLocalBox !== undefined)) throw new Error('UNSUPPORTED_FIELD')
+          geometry(value.absBox ?? value.groupLocalBox, 'INVALID_GEOMETRY')
         } else geometry(value.box, 'INVALID_GEOMETRY')
         if (value.rotDeg !== undefined && (typeof value.rotDeg !== 'number' || !Number.isFinite(value.rotDeg) || Math.abs(value.rotDeg as number) > ROT_DEG_MAX)) throw new Error('INVALID_ROTATION')
         break
@@ -576,6 +626,7 @@ function captureOps(input: unknown, allowAnalysisPicture=false): Op[] {
       case 'setParagraphFormat': {
         const format = value.format
         if (!record(format)) throw new Error('INVALID_FORMAT')
+        checkPictureBullet(format)
         for (const [field, v] of Object.entries(format)) {
           if (['lineSpacingPct','spaceBeforePt','spaceAfterPt','bulletSizePct','bulletHangEmu','startAt'].includes(field)) {
             if (typeof v !== 'number' || !Number.isFinite(v) || (v as number) < -EMU_MAX || (v as number) > EMU_MAX) throw new Error('INVALID_FORMAT')
@@ -594,7 +645,7 @@ function captureOps(input: unknown, allowAnalysisPicture=false): Op[] {
         break
     }
   }
-  if (payloadBytes - pictureBytes > MAX_PAYLOAD) throw new Error('PAYLOAD_LIMIT')
+  if (payloadBytes - pictureBytes - bulletBytes > MAX_PAYLOAD) throw new Error('PAYLOAD_LIMIT')
   return captured as Op[]
 }
 function fitWidth(fitWidthPx?: number): number {
@@ -782,18 +833,13 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
       return undefined
     }
     for (const rec of records) {
-      const name=typeof rec.op === 'string' ? rec.op : String((rec.op as {op?: unknown}|undefined)?.op ?? '')
       for (const id of rec.created ?? []) {
-        const located=elementAt(id)
-        if (located) { created.push(located); continue }
-        const slideIndex=state.deck.slides.findIndex(slide => slideDurableId(slide)===id)
-        if (slideIndex>=0) created.push({slide:slideIndex,index:slideIndex,id})
-      }
-      if (!rec.created?.length && ADDING_SLIDES.has(name)) {
-        const after=rec.after as {index?: unknown}|undefined
-        if (typeof after?.index === 'number' && state.deck.slides[after.index]) {
-          const id=slideDurableId(state.deck.slides[after.index]!)
-          created.push({slide:after.index,index:after.index,id})
+        if (ADDING_SLIDES.has(rec.op.op)) {
+          const index=state.deck.slides.findIndex(slide=>slideDurableId(slide)===id)
+          if (index>=0) created.push({slide:index,index,id})
+        } else {
+          const located=elementAt(id)
+          if (located) created.push(located)
         }
       }
     }
@@ -818,22 +864,67 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
       return `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`
     }
   }
-  let fontCache: { presentation: Uint8Array | null; relationships: Uint8Array | null; fonts: ReturnType<typeof readEmbeddedTypefaces> } | undefined
-  function embeddedFonts(state: OpenedPptx) {
+  let fontCache: { presentation: Uint8Array | null; relationships: Uint8Array | null; fonts: ReturnType<typeof readPresentationFonts> } | undefined
+  function presentationFonts(state: OpenedPptx) {
     const presentation = state.archive.readBytes('ppt/presentation.xml')
     const relationships = state.archive.readBytes('ppt/_rels/presentation.xml.rels')
     if (!fontCache || fontCache.presentation !== presentation || fontCache.relationships !== relationships) {
-      fontCache = { presentation, relationships, fonts: readEmbeddedTypefaces(state) }
+      fontCache = { presentation, relationships, fonts: readPresentationFonts(state) }
     }
     return fontCache.fonts
   }
-  function renderSlides(state: OpenedPptx, width: number): RenderSlide[] {
+  function refitEditedText(state: OpenedPptx, records: OpRecord[]) {
+    const targets = new Map<string, Set<string>>()
+    for (const {op, after, slideId} of records) {
+      if (!slideId || !op.target?.el || op.group) continue
+      if (op.op !== 'setText' && op.op !== 'setFont' && op.op !== 'setParagraphFormat' && op.op !== 'setTextBodyProps') continue
+      if (op.op === 'setText' && record(after) && after.levelDirty) continue
+      if (op.op === 'setParagraphFormat' && record(op.format) && op.format.indentDelta) continue
+      const ids = targets.get(slideId) ?? new Set<string>()
+      ids.add(op.target.el)
+      targets.set(slideId, ids)
+    }
+    if (!targets.size) return
+    const vp = makeViewport(state.deck.size, DEFAULT_FIT_WIDTH_PX)
+    for (const [index, slide] of state.deck.slides.entries()) {
+      const ids = targets.get(slideDurableId(slide))
+      if (!ids) continue
+      const elements = new Map<string, TextElement>()
+      for (const id of ids) {
+        const el = slide.elements.find(el => matchesElementRef(el, id))
+        if (el && (el.type === 'text' || el.type === 'shape') &&
+            (el.text?.autofit === 'resize' || el.text?.autofit === 'shrink')) elements.set(el.id, el)
+      }
+      if (!elements.size) continue
+      // Layout only the surviving edited boxes. Each uses its final slide number and the
+      // same presentation font metrics as the canvas, even after a move within the batch.
+      const metrics = presentationFonts(state).metrics
+      const measured = buildRenderSlide({...slide, elements: [...elements.values()], decorations: []},
+        state.deck.size, {fitWidthPx: vp.widthPx, slideNo: index + 1, metrics, media: mediaResolver(state)})
+      for (const node of measured.nodes) {
+        const el = elements.get(node.sourceId)
+        if (el) writeEditedTextAutofit(slide, el, node, vp, metrics)
+      }
+    }
+  }
+  function renumberedSlides(before: Slide[], after: Slide[]): number[] {
+    if (after.every((slide, i) => before[i]?.path === slide.path)) return []
+    const previous = new Map(before.map((slide, i) => [slide.path, i]))
+    return after.flatMap((slide, i) => {
+      const oldIndex = previous.get(slide.path)
+      return oldIndex !== undefined && oldIndex !== i && hasSlideNumberField(slide) ? [i] : []
+    })
+  }
+  function renderSlides(state: OpenedPptx, width: number, indexes?: Set<number>): RenderSlide[] {
     if (state.deck.slides.length>MAX_RENDER_SLIDES) throw new Error('RENDER_LIMIT')
     const media = mediaResolver(state)
-    return state.deck.slides.map((slide,index)=>structuredClone(buildRenderSlide(slide,state.deck.size,{fitWidthPx:width,slideNo:index+1,media,metrics:embeddedFonts(state).metrics})))
+    return state.deck.slides.flatMap((slide,index)=>{
+      if (indexes && !indexes.has(index)) return []
+      return [structuredClone(buildRenderSlide(slide,state.deck.size,{fitWidthPx:width,slideNo:index+1,media,metrics:presentationFonts(state).metrics}))]
+    })
   }
   function renderMaster(state: OpenedPptx, slide: Slide, width: number): RenderSlide {
-    const rendered = structuredClone(buildRenderSlide(slide, state.deck.size, {fitWidthPx:width, media:mediaResolver(state),metrics:embeddedFonts(state).metrics}))
+    const rendered = structuredClone(buildRenderSlide(slide, state.deck.size, {fitWidthPx:width, media:mediaResolver(state),metrics:presentationFonts(state).metrics}))
     // The engine mints parse-time IDs on each read. The renderer's selection
     // must remain addressable through a later parse of the same package part.
     for (const node of rendered.nodes) {
@@ -1000,14 +1091,11 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
           // A previous picture paste left the anchor changed in the renderer.
           if(repaste)changed.add(Math.max(index,0))
           if(slidePaste){
-            const previous=new Map(current.slides.map((slide,i)=>[slide.path,i]))
-            state.deck.slides.forEach((slide,i)=>{
-              if(previous.has(slide.path)&&previous.get(slide.path)!==i&&hasSlideNumberField(slide))changed.add(i)
-            })
+            for (const index of renumberedSlides(current.slides, state.deck.slides)) changed.add(index)
           }
           const media=mediaResolver(state)
           const slides=[...changed].map(i=>structuredClone(buildRenderSlide(state.deck.slides[i]!,state.deck.size,{
-            fitWidthPx:DEFAULT_FIT_WIDTH_PX,slideNo:i+1,media,metrics:embeddedFonts(state).metrics,
+            fitWidthPx:DEFAULT_FIT_WIDTH_PX,slideNo:i+1,media,metrics:presentationFonts(state).metrics,
           })))
           redoStack.length=0;redoBytes=0
           if(!repaste)push(undoStack,before)
@@ -1024,7 +1112,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
       })
     },
     async apply(expected, ops, signal, options = {}) {
-      const captured=captureOps(ops,options.isolation!=='per_op')
+      const captured=captureOps(ops,options.isolation ?? 'atomic')
       return enqueueWrite(expected,signal,state=>{
         // Preserve target's canonical/parse-time alias collision fence for every
         // element-addressed operation before the atomic batch can mutate anything.
@@ -1037,22 +1125,40 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
         let result: ReturnType<typeof runTxn>
         try {
           result=runTxn(state,{isolation: options.isolation ?? 'atomic', dryRun: options.dryRun, ops:captured})
-          if (!options.dryRun && result.applied) historyCost(state) // Every accepted state must remain snapshot-able for undo.
+          if (!options.dryRun && result.applied) {
+            if (options.requireRenderableDeck && state.deck.slides.length > MAX_RENDER_SLIDES) throw new Error('RENDER_LIMIT')
+            refitEditedText(state, result.records ?? [])
+            historyCost(state)
+          }
         } catch (error) { restore(state,before); throw error }
-        if (!options.dryRun && result.applied) {
+        const themeChanged = result.records?.some(entry => entry.op.op === 'applyTheme' &&
+          record(entry.after) && (Number(entry.after.patched) > 0 || Number(entry.after.remapped) > 0))
+        const unchangedTheme = captured.length === 1 && captured[0]?.op === 'applyTheme' && !themeChanged
+        if (!options.dryRun && result.applied && unchangedTheme) {
+          // The operation baked pending edits even when its palette already matched.
+          restore(state, before)
+        } else if (!options.dryRun && result.applied) {
           redoStack.length=0; redoBytes=0
           push(undoStack,before)
           generation++
           stateGeneration=generation
         }
-        const journal=(result.records ?? []).map(record=>({
-          op:{op:record.op.op},
-          ...(record.slideId ? {slideId:record.slideId} : {}),
-          ...(record.created ? {created:record.created} : {}),
-          ...(record.op.op==='setCustomShows' ? {after:record.after} : {}),
+        const journal=(result.records ?? []).map(entry=>({
+          op:{op:entry.op.op},
+          ...(entry.slideId ? {slideId:entry.slideId} : {}),
+          ...(entry.op.target?.el ? {elementId:entry.op.target.el} : {}),
+          ...(record(entry.after) && typeof entry.after.note==='string' ? {note:entry.after.note} : {}),
+          ...(entry.created ? {created:entry.created} : {}),
+          ...((entry.op.op === 'tableStructure' || entry.op.op === 'tableMerge') &&
+              record(entry.after) && typeof entry.after.elementId === 'string'
+            ? {after: {elementId: entry.after.elementId}} : {}),
+          ...(entry.op.op==='setCustomShows' ? {after:entry.after} : {}),
         }))
-        const records=(result.records??[]).map((record,index)=>record.op.op==='addPicture'?journal[index]!:record)
-        return {generation,stateGeneration,...history(),records,...outlineOf(state),created:createdOf(state,result.records ?? []),transaction:{applied:result.applied,...(result.dryRun ? {dryRun:true} : {}),...(result.plan ? {plan:result.plan} : {}),...(result.failures ? {failures:result.failures.map(({index,error})=>({index,error}))} : {}),...(result.records ? {records:journal} : {})}}
+        const records=(result.records??[]).map((record,index)=>{
+          if(record.op.op==='addPicture'||pictureBulletBase64Length(record.op)>0)return journal[index]!
+          return record
+        })
+        return {generation,stateGeneration,...history(),records,themeChanged,...(themeChanged ? {defaultFont:deckFont(state) ?? 'Calibri'} : {}),...outlineOf(state),renumbered:renumberedSlides(before.slides,state.deck.slides),created:createdOf(state,result.records ?? []),transaction:{applied:result.applied,...(result.dryRun ? {dryRun:true} : {}),...(result.plan ? {plan:result.plan} : {}),...(result.failures ? {failures:result.failures.map(({index,error})=>({index,error}))} : {}),...(result.records ? {records:journal} : {})}}
       })
     },
     async editChart(expected,slideIndex,sourceId,patch,signal) {
@@ -1077,7 +1183,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
           historyCost(state)
           redoStack.length=0;redoBytes=0;push(undoStack,before)
           generation++;stateGeneration=generation
-          return {generation,stateGeneration,...history(),slide:structuredClone(buildRenderSlide(state.deck.slides[slideIndex]!,state.deck.size,{fitWidthPx:DEFAULT_FIT_WIDTH_PX,slideNo:slideIndex+1,media:mediaResolver(state),metrics:embeddedFonts(state).metrics})),sourceId:refreshed.id}
+          return {generation,stateGeneration,...history(),slide:structuredClone(buildRenderSlide(state.deck.slides[slideIndex]!,state.deck.size,{fitWidthPx:DEFAULT_FIT_WIDTH_PX,slideNo:slideIndex+1,media:mediaResolver(state),metrics:presentationFonts(state).metrics})),sourceId:refreshed.id}
         }catch(error){restore(state,before);throw error}
       })
     },
@@ -1150,11 +1256,11 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
       return enqueueWrite(expected,signal,state=>commitEmbeddedAssetOps(state,[mediaInsertOp(state,input)]))
     },
     fontFaces(expected,signal){
-      return enqueue(expected,signal,state=>embeddedFonts(state).faces.map(({id,family,bold,italic})=>({id,family,bold,italic})))
+      return enqueue(expected,signal,state=>presentationFonts(state).faces.map(({id,family,bold,italic})=>({id,family,bold,italic})))
     },
     fontData(expected,sourceId,signal){
       return enqueue(expected,signal,state=>{
-        const face=embeddedFonts(state).faces.find(face=>face.id===sourceId)
+        const face=presentationFonts(state).faces.find(face=>face.id===sourceId)
         return face?Uint8Array.from(face.bytes):null
       })
     },
@@ -1186,6 +1292,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
         })
       }
       if(input.mode!=='insert'&&input.mode!=='replace'&&input.mode!=='ink')throw new Error('INVALID_MEDIA')
+      if(input.mode==='insert' && input.name!==undefined && (typeof input.name!=='string' || input.name.length>255 || /[\u0000-\u001f\u007f]/u.test(input.name)))throw new Error('INVALID_MEDIA')
       const media=imageContent(input)
       let ink: string | undefined
       if(input.mode==='ink'){
@@ -1216,6 +1323,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
         try{
           const primary=input.mode!=='replace'
             ? {op:'addPicture',target:{slide:input.slide},offset,bytes:media.bytes,ext:media.ext,
+                ...(input.mode==='insert' && input.name ? {name:input.name} : {}),
                 ...(ink!==undefined?{name:INK_NAME_PREFIX,descr:ink}:{})}
             : {op:'replacePicture',target:{slide:input.slide,el:targetId!},bytes:media.bytes,ext:media.ext,keepSrcRect:input.keepSrcRect===true}
           const first=runTxn(state,{isolation:'atomic',ops:[primary as Op]})
@@ -1281,7 +1389,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
         redoStack.length=0;redoBytes=0;push(undoStack,current)
         for(const [id,snapshot]of aiSnapshots)if(id>=snapshotId){aiSnapshotBytes-=snapshot.bytes;aiSnapshots.delete(id)}
         generation++
-        return {generation,stateGeneration,...history(),size:{...state.deck.size},slides,sections:getSections(state)}
+        return {generation,stateGeneration,...history(),size:{...state.deck.size},slides,sections:getSections(state),defaultFont:deckFont(state) ?? 'Calibri'}
       })
     },
     undo(expected,signal) {
@@ -1296,7 +1404,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
         undoStack.pop(); undoBytes-=snap.bytes
         push(redoStack,current)
         generation++
-        return {generation,stateGeneration,...history(),size:{...state.deck.size},slides,sections:getSections(state)}
+        return {generation,stateGeneration,...history(),size:{...state.deck.size},slides,sections:getSections(state),defaultFont:deckFont(state) ?? 'Calibri'}
       })
     },
     redo(expected,signal) {
@@ -1311,13 +1419,13 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
         redoStack.pop(); redoBytes-=snap.bytes
         push(undoStack,current)
         generation++
-        return {generation,stateGeneration,...history(),size:{...state.deck.size},slides,sections:getSections(state)}
+        return {generation,stateGeneration,...history(),size:{...state.deck.size},slides,sections:getSections(state),defaultFont:deckFont(state) ?? 'Calibri'}
       })
     },
     render(expected,slide,width,signal) {
       return enqueue(expected,signal,state=>{
         if (!Number.isSafeInteger(slide) || slide<0 || slide>=state.deck.slides.length) throw new Error('INVALID_SLIDE')
-        return structuredClone(buildRenderSlide(state.deck.slides[slide]!,state.deck.size,{fitWidthPx:fitWidth(width),slideNo:slide+1,media:mediaResolver(state),metrics:embeddedFonts(state).metrics}))
+        return structuredClone(buildRenderSlide(state.deck.slides[slide]!,state.deck.size,{fitWidthPx:fitWidth(width),slideNo:slide+1,media:mediaResolver(state),metrics:presentationFonts(state).metrics}))
       })
     },
     chartData(expected,slide,sourceId,signal) {
@@ -1332,19 +1440,23 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
       return enqueue(expected,signal,state=>{const accents=themeAccents(state);return ['default','colorful','colorful2',...accents.map((_,i)=>`mono-accent${i+1}`)].map(key=>({key,colors:chartColors(state,key,accents)!}))})
     },
     slideInfo(expected,signal) {
-      return enqueue(expected,signal,state=>state.deck.slides.map(slide=>{
-        const narration=new Set(narrationSpids(slide))
-        return {
-          transition:getSlideTransition(slide),
-          timing:{
-            advanceMs:getSlideAdvanceTime(slide),
-            narrationIds:slide.elements.filter(element=>narration.has(elementSpid(element)??-1))
-              .map(element=>element.id),
-          },
-          headerFooter:readHeaderFooter(slide),
-          shapeKeys:getSlideShapeKeys(slide),
-        }
-      }))
+      return enqueue(expected,signal,state=>{
+        const showSettings=getSlideShowSettings(state)
+        return state.deck.slides.map(slide=>{
+          const narration=new Set(narrationSpids(slide))
+          return {
+            transition:getSlideTransition(slide),
+            timing:{
+              advanceMs:getSlideAdvanceTime(slide),
+              ...showSettings,
+              narrationIds:slide.elements.filter(element=>narration.has(elementSpid(element)??-1))
+                .map(element=>element.id),
+            },
+            headerFooter:readHeaderFooter(slide),
+            shapeKeys:getSlideShapeKeys(slide),
+          }
+        })
+      })
     },
     animations(expected,slide,signal) {
       return enqueue(expected,signal,state=>{
@@ -1401,6 +1513,13 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
     customShows(expected,signal) {
       return enqueue(expected,signal,getCustomShows)
     },
+    renderUpdate(expected,indexes,signal) {
+      return enqueue(expected,signal,state=>{
+        if (!Array.isArray(indexes) || indexes.length > MAX_RENDER_SLIDES ||
+            indexes.some(i=>!Number.isSafeInteger(i) || i<0 || i>=state.deck.slides.length)) throw new Error('INVALID_SLIDE')
+        return {order:state.deck.slides.map(slide=>slide.path),slides:renderSlides(state,fitWidth(),new Set(indexes))}
+      })
+    },
     renderAll(expected,width,signal) {
       return enqueue(expected,signal,state=>renderSlides(state,fitWidth(width)))
     },
@@ -1442,7 +1561,7 @@ export async function createPptxSession(bytes: Uint8Array, signal?: AbortSignal)
 // ── child-process IPC loop: one untrusted deck per isolated Node child ──
 
 export interface PptxChildBinding { fileId: string; revision: string }
-interface ChildMessage { password?:string;  model?:SlidesModel3dCommand; media?:import('./pptx-session-host').SlidesMediaInsert; copy?:SlidesCopyCommand; recording?: import('./pptx-session-host').SlidesRecordingCommand; paste?:SlidesPasteCommand; snapshotId?:number; id: number; m: string; expected?: number; ops?: unknown; isolation?: 'atomic' | 'per_op'; dryRun?: boolean; slide?: number; width?: number; sourceId?:string;patch?:Record<string,unknown>;specJson?:string;images?:Array<{url:string;bytes:Uint8Array;ext:string}>;image?:SlidesImageCommand;markers?:string[];mode?:'replace'|'append'|'replace_at'|'insert_at';atIndex?:number; bytes?: Uint8Array; binding?: PptxChildBinding; partPath?:string; operation?:unknown }
+interface ChildMessage extends SlidesApplyOptions { indexes?:number[]; password?:string;  model?:SlidesModel3dCommand; media?:import('./pptx-session-host').SlidesMediaInsert; copy?:SlidesCopyCommand; recording?: import('./pptx-session-host').SlidesRecordingCommand; paste?:SlidesPasteCommand; snapshotId?:number; id: number; m: string; expected?: number; ops?: unknown; slide?: number; width?: number; sourceId?:string;patch?:Record<string,unknown>;specJson?:string;images?:Array<{url:string;bytes:Uint8Array;ext:string}>;image?:SlidesImageCommand;markers?:string[];mode?:'replace'|'append'|'replace_at'|'insert_at';atIndex?:number; bytes?: Uint8Array; binding?: PptxChildBinding; partPath?:string; operation?:unknown }
 /** Child entry body: serves exactly one bound session over IPC, then exits. Exported for the
  * dedicated child entry module; never starts from an imported module by accident. */
 export function runPptxSessionChild(): void {
@@ -1465,7 +1584,7 @@ export function runPptxSessionChild(): void {
         if (!session || !binding) throw new Error('SESSION_CLOSED')
         if (raw.binding && (raw.binding.fileId!==binding.fileId || raw.binding.revision!==binding.revision)) throw new Error('BINDING_CONFLICT')
         switch (m) {
-          case 'apply': reply(id,{id,ok:true,result:await session.apply(raw.expected!,raw.ops,undefined,{isolation:raw.isolation,dryRun:raw.dryRun})}); return
+          case 'apply': reply(id,{id,ok:true,result:await session.apply(raw.expected!,raw.ops,undefined,{isolation:raw.isolation,dryRun:raw.dryRun,requireRenderableDeck:raw.requireRenderableDeck})}); return
           case 'editChart': reply(id,{id,ok:true,result:await session.editChart(raw.expected!,raw.slide!,raw.sourceId!,raw.patch!)}); return
           case 'generatePage': reply(id,{id,ok:true,result:await session.generatePage(raw.expected!,raw.specJson!,raw.images!)}); return
           case 'landGeneratedPages': reply(id,{id,ok:true,result:await session.landGeneratedPages(raw.expected!,raw.markers!,raw.mode!,raw.atIndex)}); return
@@ -1497,6 +1616,7 @@ export function runPptxSessionChild(): void {
           case 'masterParts': reply(id,{id,ok:true,result:await session.masterParts(raw.expected!,raw.width)}); return
           case 'applyMaster': reply(id,{id,ok:true,result:await session.applyMaster(raw.expected!,raw.partPath!,raw.operation,raw.width)}); return
           case 'customShows': reply(id,{id,ok:true,result:await session.customShows(raw.expected!)}); return
+          case 'renderUpdate': reply(id,{id,ok:true,result:await session.renderUpdate(raw.expected!,raw.indexes!)}); return
           case 'renderAll': reply(id,{id,ok:true,result:await session.renderAll(raw.expected!,raw.width)}); return
           case 'unlockEditing': reply(id,{id,ok:true,result:await session.unlockEditing(raw.expected!,raw.password!)}); return
           case 'outline': reply(id,{id,ok:true,result:await session.outline(raw.expected!)}); return

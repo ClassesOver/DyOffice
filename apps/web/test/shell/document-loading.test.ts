@@ -1,6 +1,7 @@
 import {afterEach,expect,test,vi} from 'vitest'
 import {act,createElement as h} from 'react'
 import {createRoot,type Root} from 'react-dom/client'
+import {LocaleProvider} from '../../../shell/src/renderer/src/locale'
 import {DocumentFrame} from '../../src/shell/DocumentFrame'
 let root:Root,host:HTMLDivElement
 const file={id:'a',name:'季度报告.xlsx',format:'xlsx' as const,src:'/native-xlsx/?fileId=a'}
@@ -17,6 +18,17 @@ test('keeps loading until the document is ready, ignores unrelated frames and or
  await report('rendering');expect(host.textContent).toContain('正在准备页面')
  await report('ready');expect(host.querySelector('.document-loading')).toBeNull()
 })
+test('loading and citation recovery follow the workspace locale before the editor starts',async()=>{
+ await mount()
+ const view=h(DocumentFrame,{file,registerGuard:()=>{}})
+ await act(async()=>root.render(h(LocaleProvider,{initial:'en',children:view})))
+ expect(host.querySelector('[role="status"]')?.textContent).toContain('Reading document…')
+ await report('rendering')
+ expect(host.textContent).toContain('Preparing pages…')
+ await report('citation-expired')
+ expect(host.querySelector('[role="alert"]')?.textContent).toContain('Close this tab and search the knowledge base again.')
+ expect(host.querySelector('.document-loading button')).toBeNull()
+})
 test('slow loading shows a useful hint without inventing percentage progress',async()=>{
  vi.useFakeTimers();await mount()
  await act(async()=>vi.advanceTimersByTime(8000))
@@ -28,11 +40,13 @@ test('retry respects the editor close guard and resets loading only after dispos
  let allowed=false
  Object.assign(editor,{dyofficeEditorCanClose:async()=>allowed,dyofficeEditorDispose:async()=>true})
  await report('error')
+ expect(host.querySelector('.document-loading-content')?.getAttribute('aria-busy')).toBe('false')
  const retry=()=>host.querySelector<HTMLButtonElement>('.document-loading button')!
  await act(async()=>retry().click());expect(host.querySelector('iframe')).toBe(frame)
  allowed=true;await act(async()=>retry().click())
  expect(host.querySelector('iframe')).not.toBe(frame)
  expect(host.textContent).toContain('正在读取文档')
+ expect(host.querySelector('.document-loading-content')?.getAttribute('aria-busy')).toBe('true')
 })
 
 test('opening and switching tabs retains each iframe and its own loading state',async()=>{

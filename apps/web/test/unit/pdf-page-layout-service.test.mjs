@@ -4,13 +4,13 @@ import {createHash,randomUUID} from 'node:crypto'
 import {PDFDocument} from 'pdf-lib'
 import {createPdfService} from '../../server/src/modules/pdf/service.ts'
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
-async function fixture(){
+async function fixture(name='Source.pdf'){
  const doc=await PDFDocument.create();for(let i=0;i<2;i++)doc.addPage([300,200]).drawText('Page '+i,{x:20,y:100})
  const bytes=Buffer.from(await doc.save()),fileId=randomUUID(),baseRevision=randomUUID(),editorId=randomUUID(),calls=[],state={revision:baseRevision,lease:true,quota:false,io:false,afterReceive:null}
  const files={
-  async openFile(){return {format:'pdf',file:{revision:state.revision,sha256:hash(bytes)}}},async download(){return {format:'pdf',name:'Source.pdf',bytes}},
+  async openFile(){return {format:'pdf',file:{revision:state.revision,sha256:hash(bytes)}}},async download(){return {format:'pdf',name,bytes}},
   async stageUpload(_token,input){calls.push(['stage',input]);if(state.quota)throw Object.assign(new Error('quota'),{statusCode:413});return {uploadId:'upload',fileId:randomUUID()}},
-  async receiveUpload(_token,_id,output){calls.push(['receive',Buffer.from(output)]);if(state.io)throw new Error('private storage');state.afterReceive?.()},async cancelUpload(_token,id){calls.push(['cancel',id])},
+  async receiveUpload(_token,id,output){calls.push(['receive',Buffer.from(output)]);if(state.io)throw new Error('private storage');state.afterReceive?.();return {uploadId:id,sha256:hash(output),size:output.length}},async cancelUpload(_token,id){calls.push(['cancel',id])},
  }
  const leases={async getLease(){return {active:state.lease,heldByCurrentSession:true,editorId,leaseEpoch:1}}}
  const revisions={async commitRevision(){throw new Error('must not revise source')}}
@@ -23,6 +23,14 @@ test('PDF layout stages a distinct import with real split or merge bytes, not a 
   assert.deepEqual(f.calls.map(call=>call[0]),['stage','receive']);assert.notEqual(result.fileId,f.fileId);assert.equal(result.sha256,hash(f.calls[1][1]));assert.equal(result.size,f.calls[1][1].length)
   assert.deepEqual(f.calls[0][1],{name:'Selected pages.pdf',size:result.size,folderId})
   assert.equal((await PDFDocument.load(f.calls[1][1])).getPageCount(),operation.kind==='split'?4:1)
+ }
+})
+test('default PDF layout names preserve the operation suffix at the filesystem limit',async()=>{
+ const stem='文'.repeat(82)+'📘'
+ for(const [operation,suffix] of [[{kind:'split',perPage:4},'-split.pdf'],[{kind:'merge',perSheet:12,direction:'horizontal',separator:true},'-12in1.pdf']]){
+  const f=await fixture(stem+'.PDF')
+  await f.service.stagePageLayout('session',f.fileId,{...f.input,operation})
+  assert.equal(f.calls[0][1].name,'文'.repeat(81)+suffix)
  }
 })
 test('PDF layout rejects stale source authority before staging',async()=>{

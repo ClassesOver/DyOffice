@@ -209,3 +209,46 @@ export function canonicalizeNsPrefixes(xml: string): string {
       return want ? `${lead}${want}:` : lead
     })
 }
+
+// Same tag matching style as scan.ts (tolerates '>' inside attribute values);
+// the comment alternative comes first so a comment body containing '<' is skipped whole
+export const XML_TAG_RE = /<!--[\s\S]*?-->|<\/?(?:[^<>"']|"[^"]*"|'[^']*')*>/g
+export const XML_TAG_NAME_RE = /^<\/?\s*([A-Za-z_][\w:.-]*)/
+
+export interface XmlChildSlice {
+  name: string
+  xml: string
+  start: number
+}
+
+/** Source slices of direct child elements, retaining their original spelling and offsets. */
+export function sliceXmlChildren(xml: string, tags?: ReadonlySet<string>): XmlChildSlice[] {
+  const out: XmlChildSlice[] = []
+  let depth = 0
+  let start = -1
+  let startName = ''
+  for (const m of xml.matchAll(XML_TAG_RE)) {
+    const tag = m[0]
+    if (tag.startsWith('<!--') || tag.startsWith('<![') || tag.startsWith('<?')) continue
+    const closing = tag.startsWith('</')
+    const self = !closing && tag.endsWith('/>')
+    const name = XML_TAG_NAME_RE.exec(tag)?.[1] ?? ''
+    if (closing) {
+      depth--
+      if (depth === 1 && startName) {
+        out.push({ name: startName, xml: xml.slice(start, m.index + tag.length), start })
+        startName = ''
+      }
+    } else if (self) {
+      if (depth === 1 && (!tags || tags.has(name))) out.push({ name, xml: tag, start: m.index })
+    } else {
+      // At depth one we are inside the parent element.
+      if (depth === 1 && (!tags || tags.has(name))) {
+        start = m.index
+        startName = name
+      }
+      depth++
+    }
+  }
+  return out
+}

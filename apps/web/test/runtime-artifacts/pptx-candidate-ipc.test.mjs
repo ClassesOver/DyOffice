@@ -17,6 +17,22 @@ test('actual minified candidate edits, exports and reopens a generated PPTX over
  try{
   const sourceRoot=resolve(process.env.DYOFFICE_ARTIFACT_SOURCE_ROOT??fileURLToPath(new URL('../../../..',import.meta.url)))
   const candidate=await preparePptxCandidate({sourceRoot,outputParent:root})
+  const fontDeck=new PptxGenJS()
+  for(const [bold,italic] of [[false,false],[true,false],[false,true],[true,true]]){
+   fontDeck.addSlide().addText('WWWWWW WWWWWW',{fontFace:'Calibri',fontSize:18,bold,italic,x:1,y:1,w:254/96,h:1,margin:0})
+  }
+  const {createPptxSession}=createRequire(import.meta.url)(join(candidate.directory,'session.cjs'))
+  const fontSession=await createPptxSession(await fontDeck.write({outputType:'nodebuffer'}))
+  try{
+   const rendered=await fontSession.renderAll(0)
+   assert.equal(rendered.length,4)
+   for(const slide of rendered){
+    const lines=slide.nodes.find(node=>node.text&&!node.decoration).text.lines
+    assert.deepEqual(lines.map(line=>line.runs.map(run=>run.text).join('').trim()),['WWWWWW','WWWWWW'])
+    const run=lines[0].runs[0]
+    assert.ok(Math.abs(run.ascentPx-run.fontSizePx*1950/2048)<0.01,'bundled Carlito ascent')
+   }
+  }finally{fontSession.close()}
   const deck=new PptxGenJS();deck.addSlide().addText('Trusted generated fixture',{x:1,y:1,w:5,h:1})
   const bytes=Buffer.from(await deck.write({outputType:'nodebuffer'}))
   process.env.NODE_ENV='production'

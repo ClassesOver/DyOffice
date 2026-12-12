@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
-import {randomUUID} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import JSZip from 'jszip'
 import officeCrypto from 'officecrypto-tool'
 import {fileFixture,importFile} from '../helpers/files.mjs'
@@ -68,6 +68,8 @@ for(const format of ['xlsx','xlsm'])test(`protected ${format.toUpperCase()} save
  assert.equal(copy.workbookPasswordProtected,true)
  assert.notEqual(copy.file.fileId,fileId)
  const copyBytes=await f.files.readFile(token,copy.file.fileId,copy.file.revision)
+ assert.equal(copyDraft.sha256,createHash('sha256').update(copyBytes).digest('hex'))
+ assert.equal(copyDraft.size,copyBytes.length)
  const copyZip=await JSZip.loadAsync(await officeCrypto.decrypt(copyBytes,{password}))
  if(format==='xlsm')assert.deepEqual(await copyZip.file('xl/vbaProject.bin').async('nodebuffer'),vbaFixture)
  assert.match(await copyZip.file('xl/worksheets/sheet1.xml').async('string'),/<v>73<\/v>/)

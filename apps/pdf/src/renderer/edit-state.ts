@@ -110,6 +110,7 @@ export interface SavedSnapshot {
   imageEditIds: Set<string>
   stampCfg: StampConfig | null
   formEdits: Map<string, FormValueInput>
+  originalFormValues: Map<string, FormValueInput>
   formFieldIds: Set<string>
   formWidgetEdits: Map<string, FormWidgetEditInput>
   blankPageIds: Set<string>

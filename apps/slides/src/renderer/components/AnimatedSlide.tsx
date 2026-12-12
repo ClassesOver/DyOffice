@@ -36,6 +36,7 @@ export interface AnimPlayer {
   mediaBase: number
   /** Whether the current step is playing */
   playing: boolean
+  elapsedMs: number | null
   /** Whether there are steps left to play */
   pending: boolean
   /** Number of steps played (broadcast by the presenter to the audience window) */
@@ -57,6 +58,7 @@ export interface AnimPlayer {
     played: number,
     playing: boolean,
     media?: 'keep' | 'fresh' | 'all',
+    elapsedMs?: number,
   ) => void
 }
 
@@ -118,22 +120,23 @@ export function useAnimPlayer(canvasHpx: number, canvasWpx?: number): AnimPlayer
       played: number,
       playing: boolean,
       media: 'keep' | 'fresh' | 'all' = 'all',
+      elapsedMs?: number,
     ) => {
       const steps = buildSteps(items)
-      setElapsed(0)
+      setElapsed(elapsedMs ?? 0)
       setState((s) => {
         const p = Math.max(0, Math.min(played, steps.length))
         return {
           steps,
           played: p,
-          startedAt: playing && p < steps.length ? performance.now() : null,
+          startedAt: playing && p < steps.length ? performance.now() - (elapsedMs ?? 0) : null,
           epoch: s.epoch + 1,
           mediaBase:
             media === 'keep'
               ? s.mediaBase
               : media === 'fresh'
                 ? 0
-                : computeMediaCommands(steps, p, null).length,
+                : computeMediaCommands(steps, p, playing ? elapsedMs ?? null : null).length,
         }
       })
     },
@@ -177,6 +180,7 @@ export function useAnimPlayer(canvasHpx: number, canvasWpx?: number): AnimPlayer
     mediaCmds,
     mediaBase: state.mediaBase,
     playing: state.startedAt != null,
+    elapsedMs: state.startedAt != null ? elapsed : null,
     pending: state.played < state.steps.length,
     played: state.played,
     epoch: state.epoch,

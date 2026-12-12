@@ -10,6 +10,8 @@ import {
   recordFilterChange,
   recordPageSetup,
   recordSetRangeValues,
+  recordSheetInsert,
+  recordSheetRemove,
   recordSheetTabColor,
   recordStructuralOp,
   recordTableAdd,
@@ -102,6 +104,25 @@ describe('T09 in-place save acknowledgment', () => {
     recordFilterChange(journal, 'sheet-1')
     expect(journalSize(journal)).toBeGreaterThan(0)
   })
+  it('keeps a saved workbook clean after rolling back an added sheet and tracks undo', async () => {
+    const { ctx, journal } = setup()
+    await handleSave(ctx, 'save')
+    recordSheetInsert(journal, 'import', 'Imported')
+    recordSetRangeValues(journal, 'import', { 0: { 0: { v: 17 } } })
+    recordPageSetup(journal, 'import', { frozenRows: 1 })
+    recordFilterChange(journal, 'import')
+    recordSheetRemove(journal, 'import')
+    expect(journalSize(journal)).toBe(0)
+    await expect(handleSave(ctx, 'save', true)).resolves.toMatchObject({ reason: 'no-edits' })
+    expect(save).toHaveBeenCalledTimes(1)
+    recordSetRangeValues(journal, 'sheet-1', { 1: { 0: { v: 'independent edit' } } })
+    expect(journalSize(journal)).toBe(1)
+    recordSheetInsert(journal, 'import', 'Imported')
+    expect(journalSize(journal)).toBeGreaterThan(1)
+    acknowledgeJournal(journal, snapshotJournal(journal))
+    recordSheetRemove(journal, 'import')
+    expect(journalSize(journal)).toBeGreaterThan(0)
+  })
   it('keeps the runtime and acknowledges only the sent edits, then skips clean autosave', async () => {
     const { ctx, journal, applySavedWorkbook, openLazyWorkbook } = setup()
     await expect(handleSave(ctx, 'save')).resolves.toMatchObject({ ok: true })
@@ -135,6 +156,19 @@ describe('T09 in-place save acknowledgment', () => {
     const { ctx, openLazyWorkbook } = setup(false)
     await handleSave(ctx, 'save')
     expect(openLazyWorkbook).toHaveBeenCalledTimes(1)
+  })
+  it.each(['calculation', 'chart flush'])('reports a failed %s before saving and preserves the draft for retry', async (phase) => {
+    const {ctx, journal} = setup()
+    const error = new Error(phase + ' failed')
+    if (phase === 'calculation') settle.mockRejectedValueOnce(error)
+    else ctx.flushPendingChanges = vi.fn().mockRejectedValueOnce(error)
+    await expect(handleSave(ctx, 'save')).resolves.toMatchObject({ok:false, error:error.message})
+    expect(ctx.setMessage).toHaveBeenCalledWith(error.message)
+    expect(journalSize(journal)).toBe(1)
+    expect(save).not.toHaveBeenCalled()
+    await expect(handleSave(ctx, 'save')).resolves.toMatchObject({ok:true})
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(journalSize(journal)).toBe(0)
   })
   it('settles formulas and awaits chart flush before taking any journal snapshot', async () => {
     const { ctx, journal } = setup()

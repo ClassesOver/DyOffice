@@ -159,7 +159,7 @@ export function canSaveAsPicture(ctx: ActionCtx, sourceIds: readonly string[]): 
 function pictureFileName(ctx: ActionCtx, sourceIds: readonly string[]): string {
   const node =
     sourceIds.length === 1 ? ctx.slide?.nodes.find((n) => n.sourceId === sourceIds[0]) : null
-  const name = (node as { name?: string } | undefined)?.name
+  const name = node?.name
     ?.replace(/[\\/:*?"<>|\s]+/g, ' ')
     .trim()
   return name || 'Picture'

@@ -62,8 +62,12 @@ async function bundledFaces(names: Set<string>): Promise<string[]> {
       if (!data) {
         data = fetch(url)
           .then((r) => (r.ok ? r.arrayBuffer() : null))
-          .then((buf) => (buf ? toBase64(buf) : null))
+          .then((buf) => (buf?.byteLength ? toBase64(buf) : null))
           .catch(() => null)
+          .then((b64) => {
+            if (b64 === null) bundledCache.delete(url)
+            return b64
+          })
         bundledCache.set(url, data)
       }
       jobs.push(data.then((b64) => (b64 ? faceRule(family, weight, fontStyle, b64) : null)))

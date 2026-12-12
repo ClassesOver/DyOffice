@@ -96,6 +96,19 @@ export function planSlideMoves(count: number, selected: number[], insertAt: numb
   return steps
 }
 
+/** Insert above an anchor in one undo step. The move targets the existing page
+ * because every step is validated against the deck before the blank page exists. */
+export function blankSlideOps(sourceIndex: number, before = false) {
+  const target = { slide: sourceIndex }
+  const insert = { op: 'addBlankSlide' as const, target }
+  return before ? [insert, { op: 'moveSlide' as const, target, to: sourceIndex + 1 }] : [insert]
+}
+
+/** Remove each selected page once, highest first so lower indexes stay stable. */
+export function deleteSlideOps(selected: number[]) {
+  return sortUnique(selected).reverse().map(slide => ({ op: 'deleteSlide' as const, target: { slide } }))
+}
+
 export type DuplicateStep = { duplicate: number } | MoveStep
 
 /**
@@ -112,4 +125,12 @@ export function planSlideDuplicates(selected: number[]): DuplicateStep[] {
     steps.push({ duplicate: i }, { from: i + 1, to: last + 1 + j })
   })
   return steps
+}
+
+export function duplicateSlideOps(selected: number[]) {
+  return planSlideDuplicates(selected).map(step =>
+    'duplicate' in step
+      ? { op: 'duplicateSlide' as const, target: { slide: step.duplicate } }
+      : { op: 'moveSlide' as const, target: { slide: step.from }, to: step.to },
+  )
 }

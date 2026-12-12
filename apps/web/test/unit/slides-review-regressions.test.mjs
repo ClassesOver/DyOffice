@@ -105,11 +105,19 @@ test('same-hash foreign revision is not adopted as this session commit',async t=
  await assert.rejects(()=>s.apply('a',file,{...input,revision:head,ops:[]}),{statusCode:409});assert.equal(applied,0)
 })
 
-test('large slides apply bodies are accepted only for one analysis picture batch', async () => {
+test('slides apply separates picture bytes from the ordinary operation budget', async () => {
   const { assertApplySize } = await import('../../server/src/modules/slides/routes.ts')
   const big = 'x'.repeat(300 * 1024)
   assert.doesNotThrow(() => assertApplySize([{ op: 'addElement', text: 'small' }]))
   assert.doesNotThrow(() => assertApplySize([{ op: 'addPicture', bytes: big }, { op: 'addElement', text: 'Source: s' }]))
+  const bullet={bullet:'blip',bulletImage:{ext:'png',base64:big}}
+  assert.doesNotThrow(()=>assertApplySize([{op:'setText',paragraphs:[{runs:[{text:'Item'}],...bullet}]}]))
+  assert.doesNotThrow(()=>assertApplySize([{op:'setParagraphFormat',format:bullet}]))
+  for(const ops of [
+    [{op:'setText',paragraphs:[{runs:[{text:big}],...bullet}]}],
+    [{op:'setText',paragraphs:[{...bullet,bullet:'char'}]}],
+    [{op:'setText',paragraphs:[{...bullet,bulletImage:{ext:'png',base64:'a'.repeat(7*1024*1024)}}]}],
+  ])assert.throws(()=>assertApplySize(ops),{statusCode:413})
   for (const ops of [[{ op: 'addElement', text: big }], [{ op: 'addPicture', bytes: big }, { op: 'addPicture', bytes: 'y' }], [{ op: 'addPicture', bytes: big }, { op: 'a' }, { op: 'b' }]])
     assert.throws(() => assertApplySize(ops), error => error.statusCode === 413)
 })
@@ -132,5 +140,86 @@ test('whole presentation timing batches may cover all 200 slides without raising
  const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
  const timing=Array.from({length:200},(_,slide)=>({op:'setAdvanceTime',target:{slide},ms:900}))
  assert.doesNotThrow(()=>assertApplySize(timing))
+ assert.throws(()=>assertApplySize([...timing,timing[0]]),{statusCode:400})
  assert.throws(()=>assertApplySize([...timing.slice(0,100),{op:'setNotes',target:{slide:0},text:'Note'}]),{statusCode:400})
+})
+
+test('large text selections share one format, slide and group; unrelated edits keep the normal batch limit',async()=>{
+ const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
+ const ops=Array.from({length:205},(_,i)=>({op:'setFont',target:{slide:0,el:'shape-'+i},group:'group-A',font:{bold:true}}))
+ assert.doesNotThrow(()=>assertApplySize(ops,'per_op'))
+ assert.throws(()=>assertApplySize(ops,'atomic'),{statusCode:400})
+ for(const last of [
+  {...ops.at(-1),target:{slide:1,el:'extra'}},
+  {...ops.at(-1),group:'group-B'},
+  {...ops.at(-1),font:{bold:false}},
+  {...ops[0]},
+  {op:'setNotes',target:{slide:0},text:'notes'},
+ ])assert.throws(()=>assertApplySize([...ops.slice(0,-1),last],'per_op'),{statusCode:400})
+ const font={fontFamily:'x'.repeat(256)}
+ const oversized=Array.from({length:1000},(_,i)=>({...ops[0],font,target:{slide:0,el:'shape-'+i}}))
+ assert.throws(()=>assertApplySize(oversized,'per_op'),{statusCode:413})
+})
+
+test('large background batches apply the same setting once per page in one transaction',async()=>{
+ const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
+ for(const patch of [{kind:'solid',color:'#FF9988'},{kind:'gradient',from:'#112233',to:'#FFEEDD',angleDeg:45},{kind:'reset'},{kind:'graphics',hidden:true}]){
+  const ops=Array.from({length:200},(_,slide)=>({op:'setBackground',target:{slide},...patch}))
+  assert.doesNotThrow(()=>assertApplySize(ops))
+  for(const last of [ops[0],{...ops.at(-1),kind:'image'},{...ops.at(-1),op:'setNotes'}])
+   assert.throws(()=>assertApplySize([...ops.slice(0,-1),last]),{statusCode:400})
+  assert.throws(()=>assertApplySize([...ops,ops[0]]),{statusCode:400})
+  assert.throws(()=>assertApplySize(ops,'per_op'),{statusCode:400})
+ }
+})
+
+test('whole-deck visibility batches address up to 200 distinct slides with one visibility setting',async()=>{
+ const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
+ const hide=Array.from({length:200},(_,slide)=>({op:'setHidden',target:{slide},hidden:true}))
+ assert.doesNotThrow(()=>assertApplySize(hide))
+ for(const last of [
+  {...hide.at(-1),hidden:false},
+  {...hide.at(-1),op:'deleteSlide'},
+  {...hide.at(-1),target:{slide:0}},
+ ])assert.throws(()=>assertApplySize([...hide.slice(0,-1),last]),{statusCode:400})
+ assert.throws(()=>assertApplySize([...hide,{op:'setHidden',target:{slide:200},hidden:true}]),{statusCode:400})
+})
+
+test('large duplicate selections accept the atomic desktop copy order up to 100 sources',async()=>{
+ const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
+ const copy=slide=>({op:'duplicateSlide',target:{slide}})
+ const move=(from,to)=>({op:'moveSlide',target:{slide:from},to})
+ const batch=count=>[copy(count-1),...Array.from({length:count-1},(_,i)=>[copy(i),move(i+1,count+i)]).flat()]
+ const ops=batch(100)
+ assert.doesNotThrow(()=>assertApplySize(ops))
+ assert.throws(()=>assertApplySize(ops,'per_op'),{statusCode:400})
+ assert.throws(()=>assertApplySize(batch(101)),{statusCode:400})
+ assert.throws(()=>assertApplySize([...ops.slice(0,-1),move(99,0)]),{statusCode:400})
+ assert.throws(()=>assertApplySize([...ops.slice(0,-1),{op:'deleteSlide',target:{slide:0}}]),{statusCode:400})
+})
+
+test('large slide deletions require a descending atomic selection that can leave a page',async()=>{
+ const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
+ const drop=slide=>({op:'deleteSlide',target:{slide}})
+ const selection=Array.from({length:199},(_,i)=>drop(199-i))
+ assert.doesNotThrow(()=>assertApplySize(selection))
+ assert.throws(()=>assertApplySize(selection,'per_op'),{statusCode:400})
+ assert.throws(()=>assertApplySize([...selection,drop(0)]),{statusCode:400})
+ for(const first of [drop(200),drop(198),drop(10),drop(198.5),{...drop(199),target:{slide:199,el:'shape'}},{op:'setHidden',target:{slide:199},hidden:true}]){
+  assert.throws(()=>assertApplySize([first,...selection.slice(1)]),{statusCode:400})
+ }
+ assert.throws(()=>assertApplySize([...selection.slice(0,-1),drop(-1)]),{statusCode:400})
+})
+
+test('large thumbnail reorders accept the ordered atomic move steps for a 200-page deck',async()=>{
+ const {assertApplySize}=await import('../../server/src/modules/slides/routes.ts')
+ const move=(slide,to)=>({op:'moveSlide',target:{slide},to})
+ const steps=Array.from({length:199},(_,to)=>move(to+1,to))
+ assert.doesNotThrow(()=>assertApplySize(steps))
+ assert.throws(()=>assertApplySize(steps,'per_op'),{statusCode:400})
+ assert.throws(()=>assertApplySize([...steps,move(200,199)]),{statusCode:400})
+ for(const last of [move(199,197),move(198,198),move(200,198),move(199,198.5),
+  {...move(199,198),target:{slide:199,el:'shape'}},{op:'deleteSlide',target:{slide:199}}]){
+  assert.throws(()=>assertApplySize([...steps.slice(0,-1),last]),{statusCode:400})
+ }
 })

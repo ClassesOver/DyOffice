@@ -38,7 +38,7 @@ test('noneditable PPTX opens readonly preview in-app',async()=>{
  const f=fixture({format:'pptx'});await f.api.open('file');assert.equal(f.navigated.length,0);assert.equal(f.downloads.length,0);assert.equal(f.opened[0].src,'/api/v1/files/file/content?revision=rev')
 })
 test('PDF opening reports unavailable editing without recording an open or starting a download',async()=>{
- const f=fixture({format:'pdf'});await assert.rejects(f.api.open('file'),/当前 PDF 编辑器未启用，请下载原件/)
+ const f=fixture({format:'pdf'});await assert.rejects(f.api.open('file'),/当前 PDF 编辑器未启用，请在首页的文件菜单中选择“下载原件”/)
  assert.deepEqual(f.calls,[['/api/v1/files/file',undefined]]);assert.equal(f.opened.length,0);assert.equal(f.navigated.length,0);assert.equal(f.downloads.length,0)
 })
 for(const fail of ['read','activity'])test(`failed ${fail} authorization cannot navigate or download`,async()=>{

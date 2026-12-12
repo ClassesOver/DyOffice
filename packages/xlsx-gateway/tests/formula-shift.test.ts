@@ -92,6 +92,13 @@ describe('shiftFormulaRefs on insert rows', () => {
 })
 
 describe('shiftFormulaRefs on delete rows', () => {
+  it('keeps the order and anchors of reversed ranges after a partial deletion', () => {
+    const formula = '=SUM($B$5:A2,$5:2)'
+    expect(shiftFormulaRefs(formula, deleteRows(4, 2), true, SHEET).formula).toBe(
+      '=SUM($B$3:A2,$3:2)',
+    )
+  })
+
   it('turns refs inside the deleted region into #REF!', () => {
     const result = shiftFormulaRefs('=A1+A2+A3', deleteRows(2, 1), true, SHEET)
     expect(result.formula).toBe('=A1+#REF!+A2')
@@ -194,6 +201,17 @@ describe('shiftFormulaRefs at the grid edge', () => {
 })
 
 describe('offsetFormulaRefs', () => {
+  it('copies references to Unicode and numeric sheets without changing defined names and table headers', () => {
+    const formula = '=汇总!a2+2024!B3+库存A1+ytd2025+A1.rate+[@Q1]'
+    expect(offsetFormulaRefs(formula, 1, 0)).toBe(
+      '=汇总!A3+2024!B4+库存A1+ytd2025+A1.rate+[@Q1]',
+    )
+  })
+
+  it('marks just the off-grid reference when copying a formula', () => {
+    expect(offsetFormulaRefs('=汇总!A1+B2+[@A1]', -1, 0)).toBe('=汇总!#REF!+B1+[@A1]')
+  })
+
   it('shifts lowercase cell refs and whole-column spans on fill', () => {
     expect(offsetFormulaRefs('=sum(a1:b2)+sum($b:d)', 0, 1)).toBe('=sum(B1:C2)+sum($B:E)')
   })
@@ -207,6 +225,22 @@ describe('offsetFormulaRefs', () => {
 })
 
 describe('shiftFormulaRefs cross-sheet', () => {
+  it('shifts Unicode sheet references while preserving names, foreign workbooks and table columns', () => {
+    const formula = '=汇总!a3+A3+库存A1+ytd2025+a3.rate+[1]汇总!a3+[@A3]+"a3"'
+    for (const sameSheet of [true, false]) {
+      const { formula: moved, hasRefError } = shiftFormulaRefs(
+        formula,
+        insertRows(2, 1),
+        sameSheet,
+        '汇总',
+      )
+      expect(moved).toBe(
+        '=汇总!A4+' + (sameSheet ? 'A4' : 'A3') + '+库存A1+ytd2025+a3.rate+[1]汇总!a3+[@A3]+"a3"',
+      )
+      expect(hasRefError).toBe(false)
+    }
+  })
+
   it('leaves bare refs alone when the formula lives on another sheet', () => {
     const result = shiftFormulaRefs('=A3', insertRows(2, 1), false, SHEET)
     expect(result.formula).toBe('=A3')

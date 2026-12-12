@@ -321,7 +321,7 @@ describe('applyPrintAreas', () => {
   it('writes each selected area as an absolute reference on the same sheet', () => {
     const xml = applyPrintAreas(WORKBOOK, [{ sheetName: 'P&L', printArea: 'B2:D4,F9' }])
     expect(xml).toContain("'P&amp;L'!$B$2:$D$4,'P&amp;L'!$F$9</definedName>")
-    expect(() => applyPrintAreas(WORKBOOK, [{ sheetName: 'P&L', printArea: 'B2:D4,F:F' }]))
+    expect(() => applyPrintAreas(WORKBOOK, [{ sheetName: 'P&L', printArea: 'B2:D4,F:F9' }]))
       .toThrow(PageSetupError)
   })
 
@@ -413,10 +413,15 @@ describe('applyPrintAreas', () => {
     )
   })
 
-  it('rejects a print area without a row-bounded range (our reader and schema only accept A1:B2 forms)', () => {
-    expect(() => applyPrintAreas(WORKBOOK, [{ sheetName: 'Sheet1', printArea: 'A:A' }])).toThrow(
-      PageSetupError,
-    )
+  it('writes whole rows, whole columns and cells in their original order', () => {
+    const xml = applyPrintAreas(WORKBOOK, [{ sheetName: 'Sheet1', printArea: 'B:C,2:4,F8' }])
+    expect(xml).toContain("'Sheet1'!$B:$C,'Sheet1'!$2:$4,'Sheet1'!$F$8</definedName>")
+  })
+
+  it('rejects mixed-axis and out-of-grid print areas', () => {
+    for (const printArea of ['0:1', 'XFD:XFE', '1048576:1048577']) {
+      expect(() => applyPrintAreas(WORKBOOK, [{ sheetName: 'Sheet1', printArea }])).toThrow(PageSetupError)
+    }
     expect(() => applyPrintAreas(WORKBOOK, [{ sheetName: 'Sheet1', printArea: 'A1:B' }])).toThrow(
       'Invalid print area "A1:B".',
     )

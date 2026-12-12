@@ -32,6 +32,21 @@ async function bounded(file: FileHandle, size: number) {
   return buffer.subarray(0, length)
 }
 
+async function hashExecutable(file: FileHandle, size: number, check: () => void) {
+  const buffer = Buffer.allocUnsafe(Math.min(size + 1, 128 * 1024))
+  const hash = createHash('sha256')
+  let total = 0
+  while (total <= size) {
+    check()
+    const { bytesRead } = await file.read(buffer, 0, Math.min(buffer.length, size + 1 - total), null)
+    if (!bytesRead) break
+    total += bytesRead
+    hash.update(buffer.subarray(0, bytesRead))
+  }
+  if (total !== size) throw new SandboxError('OUTPUT_LIMIT')
+  return hash.digest('hex')
+}
+
 function rewriteNativeWorkPaths(value: unknown, workDir: string): unknown {
   if (typeof value === 'string') {
     const match = WORK_PATH_PATTERN.exec(value)
@@ -167,21 +182,6 @@ export function createCrossPlatformProcess({
 
       const initializing = (async () => {
         const binaryLimit = script ? 160 * 1024 * 1024 : 64 * 1024 * 1024
-        const native = await open(binary, openFlags)
-        let source: Buffer
-        try {
-          const stat = await native.stat()
-          if (!stat.isFile() || stat.size < 1 || stat.size > binaryLimit) {
-            throw new SandboxError('UNTRUSTED_BINARY')
-          }
-          source = await bounded(native, stat.size)
-        } finally {
-          await native.close()
-        }
-        if (createHash('sha256').update(source).digest('hex') !== sha256) {
-          throw new SandboxError('UNTRUSTED_BINARY')
-        }
-
         base = await mkdtemp(join(tmpdir(), `dyoffice-${deploymentId}-`))
         const workDir = join(base, 'work')
         const binDir = join(base, 'bin')
@@ -191,6 +191,24 @@ export function createCrossPlatformProcess({
 
         let spawnBinary = binary
         let spawnArgs: string[] = []
+        const native = await open(binary, openFlags)
+        try {
+          const stat = await native.stat()
+          if (!stat.isFile() || stat.size < 1 || stat.size > binaryLimit) {
+            throw new SandboxError('UNTRUSTED_BINARY')
+          }
+          if (script) {
+            if (await hashExecutable(native, stat.size, check) !== sha256) throw new SandboxError('UNTRUSTED_BINARY')
+          } else {
+            const source = await bounded(native, stat.size)
+            if (createHash('sha256').update(source).digest('hex') !== sha256) throw new SandboxError('UNTRUSTED_BINARY')
+            const exeExt = process.platform === 'win32' && binary.toLowerCase().endsWith('.exe') ? '.exe' : ''
+            spawnBinary = join(binDir, `native${exeExt}`)
+            await writeFile(spawnBinary, source, { mode: 0o555, flag: 'wx' })
+          }
+        } finally {
+          await native.close()
+        }
         if (script) {
           const file = await open(script.path, openFlags)
           let bundle: Buffer
@@ -209,11 +227,6 @@ export function createCrossPlatformProcess({
           const scriptSnapshot = join(binDir, 'gateway.mjs')
           await writeFile(scriptSnapshot, bundle, { mode: 0o444, flag: 'wx' })
           spawnArgs = [scriptSnapshot]
-        } else {
-          const exeExt = process.platform === 'win32' && binary.toLowerCase().endsWith('.exe') ? '.exe' : ''
-          const nativeSnapshot = join(binDir, `native${exeExt}`)
-          await writeFile(nativeSnapshot, source, { mode: 0o555, flag: 'wx' })
-          spawnBinary = nativeSnapshot
         }
 
         await writeFile(join(workDir, 'input.xlsx'), bytes, { mode: 0o400, flag: 'wx' })

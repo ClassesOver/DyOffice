@@ -30,6 +30,31 @@ import {
   type XmlPatch,
 } from './xlsx-worksheet-xml.ts'
 
+import {
+  FORMULA_REFERENCE_PATTERN,
+  formulaBracketEnd,
+  formulaCodeSegments,
+  formulaQuoteEnd,
+  isCellLikeDefinedName,
+  translateSharedFormula,
+} from '../domain/formula-references.ts'
+
+import {
+  StructuralShiftError,
+  movePosition,
+  moveRange,
+  qualifierMatches,
+  rewriteStructuralFormula,
+  shiftReferenceToken,
+  type Axis,
+  type BlockSwap,
+  type LinearShift,
+  type Shift,
+  type Span,
+} from '../domain/structural-references.ts'
+
+export { FORMULA_REFERENCE_PATTERN, formulaCodeSegments, isCellLikeDefinedName, translateSharedFormula } from '../domain/formula-references.ts'
+
 export type StructuralOp =
   | {
       readonly kind: 'insert-rows' | 'remove-rows' | 'insert-cols' | 'remove-cols'
@@ -102,7 +127,7 @@ export interface CellArea {
 
 export type RowColumnOp = Extract<StructuralOp, { index: number }>
 
-export class StructuralShiftError extends Error {}
+export { StructuralShiftError, qualifierMatches } from '../domain/structural-references.ts'
 
 export function inferWorksheetAddresses(worksheetXml: string): string {
   // Most sheets already have canonical addresses, so avoid parsing them twice on save.
@@ -1368,31 +1393,6 @@ function assertTableRowMoveSupported(table: TablePartArea, swap: BlockSwap['swap
   }
 }
 
-type Axis = 'row' | 'column'
-
-interface Span {
-  readonly start: number
-  readonly end: number
-}
-
-interface LinearShift {
-  readonly swap?: undefined
-  /// 0-based first affected index on the op's axis.
-  readonly boundary: number
-  /// positive for insert, negative for delete
-  readonly delta: number
-  /// inclusive deleted index range in the pre-op space, or null for inserts
-  readonly deleted: { start: number; end: number } | null
-}
-
-/// A whole-row move expressed as two adjacent index blocks swapping places —
-/// a bijection over the axis, so positions never map to null.
-interface BlockSwap {
-  readonly swap: { readonly first: Span; readonly second: Span }
-}
-
-type Shift = LinearShift | BlockSwap
-
 function axisOf(op: RowColumnOp): Axis {
   return op.kind === 'insert-cols' || op.kind === 'remove-cols' ? 'column' : 'row'
 }
@@ -1496,7 +1496,8 @@ function axisReferences(
   for (const { code } of formulaCodeSegments(formula)) {
     for (const match of code.matchAll(FORMULA_REFERENCE_PATTERN)) {
       const qualifier = match[2]
-      const parts = (match[3] ?? '').split(':').map((part) => axisOrdinal(part, axis))
+      if (isCellLikeDefinedName(match[3] ?? '')) continue
+      const parts = (match[3] ?? '').toUpperCase().split(':').map((part) => axisOrdinal(part, axis))
       const first = parts[0]
       const last = parts[parts.length - 1]
       if (!first || !last) continue
@@ -1548,6 +1549,13 @@ export function hasSharedFormula(xml: string): boolean {
   return /\bt\s*=\s*(?:"shared"|'shared')/.test(xml)
 }
 
+/** SpreadsheetML identifies shared groups by an unsigned 32-bit integer. */
+export function sharedFormulaIndex(value: string | undefined): number | undefined {
+  if (value === undefined || !/^\+?\d+$/.test(value)) return undefined
+  const index = Number(value)
+  return index <= 0xffff_ffff ? index : undefined
+}
+
 export function materializeSharedFormulaGroups(
   xml: string,
   breaks: (group: SharedFormulaGroup) => boolean,
@@ -1559,7 +1567,7 @@ export function materializeSharedFormulaGroups(
     start: number
     end: number
     formula: ScopedElement
-    si: string
+    si: number
     isAnchor: boolean
   }
   const data = worksheetData(xml)
@@ -1573,7 +1581,7 @@ export function materializeSharedFormulaGroups(
       if (!isElement(cell, 'c', row.namespace)) continue
       const formula = cellFormula(cell)
       if (formula?.attributes.get('t') !== 'shared') continue
-      const si = formula.attributes.get('si')
+      const si = sharedFormulaIndex(formula.attributes.get('si'))
       const position = parseGridCellAddress(cell.attributes.get('r') ?? '')
       if (si === undefined || !position) continue
       const start = rowStart + cell.start + cell.opening.length + formula.start
@@ -1587,7 +1595,7 @@ export function materializeSharedFormulaGroups(
       })
     }
   }
-  const groups = new Map<string, { anchor: Fragment; followers: Fragment[] }>()
+  const groups = new Map<number, { anchor: Fragment; followers: Fragment[] }>()
   for (const fragment of fragments) {
     if (fragment.isAnchor && elementText(fragment.formula.inner).trim() !== '') {
       groups.set(fragment.si, { anchor: fragment, followers: [] })
@@ -1598,7 +1606,7 @@ export function materializeSharedFormulaGroups(
       groups.get(fragment.si)?.followers.push(fragment)
     }
   }
-  const broken = new Map<string, string>()
+  const broken = new Map<number, string>()
   for (const [si, { anchor, followers }] of groups) {
     const formula = elementText(anchor.formula.inner)
     if (breaks({ anchor, formula, followers })) broken.set(si, formula)
@@ -1645,66 +1653,6 @@ function plainFormula(formula: ScopedElement, body: string): string {
   )
   const retained = omitWorksheetTagAttributes(attributes, ['t', 'ref', 'si']).trimEnd()
   return `<${formula.name}${retained}>${body}</${formula.name}>`
-}
-
-/// Shifts a single 0-based position; null means it was deleted.
-function movePosition(position: number, shift: Shift): number | null {
-  if (shift.swap) {
-    const { first, second } = shift.swap
-    if (position >= first.start && position <= first.end) {
-      return position + (second.end - second.start + 1)
-    }
-    if (position >= second.start && position <= second.end) {
-      return position - (first.end - first.start + 1)
-    }
-    return position
-  }
-  if (shift.deleted) {
-    if (position >= shift.deleted.start && position <= shift.deleted.end) return null
-    return position > shift.deleted.end ? position + shift.delta : position
-  }
-  return position >= shift.boundary ? position + shift.delta : position
-}
-
-/// Shifts an inclusive 0-based range. Deleting part of it shrinks it (Excel
-/// semantics for merges, scoped ranges, and SUM-style range references);
-/// null only when the whole range is deleted. Inserting inside expands it.
-/// For swaps the mapping is three-way: ranges outside or containing the
-/// swapped blocks stay put, ranges inside one block move with it, and
-/// anything partially overlapping fails closed — there is no faithful
-/// single-range image of a torn range.
-function moveRange(
-  start: number,
-  end: number,
-  shift: Shift,
-): { start: number; end: number } | null {
-  if (shift.swap) {
-    const { first, second } = shift.swap
-    if (end < first.start || start > second.end) return { start, end }
-    if (start <= first.start && end >= second.end) return { start, end }
-    if (start >= first.start && end <= first.end) {
-      const delta = second.end - second.start + 1
-      return { start: start + delta, end: end + delta }
-    }
-    if (start >= second.start && end <= second.end) {
-      const delta = first.end - first.start + 1
-      return { start: start - delta, end: end - delta }
-    }
-    throw new StructuralShiftError(
-      'A range partially overlaps the moved rows — the move cannot be saved.',
-    )
-  }
-  if (shift.deleted) {
-    const { start: ds, end: de } = shift.deleted
-    if (start >= ds && end <= de) return null
-    const newStart = start > de ? start + shift.delta : start >= ds ? ds : start
-    const newEnd = end > de ? end + shift.delta : end >= ds ? ds - 1 : end
-    return newEnd < newStart ? null : { start: newStart, end: newEnd }
-  }
-  return {
-    start: start >= shift.boundary ? start + shift.delta : start,
-    end: end >= shift.boundary ? end + shift.delta : end,
-  }
 }
 
 function transformSheetRows(xml: string, sheetName: string, shift: Shift): string {
@@ -2392,22 +2340,6 @@ export function shiftCellArea(area: CellArea, ops: readonly StructuralOp[]): Cel
   return current
 }
 
-// A1-style token, optionally sheet-qualified: cell, cell range, whole-column
-// range, or whole-row range. The leading guard keeps defined-name characters
-// from being misread as references. The unquoted sheet qualifier accepts any
-// Unicode letter — Excel allows unquoted non-ASCII sheet names (Arabic, CJK),
-// and an ASCII-only qualifier made such references invisible to every
-// consumer (the formula closure then never loaded their precedents).
-export const FORMULA_REFERENCE_PATTERN = new RegExp(
-  "(^|[^\\p{L}\\p{N}_.$'!:])" +
-    "(?:('(?:[^']|'')+'|[\\p{L}_][\\p{L}\\p{N}_.]*)!)?" +
-    '(\\$?[A-Z]{1,3}\\$?[0-9]+(?::\\$?[A-Z]{1,3}\\$?[0-9]+)?' +
-    '|\\$?[A-Z]{1,3}:\\$?[A-Z]{1,3}' +
-    '|\\$?[0-9]+:\\$?[0-9]+)' +
-    '(?![0-9\\p{L}_(])',
-  'gu',
-)
-
 function shiftLocalHyperlinkLocation(
   location: string,
   sheetName: string,
@@ -2423,24 +2355,6 @@ function shiftLocalHyperlinkLocation(
   const moved = shiftReferenceToken(token, shift, axis)
   if (moved === null) return null
   return qualifier === undefined ? moved : `${qualifier}!${moved}`
-}
-
-/// A double quote in a sheet qualifier or structured table reference is
-/// part of the reference, while an actual string literal is kept verbatim.
-export function* formulaCodeSegments(formula: string) {
-  const markers = /["'[]/g
-  let start = 0
-  for (let match = markers.exec(formula); match !== null; match = markers.exec(formula)) {
-    const { index } = match
-    const marker = match[0]
-    const end =
-      marker === '[' ? formulaBracketEnd(formula, index) : formulaQuoteEnd(formula, index, marker)
-    markers.lastIndex = end
-    if (marker !== '"') continue
-    yield { code: formula.slice(start, index), literal: formula.slice(index, end) }
-    start = end
-  }
-  yield { code: formula.slice(start), literal: '' }
 }
 
 /// Numeric workbook qualifiers in SpreadsheetML formulas, with the digit span
@@ -2490,158 +2404,9 @@ export function shiftFormulaText(
   axis: Axis,
   qualifiedOnly = false,
 ): string {
-  let result = ''
-  for (const { code, literal } of formulaCodeSegments(formula)) {
-    result += shiftFormulaSegment(code, sheetName, shift, axis, qualifiedOnly) + literal
-  }
-  return result
-}
-
-function shiftFormulaSegment(
-  segment: string,
-  sheetName: string,
-  shift: Shift,
-  axis: Axis,
-  qualifiedOnly: boolean,
-): string {
-  return segment.replace(
-    FORMULA_REFERENCE_PATTERN,
-    (full, lead: string, qualifier: string | undefined, token: string) => {
-      // In an unquoted external reference, [book] precedes the sheet qualifier.
-      if (lead === ']') return full
-      if (qualifier === undefined && qualifiedOnly) return full
-      if (qualifier !== undefined && !qualifierMatches(qualifier, sheetName)) return full
-      const shifted = shiftReferenceToken(token, shift, axis)
-      if (shifted === null) {
-        throw new StructuralShiftError(
-          `A formula references the deleted range (${token}) — deletion aborted.`,
-        )
-      }
-      return `${lead}${qualifier === undefined ? '' : `${qualifier}!`}${shifted}`
-    },
-  )
-}
-
-function shiftReferenceToken(
-  token: string,
-  shift: Shift,
-  axis: Axis,
-  clipToGrid = false,
-): string | null {
-  const limit = axis === 'column' ? MAX_GRID_COLUMNS : MAX_GRID_ROWS
-  const wholeColumn = /^(\$?)([A-Z]{1,3}):(\$?)([A-Z]{1,3})$/.exec(token)
-  const whole = wholeColumn ?? /^(\$?)([0-9]+):(\$?)([0-9]+)$/.exec(token)
-  if (whole?.[2] && whole[4]) {
-    const rangeAxis = wholeColumn ? 'column' : 'row'
-    if (axis !== rangeAxis) return token
-    const parse = wholeColumn ? lettersToColumn : (label: string) => Number(label) - 1
-    const format = wholeColumn ? columnToLetters : (index: number) => String(index + 1)
-    const start = parse(whole[2])
-    const end = parse(whole[4])
-    if (clipToGrid && (start < 0 || end >= limit || start > end)) return null
-    const moved = moveRange(start, end, shift)
-    if (moved === null || (clipToGrid && moved.start >= limit)) return null
-    const movedEnd = clipToGrid ? Math.min(moved.end, limit - 1) : moved.end
-    return `${whole[1]}${format(moved.start)}:${whole[3]}${format(movedEnd)}`
-  }
-  const parts = token.split(':')
-  const cells = parts.map((part) => /^(\$?)([A-Z]{1,3})(\$?)([0-9]+)$/.exec(part))
-  if (cells.some((cell) => cell === null)) return token
-  const parsed = cells.map((cell) => ({
-    colDollar: cell?.[1] ?? '',
-    column: lettersToColumn(cell?.[2] ?? 'A'),
-    rowDollar: cell?.[3] ?? '',
-    row: Number(cell?.[4]) - 1,
-  }))
-  const first = parsed[0]
-  if (!first) return token
-  if (parsed.length === 1) {
-    const moved = movePosition(axis === 'row' ? first.row : first.column, shift)
-    if (moved === null || (clipToGrid && moved >= limit)) return null
-    const row = axis === 'row' ? moved : first.row
-    const column = axis === 'column' ? moved : first.column
-    return `${first.colDollar}${columnToLetters(column)}${first.rowDollar}${row + 1}`
-  }
-  const second = parsed[1]
-  if (!second) return token
-  const rowStart = clipToGrid ? Math.min(first.row, second.row) : first.row
-  const rowEnd = clipToGrid ? Math.max(first.row, second.row) : second.row
-  const columnStart = clipToGrid ? Math.min(first.column, second.column) : first.column
-  const columnEnd = clipToGrid ? Math.max(first.column, second.column) : second.column
-  const moved = axis === 'row'
-    ? moveRange(rowStart, rowEnd, shift)
-    : moveRange(columnStart, columnEnd, shift)
-  if (moved === null || (clipToGrid && moved.start >= limit)) return null
-  const movedEnd = clipToGrid ? Math.min(moved.end, limit - 1) : moved.end
-  const startRow = axis === 'row' ? moved.start : rowStart
-  const endRow = axis === 'row' ? movedEnd : rowEnd
-  const startColumn = axis === 'column' ? moved.start : columnStart
-  const endColumn = axis === 'column' ? movedEnd : columnEnd
-  return (
-    `${first.colDollar}${columnToLetters(startColumn)}${first.rowDollar}${startRow + 1}` +
-    `:${second.colDollar}${columnToLetters(endColumn)}${second.rowDollar}${endRow + 1}`
-  )
-}
-
-/// Shared-formula expansion (OOXML 18.3.1.40): the master's relative
-/// references shift by the follower's (row, column) offset; `$`-anchored
-/// components stay put. Null when a shifted reference leaves the sheet.
-export function translateSharedFormula(
-  formula: string,
-  rowDelta: number,
-  columnDelta: number,
-): string | null {
-  if (rowDelta === 0 && columnDelta === 0) return formula
-  let failed = false
-  const moveReferences = (segment: string) =>
-    segment.replace(
-      FORMULA_REFERENCE_PATTERN,
-      (full, lead: string, qualifier: string | undefined, token: string) => {
-        const moved = translateSharedToken(token, rowDelta, columnDelta)
-        if (moved === null) {
-          failed = true
-          return full
-        }
-        return `${lead}${qualifier === undefined ? '' : `${qualifier}!`}${moved}`
-      },
-    )
-  const special = /["'[]/g
-  let translated = ''
-  let cursor = 0
-  let match: RegExpExecArray | null
-  while ((match = special.exec(formula)) !== null) {
-    const start = match.index
-    const marker = match[0]
-    const end =
-      marker === '[' ? formulaBracketEnd(formula, start) : formulaQuoteEnd(formula, start, marker)
-    special.lastIndex = end
-    // Keep a single-quoted sheet name with the reference it qualifies.
-    if (marker === "'") continue
-    translated += moveReferences(formula.slice(cursor, start)) + formula.slice(start, end)
-    cursor = end
-  }
-  translated += moveReferences(formula.slice(cursor))
-  return failed ? null : translated
-}
-
-function formulaBracketEnd(formula: string, start: number): number {
-  let depth = 1
-  for (let index = start + 1; index < formula.length; index += 1) {
-    const char = formula[index]
-    if (char === "'" && /[[\]#'@]/.test(formula[index + 1] ?? '')) index += 1
-    else if (char === '[') depth += 1
-    else if (char === ']' && --depth === 0) return index + 1
-  }
-  return formula.length
-}
-
-function formulaQuoteEnd(formula: string, start: number, quote: string): number {
-  for (let index = start + 1; index < formula.length; index += 1) {
-    if (formula[index] !== quote) continue
-    if (formula[index + 1] !== quote) return index + 1
-    index += 1
-  }
-  return formula.length
+  return rewriteStructuralFormula(formula, sheetName, shift, axis, qualifiedOnly, (token) => {
+    throw new StructuralShiftError(`A formula reference (${token}) would fall in a deleted range or outside the sheet.`)
+  })
 }
 
 function* structuredTableReferenceTokens(formula: string) {
@@ -2696,61 +2461,6 @@ export function renameStructuredTableReferences(
     cursor = end
   }
   return result + formula.slice(cursor)
-}
-
-function translateSharedToken(token: string, rowDelta: number, columnDelta: number): string | null {
-  const parts = token.split(':').map((part) => {
-    const cell = /^(\$?)([A-Z]{1,3})(\$?)([0-9]+)$/.exec(part)
-    if (cell) {
-      const column = translateOrdinal(
-        lettersToColumn(cell[2] ?? 'A'),
-        cell[1] === '$' ? 0 : columnDelta,
-        MAX_GRID_COLUMNS - 1,
-      )
-      const row = translateOrdinal(
-        Number(cell[4]) - 1,
-        cell[3] === '$' ? 0 : rowDelta,
-        MAX_GRID_ROWS - 1,
-      )
-      if (column === null || row === null) return null
-      return `${cell[1]}${columnToLetters(column)}${cell[3]}${row + 1}`
-    }
-    const wholeColumn = /^(\$?)([A-Z]{1,3})$/.exec(part)
-    if (wholeColumn) {
-      const column = translateOrdinal(
-        lettersToColumn(wholeColumn[2] ?? 'A'),
-        wholeColumn[1] === '$' ? 0 : columnDelta,
-        MAX_GRID_COLUMNS - 1,
-      )
-      if (column === null) return null
-      return `${wholeColumn[1]}${columnToLetters(column)}`
-    }
-    const wholeRow = /^(\$?)([0-9]+)$/.exec(part)
-    if (wholeRow) {
-      const row = translateOrdinal(
-        Number(wholeRow[2]) - 1,
-        wholeRow[1] === '$' ? 0 : rowDelta,
-        MAX_GRID_ROWS - 1,
-      )
-      if (row === null) return null
-      return `${wholeRow[1]}${row + 1}`
-    }
-    return part
-  })
-  if (parts.some((part) => part === null)) return null
-  return parts.join(':')
-}
-
-function translateOrdinal(value: number, delta: number, maximum: number): number | null {
-  const moved = value + delta
-  return moved < 0 || moved > maximum ? null : moved
-}
-
-export function qualifierMatches(qualifier: string, sheetName: string): boolean {
-  const unquoted = qualifier.startsWith("'")
-    ? qualifier.slice(1, -1).replaceAll("''", "'")
-    : qualifier
-  return unquoted.toLowerCase() === sheetName.toLowerCase()
 }
 
 function parseA1(ref: string): { row: number; column: number } | null {

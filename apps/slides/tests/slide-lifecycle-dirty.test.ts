@@ -40,7 +40,7 @@ vi.mock('../src/main/shaped-metrics', () => ({
   shapedMeasure: () => ({ width: 0 }),
 }))
 
-import { createBlankPptx, openPptx } from '@genoffice/pptx-engine'
+import { addElement, createBlankPptx, openPptx, savePptx } from '@genoffice/pptx-engine'
 import { registerSlidesIpc, slidesIsDirty } from '../src/main/slides-main'
 import { sessions, type Session } from '../src/main/session-state'
 
@@ -125,4 +125,50 @@ describe('slide lifecycle marks the session dirty', () => {
     expect(session.opened.deck.slides).toHaveLength(1)
     expect(dirty()).toBe(true)
   })
+})
+
+it('keeps a right-aligned autofit title anchored across edit, save and undo', async () => {
+  const bounds = { x: 838200, y: 914400, cx: 5486400, cy: 914400 }
+  addElement(session.opened.deck.slides[0]!, {
+    kind: 'textbox',
+    offset: bounds,
+    bodyPr: { autoFit: 'resize', wrap: 'none' },
+    paragraphs: [{ align: 'right', runs: [{ text: 'Original title', fontSize: 18 }] }],
+  })
+  session.opened = await openPptx(await savePptx(session.opened))
+  const title = session.opened.deck.slides[0]!.elements[0]!
+  call('slides:edit-text', {
+    slideIndex: 0, sourceId: title.id,
+    paragraphs: [{ align: 'right', runs: [{ text: 'Net sales', fontSize: 18 }] }],
+  })
+  const fitted = title.transform.offset
+  expect(fitted.cx).toBeLessThan(bounds.cx)
+  expect(fitted.cy).toBeLessThan(bounds.cy)
+  expect(fitted.x + fitted.cx).toBe(bounds.x + bounds.cx)
+  const reopened = await openPptx(await savePptx(session.opened))
+  expect(reopened.deck.slides[0]!.elements[0]!.transform.offset).toEqual(fitted)
+  call('slides:undo')
+  expect(session.opened.deck.slides[0]!.elements[0]!.transform.offset).toEqual(bounds)
+})
+
+it('keeps the same selection usable for consecutive list level changes', async () => {
+  addElement(session.opened.deck.slides[0]!, {
+    kind: 'textbox', offset: { x: 0, y: 0, cx: 1800000, cy: 800000 },
+    paragraphs: [{ runs: [{ text: 'Selected item' }] }],
+  })
+  session.opened = await openPptx(await savePptx(session.opened))
+  const sourceIds = [session.opened.deck.slides[0]!.elements[0]!.id]
+  const changeLevel = (indentDelta: number) =>
+    call('slides:set-element-paragraph-format', { slideIndex: 0, sourceIds, indentDelta })
+  const level = () => {
+    const selected = session.opened.deck.slides[0]!.elements.find(el => el.id === sourceIds[0])
+    if (selected?.type !== 'text' || !selected.text) throw Error('Selected list item was lost')
+    return selected.text.paragraphs[0]!.level ?? 0
+  }
+  expect(changeLevel(1)).toBeTruthy()
+  expect(level()).toBe(1)
+  expect(changeLevel(-1)).toBeTruthy()
+  expect(level()).toBe(0)
+  call('slides:undo')
+  expect(level()).toBe(1)
 })
