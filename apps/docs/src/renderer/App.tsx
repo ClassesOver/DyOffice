@@ -8690,7 +8690,7 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
                 focusFindNonce={findFocusInput}
                 focusReplaceNonce={findFocusReplace}
                 focusGoToNonce={findFocusGoTo}
-                layout={() => pageLayoutRef.current}
+                layout={layoutNow}
               />
             )}
             {doc && showNav && (
