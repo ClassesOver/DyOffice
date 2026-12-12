@@ -823,6 +823,15 @@ test('native Web PDF opens an internal link at its explicit destination',{skip:!
  const pdf=await PDFDocument.create()
  const source=pdf.addPage([600,800]),target=pdf.addPage([600,2400])
  pdf.addPage([600,800])
+ const last=pdf.addPage([1800,120])
+ last.drawText('End of report',{x:40,y:60,size:18})
+ const outline=pdf.context.obj({Type:'Outlines',Count:1}),rootRef=pdf.context.register(outline)
+ const bookmark=pdf.context.register(pdf.context.obj({
+  Title:PDFString.of('Short final page'),Parent:rootRef,Dest:[last.ref,'Fit'],
+ }))
+ outline.set(PDFName.of('First'),bookmark)
+ outline.set(PDFName.of('Last'),bookmark)
+ pdf.catalog.set(PDFName.of('Outlines'),rootRef)
  source.drawText('Go to the marked location',{x:60,y:718,size:17})
  target.drawText('Marked location',{x:60,y:280,size:20})
  const link=pdf.context.register(pdf.context.obj({
@@ -845,6 +854,17 @@ test('native Web PDF opens an internal link at its explicit destination',{skip:!
  await expect.poll(()=>markedLocation.evaluate(mark=>Math.abs(
   mark.getBoundingClientRect().top-document.querySelector('.pdf-scroll').getBoundingClientRect().top,
  ))).toBeLessThan(60)
+ await expect(page.locator('.tb-page-input')).toHaveValue('2')
+ await page.getByRole('button',{name:'View',exact:true}).click()
+ await page.getByRole('button',{name:'Outline',exact:true}).click()
+ await page.getByRole('treeitem',{name:'Short final page',exact:true}).click()
+ const end=page.locator('.pdf-page[data-page="3"]')
+ await expect(end).toBeInViewport({ratio:0.95})
+ // The viewport still contains most of the preceding page after the Fit jump.
+ await expect(page.locator('.pdf-page[data-page="2"]')).toBeInViewport()
+ await expect(page.locator('.tb-page-input')).toHaveValue('4')
+ await page.locator('.pdf-scroll').evaluate(el=>{el.scrollTop=0})
+ await expect(page.locator('.tb-page-input')).toHaveValue('1')
 })
 
 async function editBeforePdfReceipt(page,file,head,previous,edit){

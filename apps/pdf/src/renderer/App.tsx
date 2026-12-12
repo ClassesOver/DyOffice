@@ -2185,16 +2185,21 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
     setPageInput(String(page))
   }, [doc, rows, rowTop, visList])
 
+  const recordPageJump = (target: number, scrollTop: number) => {
+    // Multiple pages can share a viewport. A link near the bottom of a page or
+    // a short final page may even leave scrollTop unchanged after clamping.
+    // Keep the explicit page until the reading position actually moves.
+    pageJumpRef.current = { doc, scrollTop }
+    setCurrentPage(target)
+    setPageInput(String(target))
+  }
+
   const scrollToPage = (n: number) => {
     const el = scrollRef.current
     if (!el || pageCount === 0 || !Number.isInteger(n)) return
     const target = Math.min(Math.max(1, n), pageCount)
     el.scrollTop = rowTop(rowOfVis(target - 1)) - PAGE_GAP / 2
-    // Several pages can already fit in the viewport. Keep the explicit target
-    // selected until the reading position actually moves again.
-    pageJumpRef.current = { doc, scrollTop: el.scrollTop }
-    setCurrentPage(target)
-    setPageInput(String(target))
+    recordPageJump(target, el.scrollTop)
   }
 
   // genoffice CLI (`open --page`, `selection`): the shell evaluates this hook
@@ -7850,11 +7855,13 @@ export default function App({ hostReadOnly = false, hostDocumentName, hostInspec
   const scrollToDestination = (origIdx: number, x: number | null, y: number) => {
     const el = scrollRef.current
     const page = el?.querySelector<HTMLElement>(`.pdf-page[data-page="${origIdx}"]`)
-    if (!el || !page) return
+    const visIdx = visList.indexOf(origIdx)
+    if (!el || !page || visIdx < 0) return
     const viewport = el.getBoundingClientRect()
     const target = page.getBoundingClientRect()
     el.scrollTop += target.top - viewport.top + y * scale - PAGE_GAP / 2
     if (x !== null) el.scrollLeft += target.left - viewport.left + x * scale - SCROLL_PAD
+    recordPageJump(visIdx + 1, el.scrollTop)
   }
   useLayoutEffect(() => {
     const target = pendingDestination.current
