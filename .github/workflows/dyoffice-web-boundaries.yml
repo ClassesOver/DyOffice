@@ -135,6 +135,8 @@ jobs:
         run: node --experimental-strip-types --test apps/web/test/unit/save-generation.test.mjs
       - name: Verify image exports reject missing or extra pages
         run: node --import tsx --test apps/web/test/unit/page-image-count.test.mjs
+      - name: Verify PowerPoint read-only mode, editing takeover and save receipts
+        run: node --import tsx --test apps/web/test/native-slides/entry.test.mjs
       - name: Test revision commits and leases
         run: node --experimental-strip-types --test apps/web/test/integration/revision-commit.test.mjs
       - name: Test editor host inventory scanner
