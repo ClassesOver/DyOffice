@@ -1110,6 +1110,44 @@ export function currentDocGeneration(): number {
   return docGeneration
 }
 
+/** A canceled open also resolves its waiters. The same editor instance can
+ * already contain a different document by the time a queued action resumes. */
+export function currentDocumentCheck(editor: Editor | null): () => boolean {
+  const generation = docGeneration
+  return () => generation === docGeneration && !editor?.isDestroyed
+}
+
+/** Browser Save As and draft downloads read live React state after the last chunk. */
+export function createDraftFileActions(
+  editor: Editor,
+  readContext: () => FileActionContext,
+): Required<Pick<DocsEditorHandle, 'exportCopy' | 'serialize'>> {
+  const startRequest = () => {
+    const isCurrent = currentDocumentCheck(editor)
+    return () => isCurrent() && readContext().editor === editor
+  }
+  return {
+    async exportCopy(format, name, active) {
+      const isCurrent = startRequest()
+      const available = () => active() && isCurrent() && !hasDocumentWriterDraft(editor)
+      await waitForFullContent()
+      if (!available()) return false
+      if (format === 'pdf') return exportPaginated(readContext(), name, { active: available })
+      const exportTo = format === 'html' ? exportHtml : exportMarkdown
+      return exportTo(readContext(), name)
+    },
+    async serialize() {
+      const isCurrent = startRequest()
+      await waitForFullContent()
+      if (!isCurrent()) return null
+      window.dispatchEvent(new Event('ai-docs-commit-tables'))
+      if (!isCurrent()) return null
+      const bytes = await buildDocBytes(readContext())
+      return isCurrent() ? bytes : null
+    },
+  }
+}
+
 /**
  * The name a Save As dialog opens on.
  *
@@ -1548,10 +1586,13 @@ async function saveOnce(
  * preview is mounted (visually hidden behind the dialog) as its print source.
  */
 export function printDoc(ctx: FileActionContext): void {
-  if (!ctx.doc) return
+  if (!ctx.doc || ctx.editor?.isDestroyed) return
   // the print sheet prints the live preview pages: needs the whole document mounted
   if (isPhasedContentPending()) {
-    void waitForFullContent().then(() => printDoc(ctx))
+    const isCurrent = currentDocumentCheck(ctx.editor)
+    void waitForFullContent().then(() => {
+      if (isCurrent()) printDoc(ctx)
+    })
     return
   }
   if (!previewIsOpen()) {
@@ -1652,8 +1693,9 @@ let printJobActive = false
 export async function exportPaginated(ctx: FileActionContext, outPath?: string, browser?: BrowserPageExport): Promise<boolean> {
   const { doc } = ctx
   if (!doc) return false
+  const isCurrent = currentDocumentCheck(ctx.editor)
   await waitForFullContent()
-  if (browser && !browser.active()) return false
+  if (!isCurrent() || (browser && !browser.active())) return false
   if (printJobActive || ctx.pendingMixedExportRef.current) {
     ctx.setStatus(t(browser?.images ? 'appExportingImages' : 'appExportingPdf'))
     return false
@@ -1853,7 +1895,9 @@ export async function exportImages(ctx: FileActionContext): Promise<boolean> {
 export async function exportHtml(ctx: FileActionContext, outPath?: string): Promise<boolean> {
   const { doc, editor } = ctx
   if (!doc || !editor) return false
+  const isCurrent = currentDocumentCheck(editor)
   await waitForFullContent()
+  if (!isCurrent()) return false
   ctx.setStatus(t('appExportingHtml'))
   const root = editor.view.dom as HTMLElement
   const textWidthPx = sectionContentWidthPx(root)
@@ -1877,7 +1921,9 @@ export async function exportHtml(ctx: FileActionContext, outPath?: string): Prom
 export async function exportMarkdown(ctx: FileActionContext, outPath?: string): Promise<boolean> {
   const { doc, editor } = ctx
   if (!doc || !editor) return false
+  const isCurrent = currentDocumentCheck(editor)
   await waitForFullContent()
+  if (!isCurrent()) return false
   ctx.setStatus(t('appExportingMarkdown'))
   const { markdown, images } = documentToMarkdown(editor)
   const result = await window.desktop.exportMarkdown(doc.fileName, markdown, images, outPath)

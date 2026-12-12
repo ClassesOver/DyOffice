@@ -543,7 +543,7 @@ import {
   suggestedSaveAsName,
   currentDocGeneration,
   writeRecoveryCopy as writeRecoveryCopyImpl,
-  buildDocBytes,
+  createDraftFileActions,
   type FileActionContext,
   type PendingPageExport,
 } from './file-actions'
@@ -6303,25 +6303,12 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
         const { from,to } = current.state.selection
         return { from,to,text: current.state.doc.textBetween(from,to,'\n') }
       },
-      async exportCopy(format, name, active) {
-        await waitForFullContent()
-        if (!active() || editor.isDestroyed || editorRef.current !== editor || hasDocumentWriterDraft(editor)) return false
-        if (format === 'pdf') return exportPdf(name, {
-          active: () => active() && !editor.isDestroyed && editorRef.current === editor && !hasDocumentWriterDraft(editor),
-        })
-        const exportTo = format === 'html' ? exportHtmlImpl : exportMarkdownImpl
-        return exportTo(fileCtxRef.current, name)
-      },
-      async serialize() {
-        await waitForFullContent()
-        window.dispatchEvent(new Event('ai-docs-commit-tables'))
-        return buildDocBytes(fileCtxRef.current)
-      },
+      ...createDraftFileActions(editor, () => fileCtxRef.current),
       save: () => host.readOnly ? Promise.resolve(false) : save(false),
       isDirty: () => isDocDirty(fileCtxRef.current),
     })
     return () => host.onEditorReady?.(null)
-  },[host?.onEditorReady,host?.readOnly,editor,!!doc,tornDown,save,exportPdf])
+  },[host?.onEditorReady,host?.readOnly,editor,!!doc,tornDown,save])
 
   // close guard: the main process queries dirty state before closing a tab/window; choosing "Save" runs a full save and reports back
   useEffect(() => {

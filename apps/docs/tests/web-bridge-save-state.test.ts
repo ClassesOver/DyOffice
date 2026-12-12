@@ -9,7 +9,7 @@ import { parseDocx, readSections } from '@genoffice/docx-engine'
 import { buildDocx, TABLE_XML } from '../../../packages/docx-engine/tests/helpers/build-docx'
 import { editorExtensions } from '../src/renderer/editor/extensions'
 import { blocksToPmDoc, pmDocOptions } from '../src/renderer/editor/convert'
-import { buildDocBytes, noteDocumentSwapped, save, type FileActionContext } from '../src/renderer/file-actions'
+import { buildDocBytes, createDraftFileActions, noteDocumentSwapped, save, type FileActionContext } from '../src/renderer/file-actions'
 import { EMPTY_HF_VARIANTS } from '../src/renderer/doc-state'
 import { DraftLanding } from '../src/renderer/ai/doc-writer'
 
@@ -81,6 +81,28 @@ async function fixture(tracking: boolean) {
   return { editor, ctx, path, bytes }
 }
 
+
+it('cancels an outstanding DOCX download on replacement before committing pending tables', async () => {
+  const { editor, ctx } = await fixture(false)
+  const actions = createDraftFileActions(editor, () => ctx)
+  let committed = 0
+  const onCommit = () => { committed++ }
+  window.addEventListener('ai-docs-commit-tables', onCommit)
+  try {
+    const pending = actions.serialize()
+    noteDocumentSwapped()
+    editor.commands.insertContent('Replacement draft')
+    expect(await pending).toBeNull()
+    expect(committed).toBe(0)
+
+    const bytes = await actions.serialize()
+    expect(committed).toBe(1)
+    const copy = await JSZip.loadAsync(bytes!)
+    expect(await copy.file('word/document.xml')!.async('string')).toContain('Replacement draft')
+  } finally {
+    window.removeEventListener('ai-docs-commit-tables', onCommit)
+  }
+})
 
 it('native serializer and Web bridge stay clean after acknowledgement, then preserve a newer edit', async () => {
  const {editor,ctx,path}=await fixture(false)
