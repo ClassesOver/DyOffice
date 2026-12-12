@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createImeEnterGuard, type ImeEnterGuard } from '@genoffice/ui'
 import type { Editor } from '@tiptap/core'
 import { TextSelection, type Transaction } from '@tiptap/pm/state'
 import { useI18n, type StringKey } from '../i18n/locale'
+import { isPhasedContentPending, waitForCurrentContent } from '../phased-content'
 import { searchPluginKey } from '../editor/extensions'
 import {
   HIGHLIGHT_CAP,
@@ -61,8 +62,8 @@ interface FindPanelProps {
   focusReplaceNonce?: number
   /** Go To shortcut / menu: switch to the Go To tab */
   focusGoToNonce?: number
-  /** last pagination pass, for page / section / line targets */
-  layout?: () => PageLayout | null
+  /** Flush pending pagination, forcing a fresh pass after a streamed open. */
+  layout?: (fresh?: boolean) => PageLayout | null
 }
 
 const SCAN_DEBOUNCE_MS = 150
@@ -148,6 +149,7 @@ export function FindPanel({
   const inputRef = useRef<HTMLInputElement>(null)
   const replaceInputRef = useRef<HTMLInputElement>(null)
   const gotoInputRef = useRef<HTMLInputElement>(null)
+  const gotoRequest = useRef(0)
   const indexRef = useRef(0)
   const matchesRef = useRef<FindMatch[]>([])
   const scanTokenRef = useRef<{ aborted: boolean } | null>(null)
@@ -317,6 +319,7 @@ export function FindPanel({
   }, [editor, scheduleRefresh])
 
   const close = useCallback(() => {
+    gotoRequest.current++
     if (timerRef.current !== null) window.clearTimeout(timerRef.current)
     timerRef.current = null
     if (scanTokenRef.current) scanTokenRef.current.aborted = true
@@ -416,6 +419,9 @@ export function FindPanel({
   const [target, setTarget] = useState<GoToTarget>('page')
   const [gotoInput, setGotoInput] = useState('')
   const [gotoMiss, setGotoMiss] = useState(false)
+  useLayoutEffect(() => () => {
+    gotoRequest.current++
+  }, [editor, tab, target, gotoInput])
   const doc = editor.state.doc
   const gotoItems = useMemo(
     () =>
@@ -425,8 +431,18 @@ export function FindPanel({
     [tab, target, doc],
   )
 
-  const runGoTo = (dir: 1 | -1, explicit = false) => {
-    const lay = layout?.() ?? null
+  const runGoTo = async (dir: 1 | -1, explicit = false) => {
+    // Clamping a page or line against the first mounted chunk sends the
+    // caret to the wrong place. Keep only the latest request for this panel.
+    const request = ++gotoRequest.current
+    const streaming = isPhasedContentPending()
+    if (streaming) {
+      const current = await waitForCurrentContent()
+      if (!current || editor.isDestroyed || request !== gotoRequest.current) return
+    }
+    const usesLayout = target === 'page' || target === 'section' || target === 'line'
+    const lay = usesLayout ? layout?.(streaming) : null
+    const items = !usesLayout && doc !== editor.state.doc ? listGoToItems(editor.state.doc, target) : gotoItems
     const caret = editor.state.selection.from
     const view = editor.view
     let positions: Array<number | null>
@@ -451,12 +467,12 @@ export function FindPanel({
       jumpTo(editor, pos)
       return
     } else {
-      positions = gotoItems.map((i) => i.pos)
+      positions = items.map((i) => i.pos)
       current = lastAtOrBefore(positions, caret)
     }
     let idx: number | null
     if (target === 'bookmark' && explicit && gotoInput) {
-      idx = gotoItems.findIndex((i) => i.label === gotoInput)
+      idx = items.findIndex((i) => i.label === gotoInput)
       if (idx < 0) idx = null
     } else idx = resolveGoToIndex(explicit ? gotoInput : '', current, positions.length, dir)
     const pos = idx === null ? null : positions[idx]

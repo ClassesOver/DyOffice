@@ -4,6 +4,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { Editor } from '@tiptap/core'
 import { editorExtensions } from '../src/renderer/editor/extensions'
 import { FindPanel } from '../src/renderer/components/FindPanel'
+import type { PageLayout } from '../src/renderer/editor/goto'
+import { appendStreamedNodes } from '../src/renderer/file-actions'
+import { cancelPhasedContent, PHASED_MIN_BLOCKS, setContentPhased } from '../src/renderer/phased-content'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root, host: HTMLDivElement, editor: Editor
@@ -38,6 +41,62 @@ function change(input: HTMLInputElement | HTMLSelectElement, value: string) {
 function composition(input: HTMLElement, type: string) {
   act(() => { input.dispatchEvent(new CompositionEvent(type, { bubbles: true })) })
 }
+
+function openStreamingGoTo() {
+  const chunks: Array<() => void> = []
+  const content = Array.from({ length: PHASED_MIN_BLOCKS + 1 }, (_, i) => ({
+    type: 'docParagraph', content: [{ type: 'text', text: 'Paragraph ' + (i + 1) }],
+  }))
+  setContentPhased({
+    setContent: doc => editor.commands.setContent(doc),
+    appendNodes: nodes => appendStreamedNodes(editor, nodes),
+    isDestroyed: () => editor.isDestroyed,
+    resetHistory() {}, setLoading() {}, getDirty: () => false, setDirty() {},
+  }, { type: 'doc', content }, chunk => chunks.push(chunk))
+  editor.commands.setTextSelection(1)
+  // Each page holds 32 paragraphs. The initial 64 blocks stop before page 3.
+  const layout = vi.fn(() => {
+    const blocks = Array.from(editor.view.dom.children, (el, top) => ({ el, top, height: 1 }))
+    const slices = Array.from({ length: Math.ceil(blocks.length / 32) }, (_, index) => ({
+      start: index * 32, end: (index + 1) * 32,
+    }))
+    return { blocks, slices } as unknown as PageLayout
+  })
+  act(() => root.render(createElement(FindPanel, { editor, onClose: close, focusGoToNonce: 1, layout })))
+  const input = host.querySelector<HTMLInputElement>('.find-goto-input')!
+  const press = (key: string) => act(() => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
+  change(input, '3')
+  press('Enter')
+  return { input, layout, press, finish: () => act(async () => { while (chunks.length) chunks.shift()!() }) }
+}
+
+it('resolves only the latest Go To after the streamed pages have arrived', async () => {
+  try {
+    const { layout, press, finish } = openStreamingGoTo()
+    expect(editor.state.selection.from).toBe(1)
+    press('Enter')
+    await finish()
+    expect(editor.state.doc.childCount).toBe(PHASED_MIN_BLOCKS + 1)
+    expect(layout).toHaveBeenCalledTimes(1)
+    expect(editor.state.selection.$from.parent.textContent).toBe('Paragraph 65')
+  } finally { cancelPhasedContent() }
+})
+
+it.each(['input', 'target', 'close', 'document'] as const)('discards pending Go To on %s change', async reason => {
+  try {
+    const { input, layout, press, finish } = openStreamingGoTo()
+    if (reason === 'input') change(input, '1')
+    if (reason === 'target') change(host.querySelector<HTMLSelectElement>('.find-select')!, 'section')
+    if (reason === 'close') press('Escape')
+    if (reason === 'document') cancelPhasedContent()
+    await finish()
+    expect(layout).not.toHaveBeenCalled()
+    expect(editor.state.selection.from).toBe(1)
+  } finally { cancelPhasedContent() }
+})
+
 for (const kind of ['find', 'replace', 'goto-number', 'goto-bookmark'] as const) {
   it.each(['native', 'legacy', 'active', 'just-ended'] as const)(`${kind} ignores IME confirmation (%s), then accepts Enter`, async signal => {
     act(() => root.render(createElement(FindPanel, { editor, onClose: close,
