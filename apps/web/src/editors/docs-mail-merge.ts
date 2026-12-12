@@ -2,7 +2,7 @@ import type { MergeDataSource, MergeOutputRequest, MergeOutputResponse } from '.
 import { BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES, mergeSourceFromRows } from '../../../docs/src/shared/merge-data'
 import { csvRows, decodeCsvBuffer, sniffDelimiter } from '@genoffice/xlsx-gateway/gateway/csv-import'
 import { fitExportStem } from '../../../../packages/ui/src/export-image-names'
-import { browserExportStem, browserFileNameStem, downloadBrowserFile } from './browser-download'
+import { browserExportStemForSuffix, browserFileNameStem, downloadBrowserFile } from './browser-download'
 import { createPdfExtraction } from './pdf-extraction'
 
 export const MAIL_MERGE_SOURCE_MAX_BYTES = 16 * 1024 * 1024
@@ -55,7 +55,7 @@ export async function readMailMergeSource(file: File, language: string, signal: 
 }
 
 export function mailMergeDocxName(value: string): string {
-  const stem = browserFileNameStem(value.replace(/\.docx$/i, ''), 'document').replace(/[\u202a-\u202e\u2066-\u2069]/gu, '_')
+  const stem = browserFileNameStem(value.replace(/\.docx$/i, ''), 'document')
   return fitExportStem(stem, '.docx') + '.docx'
 }
 
@@ -122,7 +122,7 @@ export function createMailMergeWorkspaceOutput(options: Parameters<typeof create
 }
 
 function mergeDownloadName(stem: string, suffix: string): string {
-  return browserExportStem(stem, 'document', suffix) + suffix
+  return browserExportStemForSuffix(stem, 'document', suffix) + suffix
 }
 
 export async function downloadMailMerge(

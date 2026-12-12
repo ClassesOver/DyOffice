@@ -42,6 +42,19 @@ test('Word Web exports plain Markdown directly', async t => {
   assert.equal(globalThis.fetch.mock.callCount(), 0)
 })
 
+test('Word Web keeps Arabic names and image links while removing direction overrides from ZIP paths', async t => {
+  const { api, downloads } = fixture(t)
+  const result = await api.exportMarkdown('تقرير\u202e123\u2069.docx', imageReference('image1.png'), [
+    { name: 'image1.png', src: 'data:image/png;base64,' + pixel.toString('base64') },
+  ])
+  assert.equal(result.ok, true)
+  assert.equal(downloads[0].name, 'تقرير_123_.zip')
+  const zip = await JSZip.loadAsync(await downloads[0].blob.arrayBuffer())
+  const path = 'تقرير_123__files/image1.png'
+  assert.deepEqual(await zip.file(path).async('nodebuffer'), pixel)
+  assert.equal(await zip.file('تقرير_123_.md').async('string'), `![](${encodeURI(path)})`)
+})
+
 test('a long Markdown export keeps each ZIP component within its own UTF-8 filename budget', async t => {
   const { api, downloads } = fixture(t)
   const stem = '季'.repeat(81) + ' (A)📈期'

@@ -21,7 +21,7 @@ import { copyDocsImageToClipboard, fetchClipboardImage, readDocsImage, type Clip
 import {subscribeBrowserDocumentCommands} from './browser-document-command'
 import {pickLocalFiles} from './pick-local-files'
 import type {WorkspaceSourceAccess} from './workspace-source-picker'
-import {browserExportStem} from './browser-download'
+import {browserExportStemForSuffix} from './browser-download'
 
 function browserPrintPaperCss(
   doc: Document,
@@ -310,7 +310,7 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
       const geometry = validPrintPaper(paper)
       const pageStyle = geometry ? window.document.createElement('style') : undefined
       const previousTitle = window.document.title
-      const printTitle = pdfName ? browserExportStem(pdfName.replace(/\.(docx|pdf)$/i,''),'Document','.pdf') : undefined
+      const printTitle = pdfName ? browserExportStemForSuffix(pdfName.replace(/\.(docx|pdf)$/i,''),'Document','.pdf') : undefined
       let started = false
       const beforePrint = () => { started = true }
       let afterPrint!: () => void
@@ -340,7 +340,7 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
     async exportHtml(name:string,html:string,outputName?:string){
       if(disposed)return {ok:false,error:text.unavailable}
       const base=outputName?.replace(/\.html?$/i,'')??name.replace(/\.docx$/i,'')
-      const filename=browserExportStem(base,'Document','.html')+'.html'
+      const filename=browserExportStemForSuffix(base,'Document','.html')+'.html'
       download(new Blob([html],{type:'text/html;charset=utf-8'}),filename)
       return {ok:true,path:filename}
     },

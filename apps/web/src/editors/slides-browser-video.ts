@@ -1,5 +1,5 @@
 import type {SlidesApi,VideoFileWrite} from '../../../slides/src/shared/ipc'
-import {browserExportStem,downloadBrowserFile} from './browser-download'
+import {browserExportStemForSuffix,downloadBrowserFile} from './browser-download'
 
 const BLOCK_BYTES=1024*1024
 const MAX_VIDEO_BYTES=128*BLOCK_BYTES
@@ -19,7 +19,7 @@ export function createBrowserVideoFiles(canDownload:()=>boolean,download=downloa
   let disk: {id: number; stream: FileSystemWritableFileStream; size: number} | undefined
   const active=()=>selecting!==undefined || disk!==undefined || file!==undefined
   const picker=(globalThis as typeof globalThis & {showSaveFilePicker?: VideoPicker}).showSaveFilePicker
-  const nameFor=(name:string)=>browserExportStem(name.replace(/\.mp4$/i,''),'Presentation','.mp4')+'.mp4'
+  const nameFor=(name:string)=>browserExportStemForSuffix(name.replace(/\.mp4$/i,''),'Presentation','.mp4')+'.mp4'
   const pickVideoSaveFile = typeof picker === 'function' ? async (name: string) => {
     if(active() || !canDownload()) return null
     const id=++nextId
