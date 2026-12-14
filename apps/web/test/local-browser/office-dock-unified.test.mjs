@@ -251,6 +251,31 @@ test('account assistant appearance updates all mounted editors and survives reop
  }
  const wordFile=appearanceFiles.docx
  await selectContent('docx')
+ const wordParagraph=frame(wordFile).locator('.tiptap.doc-page p').filter({hasText:'Select this sentence to ask AI.'}).first()
+ const wordEditor=frame(wordFile).locator('.tiptap.doc-page[contenteditable="true"]').filter({hasText:'Select this sentence to ask AI.'}).first()
+ const selection=()=>wordEditor.evaluate(node=>{
+  const {doc,selection}=node.editor.state
+  return [doc.textBetween(selection.from,selection.to),node.ownerDocument.getSelection()?.toString().trim()]
+ })
+ const sentence='Select this sentence to ask AI.'
+ // The third-release guard must not interfere with keyboard or normal drag selection.
+ await page.keyboard.press('ArrowRight')
+ await page.keyboard.press('Home')
+ await page.keyboard.press('Shift+End')
+ await expect.poll(selection).toEqual([sentence,sentence])
+ await page.keyboard.press('ArrowRight')
+ const textWidth=await wordParagraph.evaluate(node=>{
+  const range=node.ownerDocument.createRange()
+  range.selectNodeContents(node)
+  return range.getBoundingClientRect().width
+ })
+ const wordBox=await wordParagraph.boundingBox()
+ assert.ok(wordBox&&textWidth>0)
+ await page.mouse.move(wordBox.x+1,wordBox.y+7)
+ await page.mouse.down()
+ await page.mouse.move(wordBox.x+textWidth+4,wordBox.y+7,{steps:12})
+ await page.mouse.up()
+ await expect.poll(selection).toEqual([sentence,sentence])
  await frame(wordFile).locator('.ai-panel-collapse').first().click()
  await frame(wordFile).locator('.ai-rail').first().click()
  await expect(composer(wordFile)).toBeVisible()

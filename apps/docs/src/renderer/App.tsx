@@ -1351,6 +1351,18 @@ export function App({ host }: { host?: { embeddedDocument?: boolean; fileActions
       // (Word Keep Text Only) — the default parser misses storedMarks (r172)
       clipboardTextParser: (text, $context, _plain, view) => pasteTextSlice(text, $context, view),
       handleDOMEvents: {
+        mouseup: (view, event) => {
+          // ProseMirror selects the paragraph on the third press; Chromium
+          // can collapse that range on the matching release after refocus.
+          const selection = view.state.selection
+          if (host?.desktopActionsAvailable === false && view.editable && event.button === 0 &&
+              event.detail === 3 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+              selection instanceof TextSelection && !selection.empty && selection.$from.sameParent(selection.$to) &&
+              event.target instanceof Element && event.target.closest('p')) {
+            event.preventDefault()
+          }
+          return false
+        },
         paste: (_view, event) => {
           const html = event.clipboardData?.getData('text/html') ?? ''
           const armed = beginForeignPaste(html)
