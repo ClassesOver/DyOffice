@@ -107,7 +107,10 @@ for(const format of ['docx','xlsx','pptx','pdf'])test(format+' resumes after '+(
  const selectors={docx:'.tiptap.doc-page',xlsx:'#univer-container canvas',pptx:'.app-main'}
  const railSelector=format==='xlsx'?'.expand-copilot':'.ai-rail'
  const panelSelector=format==='pdf'?'.shared-editor-assistant':format==='xlsx'?'.copilot:not(.collapsed)':'.ai-panel'
- const waitEditor=()=>expect(page.locator(selectors[format]).first()).toBeVisible({timeout:45000})
+ async function waitEditor(){
+  await expect(page.locator(selectors[format]).first()).toBeVisible({timeout:45000})
+  if(format==='pptx')await expect(page.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:45000})
+ }
  async function openDocument(){
   if(format==='pdf'){
    await page.goto(origin+'/native-pdf/?fileId='+file.fileId+'&channel='+conversationId)
@@ -132,6 +135,12 @@ for(const format of ['docx','xlsx','pptx','pdf'])test(format+' resumes after '+(
  await retry.click()
  assert.equal((await connection).status(),200)
  await expect(retry).toBeHidden()
+ if(format==='pptx'){
+  await panel.locator('.ai-panel-collapse').click()
+  await rail.click()
+  await expect(panel.getByRole('tablist',{name:'Office 助手'})).toBeVisible()
+  await expect(panel.locator('.assistant-channel-connection')).toHaveCount(0)
+ }
  const reportMarker='DSH-RECEIPT-'+randomUUID(),summary=reportMarker+' Total 60 CNY'
  if(!real){
   const tool=(name,input)=>({tool_calls:[{index:0,id:'call_'+name,type:'function',function:{name,arguments:JSON.stringify(input)}}]})

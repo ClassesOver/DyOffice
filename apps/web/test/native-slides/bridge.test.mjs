@@ -98,6 +98,47 @@ function mockBrowserClipboard(t) {
   }
 }
 
+test('PowerPoint keyboard and menu paste prefer supported raster files over clipboard text', async t => {
+  const clipboard = mockBrowserClipboard(t)
+  const {bridge} = await openBridge(await bundleBridge(t), createSlidesMockServer({slideCount:1}), t)
+  const text = new Blob(['image caption'], {type:'text/plain'})
+  for (const [mime, ext, hex] of [
+    ['image/bmp', 'bmp', '424d00000000'],
+    ['image/webp', 'webp', '524946460400000057454250'],
+    ['image/tiff', 'tif', '49492a0008000000'],
+    ['image/jpeg', 'jpg', 'ffd8ffe0'],
+    ['image/gif', 'gif', '474946383961'],
+  ]) {
+    const bytes = Buffer.from(hex, 'hex')
+    const image = new File([bytes], 'picture.' + ext, {type:mime})
+    const expected = {kind:'image', base64:bytes.toString('base64'), ext}
+    clipboard.items = []
+    const transfer = {files:[image], getData:type => type === 'text/plain' ? 'image caption' : ''}
+    assert.deepEqual(await bridge.readBrowserPaste(transfer), expected)
+    clipboard.items = [new ClipboardItem({'text/plain':text}), new ClipboardItem({[mime]:image})]
+    assert.deepEqual(await bridge.api.clipboardExternal(), expected)
+  }
+  clipboard.items = []
+  const bytes = Buffer.from('474946383961', 'hex')
+  for (const type of ['', 'application/octet-stream']) {
+    const invalid = new File(['not a picture'], 'picture.gif', {type})
+    const transfer = {files:[invalid], getData:format => format === 'text/plain' ? 'image caption' : ''}
+    assert.deepEqual(await bridge.readBrowserPaste(transfer), {kind:'text', text:'image caption'})
+    transfer.files.push(new File([bytes], 'clipboard-file', {type}))
+    assert.deepEqual(await bridge.readBrowserPaste(transfer), {kind:'image', base64:bytes.toString('base64'), ext:'gif'})
+  }
+  for (const type of ['application/octet-stream', 'web application/octet-stream', 'web image/gif']) {
+    const image = new Blob([bytes])
+    clipboard.items = [new ClipboardItem({'text/plain':text, [type]:image})]
+    assert.deepEqual(await bridge.api.clipboardExternal(), {kind:'image', base64:bytes.toString('base64'), ext:'gif'})
+    clipboard.items = [new ClipboardItem({'text/plain':text, [type]:text})]
+    assert.deepEqual(await bridge.api.clipboardExternal(), {kind:'text', text:'image caption'})
+  }
+  const invalid = new Blob(['not a picture'], {type:'image/png'})
+  clipboard.items = [new ClipboardItem({'image/png':invalid, 'text/plain':text})]
+  assert.deepEqual(await bridge.api.clipboardExternal(), {kind:'text', text:'image caption'})
+})
+
 test('slides bridge reads a whole-slide reference from the browser clipboard in a fresh tab', async t => {
   const format = 'web application/x-dyoffice-slide-reference'
   const id = '05cd6db2-b941-46a9-b145-34b12142ff55'
@@ -351,7 +392,7 @@ test('slides bridge persists comments through the PPTX session instead of acknow
 
   const added = await bridge.api.addComment({slideIndex: 0, text: 'Review this title'})
   assert.deepEqual(server.appliedOps().at(-1), {
-    op: 'addComment', target: {slide: 0}, author: 'Web User', text: 'Review this title',
+    op: 'addComment', target: {slide: 0}, author: 'Alice', text: 'Review this title',
   })
   assert.equal(added[0].text, 'Review this title')
   assert.deepEqual(await bridge.api.getComments(0), added)
@@ -373,7 +414,18 @@ test('slides bridge moves a multi-selection as a block through one server transa
     {op: 'moveSlide', target: {slide: 3}, to: 1},
   ])
   assert.deepEqual(result.order, ['ppt/slides/slide2.xml', 'ppt/slides/slide4.xml', 'ppt/slides/slide1.xml', 'ppt/slides/slide3.xml'])
-  assert.equal(result.slides.length, 4)
+  assert.deepEqual(result.slides, [])
+})
+
+test('a pending deletion cancels a drag based on the old thumbnail indexes',async t=>{
+ const server=createSlidesMockServer({slideCount:5})
+ const {bridge}=await openBridge(await bundleBridge(t),server,t)
+ await bridge.api.openPptx(1280)
+ const deletion=bridge.api.deleteSlide(0)
+ const drag=bridge.api.moveSlides({slideIndexes:[1],insertAt:4})
+ assert.equal((await deletion).order.length,4)
+ assert.equal(await drag,null)
+ assert.deepEqual(server.appliedOps(),[{op:'deleteSlide',target:{slide:0}}])
 })
 
 test('slides bridge applies themes through the fenced server session and refreshes the full deck', {timeout: 30000}, async t => {
@@ -1109,6 +1161,7 @@ test('native read calls serialize against writes and queued reads use the adopte
    assert.equal(active,1,'Server session admits only one operation at a time')
    if(method==='apply'){started.resolve();await release.promise}
    active--
+   if(method==='links'&&calls.filter(call=>call.method==='links').length===1)throw new TypeError('Connection interrupted')
    return new Response(JSON.stringify(method==='apply'?{generation:1,dirty:true,changed:[0]}:method==='run-links'?[{sourceId:'e1-title',paraIndex:0,runIndex:1,target:{kind:'slide',slideIndex:0}}]:[]),{headers:{'content-type':'application/json'}})
   }
   return server.fetchImpl(url,init)
@@ -1118,7 +1171,7 @@ test('native read calls serialize against writes and queued reads use the adopte
  const reads=Promise.all([bridge.api.getAnimations(0),bridge.api.getSlideLinks(0),bridge.api.getRunLinks(0)])
  release.resolve();assert.equal(await write,true)
  assert.deepEqual((await reads)[2],[{sourceId:'e1-title',paraIndex:0,runIndex:1,target:{kind:'slide',slideIndex:0}}])
- assert.deepEqual(calls,[{method:'apply',generation:0},{method:'animations',generation:1},{method:'links',generation:1},{method:'run-links',generation:1}])
+ assert.deepEqual(calls,[{method:'apply',generation:0},{method:'animations',generation:1},{method:'links',generation:1},{method:'links',generation:1},{method:'run-links',generation:1}])
 })
 
 test('a mutation queued behind reopening cannot edit a replaced session or report false success',async t=>{
@@ -1218,6 +1271,44 @@ test('local PPTX pictures use native image mutations and reject a stale file sel
   pick = async () => { throw new Error('A read-only editor must not open a picker') }
   assert.equal(await bridge.api.insertImage(0, 960), null)
   assert.equal(requests.length, 2)
+})
+
+test('Web shape formatting keeps gradient angles, path focus and outline details', async t => {
+  const createSlidesBridge = await bundleBridge(t)
+  const server = createSlidesMockServer({slideCount: 1})
+  const {bridge} = await openBridge(createSlidesBridge, server, t)
+  await bridge.api.openPptx(1280)
+  const target = {slideIndex: 0, sourceId: 'e1-title'}
+  const stops = [{pos: 0, color: '#114477'}, {pos: 1, color: '#FFDDAA'}]
+  const gradient = {from: stops[0].color, to: stops[1].color}
+  await bridge.api.editFill({...target, fill: {gradient: {...gradient, stops: [], angleDeg: 22.5}}})
+  await bridge.api.editFill({...target, fill: {gradient: {...gradient, path: 'rect', center: {x: 0.25, y: 0.75}}}})
+  await bridge.api.editStroke({...target, stroke: {color: '#112233', widthPt: 2, dash: 'dash',
+    cap: 'rnd', join: 'bevel', compound: 'dbl', gradient: {stops, angleDeg: 75}}})
+  const [linear, radial, line] = server.appliedOps()
+  assert.deepEqual(linear.fill, {stops, angle: 1350000})
+  assert.deepEqual(radial.fill, {stops, path: 'rect', fillTo: {l: 0.25, t: 0.75, r: 0.75, b: 0.25}})
+  assert.deepEqual(line.stroke, {color: '#112233', widthEmu: 25400, dash: 'dash', cap: 'rnd',
+    join: 'bevel', compound: 'dbl', gradient: {stops, angle: 4500000}})
+})
+
+test('Web slide resizing requests proportional table grids for single and multi-selection edits', async t => {
+  const createSlidesBridge = await bundleBridge(t)
+  const server = createSlidesMockServer({slideCount: 1})
+  const {bridge} = await openBridge(createSlidesBridge, server, t)
+  await bridge.api.openPptx(1280)
+
+  const page = {slideIndex: 0, fitWidthPx: 1280}
+  const item = {sourceId: 'e1-title', xPx: 20, yPx: 30, wPx: 300, hPx: 80, rotationDeg: 0}
+  await bridge.api.editTransform({...page, ...item})
+  await bridge.api.editTransformMulti({...page, items: [item, {...item, groupId: 'group'}]})
+  await bridge.api.batchEditTransform({...page, items: [item]})
+
+  assert.deepEqual(server.appliedOps()[2].groupLocalBox, {x: 190500, y: 285750, cx: 2857500, cy: 762000})
+  assert.equal(server.appliedOps()[2].box, undefined)
+  assert.deepEqual(server.appliedOps().map(op => [op.group, op.resizeTableGrid]), [
+    [undefined, true], [undefined, true], ['group', undefined], [undefined, undefined],
+  ])
 })
 
 test('Web slides commits Edit Points and connector endpoints in slide EMUs',async t=>{

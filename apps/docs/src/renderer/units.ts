@@ -148,5 +148,29 @@ export function parseLength(
   return target === 'px' ? Math.round(value * 15) : fromUnit(value, target)
 }
 
+/** CSS length (computed px, or a custom property in pt/in/px) to twips. */
+export function cssLengthToTwips(value: string | null | undefined): number | null {
+  const m = /^\s*(-?[\d.]+)\s*(px|pt|pc|in|cm|mm|q)?\s*$/.exec(value ?? '')
+  if (!m) return null
+  const n = Number(m[1])
+  if (!Number.isFinite(n)) return null
+  switch (m[2]) {
+    case 'pt':
+      return Math.round(n * 20)
+    case 'pc':
+      return Math.round(n * 240)
+    case 'q':
+      return Math.round((n / 101.6) * 1440)
+    case 'in':
+      return Math.round(n * 1440)
+    case 'cm':
+      return Math.round((n / 2.54) * 1440)
+    case 'mm':
+      return Math.round((n / 25.4) * 1440)
+    default:
+      return Math.round(n * 15)
+  }
+}
+
 export const pxToTwips = (px: number): number => Math.round(px * 15)
 export const twipsToPx = (twips: number): number => twips / 15

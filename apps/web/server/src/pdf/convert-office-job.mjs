@@ -1,4 +1,5 @@
 import {check, fail, hash, requireEnvelope} from './job-common.mjs'
+import {createConversionOcr} from './conversion-ocr.mjs'
 import {createPdfProcessJob} from './pdf-process-job.mjs'
 
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024
@@ -72,7 +73,9 @@ export function createPdfOfficeConversionJob() {
           }
         }
       }, password)
-      const result = await converters[target](input, {pdfium, password})
+      const result = await converters[target](input, {
+        pdfium, password, ...(target === 'docx' ? {ocr: createConversionOcr()} : {}),
+      })
       check(signal)
       if ((format === 'xlsx' || format === 'md') && result.pageResults.some(page => page.status === 'scanned') &&
           result.pageResults.every(page => page.status === 'scanned' || page.status === 'degraded')) {

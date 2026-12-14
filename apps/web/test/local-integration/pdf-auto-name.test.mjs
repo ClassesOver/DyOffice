@@ -5,6 +5,7 @@ import {PDFDocument} from 'pdf-lib'
 import {fileFixture,importFile} from '../helpers/files.mjs'
 import {createLeaseService} from '../../server/src/modules/leases/service.ts'
 import {createRevisionService} from '../../server/src/modules/revisions/service.ts'
+import {createWorkspaceService} from '../../server/src/modules/workspace/service.ts'
 import {createPdfService} from '../../server/src/modules/pdf/service.ts'
 import {readPdfLeafObjects} from '../../../pdf/src/main/text-edit.ts'
 
@@ -36,6 +37,23 @@ test('only a workspace blank PDF takes its first saved heading, and a concurrent
  assert.deepEqual(await f.files.readFile(token,blank.file.fileId,blank.file.revision),original)
  const next=await prepare(receipt,'Later heading');await next.commit();await next.release()
  assert.equal((await f.files.openFile(token,blank.file.fileId)).name,'Project Review.pdf')
+
+ const workspace=createWorkspaceService(f.transactions)
+ const folder=await workspace.createFolder(token,{name:'Reviews',parentId:null})
+ const pair=await Promise.all([create(),create()])
+ const stagedPair=[await prepare(pair[0].file),await prepare(pair[1].file)]
+ // Pick the folder at commit, even when the user moved the file after staging.
+ for(const blank of pair)await workspace.moveFile(token,blank.file.fileId,{folderId:folder.id})
+ const receipts=await Promise.all(stagedPair.map(save=>save.commit()))
+ const siblings=await Promise.all(pair.map(blank=>f.files.openFile(token,blank.file.fileId)))
+ assert.deepEqual(siblings.map(entry=>entry.name).sort(),['Project Review-2.pdf','Project Review.pdf'])
+ for(const [i,entry] of siblings.entries()){
+  assert.deepEqual(entry.file,receipts[i])
+  assert.deepEqual(await stagedPair[i].commit(),receipts[i])
+  const saved=await f.files.readFile(token,entry.file.fileId,entry.file.revision)
+  assert.ok((await readPdfLeafObjects(saved)).some(item=>item.text==='Project: Review'))
+  await stagedPair[i].release()
+ }
 
  const manual=await create(),staged=await prepare(manual.file)
  await f.files.renameFile(token,manual.file.fileId,'Custom.pdf')

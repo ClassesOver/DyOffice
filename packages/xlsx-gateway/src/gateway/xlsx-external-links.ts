@@ -12,8 +12,9 @@
 //! [n] behind.
 
 import { WORKBOOK_CHART_PATH } from '../shared/workbook-chart-path.ts'
+import { decodeXmlText } from './xlsx-escapes.ts'
 import { removePartOverride, removeRelationshipById } from './xlsx-sheets.ts'
-import { externalWorkbookReferences, hasSharedFormula, readWorksheetTagAttribute } from './xlsx-structure.ts'
+import { externalWorkbookReferences, hasSharedFormula, readWorksheetTagAttribute, sharedFormulaIndex } from './xlsx-structure.ts'
 import { elementText, escapeXmlText } from './xlsx-worksheet-xml.ts'
 import type { EntrySource, MutationPlan } from './xlsx-gateway.ts'
 
@@ -141,16 +142,17 @@ const CELL_FORMULA = /(<f\b[^>]*?)(?:\/>|>([\s\S]*?)<\/f>)/
 function linkFormula(cellXml: string) {
   const formula = CELL_FORMULA.exec(cellXml)
   if (!formula) return undefined
-  const sharedId = readWorksheetTagAttribute(formula[1]!, 't') === 'shared'
+  const rawId = readWorksheetTagAttribute(formula[1]!, 't') === 'shared'
     ? readWorksheetTagAttribute(formula[1]!, 'si')
     : undefined
+  const sharedId = rawId === undefined ? undefined : sharedFormulaIndex(decodeXmlText(rawId))
   return { sharedId, body: formula[2] ?? '' }
 }
 
 /// Freeze each shared member's own cache. Followers carry no formula text,
 /// so collect the broken anchors before rewriting any cells.
 export function transformSheetForLinkBreak(xml: string, broken: readonly number[]): string {
-  const brokenSharedGroups = new Set<string>()
+  const brokenSharedGroups = new Set<number>()
   if (hasSharedFormula(xml)) {
     for (const [cellXml] of xml.matchAll(CELL)) {
       const formula = linkFormula(cellXml)

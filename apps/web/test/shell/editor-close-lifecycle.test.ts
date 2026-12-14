@@ -1,5 +1,5 @@
 import {expect,test,vi} from 'vitest'
-import {createEditorCloseLifecycle} from '../../src/editors/editor-close-lifecycle'
+import {createEditorCloseLifecycle,editorCloseDialogs} from '../../src/editors/editor-close-lifecycle'
 function fixture(){let dirty=false,blocked=false;const save=vi.fn(async()=>{dirty=false;return true}),release=vi.fn(async()=>{}),cleanup=vi.fn(),confirm=vi.fn(()=>true),notify=vi.fn();const lifecycle=createEditorCloseLifecycle({state:()=>({dirty,blocked}),save,release,cleanup,confirm,notify});return {lifecycle,save,release,cleanup,confirm,notify,dirty:()=>dirty=true,blocked:()=>blocked=true}}
 test('dirty close cancellation preserves content and direct dispose cannot bypass it',async()=>{const f=fixture();f.dirty();f.confirm.mockReturnValue(false);expect(await f.lifecycle.canClose()).toBe(false);expect(await f.lifecycle.dispose()).toBe(false);expect(f.save).not.toHaveBeenCalled();expect(f.release).not.toHaveBeenCalled();expect(f.cleanup).not.toHaveBeenCalled()})
 test('confirmed save must finish and become clean before releasing lease exactly once',async()=>{const f=fixture();f.dirty();expect(await f.lifecycle.canClose()).toBe(true);expect(f.save).toHaveBeenCalledOnce();await Promise.all([f.lifecycle.dispose(),f.lifecycle.dispose()]);expect(f.release).toHaveBeenCalledOnce();expect(f.cleanup).toHaveBeenCalledOnce()})
@@ -26,4 +26,26 @@ test('close waits for an in-flight save to settle before showing a prompt or pen
  expect(await closing).toBe(true)
  expect(waitForSave).toHaveBeenCalledTimes(2)
  expect(f.notify).not.toHaveBeenCalled()
+})
+
+test('close prompts identify the current tab and use its workspace language',()=>{
+ const frame=document.createElement('iframe')
+ document.body.append(frame)
+ try{
+  const stage=frame.contentWindow!
+  const confirm=vi.spyOn(stage,'confirm').mockReturnValue(false)
+  const alert=vi.spyOn(stage,'alert').mockImplementation(()=>{})
+  const zh=editorCloseDialogs(stage,'zh',()=>'报告.pdf')
+  expect(zh.confirm()).toBe(false)
+  expect(confirm).toHaveBeenLastCalledWith('“报告.pdf”有未保存修改。保存并关闭？取消将保留此标签页。')
+  frame.title='季度报告.pdf'
+  zh.notify()
+  expect(alert).toHaveBeenLastCalledWith('“季度报告.pdf”中的操作仍在进行或结果待确认，请先核对后再关闭。')
+  const en=editorCloseDialogs(stage,'en',()=>'report.pdf')
+  frame.title='Quarterly report.pdf'
+  en.confirm()
+  expect(confirm).toHaveBeenLastCalledWith('Save changes to “Quarterly report.pdf” before closing? Cancel to keep this tab open.')
+  en.notify()
+  expect(alert).toHaveBeenLastCalledWith('An operation in “Quarterly report.pdf” is in progress or awaiting confirmation. Check its status before closing.')
+ }finally{frame.remove()}
 })

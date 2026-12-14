@@ -9,34 +9,25 @@
 import { BorderStyleTypes } from '@univerjs/core'
 import { safeExternalUrl } from '@genoffice/electron-utils/safe-external-url'
 import { htmlLang, type Lang } from '@genoffice/i18n'
-import { columnIndex, columnLabel } from '@genoffice/xlsx-gateway/domain/cell-address'
-import { parsePrintTitleSpan } from '@genoffice/xlsx-gateway/gateway/xlsx-page-setup'
+import { columnLabel } from '@genoffice/xlsx-gateway/domain/cell-address'
 import { MAX_GRID_COLUMNS } from '@genoffice/xlsx-gateway/shared/grid-bounds'
 
 import type { WorkbookExportPdfRequest, WorkbookRichRun } from '../shared/desktop-api'
+import { paperGeometry, type PaperGeometry } from './paper-geometry'
+export { paperGeometry, type PaperGeometry } from './paper-geometry'
 import { CENTER_ACROSS_END_KEY } from './center-continuous'
 import { extractRichText, type HeaderFooterParts } from './edit-journal'
 import { expandHeaderFooterCodes, headerFooterRuns, type HeaderFooterTheme } from './print-hf-codes'
+import { bodyColumns, bodyRows, planPrintPages, type PrintArea, type PrintPage } from './print-paginate'
 import {
-  bodyColumns,
-  bodyRows,
-  planPrintPages,
-  type IndexSpan,
-  type PaginationInput,
-  type PrintArea,
-  type PrintPage,
-} from './print-paginate'
-import {
-  fitToPageScale,
-  MAX_PRINT_SCALE,
-  MIN_PRINT_SCALE,
-  type PrintAreaHeights,
-} from './print-scale'
+  finitePt, printDimensions, printablePagePt, PrintError, resolvePrintAreas,
+  sheetPagination, spanIndices, spanTotal,
+} from './print-layout'
 import type { EffectivePageSetup, HeaderFooterPair, PrintMargins } from './print-settings'
 import type { PrintVisual, PrintVisualSnapshot } from './print-visuals'
 import { getLang, t } from './i18n/locale'
 
-export class PrintError extends Error {}
+export { PrintError }
 
 /// A `&G` picture resolved to bytes for the print pages.
 export interface HeaderFooterPictureImage {
@@ -60,9 +51,6 @@ type PageVariant = 'odd' | 'even' | 'first'
 
 /// Excel prints gridlines as hairlines.
 const GRIDLINE_PT = 0.75
-/// The row/column heading strip (8.5pt text, padding, border).
-const HEADING_ROW_HEIGHT_PT = 14
-const HEADING_COLUMN_WIDTH_PT = 24
 const CELL_TEXT_INSET_PT = 2
 const CONDITIONAL_INSET_PT = 1.5
 const CONDITIONAL_ICON_PT = 11.25
@@ -84,16 +72,6 @@ function printCjkFonts(lang: Lang): string {
 }
 
 const MAX_PRINT_CELLS = 50_000
-
-/**
- * Univer dimension boundary: a corrupt workbook can report NaN/negative
- * widths/heights, which previously flowed into colgroup styles, left/top
- * accumulators, and scale math as NaNpt. Clamp to a finite positive value.
- */
-function finitePt(value: number, fallback: number): number {
-  if (!Number.isFinite(value) || value < 0) return fallback
-  return Math.min(value, 100000)
-}
 
 /// The slice of the Univer facade the layout needs (structural, so the
 /// caller passes the FWorksheet through a cast).
@@ -238,64 +216,6 @@ function borderBackground(
   return `${gradient} ${side} / ${size} no-repeat`
 }
 
-/// OOXML paper-size code → Electron pageSize (custom sizes in inches).
-/// ECMA-376 §18.3.1.70: unmapped codes previously fell back to A4 and
-/// mis-scaled B4/B5/Folio/Statement output.
-const PAPER_SIZES: Record<number, WorkbookExportPdfRequest['pageSize']> = {
-  1: 'Letter',
-  2: 'Letter',
-  3: 'Tabloid',
-  4: { width: 17, height: 11 },
-  5: 'Legal',
-  6: { width: 5.5, height: 8.5 },
-  7: { width: 7.25, height: 10.5 },
-  8: 'A3',
-  9: 'A4',
-  10: 'A4',
-  11: 'A5',
-  12: { width: 9.84, height: 13.9 },
-  13: { width: 7.17, height: 10.12 },
-  14: { width: 8.5, height: 13 },
-  15: { width: 8.46, height: 10.83 },
-  16: { width: 10, height: 14 },
-  18: 'Letter',
-}
-
-const NAMED_PAPER_INCHES: Record<string, readonly [number, number]> = {
-  Letter: [8.5, 11],
-  Tabloid: [11, 17],
-  Legal: [8.5, 14],
-  A3: [11.69, 16.54],
-  A4: [8.27, 11.69],
-  A5: [5.83, 8.27],
-}
-
-export interface PaperGeometry {
-  readonly pageSize: WorkbookExportPdfRequest['pageSize']
-  readonly landscape: boolean
-  /// Oriented paper size.
-  readonly widthIn: number
-  readonly heightIn: number
-}
-
-export function paperGeometry(
-  paperSize: number,
-  orientation: 'portrait' | 'landscape',
-): PaperGeometry {
-  const pageSize = PAPER_SIZES[paperSize] ?? 'A4'
-  const [portraitWidth, portraitHeight] =
-    typeof pageSize === 'string'
-      ? (NAMED_PAPER_INCHES[pageSize] ?? NAMED_PAPER_INCHES.A4 ?? [8.27, 11.69])
-      : [pageSize.width, pageSize.height]
-  const landscape = orientation === 'landscape'
-  return {
-    pageSize,
-    landscape,
-    widthIn: landscape ? portraitHeight : portraitWidth,
-    heightIn: landscape ? portraitWidth : portraitHeight,
-  }
-}
-
 export interface SheetPrintOptions {
   readonly chartSheet?: boolean
   readonly rightToLeft?: boolean
@@ -358,16 +278,11 @@ export function layoutSheetPrint(
   const blackAndWhite = setup.blackAndWhite || worksheetDraft
   const drawings = worksheetDraft ? [] : visuals.visuals
   const sheet = worksheet.getSheet?.()
-  const rowHeightPt = (row: number): number =>
-    sheet && !sheet.getRowVisible(row) ? 0 : finitePt(worksheet.getRowHeight(row), 20) * 0.75
-  const columnWidthPt = (column: number): number =>
-    sheet && !sheet.getColVisible(column)
-      ? 0
-      : finitePt(worksheet.getColumnWidth(column), 64) * 0.75
+  const dimensions = printDimensions(worksheet)
+  const { rowHeightPt, columnWidthPt } = dimensions
   const paper = paperGeometry(setup.paperSize, setup.orientation)
   const margins = setup.margins
-  const printableWidthPt = Math.max((paper.widthIn - margins.left - margins.right) * 72, 1)
-  const printableHeightPt = Math.max((paper.heightIn - margins.top - margins.bottom) * 72, 1)
+  const { width: printableWidthPt, height: printableHeightPt } = printablePagePt(setup)
   const common = {
     sheetName,
     fileName,
@@ -402,18 +317,12 @@ export function layoutSheetPrint(
       }],
     }
   }
-  const explicitAreas = (options.selectionAreas ?? setup.printAreas).map(parseArea)
-  const dataArea = explicitAreas.length === 0
-    ? {
-        startRow: 0, startColumn: 0,
-        endRow: worksheet.getLastRow(), endColumn: worksheet.getLastColumn(),
-      }
-    : null
-  const areas = dataArea
-    ? [areaWithDrawings(dataArea, drawings, rowHeightPt, columnWidthPt)]
-    : explicitAreas
-  const titleRows = setup.printTitles ? parseTitleSpan(setup.printTitles, 'row') : null
-  const titleColumns = setup.printTitleColumns ? parseTitleSpan(setup.printTitleColumns, 'column') : null
+  const references = options.selectionAreas ?? setup.printAreas
+  const dataArea = {
+    startRow: 0, startColumn: 0,
+    endRow: worksheet.getLastRow(), endColumn: worksheet.getLastColumn(),
+  }
+  const areas = resolvePrintAreas(references, () => areaWithDrawings(dataArea, drawings, rowHeightPt, columnWidthPt))
   const headings = setup.printHeadings
 
   let totalCells = 0
@@ -425,55 +334,8 @@ export function layoutSheetPrint(
   }
   if (totalCells > MAX_PRINT_CELLS) throw new PrintError(t('appPrintTooLarge'))
 
-  const headingWidthPt = headings ? HEADING_COLUMN_WIDTH_PT : 0
-  const headingHeightPt = headings ? HEADING_ROW_HEIGHT_PT : 0
-  const titleRowsHeightPt = spanTotal(titleRows, rowHeightPt)
-  const titleColumnsWidthPt = spanTotal(titleColumns, columnWidthPt)
-
-  const baseInput = {
-    areas,
-    rowHeightPt,
-    columnWidthPt,
-    titleRows,
-    titleColumns,
-    headingWidthPt,
-    headingHeightPt,
-  }
-  const areaHeights: PrintAreaHeights[] = []
-  let contentWidthPt = 0
-  for (const area of areas) {
-    const rows = bodyRows(area, baseInput)
-    const columns = bodyColumns(area, baseInput)
-    areaHeights.push({
-      repeatedHeightPt: headingHeightPt + titleRowsHeightPt,
-      rowHeightsPt: rows.map(rowHeightPt),
-    })
-    contentWidthPt = Math.max(
-      contentWidthPt,
-      headingWidthPt + titleColumnsWidthPt + columns.reduce((sum, c) => sum + columnWidthPt(c), 0),
-    )
-  }
-  const scale = setup.fitToPage
-    ? fitToPageScale({
-        printableWidthPt,
-        printableHeightPt,
-        fitToWidth: setup.fitToWidth,
-        fitToHeight: setup.fitToHeight,
-        contentWidthPt,
-        areas: areaHeights,
-      })
-    : clamp(setup.scale / 100, MIN_PRINT_SCALE, MAX_PRINT_SCALE)
-
-  // Excel ignores manual breaks while fit-to-page decides the scale.
-  const breaks = setup.fitToPage ? null : options.breaks
-  const plan: PaginationInput = {
-    ...baseInput,
-    order: setup.pageOrder,
-    rowBreaks: breaks?.rowBreaks ?? [],
-    colBreaks: breaks?.colBreaks ?? [],
-    pageWidthPt: printableWidthPt / scale,
-    pageHeightPt: printableHeightPt / scale,
-  }
+  const { plan, scale, titleRowsHeightPt } = sheetPagination(setup, areas, dimensions, options.breaks)
+  const { headingWidthPt, headingHeightPt, titleRows, titleColumns } = plan
   const pages = planPrintPages(plan)
 
   // A drawing can extend past the grid allocated by Univer. Its extra
@@ -595,7 +457,7 @@ export function layoutSheetPrint(
     const showText = !hideText && !conditionalHidesValue(conditional)
     const horizontalAlign = cellHorizontalAlign(style, raw)
     const gridlines = setup.printGridlines && !worksheetDraft &&
-      (dataArea === null || (row <= dataArea.endRow && column <= dataArea.endColumn))
+      (references.length > 0 || (row <= dataArea.endRow && column <= dataArea.endColumn))
     const custom = (r: number | null, c: number | null, edge: 't' | 'b' | 'l' | 'r'): boolean =>
       r !== null && c !== null && borderEdge(styleAt(r, c), edge) !== undefined
     const edges = {
@@ -645,7 +507,7 @@ export function layoutSheetPrint(
     let rowTopPt = headingHeightPt
 
     const colgroup =
-      `<colgroup>${headings ? `<col style="width:${HEADING_COLUMN_WIDTH_PT}pt">` : ''}` +
+      `<colgroup>${headings ? `<col style="width:${headingWidthPt}pt">` : ''}` +
       allColumns.map((c) => `<col style="width:${round(columnWidthPt(c))}pt">`).join('') +
       `</colgroup>`
 
@@ -737,7 +599,7 @@ export function layoutSheetPrint(
     const headingRow: string[] = []
     if (headings) {
       headingRow.push(
-        `<tr style="height:${HEADING_ROW_HEIGHT_PT}pt"><th class="hd hd-top hd-left"></th>` +
+        `<tr style="height:${headingHeightPt}pt"><th class="hd hd-top hd-left"></th>` +
           allColumns.map((c) => `<th class="hd hd-top">${columnLabel(c)}</th>`).join('') +
           `</tr>`,
       )
@@ -1180,34 +1042,6 @@ function visualOverlayHtml(
   const style = `left:${round(leftPt)}pt;top:${round(topPt)}pt;width:${round(widthPx * 0.75)}pt;height:${round(heightPx * 0.75)}pt`
   const inner = `width:${round(widthPx)}px;height:${round(heightPx)}px`
   return `<div class="pv" style="${style}"><div style="${inner}">${visual.html}</div></div>`
-}
-
-function parseArea(area: string): PrintArea {
-  const match = /^\$?([A-Za-z]{1,3})\$?(\d{1,7}):\$?([A-Za-z]{1,3})\$?(\d{1,7})$/.exec(area)
-  if (!match) throw new PrintError(t('appPrintBadArea', { area }))
-  const rows = [Number(match[2]) - 1, Number(match[4]) - 1]
-  const columns = [columnIndex(match[1] ?? 'A'), columnIndex(match[3] ?? 'A')]
-  return {
-    startRow: Math.min(...rows),
-    endRow: Math.max(...rows),
-    startColumn: Math.min(...columns),
-    endColumn: Math.max(...columns),
-  }
-}
-
-function parseTitleSpan(titles: string, axis: 'row' | 'column'): IndexSpan {
-  const span = parsePrintTitleSpan(titles)
-  if (!span || span.axis !== axis) throw new PrintError(t('appPrintBadTitles', { titles }))
-  if (span.end - span.start > 20) throw new PrintError(t('appPrintTitlesLimit'))
-  return span
-}
-
-function spanIndices(span: IndexSpan): number[] {
-  return Array.from({ length: span.end - span.start + 1 }, (_, offset) => span.start + offset)
-}
-
-function spanTotal(span: IndexSpan | null, sizeOf: (index: number) => number): number {
-  return span ? spanIndices(span).reduce((sum, index) => sum + sizeOf(index), 0) : 0
 }
 
 interface PrintBand {

@@ -45,8 +45,9 @@ export function buildPdfExportHtml(
   heightIn: number,
   links?: ExportPdfLink[][],
   fontCss?: string,
+  title?: string,
 ): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  return `<!doctype html><html><head><meta charset="utf-8">${title ? `<title>${escapeAttr(title)}</title>` : ''}<style>
 ${safeCss(fontCss)}
 @page { size: ${widthIn}in ${heightIn}in; margin: 0; }
 html, body { margin: 0; padding: 0; }

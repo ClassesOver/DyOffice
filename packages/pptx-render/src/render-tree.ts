@@ -10,7 +10,7 @@
  * All geometry units = px (absolute target-canvas coordinates), with viewport
  * scale and nested group offsets already applied.
  */
-import type { Fill, Stroke } from '@genoffice/pptx-engine'
+import type { Fill, Stroke, Scene3D } from '@genoffice/pptx-engine'
 import type { PlacedBox } from './coords'
 import type { ExtrusionRender } from './scene3d'
 
@@ -29,6 +29,8 @@ export interface RenderNodeBase {
   box: PlacedBox
   /** Source Slide element id, used by the edit layer to locate write-backs */
   sourceId: string
+  /** Object name from cNvPr, used for selection exports and identifying editor-created objects. */
+  name?: string
   /** Durable element id ("e_*", from a16:creationId / cNvPr bytes): survives
       save→reopen, reparse and group/ungroup — what the AI layer shows and accepts */
   durableId?: string
@@ -307,6 +309,8 @@ export interface ShapeRenderNode extends RenderNodeBase {
   presetGeometry?: string
   /** Raw avLst adjust values (OOXML units) for the edit layer's adjust handles */
   adjust?: Record<string, number>
+  /** Inputs for reprojecting geometry while a shape handle is dragged. */
+  adjustmentScene?: { scene: Scene3D; rotationDeg: number; solidColor?: string }
   /** Exact corner radius for roundRect-style geometry (px, computed from avLst adj; 50% of the min side = pill) */
   cornerRadiusPx?: number
   /** Point list of closed-polygon preset geometry (triangle/diamond/arrow…) (local px, drawn closed) */
@@ -381,8 +385,6 @@ export interface PictureRenderNode extends RenderNodeBase {
   shadow?: RenderShadow
   glow?: RenderGlow
   reflection?: RenderReflection
-  /** Source element cNvPr name (the edit layer identifies its own elements, e.g. freehand ink) */
-  name?: string
   /** Source element cNvPr descr payload (freehand ink vector points etc.) */
   descr?: string
 }

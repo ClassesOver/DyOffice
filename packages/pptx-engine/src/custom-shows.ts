@@ -109,7 +109,8 @@ export function setCustomShows(opened: OpenedPptx, shows: CustomShowInfo[]): boo
       while (occupied.has(String(nextId))) nextId++
       id = String(nextId++)
     }
-    const items = show.slidePaths.map(path => `<p:sld r:id="${escapeXmlAttr(relationships.get(path)!)}"/>`).join('')
+    const ids = show.slidePaths.map(path => relationships.get(path)!)
+    const items = ids.map(rid => `<p:sld r:id="${escapeXmlAttr(rid)}"/>`).join('')
     const slides = items ? `<p:sldLst>${items}</p:sldLst>` : '<p:sldLst/>'
     const existing = existingById.get(id)
     const tag = existing ? openingTag(xml, existing) : ''
@@ -120,7 +121,11 @@ export function setCustomShows(opened: OpenedPptx, shows: CustomShowInfo[]): boo
       const renamed = tag.replace(ATTRIBUTE, (match, gap: string, key: string, equals: string) =>
         key === 'name' ? `${gap}${key}${equals}"${name}"` : match,
       )
-      showXml += renamed + xml.slice(existing.start + tag.length, originalSlides.start) + slides + xml.slice(originalSlides.end, existing.end)
+      const entries = children(xml, originalSlides).filter(span => span.name === 'p:sld')
+      const sameOrder = entries.length === ids.length &&
+        entries.every((entry, index) => attribute(openingTag(xml, entry), 'r:id') === ids[index])
+      const slideList = sameOrder ? xml.slice(originalSlides.start, originalSlides.end) : slides
+      showXml += renamed + xml.slice(existing.start + tag.length, originalSlides.start) + slideList + xml.slice(originalSlides.end, existing.end)
     } else {
       showXml += `<p:custShow name="${name}" id="${id}">${slides}</p:custShow>`
     }

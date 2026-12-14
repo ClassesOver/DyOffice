@@ -16,7 +16,7 @@ async function fixture(annotated=false){
  const files={
   async openFile(token,id){assert.equal(token,'session');assert.equal(id,fileId);return {format:'pdf',file:{revision:baseRevision,sha256:digest(bytes)}}},
   async download(){return {format:'pdf',bytes}},
-  async receiveUpload(token,id,output){calls.push(['upload',Buffer.from(output)])},
+  async receiveUpload(token,id,output){calls.push(['upload',Buffer.from(output)]);return {uploadId:id,sha256:digest(output),size:output.length}},
   async cancelUpload(){calls.push(['cancel'])},
  }
  let leaseActive=true
@@ -191,7 +191,7 @@ test('PDF cross-file replace stages binary output and returns the original commi
 
 test('redaction query is revision-bound and copy stages a new file without publishing the source revision',async()=>{
  const doc=await PDFDocument.create();doc.addPage([500,600]).drawText('Keep a@example.com and a@example.com tail',{x:30,y:200,size:12});const bytes=Buffer.from(await doc.save()),fileId=randomUUID(),revision=randomUUID(),editorId=randomUUID(),newId=randomUUID(),calls=[];let active=true
- const files={async openFile(){return {format:'pdf',file:{revision,sha256:digest(bytes)}}},async download(){return {format:'pdf',bytes,name:'Original.pdf'}},async stageUpload(_token,input){calls.push(['new-upload',input]);return {fileId:newId,uploadId:'redact-upload'}},async receiveUpload(_token,_id,output){calls.push(['bytes',output])},async cancelUpload(){calls.push(['cancel'])}}
+ const files={async openFile(){return {format:'pdf',file:{revision,sha256:digest(bytes)}}},async download(){return {format:'pdf',bytes,name:'Original.pdf'}},async stageUpload(_token,input){calls.push(['new-upload',input]);return {fileId:newId,uploadId:'redact-upload'}},async receiveUpload(_token,id,output){calls.push(['bytes',output]);return {uploadId:id,sha256:digest(output),size:output.length}},async cancelUpload(){calls.push(['cancel'])}}
  const leases={async getLease(){return {active,heldByCurrentSession:true,editorId,leaseEpoch:1}}},revisions={async stageUpload(){throw Error('source revision must not change')},async commitRevision(){throw Error('must not publish')}}
  const service=createPdfService({files,leases,revisions}),report=await service.queryRedactions('session',fileId,{revision,patterns:['email']});assert.equal(report.candidates.length,2);assert.deepEqual(calls,[])
  const input={baseRevision:revision,editorId,leaseEpoch:1,patterns:['email'],ids:[report.candidates[0].id]},result=await service.stageRedactedCopy('session',fileId,input)

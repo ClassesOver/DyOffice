@@ -1,7 +1,8 @@
 import type { MergeDataSource, MergeOutputRequest, MergeOutputResponse } from '../../../docs/src/shared/ipc'
 import { BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES, mergeSourceFromRows } from '../../../docs/src/shared/merge-data'
 import { csvRows, decodeCsvBuffer, sniffDelimiter } from '@genoffice/xlsx-gateway/gateway/csv-import'
-import { browserFileName, downloadBrowserFile } from './browser-download'
+import { fitExportStem } from '../../../../packages/ui/src/export-image-names'
+import { browserExportStemForSuffix, browserFileNameStem, downloadBrowserFile } from './browser-download'
 import { createPdfExtraction } from './pdf-extraction'
 
 export const MAIL_MERGE_SOURCE_MAX_BYTES = 16 * 1024 * 1024
@@ -54,38 +55,33 @@ export async function readMailMergeSource(file: File, language: string, signal: 
 }
 
 export function mailMergeDocxName(value: string): string {
-  const stem = browserFileName(value.replace(/\.docx$/i, ''), 'document').replace(/[\p{Cs}\u202a-\u202e\u2066-\u2069]/gu, '_')
-  const encoder = new TextEncoder()
-  const characters = Array.from(stem)
-  // Reserve space for the extension and a collision suffix.
-  while (encoder.encode(characters.join('')).length > 245) characters.pop()
-  return characters.join('') + '.docx'
+  const stem = browserFileNameStem(value.replace(/\.docx$/i, ''), 'document')
+  return fitExportStem(stem, '.docx') + '.docx'
 }
 
 export function namedMailMergeFiles({mode, files}: MergeOutputRequest): MergeOutputRequest['files'] {
   if (!files.length || files.length > ROW_LIMIT - 1 || files.some(file => !file.data.byteLength) ||
       ((mode === 'single' || mode === 'labels') && files.length !== 1) ||
       files.reduce((sum, file) => sum + file.data.byteLength, 0) > BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES) return []
-  const used = new Set<string>()
-  return files.map(file => {
-    const name = mailMergeDocxName(file.name), stem = name.slice(0, -5)
-    let entry = name
-    for (let i = 2; used.has(entry.toLowerCase()); i++) entry = `${stem}-${i}.docx`
-    used.add(entry.toLowerCase())
-    return {...file, name: entry}
-  })
+  return files.map(file => ({...file, name: mailMergeDocxName(file.name)}))
 }
 
 export function createMailMergeWorkspaceOutput(options: Parameters<typeof createPdfExtraction>[0]) {
   const publisher = createPdfExtraction(options)
   type Batch = {
     files: MergeOutputRequest['files']
-    folderId?: string
+    destination: {folderId?: string; uniqueName: boolean}
     active: () => boolean
     written: number
   }
   let batch: Batch | undefined
+  let writing = false
+  function recovery() {
+    if (!batch || writing) return
+    return {kind: publisher.hasPending() ? 'confirm' : 'resume', count: batch.written, total: batch.files.length} as const
+  }
   async function write(current: Batch, signal: AbortSignal) {
+    writing = true
     try {
       if (publisher.hasPending()) {
         if (!await publisher.confirm(signal)) throw Error('The upload could not be confirmed')
@@ -93,29 +89,40 @@ export function createMailMergeWorkspaceOutput(options: Parameters<typeof create
       }
       for (const file of current.files.slice(current.written)) {
         if (!await publisher.publish(new Uint8Array(file.data), {
-          name: file.name, folderId: current.folderId, format: 'docx',
+          ...current.destination, name: file.name, format: 'docx',
         }, current.active, signal, 'save')) throw Error('The document could not be published')
         current.written++
       }
       batch = undefined
       return {ok: true, count: current.written}
     } catch {
-      if (!publisher.hasPending()) batch = undefined
+      if (!publisher.hasPending() && current.written === 0) batch = undefined
       return {ok: false, count: current.written}
+    } finally {
+      writing = false
     }
   }
   return {
-    hasPending: () => !!batch && publisher.hasPending(),
-    async publish(files: Batch['files'], folderId: string | undefined, active: Batch['active'], signal: AbortSignal) {
+    recovery,
+    async publish(files: Batch['files'], destination: Batch['destination'], active: Batch['active'], signal: AbortSignal) {
       if (batch) return {ok: false, count: batch.written}
-      batch = {files, folderId, active, written: 0}
+      batch = {files, destination, active, written: 0}
       return write(batch, signal)
     },
-    async confirm(signal: AbortSignal) {
-      if (!batch || !publisher.hasPending()) return {ok: false, count: 0}
+    async retry(signal: AbortSignal) {
+      if (!batch || writing) return {ok: false, count: batch?.written ?? 0}
       return write(batch, signal)
+    },
+    stopRemaining() {
+      if (recovery()?.kind !== 'resume') return false
+      batch = undefined
+      return true
     },
   }
+}
+
+function mergeDownloadName(stem: string, suffix: string): string {
+  return browserExportStemForSuffix(stem, 'document', suffix) + suffix
 }
 
 export async function downloadMailMerge(
@@ -128,17 +135,30 @@ export async function downloadMailMerge(
   if (!files.length) return { ok:false }
   if (request.mode === 'single' || request.mode === 'labels') {
     const file = files[0]!
-    const name = file.name
+    const name = mergeDownloadName(file.name.slice(0, -5), '.docx')
     downloadBrowserFile(new Blob([file.data], {type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}), name)
     return { ok:true, path:name, count:1 }
   }
 
   const { default: JSZip } = await import('jszip')
   const zip = new JSZip()
-  for (const file of files) zip.file(file.name, file.data)
+  // Compare canonical spellings when reserving names, but keep the recipient's spelling in the ZIP.
+  const nameKey = (name: string) => name.normalize('NFC').toLowerCase()
+  const used = new Set<string>()
+  const nextSuffix = new Map<string, number>()
+  for (const file of files) {
+    const stem = file.name.slice(0, -5)
+    let entry = mergeDownloadName(stem, '.docx')
+    const baseKey = nameKey(entry)
+    let suffix = nextSuffix.get(baseKey) ?? 2
+    while (used.has(nameKey(entry))) entry = mergeDownloadName(stem, `-${suffix++}.docx`)
+    nextSuffix.set(baseKey, suffix)
+    zip.file(entry, file.data)
+    used.add(nameKey(entry))
+  }
   const archive = await zip.generateAsync({type:'blob',compression:'STORE'})
   signal.throwIfAborted()
-  const name = browserFileName(templateName.replace(/\.docx$/i, ''), 'document') + '-merged.zip'
+  const name = mergeDownloadName(templateName.replace(/\.docx$/i, ''), '-merged.zip')
   downloadBrowserFile(archive, name)
   return { ok:true, path:name, count:files.length }
 }

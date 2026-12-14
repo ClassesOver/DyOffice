@@ -47,6 +47,14 @@ test('actual fixed PPTX build has repeatable content identity and rejects tamper
    const name=path.split('/')[1]
    await symlink(join(isolated,'packages',name),join(modules,'@genoffice',name))
   }
+  // The PPTX worker has an independent package lock and may have its own install.
+  // Reproduce that resolution tree so the two builds use identical module instances.
+  const worker='apps/web/worker'
+  await copyFile(join(sourceRoot,worker,'package.json'),join(isolated,worker,'package.json'))
+  const workerModules=await realpath(join(sourceRoot,worker,'node_modules')).catch(error=>{
+   if(error.code!=='ENOENT')throw error
+  })
+  if(workerModules)await symlink(workerModules,join(isolated,worker,'node_modules'))
   const isolatedScript=join(isolated,'apps/web/scripts/prepare-pptx-runtime-candidate.mjs')
   await mkdir(dirname(isolatedScript),{recursive:true});await copyFile(cli,isolatedScript)
   const prepared=spawnSync(process.execPath,[isolatedScript,'prepare',root],{encoding:'utf8',timeout:10000,maxBuffer:8192})
@@ -59,6 +67,11 @@ test('actual fixed PPTX build has repeatable content identity and rejects tamper
   assert.equal(good.manifest.rootfsComplete,false)
   assert.equal(good.manifest.runtimeApproved,false)
   assert.ok(good.manifest.inputs.length>100)
+  for(const style of ['Regular','Bold','Italic','BoldItalic']){
+   const path='packages/ui/src/fonts/Carlito-'+style+'.ttf'
+   const font=good.manifest.inputs.find(input=>input.id==='workspace:'+path)
+   assert.equal(font?.sha256,createHash('sha256').update(await readFile(join(sourceRoot,path))).digest('hex'))
+  }
   const text=await readFile(join(a.directory,'manifest.json'),'utf8')
   assert.ok(!text.includes(sourceRoot))
   const bundle=await readFile(join(a.directory,'session.cjs'))

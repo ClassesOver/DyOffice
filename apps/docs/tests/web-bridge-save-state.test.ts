@@ -9,9 +9,11 @@ import { parseDocx, readSections } from '@genoffice/docx-engine'
 import { buildDocx, TABLE_XML } from '../../../packages/docx-engine/tests/helpers/build-docx'
 import { editorExtensions } from '../src/renderer/editor/extensions'
 import { blocksToPmDoc, pmDocOptions } from '../src/renderer/editor/convert'
-import { buildDocBytes, noteDocumentSwapped, save, type FileActionContext } from '../src/renderer/file-actions'
+import { buildDocBytes, createDraftFileActions, noteDocumentSwapped, save, type FileActionContext } from '../src/renderer/file-actions'
 import { EMPTY_HF_VARIANTS } from '../src/renderer/doc-state'
 import { DraftLanding } from '../src/renderer/ai/doc-writer'
+import { writeMailMerge, type MailMergeRequest } from '../src/renderer/mail-merge/output'
+import type { MergeOutputFile } from '../src/shared/ipc'
 
 ;(globalThis as { CSS?: unknown }).CSS ??= { escape: (s: string) => s }
 
@@ -81,6 +83,63 @@ async function fixture(tracking: boolean) {
   return { editor, ctx, path, bytes }
 }
 
+
+it('cancels an outstanding DOCX download on replacement before committing pending tables', async () => {
+  const { editor, ctx } = await fixture(false)
+  const actions = createDraftFileActions(editor, () => ctx)
+  let committed = 0
+  const onCommit = () => { committed++ }
+  window.addEventListener('ai-docs-commit-tables', onCommit)
+  try {
+    const pending = actions.serialize()
+    noteDocumentSwapped()
+    editor.commands.insertContent('Replacement draft')
+    expect(await pending).toBeNull()
+    expect(committed).toBe(0)
+
+    const bytes = await actions.serialize()
+    expect(committed).toBe(1)
+    const copy = await JSZip.loadAsync(bytes!)
+    expect(await copy.file('word/document.xml')!.async('string')).toContain('Replacement draft')
+  } finally {
+    window.removeEventListener('ai-docs-commit-tables', onCommit)
+  }
+})
+
+it('cancels a Web mail merge when the template changes while queued or while building the files', async () => {
+  const { editor, ctx } = await fixture(false)
+  const request: MailMergeRequest = {
+    mode: 'perRecord', records: [{ recipient: 'Ana' }, { recipient: 'Sam' }],
+    fields: ['recipient'], namePattern: 'recipient',
+  }
+  const output: MergeOutputFile[] = []
+  window.desktop.writeMergeOutput = async ({ files }) => {
+    output.push(...files)
+    return { ok: true, count: files.length }
+  }
+  const merge = () => writeMailMerge(() => ctx, request, { bytes: 64 * 1024 * 1024, message: 'limit' })
+  const queued = merge()
+  noteDocumentSwapped()
+  editor.commands.insertContent('New template')
+  expect(await queued).toEqual({ ok: false, canceled: true })
+  expect(output).toHaveLength(0)
+
+  let letter = 0
+  ctx.settleFontSettings = async () => {
+    if (++letter === 2) noteDocumentSwapped()
+    return ctx
+  }
+  expect(await merge()).toEqual({ ok: false, canceled: true })
+  expect(output).toHaveLength(0)
+  delete ctx.settleFontSettings
+
+  expect(await merge()).toEqual({ ok: true, count: 2 })
+  expect(output.map(file => file.name)).toEqual(['Ana.docx', 'Sam.docx'])
+  for (const file of output) {
+    const copy = await JSZip.loadAsync(file.data)
+    expect(await copy.file('word/document.xml')!.async('string')).toContain('New template')
+  }
+})
 
 it('native serializer and Web bridge stay clean after acknowledgement, then preserve a newer edit', async () => {
  const {editor,ctx,path}=await fixture(false)

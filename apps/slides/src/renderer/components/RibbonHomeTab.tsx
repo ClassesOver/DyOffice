@@ -88,6 +88,8 @@ export function RibbonHomeTab({ rb }: { rb: RibbonTabCtx }) {
     aiAvailable = true,
     brushMode,
     canDistribute,
+    canCopy,
+    canCut,
     canPaste,
     curBulletChar,
     curAlign,
@@ -301,6 +303,7 @@ export function RibbonHomeTab({ rb }: { rb: RibbonTabCtx }) {
         <button
           className="rb-big"
           disabled={!hasDoc || !canPaste}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={onPaste}
           data-tip={canPaste ? t('ribbonPasteTip') : t('ribbonPasteTipDisabled')}
         >
@@ -312,7 +315,8 @@ export function RibbonHomeTab({ rb }: { rb: RibbonTabCtx }) {
         <div className="rb-col rb-clip-col">
           <button
             className="rb-icon"
-            disabled={!hasSelection}
+            disabled={!canCut}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={onCut}
             data-tip={t('ribbonCutTip')}
             aria-label={t('ribbonCutTip')}
@@ -321,7 +325,8 @@ export function RibbonHomeTab({ rb }: { rb: RibbonTabCtx }) {
           </button>
           <button
             className="rb-icon"
-            disabled={!hasSelection}
+            disabled={!canCopy}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={onCopy}
             data-tip={t('ribbonCopyTip')}
             aria-label={t('ribbonCopyTip')}

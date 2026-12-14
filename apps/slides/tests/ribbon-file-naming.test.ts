@@ -30,7 +30,8 @@ describe('the slides ribbon can ask the model for a name', () => {
   })
 
   it('the app wires the button to the naming action', () => {
-    expect(appSrc).toMatch(/const nameWithAi = useCallback\(\(\) => fileActions\.nameWithAi\(/)
+    const handler = appSrc.split('const nameWithAi = useCallback(')[1]?.split('}, [')[0]
+    expect(handler).toContain('if (await commitCustomShows()) await fileActions.nameWithAi(')
     expect(appSrc).toMatch(/onNameWithAi=\{\(\) => void nameWithAi\(\)\}/)
   })
 

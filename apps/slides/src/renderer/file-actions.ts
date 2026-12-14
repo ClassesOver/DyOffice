@@ -8,15 +8,17 @@ import type { ExportPdfLink } from '../shared/ipc'
 import { baseName } from '../shared/base-name'
 import { modelSaveAsName } from './file-naming'
 import type { ActionCtx } from './action-context'
+import { waitForSlideFonts } from './doc-fonts'
 import { collectExportPdfLinks } from './export-links'
 import { renderSlidesToPdfPages, type PdfExportPages } from './export-pages'
-import { renderSlidesToImageBase64 } from './export-render'
+import type { NodeRaster } from './export-svg'
+import { rasterizeSlideNode, renderSlideImagePages, renderSlidesToImageBase64 } from './export-render'
 import {
   exportVideo,
   type VideoExportOptions,
   type VideoExportResult,
 } from './video-export/export-video'
-import { t } from './i18n/locale'
+import { getLang, t } from './i18n/locale'
 import { showToast } from './components/toast-bus'
 
 /**
@@ -27,6 +29,10 @@ import { showToast } from './components/toast-bus'
 export async function flushActiveEdit(ctx: ActionCtx): Promise<boolean> {
   const active = document.activeElement as HTMLElement | null
   if (active?.isContentEditable) active.blur()
+  return waitForActiveEdit(ctx)
+}
+
+export async function waitForActiveEdit(ctx: ActionCtx): Promise<boolean> {
   // A button click can move focus before the asynchronous blur commit finishes.
   // The editing ref, not the currently focused node, owns the pending state.
   for (let i = 0; i < 40 && ctx.editingActiveRef.current; i++) {
@@ -188,7 +194,7 @@ export async function saveAsWithName(
     const ctx = getCtx()
     if (!await flushActiveEdit(ctx)) return
     if (!await flushNotesForSave(ctx)) return
-    const target = name ?? (baseName(ctx.path ?? '') || 'presentation.pptx')
+    const target = name ?? (currentDocumentName(ctx) || 'presentation.pptx')
     if (copy) {
       await copy(target.replace(/\.pptx$/i, ''))
       return
@@ -215,15 +221,19 @@ export async function saveAsWithName(
   })
 }
 
-/** Export base name: file name without the .pptx extension */
-export function exportBaseName(ctx: ActionCtx): string {
-  return (baseName(ctx.path ?? '') || t('appUntitledPresentation')).replace(/\.pptx$/i, '')
+function currentDocumentName(ctx: ActionCtx): string {
+  return ctx.getDocumentName?.() || baseName(ctx.path ?? '')
 }
 
-export type SlideImageDownload = (baseName: string, format: 'png' | 'jpg', pages: string[]) => Promise<string>
+/** Export base name: file name without the .pptx extension */
+export function exportBaseName(ctx: ActionCtx): string {
+  return (currentDocumentName(ctx) || t('appUntitledPresentation')).replace(/\.pptx$/i, '')
+}
+
+export type SlideImageDownload = (baseName: string, format: 'png' | 'jpg', count: number, pages: AsyncIterable<string>) => Promise<string>
 
 /** Render visible slides at 2x, then hand the output to the host. */
-export async function exportImages(ctx: ActionCtx, format: 'png' | 'jpg' = 'png', download?: SlideImageDownload): Promise<void> {
+export async function exportImages(ctx: ActionCtx, format: 'png' | 'jpg' = 'png', download?: SlideImageDownload, signal?: AbortSignal): Promise<void> {
   const visible = ctx.slides.filter((s) => !s.hidden)
   if (visible.length === 0) {
     ctx.setStatus(t('appExportNoSlides'))
@@ -235,9 +245,10 @@ export async function exportImages(ctx: ActionCtx, format: 'png' | 'jpg' = 'png'
         throw new Error('Slide dimensions exceed the image export limit')
       }
       ctx.setStatus(t('appExportImagesProgress', { count: visible.length }))
-      const pages = await renderSlidesToImageBase64(visible, ctx.images, {format, maxOutputChars:64 * 1024 * 1024})
-      const archive = await download(exportBaseName(ctx), format, pages)
-      ctx.setStatus(t('appExportImagesDone', {count:pages.length, dir:archive}))
+      const images = await ctx.loadExportImages(visible, signal)
+      const pages = renderSlideImagePages(visible, images, {format, ...(signal ? {signal} : {})})
+      const destination = await download(exportBaseName(ctx), format, visible.length, pages)
+      ctx.setStatus(t('appExportImagesDone', {count:visible.length, dir:destination}))
       return
     }
     const dir = await window.slidesApi.pickExportDir()
@@ -260,6 +271,8 @@ export async function exportImages(ctx: ActionCtx, format: 'png' | 'jpg' = 'png'
   }
 }
 
+export type PickVideoSaveFile = (name: string) => Promise<{id: number; name: string} | null>
+
 /** Export as video: save dialog, then the offline show encoded to MP4; the dialog shows progress and cancels */
 export async function exportVideoFile(
   ctx: ActionCtx,
@@ -267,19 +280,33 @@ export async function exportVideoFile(
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
   browserDownload = false,
+  pickVideoSaveFile?: PickVideoSaveFile,
 ): Promise<VideoExportResult> {
-  if (!ctx.slides.some((s) => !s.hidden)) {
+  const visible = ctx.slides.filter((s) => !s.hidden)
+  if (!visible.length) {
     ctx.setStatus(t('appExportNoSlides'))
     return { ok: false, cancelled: true }
   }
-  const path = await window.slidesApi.pickExportVideoPath(`${exportBaseName(ctx)}.mp4`)
-  if (!path) return { ok: false, cancelled: true }
-  const r = await exportVideo(
-    { slides: ctx.slides, images: ctx.images, path, requireNarration: browserDownload },
-    opts,
-    onProgress,
-    signal,
-  )
+  let target: {id: number; name: string} | null = null
+  let r: VideoExportResult
+  try {
+    const name = `${exportBaseName(ctx)}.mp4`
+    if (pickVideoSaveFile) target = await pickVideoSaveFile(name)
+    const path = pickVideoSaveFile ? target?.name : await window.slidesApi.pickExportVideoPath(name)
+    if (!path || signal.aborted) return { ok: false, cancelled: true }
+    const images = browserDownload ? await ctx.loadExportImages(visible, signal) : ctx.images
+    r = await exportVideo(
+      { slides: ctx.slides, images, path, requireNarration: browserDownload, ...(target ? {openedFileId: target.id} : {}) },
+      opts,
+      onProgress,
+      signal,
+    )
+  } catch (error) {
+    r = signal.aborted ? { ok: false, cancelled: true } : { ok: false, error: String(error) }
+  } finally {
+    // Image loading or codec setup may fail before the encoder takes ownership.
+    if (target) await window.slidesApi.videoFileClose(target.id, true).catch(() => {})
+  }
   if (r.ok) {
     ctx.setStatus(t('appExportVideoDone', { path: r.path }))
     showToast(t('appExportVideoDone', { path: r.path }))
@@ -294,9 +321,7 @@ export async function exportVideoFile(
 }
 
 /**
- * Element and text-run hyperlinks of every exported page as clickable overlay
- * rects (the pages are rasterized, so links must ride along separately). Link
- * fetch failures degrade to a link-less PDF rather than failing the export.
+ * Read the shape and text hyperlinks for all visible pages before publishing the PDF.
  */
 async function collectPdfLinks(ctx: ActionCtx): Promise<ExportPdfLink[][]> {
   const modelIndexes = ctx.slides.flatMap((s, i) => (s.hidden ? [] : [i]))
@@ -307,23 +332,36 @@ async function collectPdfLinks(ctx: ActionCtx): Promise<ExportPdfLink[][]> {
     // Keep the renderer's link reads inside the browser bridge's queue limit.
     for (let offset = 0; offset < modelIndexes.length; offset += 16) {
       const batch = modelIndexes.slice(offset, offset + 16)
-      const [elements, runs] = await Promise.all([
-        Promise.all(batch.map(index => window.slidesApi.getSlideLinks(index))),
-        Promise.all(batch.map(index => window.slidesApi.getRunLinks(index))),
-      ])
-      linkLists.push(...elements)
-      runLinkLists.push(...runs)
+      // Let queued reads finish before reporting a failure and accepting another export.
+      const results = await Promise.all(batch.map(index => Promise.allSettled([
+        window.slidesApi.getSlideLinks(index),
+        window.slidesApi.getRunLinks(index),
+      ])))
+      for (const [elements, runs] of results) {
+        if (elements.status === 'rejected') throw elements.reason
+        if (runs.status === 'rejected') throw runs.reason
+        if (!Array.isArray(elements.value) || !Array.isArray(runs.value)) throw new Error('Missing slide link list')
+        linkLists.push(elements.value)
+        runLinkLists.push(runs.value)
+      }
     }
     const visible = modelIndexes.map((mi) => ctx.slides[mi]!)
     return collectExportPdfLinks(visible, linkLists, runLinkLists, pageOfModelIndex)
-  } catch {
-    return []
+  } catch (cause) {
+    throw new Error(getLang() === 'zh' ? '无法读取幻灯片超链接，请重试。' : 'Could not read slide hyperlinks. Try again.', { cause })
   }
 }
 
-export type SlidePdfPages = { pages: string[]; widthPx: number; heightPx: number; links: ExportPdfLink[][] }
-export type BrowserSlidePdfExport = (baseName: string, render: () => Promise<SlidePdfPages>) => Promise<string | null>
-export type BrowserSlidePdfPrint = (baseName: string, pages: PdfExportPages & Omit<SlidePdfPages, 'pages'>) => Promise<void>
+export type SlidePdfPages = PdfExportPages & { widthPx: number; heightPx: number; links: ExportPdfLink[][] }
+export type BrowserPdfNodeRaster = (page: number, node: number, signal: AbortSignal) => Promise<NodeRaster | null>
+export type BrowserSlidePdfExport = (
+  baseName: string,
+  render: () => Promise<SlidePdfPages & {
+    rasterNode: BrowserPdfNodeRaster
+    rasterPage: (index: number, signal: AbortSignal) => Promise<string>
+  }>,
+) => Promise<string | null>
+export type BrowserSlidePdfPrint = (baseName: string, pages: SlidePdfPages) => Promise<void>
 
 function checkBrowserPdfDimensions(slides: ActionCtx['slides']): void {
   if (slides.some(slide => slide.widthPx > 4096 || slide.heightPx > 4096 || slide.widthPx * slide.heightPx > 4 * 1024 * 1024)) {
@@ -341,9 +379,11 @@ export async function printSearchablePdf(ctx: ActionCtx, print: BrowserSlidePdfP
   try {
     checkBrowserPdfDimensions(visible)
     ctx.setStatus(t('appPrintProgress'))
-    const pages = await renderSlidesToPdfPages(visible, ctx.images, 64 * 1024 * 1024)
-    if (pages.pages.some(page => 'png' in page && !page.png)) throw new Error('A slide could not be rendered.')
     const links = await collectPdfLinks(ctx)
+    const images = await ctx.loadExportImages(visible)
+    await waitForSlideFonts()
+    const pages = await renderSlidesToPdfPages(visible, images, 64 * 1024 * 1024)
+    if (pages.pages.some(page => 'png' in page && !page.png)) throw new Error('A slide could not be rendered.')
     await print(exportBaseName(ctx), {...pages, widthPx:first.widthPx, heightPx:first.heightPx, links})
     ctx.setStatus('')
   } catch (error) {
@@ -370,8 +410,30 @@ export async function exportPdf(ctx: ActionCtx, outPath?: string, browserExport?
       checkBrowserPdfDimensions(visible)
       const path = await browserExport(exportBaseName(ctx),async () => {
         ctx.setStatus(t('appExportPdfProgress'))
-        const pages = await renderSlidesToImageBase64(visible,ctx.images,{format:'png',maxOutputChars:64 * 1024 * 1024})
-        return {pages,widthPx:visible[0].widthPx,heightPx:visible[0].heightPx,links:await collectPdfLinks(ctx)}
+        const links = await collectPdfLinks(ctx)
+        const images = await ctx.loadExportImages(visible)
+        await waitForSlideFonts()
+        const limit = 64 * 1024 * 1024
+        const pages = await renderSlidesToPdfPages(visible, images, limit, {
+          browserPdf: true,
+        })
+        return {
+          ...pages, widthPx: visible[0].widthPx, heightPx: visible[0].heightPx,
+          links,
+          async rasterNode(pageIndex, nodeIndex, signal) {
+            signal.throwIfAborted()
+            const slide = visible[pageIndex]
+            const node = slide?.nodes[nodeIndex]
+            if (!node) throw Error('Unknown PDF slide object')
+            const raster = await rasterizeSlideNode(node, slide, images)
+            signal.throwIfAborted()
+            return raster
+          },
+          async rasterPage(index, signal) {
+            const [png] = await renderSlidesToImageBase64([visible[index]], images, { maxOutputChars: limit, signal })
+            return png
+          },
+        }
       })
       ctx.setStatus(path ? t('appExportPdfDone',{path}) : '')
       return Boolean(path)
@@ -380,7 +442,8 @@ export async function exportPdf(ctx: ActionCtx, outPath?: string, browserExport?
     if (!target) return false
     ctx.setStatus(t('appExportPdfProgress'))
     const { pages, fontCss } = await renderSlidesToPdfPages(visible, ctx.images)
-    const links = await collectPdfLinks(ctx)
+    // Desktop file export has historically allowed a local PDF without optional annotations.
+    const links = await collectPdfLinks(ctx).catch(() => [])
     const r = await window.slidesApi.exportPdf({
       filePath: target,
       pages,

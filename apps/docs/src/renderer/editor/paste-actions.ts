@@ -4,9 +4,8 @@
  * pipeline with a synthesized clipboard event, so App's handlePaste lanes and
  * the paste-mode handshake behave exactly as on a native Ctrl+V.
  */
-import { pendingDocumentOperation } from './pending-document-operation'
+import { pendingDocumentInsertion } from './pending-document-operation'
 import type { Editor } from '@tiptap/core'
-import type { SelectionBookmark, Transaction } from '@tiptap/pm/state'
 import { imageSizeOf, insertImageFromDataUrl, MAX_IMAGE_WIDTH_PX } from '../components/ribbon-tabs'
 import {
   beginForeignPaste,
@@ -17,8 +16,9 @@ import {
 } from './paste-options'
 import { isForeignPasteHtml } from './paste-web-html'
 import { pasteTextSlice } from './paste-text'
+import { cssLengthToTwips, twipsToPx } from '../units'
 
-export type ClipboardPayload = { html: string; text: string; image: Blob | null }
+export type ClipboardPayload = { html: string; text: string; images: Blob[] }
 
 /** A paste-special choice: one of the paste modes, or the bitmap flavor. */
 export type PasteChoice = PasteMode | 'picture'
@@ -33,7 +33,7 @@ export async function pasteRemoteImages(
   text: string,
   onFailure: () => void,
 ): Promise<void> {
-  const { current, dispose } = pendingDocumentOperation(editor)
+  const { current, atSelection, dispose } = pendingDocumentInsertion(editor)
   try {
     let inserted = false
     let failed = false
@@ -48,7 +48,7 @@ export async function pasteRemoteImages(
             editor,
             `data:${fetched.mime};base64,${fetched.base64}`,
             'Image (pasted)',
-            current,
+            current, atSelection,
           )
           // Cancellation is not an image failure: never adopt a replacement
           // document or write the plain-text fallback into it.
@@ -65,15 +65,25 @@ export async function pasteRemoteImages(
     if (!current()) return
     if (failed) {
       if (!inserted && text.trim()) {
-        const view = editor.view
-        const slice = pasteTextSlice(text, view.state.selection.$from, view)
-        view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView())
+        atSelection(() => {
+          const view = editor.view
+          const slice = pasteTextSlice(text, view.state.selection.$from, view)
+          view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView())
+          return true
+        })
       }
       onFailure()
     }
   } finally {
     dispose()
   }
+}
+
+function clipboardImageLength(img: HTMLImageElement, axis: 'width' | 'height'): number {
+  const style = img.style[axis]
+  if (style === 'auto') return 0
+  const twips = cssLengthToTwips(style)
+  return twips === null ? Number(img.getAttribute(axis)) : twipsToPx(twips)
 }
 
 /** Materialize remote pictures before replaying a rich paste at its original selection. */
@@ -89,19 +99,7 @@ export async function pasteHtmlWithRemoteImages(
   fragment.innerHTML = html
   const pictures = [...fragment.content.querySelectorAll<HTMLImageElement>('img[src]')]
     .filter(img => /^https?:\/\//i.test(img.getAttribute('src')?.trim() ?? ''))
-  const { current, dispose } = pendingDocumentOperation(editor)
-  let insertion = editor.state.selection.getBookmark()
-  let laterSelection: SelectionBookmark | undefined
-  const mapSelections = ({ transaction, appendedTransactions = [] }: {
-    transaction: Transaction
-    appendedTransactions?: Transaction[]
-  }) => {
-    for (const tr of [transaction, ...appendedTransactions]) {
-      insertion = insertion.map(tr.mapping)
-      laterSelection = laterSelection?.map(tr.mapping)
-    }
-  }
-  editor.on('transaction', mapSelections)
+  const { current, atSelection, dispose } = pendingDocumentInsertion(editor)
   const fetched = new Map<string, { dataUrl: string; width: number; height: number } | null>()
   let remaining = MAX_REMOTE_PASTE_BASE64
   let failed = false
@@ -131,11 +129,13 @@ export async function pasteHtmlWithRemoteImages(
         continue
       }
       remaining -= picture.dataUrl.length
-      const declaredWidth = Number(img.getAttribute('width'))
-      const declaredHeight = Number(img.getAttribute('height'))
-      const width = Number.isFinite(declaredWidth) && declaredWidth > 0 ? declaredWidth : picture.width
-      const height = Number.isFinite(declaredHeight) && declaredHeight > 0
-        ? declaredHeight : picture.height * width / picture.width
+      const declaredWidth = clipboardImageLength(img, 'width')
+      const declaredHeight = clipboardImageLength(img, 'height')
+      const hasWidth = Number.isFinite(declaredWidth) && declaredWidth > 0
+      const hasHeight = Number.isFinite(declaredHeight) && declaredHeight > 0
+      const aspectRatio = picture.width / picture.height
+      const width = hasWidth ? declaredWidth : hasHeight ? declaredHeight * aspectRatio : picture.width
+      const height = hasHeight ? declaredHeight : width / aspectRatio
       const scale = Math.min(1, MAX_IMAGE_WIDTH_PX / width)
       img.removeAttribute('srcset')
       img.setAttribute('src', picture.dataUrl)
@@ -143,36 +143,47 @@ export async function pasteHtmlWithRemoteImages(
       img.setAttribute('height', String(Math.max(1, Math.round(height * scale))))
     }
     if (!current()) return
-    const target = insertion.resolve(editor.state.doc)
-    if (!target.eq(editor.state.selection)) {
-      laterSelection = editor.state.selection.getBookmark()
-      editor.view.dispatch(editor.state.tr.setSelection(target))
-    }
-    pasteForeignHtml(editor, fragment.innerHTML, text, mode)
+    atSelection(() => pasteForeignHtml(editor, fragment.innerHTML, text, mode))
     if (failed) onFailure()
   } finally {
-    editor.off('transaction', mapSelections)
     dispose()
-    if (laterSelection && current()) {
-      editor.view.dispatch(editor.state.tr.setSelection(laterSelection.resolve(editor.state.doc)))
-    }
   }
 }
 
 export async function readClipboardPayload(): Promise<ClipboardPayload> {
-  const payload: ClipboardPayload = { html: '', text: '', image: null }
+  const payload: ClipboardPayload = { html: '', text: '', images: [] }
+  let plainTextFailed = false
+  let htmlFailed = false
   try {
     for (const item of await navigator.clipboard.read()) {
       if (!payload.text && item.types.includes('text/plain')) {
-        payload.text = await (await item.getType('text/plain')).text()
+        try {
+          payload.text = await (await item.getType('text/plain')).text()
+        } catch {
+          plainTextFailed = true
+        }
       }
       if (!payload.html && item.types.includes('text/html')) {
-        payload.html = await (await item.getType('text/html')).text()
+        try {
+          payload.html = await (await item.getType('text/html')).text()
+        } catch {
+          htmlFailed = true
+        }
       }
-      const imageType = item.types.find((type) => type.startsWith('image/'))
-      if (!payload.image && imageType) payload.image = await item.getType(imageType)
+      for (const type of item.types) {
+        if (!['image/png', 'image/jpeg', 'image/gif'].includes(type)) continue
+        try {
+          payload.images.push(await item.getType(type))
+          break
+        } catch {
+          // Try another encoding of this item or continue with the next picture.
+        }
+      }
     }
   } catch {
+    plainTextFailed = true
+  }
+  if (!payload.text && (plainTextFailed || (htmlFailed && !payload.html && !payload.images.length))) {
     try {
       payload.text = await navigator.clipboard.readText()
     } catch {
@@ -209,24 +220,23 @@ function htmlText(html: string): string {
   }
 }
 
-export function insertBlobImage(editor: Editor, blob: Blob): void {
-  const { current, dispose } = pendingDocumentOperation(editor)
-  const reader = new FileReader()
-  reader.onerror = reader.onabort = () => dispose()
-  reader.onload = async () => {
-    try {
-      if (current() && typeof reader.result === 'string') {
-        await insertImageFromDataUrl(editor, reader.result, 'Image (pasted)', current)
-      }
-    } finally {
-      dispose()
-    }
-  }
+export async function insertBlobImages(editor: Editor, blobs: Blob[]): Promise<void> {
+  const { current, atSelection, dispose } = pendingDocumentInsertion(editor)
   try {
-    reader.readAsDataURL(blob)
-  } catch (error) {
+    for (const blob of blobs) {
+      if (!current()) break
+      const dataUrl = await new Promise<string | null>(resolve => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null)
+        reader.onerror = reader.onabort = () => resolve(null)
+        reader.readAsDataURL(blob)
+      })
+      if (dataUrl && current()) {
+        await insertImageFromDataUrl(editor, dataUrl, 'Image (pasted)', current, atSelection)
+      }
+    }
+  } finally {
     dispose()
-    throw error
   }
 }
 
@@ -240,10 +250,10 @@ export function pastePayload(
   payload: ClipboardPayload,
   mode?: PasteChoice,
 ): boolean {
-  const { html, text, image } = payload
+  const { html, text, images } = payload
   if (mode === 'picture') {
-    if (!image) return false
-    insertBlobImage(editor, image)
+    if (!images.length) return false
+    void insertBlobImages(editor, images)
     return true
   }
   if (html) {
@@ -275,8 +285,8 @@ export function pastePayload(
   // image priority mirrors Ctrl+V: a bitmap wins over missing or
   // whitespace-only plain text (OS clipboards often advertise an empty
   // text/plain beside image/png)
-  if (image && !text.trim() && mode !== 'text') {
-    insertBlobImage(editor, image)
+  if (images.length && !text.trim() && mode !== 'text') {
+    void insertBlobImages(editor, images)
     return true
   }
   if (!text) return false
@@ -286,10 +296,10 @@ export function pastePayload(
 }
 
 export async function pasteFromClipboard(editor: Editor, mode?: PasteMode): Promise<boolean> {
-  const { current, dispose } = pendingDocumentOperation(editor)
+  const { atSelection, dispose } = pendingDocumentInsertion(editor)
   try {
     const payload = await readClipboardPayload()
-    return current() ? pastePayload(editor, payload, mode) : false
+    return atSelection(() => pastePayload(editor, payload, mode))
   } finally {
     dispose()
   }

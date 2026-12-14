@@ -11,6 +11,7 @@ import { open, rename, writeFile, copyFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { exportImageNames } from '../src/export-image-names'
 import {
   atomicCopyFile,
   atomicWriteFile,
@@ -50,6 +51,27 @@ afterEach(() => {
 const errnoError = (code: string) => Object.assign(new Error(`${code}: injected`), { code })
 
 describe('atomicWriteFile', () => {
+  it('writes 255-byte image names and keeps separate rescue copies for adjacent pages', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'eu-aw-'))
+    const stem = '报'.repeat(80) + '🧾abcd'
+    const names = exportImageNames(stem + 'aa', 2, 'png')
+    expect(names).toEqual([stem + '-01.png', stem + '-02.png'])
+    const targets = names.map(name => join(dir, name))
+    const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    for (const target of targets) {
+      expect(Buffer.byteLength(basename(target))).toBe(255)
+      await atomicWriteFile(target, Buffer.from('original'))
+      vi.mocked(rename).mockRejectedValueOnce(errnoError('EEXIST'))
+      vi.mocked(writeFile).mockImplementationOnce(actual.writeFile).mockRejectedValueOnce(errnoError('EACCES'))
+      await expect(atomicWriteFile(target, Buffer.from(basename(target)))).rejects.toThrow('EACCES')
+    }
+    const rescues = readdirSync(dir).filter(name => name.endsWith('.unsaved.tmp'))
+    expect(rescues.map(name => readFileSync(join(dir,name),'utf8')).sort()).toEqual(names)
+    for (const target of targets) await atomicWriteFile(target, Buffer.from('retry'))
+    expect(readdirSync(dir).sort()).toEqual(names)
+    for (const target of targets) expect(readFileSync(target,'utf8')).toBe('retry')
+  })
+
   it('fsyncs the temp file before the rename publishes it', async () => {
     dir = mkdtempSync(join(tmpdir(), 'eu-aw-'))
     const target = join(dir, 'a.docx')

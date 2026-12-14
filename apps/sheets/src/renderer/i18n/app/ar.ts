@@ -330,6 +330,7 @@ export const ar = {
   appDialogCancel: 'إلغاء',
   appPivotSheetNoMove: 'تحتوي هذه الورقة على جدول محوري — نقل النطاقات غير مدعوم بعد.',
   appMergeOverTable: 'التحديد يتداخل مع جدول Excel — دمج الخلايا داخل الجدول غير مدعوم حتى الآن.',
+  appDateFilterPreserved: 'تم الاحتفاظ بعامل تصفية التاريخ في Excel. لتغييره، افتح الملف في Excel.',
   appFilterToggleFailed: 'لم يتم تطبيق عامل التصفية — حدد أولاً النطاق الذي يحتوي على بياناتك.',
   appAutofillStreaming: 'التعبئة التلقائية في ناحية لا تزال قيد التحميل بالبث غير مسموح بها بعد.',
   appDvNeedsIndexed:

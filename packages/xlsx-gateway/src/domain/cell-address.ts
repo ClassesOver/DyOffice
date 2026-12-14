@@ -1,3 +1,5 @@
+import { MAX_GRID_COLUMNS, MAX_GRID_ROWS } from '../shared/grid-bounds.ts'
+
 export interface CellCoordinates {
   readonly row: number
   readonly column: number
@@ -60,6 +62,27 @@ export function columnIndex(label: string): number {
     column = column * 26 + character.charCodeAt(0) - 64
   }
   return column - 1
+}
+
+export interface WholeAxisRange {
+  readonly axis: 'row' | 'column'
+  readonly start: number
+  readonly end: number
+}
+
+export function parseWholeAxisRange(reference: string): WholeAxisRange | null {
+  const text = reference.trim()
+  const rows = /^\$?(\d{1,7}):\$?(\d{1,7})$/.exec(text)
+  if (rows) {
+    const start = Number(rows[1]) - 1
+    const end = Number(rows[2]) - 1
+    return start >= 0 && start <= end && end < MAX_GRID_ROWS ? { axis: 'row', start, end } : null
+  }
+  const columns = /^\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})$/.exec(text)
+  if (!columns?.[1] || !columns[2]) return null
+  const start = columnIndex(columns[1])
+  const end = columnIndex(columns[2])
+  return start <= end && end < MAX_GRID_COLUMNS ? { axis: 'column', start, end } : null
 }
 
 /// Accepts "A1:C10" or a single cell "B2"; normalizes so start ≤ end.

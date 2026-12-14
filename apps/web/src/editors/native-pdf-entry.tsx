@@ -1,3 +1,6 @@
+import type { PdfHostImageFolder } from '../../../pdf/src/renderer/page-image-export'
+import { exportPdfPageImageName, fitExportStem, pdfImageExportStem } from '../../../../packages/ui/src/export-image-names'
+import { imageDirectoryPicker, writePageImageFolder } from './page-image-folder'
 import {mountDocumentHandoff} from './document-handoff'
 import {createRoot} from 'react-dom/client'
 import {useLayoutEffect} from 'react'
@@ -20,22 +23,25 @@ import type {PdfHostImageBake} from '../../../pdf/src/shared/ipc'
 import {fileToCanvas} from '../../../pdf/src/renderer/SignatureDialog'
 import {inspectPdfImageDraftBytes} from './pdf-image-draft-pixels'
 import {normalizePdfGeneratedImage} from './pdf-generated-image'
-import {LocaleProvider} from '../../../pdf/src/renderer/i18n/locale'
-import {EDIT_FONTS,type PdfApi,type PdfBrowserPrintPage,type PdfConvertFormat,type PdfPageGeometryOperation} from '../../../pdf/src/shared/ipc'
+import {PdfSelectionHint,pdfSelectionQuote} from '../../../pdf/src/renderer/ai/AiPanel'
+import {LocaleProvider,useI18n} from '../../../pdf/src/renderer/i18n/locale'
+import {type PdfApi,type PdfBrowserPrintPage,type PdfConvertFormat,type PdfPageGeometryOperation} from '../../../pdf/src/shared/ipc'
 import {openNativePdfBrowserFile,type PresentWorkspaceCopy} from './native-pdf-browser-file'
 import {MAX_PDF_DRAFT_BLANK_PAGES,MAX_PDF_EDIT_PAGES} from '../../shared/pdf-edit-structure.mjs'
 import {loadEditorAssistant,editorAssistantNotice} from './editor-assistant-status'
 import {resolveTurnImageAttachment,SharedEditorAssistant} from './shared-editor-assistant'
 import {createEditorBridge} from '../../../../packages/browser-host/src/editor-bridge'
 import type {AnalysisDocumentTarget,AnalysisTargetCapture} from '../../../../packages/web-contracts/src/analysis-document'
-import {createEditorCloseLifecycle,installEditorCloseLifecycle} from './editor-close-lifecycle'
+import {editorDocumentName,editorCloseDialogs,createEditorCloseLifecycle,installEditorCloseLifecycle} from './editor-close-lifecycle'
 import {reportDocumentLoading,reportDocumentOpenError,registerDisplayedRevision,type DocumentLoadingState} from './document-loading-state'
 import {createPdfCreateDocumentSkill,createPdfDocumentCreator,type PreparedAiDocumentCreator} from '../shell/pdf-create-document-skill'
 import {createNativePdfPageCopies} from './native-pdf-page-copies'
+import {messages} from './messages'
+import {pdfWorkspaceCopyStrings} from './pdf-workspace-copy-strings'
 import type {PdfRedactionReview} from './pdf-redactions'
-import {browserFileName,decodeBrowserBase64,downloadBrowserFile} from './browser-download'
+import {browserAttachmentFileName,browserFileNameStem,decodeBrowserBase64,downloadBrowserFile} from './browser-download'
 import {confirmWorkspaceCopy} from './web-ai-naming'
-import {MAX_WORKSPACE_COPY_BYTES,type PdfCopyDestination} from './pdf-extraction'
+import {MAX_WORKSPACE_COPY_BYTES,type PdfCopyDestination,type PdfRedactedCopy} from './pdf-extraction'
 import {printInBrowser} from './browser-print'
 import {subscribeBrowserDocumentCommands,workspaceOpenAction} from './browser-document-command'
 import {pickLocalFiles} from './pick-local-files'
@@ -50,6 +56,8 @@ import '@genoffice/ui/screentip.css'
 import '@genoffice/ui/ribbon-collapse.css'
 import '../../../pdf/src/renderer/styles.css'
 import '@genoffice/ui/ai-panel-prefs.css'
+import {applyBrowserEditorTheme,browserEditorTheme} from './browser-editor-theme'
+import {browserEditorAuthor} from './browser-editor-author'
 import {installBrowserAssistantPreferences} from './browser-assistant-appearance'
 import './native-pdf-assistant.css'
 
@@ -61,13 +69,25 @@ async function mount(){
  const params=new URLSearchParams(location.search),fileId=params.get('fileId')??''
  const canChooseWorkspaceFile=!params.has('sourceRevision')&&params.get('guest')!=='1'
  const grant=await openNativePdfBrowserFile({fileId,editorId:params.get('guest')==='1'?params.get('editorId')??undefined:undefined,expectedRevision:params.get('sourceRevision')??undefined})
+ const documentName=()=>editorDocumentName(window,()=>grant.path.split('/').pop()||'document.pdf')
+ const documentStem=()=>documentName().replace(/\.pdf$/i,'')
  const browserActions=new AbortController()
- const [prefs,account]=await Promise.all([
+ const guest=params.get('guest')==='1'
+ const [prefs,account,accountName]=await Promise.all([
   grant.getPreferences().catch(()=>undefined),
-  params.get('guest')==='1'?undefined:grant.accountIdentity(browserActions.signal).catch(()=>undefined),
+  guest?undefined:grant.accountIdentity(browserActions.signal).catch(()=>undefined),
+  guest?'DSH':grant.username().catch(()=>'Web User'),
  ])
+ const language=prefs?.language==='en'?'en':'zh'
+ const copyText=pdfWorkspaceCopyStrings[language]
+ const confirmSaveOutcome=messages[language].retry
+ if(prefs){
+  document.documentElement.lang=prefs.language
+  applyBrowserEditorTheme(document.documentElement,prefs)
+ }
+ const {getTheme,onThemeChanged}=browserEditorTheme(prefs??{theme:'system'})
  const appearance=await installBrowserAssistantPreferences(prefs)
- const lastZoomStorage={
+ const readingStorage={
   getItem:(key:string)=>account?localStorage.getItem(`${key}:${account.join(':')}`):null,
   setItem(key:string,value:string){
    if(account&&(window.parent===window||window.frameElement?.getClientRects().length))localStorage.setItem(`${key}:${account.join(':')}`,value)
@@ -78,33 +98,61 @@ async function mount(){
   const {inspectNativePdf}=await import('./native-pdf-edit-restriction')
   return inspectNativePdf(bytes,encrypted,prefs?.language??'zh')
  }
- if(prefs){
-  document.documentElement.lang=prefs.language
-  if(prefs.theme==='system')delete document.documentElement.dataset.theme
-  else document.documentElement.dataset.theme=prefs.theme
- }
+ const author=browserEditorAuthor(prefs??{})
+ const effectiveAuthor=(name:string)=>name.trim().replace(/\s+/g,' ')||accountName
  const unsubscribe=()=>()=>{}
  const empty=async()=>[]
  let disposed=false,view:PdfAssistantView|undefined
  let choosingAttachment=false
+ const pickImageFolder=imageDirectoryPicker(window)
+ const imageFolder: PdfHostImageFolder | undefined = pickImageFolder && {
+  labels:language==='en'
+   ? {png:'Save PNG images to folder…',jpg:'Save JPEG images to folder…'}
+   : {png:'将 PNG 图片保存到文件夹…',jpg:'将 JPEG 图片保存到文件夹…'},
+  async run(render){
+   if(disposed||ribbonBusy||ribbonPending||redacting)return
+   const base=grant.current()
+   const assertCurrent=(revision:RevisionRef)=>{
+    browserActions.signal.throwIfAborted()
+    if(grant.current()!==revision)throw Error(language==='en'?'The PDF changed during export.':'导出期间 PDF 已发生变化。')
+   }
+   ribbonBusy=true
+   try{
+    let directory:FileSystemDirectoryHandle
+    try{directory=await pickImageFolder({mode:'readwrite'})}
+    catch(error){if(error instanceof DOMException&&error.name==='AbortError')return;throw error}
+    assertCurrent(base)
+    await render(async(name,format,pageNumbers,pages)=>{
+     // Saving a dirty PDF before rendering can advance the revision.
+     const revision=grant.current()
+     const stem=pdfImageExportStem(name)
+     const names=pageNumbers.map(page=>exportPdfPageImageName(stem,page,format))
+     await writePageImageFolder(directory,names,pages,()=>assertCurrent(revision),language)
+     return language==='en'?`Saved ${names.length} images to ${directory.name}`:`已保存 ${names.length} 张图片到 ${directory.name}`
+    })
+   }finally{ribbonBusy=false}
+  },
+ }
  const certificate=createBrowserPdfCertificate({
   path:grant.path,signal:browserActions.signal,current:grant.current,readPdf:grant.api.readFile,
   canSign:()=>isClean()&&!ribbonBusy&&!ribbonPending&&!redacting&&!review?.candidates.length&&!workspaceCopies?.hasPending(),
   deliverSigned:deliverSignedCopy,
  })
- const copyName=(value:string|undefined,fallback:string,extension='pdf')=>{
+ const copyName=(value:string|undefined,fallback:string,extension='pdf',qualifier='')=>{
   const suffix='.'+extension
   const stem=value?.toLowerCase().endsWith(suffix)?value.slice(0,-suffix.length):value
-  const points=Array.from(browserFileName(stem??'',fallback).replace(/[\p{Cs}\u202a-\u202e\u2066-\u2069]/gu,'_'))
-  const encoder=new TextEncoder()
-  while(encoder.encode(points.join('')+suffix).length>255)points.pop()
-  return points.join('')+suffix
+  const ending=qualifier+suffix
+  const clean=browserFileNameStem((stem??'').replace(/[\u202a-\u202e\u2066-\u2069]/gu,'_'),fallback)
+  return fitExportStem(clean,ending)+ending
  }
  const api={
   ...grant.api,...certificate,...createBrowserPdfSavedSignatures(grant.accountIdentity,browserActions.signal),
-  getUsername:grant.username,getDefaultZoom:async()=>prefs?.pdfDefaultZoom??'width',
-  listEditFonts:empty,listPrinters:empty,
-  onLanguageChanged:unsubscribe,onUsernameChanged:unsubscribe,onFileRenamed:unsubscribe,onSaveAsFlow:unsubscribe,
+  getUsername:async()=>guest?accountName:effectiveAuthor(await author.getAuthorName()),
+  onUsernameChanged:guest?unsubscribe:handler=>author.onAuthorNameChanged(name=>handler(effectiveAuthor(name))),
+  getTheme,onThemeChanged,
+  getDefaultZoom:async()=>prefs?.pdfDefaultZoom??'width',
+  listPrinters:empty,
+  onLanguageChanged:unsubscribe,onFileRenamed:unsubscribe,onSaveAsFlow:unsubscribe,
   onCloseSaveRequest:unsubscribe,onSaveAsRequest:unsubscribe,onChromePressed:unsubscribe,
   onPrintRequest:(listener:()=>void)=>subscribeBrowserDocumentCommands({print:listener},()=>!disposed),
   async printBrowserPages(pages:readonly PdfBrowserPrintPage[]){
@@ -117,7 +165,7 @@ async function mount(){
    const sheets=pages.map(({src,widthPt,heightPt},index)=>
     `<section style="page:sheet-${index};width:${widthPt}pt;height:${heightPt}pt"><img src="${src}"></section>`).join('')
    const html=`<!doctype html><style>${paper}body{margin:0}section{break-inside:avoid;overflow:hidden}section+section{break-before:page}img{display:block;width:100%;height:100%;object-fit:contain}</style>${sheets}`
-   await printInBrowser(html,grant.path.split('/').pop()??'document.pdf')
+   await printInBrowser(html,documentName())
   },
   async compareReadPdf(){
    try{
@@ -199,7 +247,7 @@ async function mount(){
     const format=(['pdf','docx','xlsx','xlsm','pptx','csv'] as const).find(extension=>name.toLowerCase().endsWith('.'+extension))
     const publisher=workspaceCopies
     if(!publisher||!format||bytes.byteLength>MAX_WORKSPACE_COPY_BYTES||(!bytes.byteLength&&format!=='csv')){
-     return download(browserFileName(name,'attachment'))
+     return download(browserAttachmentFileName(name))
     }
     if(ribbonBusy||ribbonPending||redacting||publisher.hasPending()){
      throw Error(zh?'请先完成待处理的 PDF 操作。':'Finish the pending PDF operation first.')
@@ -283,7 +331,7 @@ async function mount(){
     const filename=copyName(destination?.name??suggestedName,'merged')
     if(publisher&&destination){
      if(merged.byteLength<=MAX_WORKSPACE_COPY_BYTES){
-      const ok=await publisher.publish(merged,{name:filename,folderId:destination.folderId},unchanged,signal)
+      const ok=await publisher.publish(merged,{name:filename,folderId:destination.folderId,uniqueName:true},unchanged,signal)
       if(!ok)return fail(locale==='en'?'Could not save the merged PDF.':'无法保存合并后的 PDF。')
       return {ok:true,savedPath:publisher.getReceipts()[0]!.fileId,appendedCount:appended}
      }
@@ -308,14 +356,12 @@ async function mount(){
    ribbonSingleCopy(path,suggestedName,'pages',(client,destination,signal)=>
     client.extract(pages.map(page=>page+1),signal,destination)),
   splitPdf:async({path,chunkSize,baseName}:Parameters<PdfApi['splitPdf']>[0])=>{
-   const signal=browserActions.signal,base=grant.current()
-   const locale=prefs?.language==='en'?'en':'zh'
+   const signal=browserActions.signal
    let canceled=false
    const result=await ribbonCopy(path,async client=>{
-    const chosen=await confirmWorkspaceCopy(baseName,{locale,signal,request:grant.workspaceRequest,fileId,batchPdf:true})
-    if(!chosen){canceled=true;return false}
-    if(disposed||base!==grant.current())throw Error('PDF copy authorization changed.')
-    return client.split(chunkSize,signal,{name:copyName(chosen.name,'split'),folderId:chosen.folderId})
+    const destination=await pickSplitDestination(baseName,signal)
+    if(!destination){canceled=true;return false}
+    return client.split(chunkSize,signal,destination)
    })
    if(canceled)return {ok:true as const,canceled:true as const}
    return result.ok?{ok:true as const,savedDir:'',count:copies!.getReceipts().length}:result
@@ -347,18 +393,27 @@ async function mount(){
     dyofficeRevealPdfCopy?:PresentWorkspaceCopy
     dyofficePdfCopySaved?:PresentWorkspaceCopy
    }
-   return open?grant.pageCopies(open,reveal,saved):undefined
+   return open?grant.pageCopies(language,open,reveal,saved):undefined
   }catch{return undefined}
  })()
  const workspaceCopies=canChooseWorkspaceFile?copies:undefined
+ const saveAsCopies=copies??grant.pageCopies(language)
  let ribbonBusy=false,ribbonPending=false,ribbonError=''
+ async function pickSplitDestination(baseName:string,signal:AbortSignal){
+  const base=grant.current(),locale=prefs?.language==='en'?'en':'zh'
+  const chosen=await confirmWorkspaceCopy(baseName,{locale,signal,request:grant.workspaceRequest,fileId,batchPdf:true})
+  signal.throwIfAborted()
+  if(!chosen)return null
+  if(disposed||base!==grant.current()||!isClean())throw Error('PDF copy authorization changed.')
+  return {name:copyName(chosen.name,'split'),folderId:chosen.folderId}
+ }
  async function deliverSignedCopy(bytes:Uint8Array<ArrayBuffer>,base:RevisionRef,signal:AbortSignal):Promise<SignWithCertificateResult>{
   const publisher=workspaceCopies
   const locale=prefs?.language==='en'?'en':'zh'
   const active=()=>!signal.aborted&&isClean()&&grant.current()===base
   const cancelled={ok:false,cancelled:true} as const
   const failure={ok:false,error:'sign-failed'} as const
-  const name=copyName((grant.path.split('/').at(-1)??'').replace(/\.pdf$/i,'')+'-signed','document-signed')
+  const name=copyName(documentStem()+'-signed','document-signed')
   const download=(path:string)=>{
    downloadBrowserFile(new Blob([bytes],{type:'application/pdf'}),path)
    return {ok:true,path} as const
@@ -412,19 +467,20 @@ async function mount(){
  }
  async function ribbonCopy(path:string,run?:(client:NonNullable<typeof copies>)=>Promise<boolean>){
   const fail=(error:string)=>({ok:false as const,error})
-  if(path!==grant.path||disposed||!copies||ribbonBusy||redacting)return fail('当前不能生成 PDF 副本。')
-  if(run&&(copies.hasPending()||review?.candidates.length))return fail('请先确认待保存的副本，或清除涂黑候选。')
-  if(!run&&!ribbonPending)return fail('没有待确认的 PDF 副本。')
+  const client=run?copies:saveAsCopies
+  if(path!==grant.path||disposed||!client||ribbonBusy||redacting)return fail(copyText.copyUnavailable)
+  if(run&&(client.hasPending()||review?.candidates.length))return fail(copyText.finishFirst)
+  if(!run&&!ribbonPending)return fail(copyText.nothingPending)
   ribbonBusy=true;ribbonError=''
   try{
-   const ok=run?await run(copies):await copies.confirm(browserActions.signal)
-   if(!ok)return fail('当前不能生成 PDF 副本。')
+   const ok=run?await run(client):await client.confirm(browserActions.signal)
+   if(!ok)return fail(copyText.copyUnavailable)
    ribbonPending=false
    if(!run)saveCopyNotice=prefs?.language==='en'?'Copy saved.':'副本已保存。'
-   return {ok:true as const,savedPath:copies.getReceipts().at(-1)!.fileId}
+   return {ok:true as const,savedPath:client.getReceipts().at(-1)!.fileId}
   }catch(error){
-   ribbonError=error instanceof Error?error.message:'无法确认 PDF 副本。'
-   ribbonPending=copies.hasPending()
+   ribbonError=error instanceof Error?error.message:copyText.confirmationFailed
+   ribbonPending=client.hasPending()
    return fail(ribbonError)
   }finally{
    ribbonBusy=false
@@ -489,7 +545,7 @@ async function mount(){
   const publisher=workspaceCopies,signal=browserActions.signal
   if(path!==grant.path||disposed||ribbonBusy||ribbonPending||redacting||review?.candidates.length||publisher?.hasPending())return {error:unavailable}
   const initial=grant.current(),close={close:true} as const
-  const suggested=copyName((path.split('/').at(-1)??'').replace(/\.pdf$/i,'')+'-protected','protected')
+  const suggested=copyName(documentStem()+'-protected','protected')
   ribbonBusy=true;ribbonError='';saveCopyNotice=''
   try{
    const {createProtectedPdfCopy,isCopyPasswordValid,needsDistinctOwnerPassword}=await import('./pdf-protected-copy')
@@ -564,48 +620,66 @@ async function mount(){
  }
  async function findRedactionCandidates(patterns:readonly RedactPattern[],signal?:AbortSignal){
   const canFind=()=>isClean()&&!redacting&&!!copies&&!copies.hasPending()
-  if(!canFind())throw Error('请先保存或撤销 PDF 修改，并确认待处理的副本，再查找敏感信息。')
+  if(!canFind())throw Error(copyText.saveFirst)
   const revision=grant.current(),sequence=++querySequence
-  const result=await grant.queryRedactions(patterns,signal)
+  const result=await grant.queryRedactions(patterns,signal,language)
   signal?.throwIfAborted()
   if(sequence!==querySequence)return null
-  if(grant.current()!==revision||!canFind())throw Error('PDF 状态已变化，请重新查找。')
+  if(grant.current()!==revision||!canFind())throw Error(copyText.searchAgain)
   review=result;selected=new Set(result.candidates.map(candidate=>candidate.id));confirming=false;reviewError=''
   render()
   return result
+ }
+ async function saveRedactedCopy(publisher:NonNullable<typeof copies>,input:PdfRedactedCopy) {
+  const base=grant.current(),signal=browserActions.signal
+  const locale=prefs?.language==='en'?'en':'zh'
+  const name=copyName(documentName(),'document','pdf',locale==='en'?'-redacted':'-涂黑副本')
+  const destination=workspaceCopies
+   ?await confirmWorkspaceCopy(name,{locale,signal,request:grant.workspaceRequest,fileId}):{name}
+  if(!destination)return null
+  signal.throwIfAborted()
+  if(base!==grant.current()||editor?.status!=='ready'||('ids' in input&&!isClean())){
+   throw Error(locale==='en'?'The PDF changed. Review the redactions again.':'PDF 状态已变化，请重新核对涂黑标记。')
+  }
+  return publisher.redact(input,signal,{
+   name:destination.name===name?name:copyName(destination.name,'document'),folderId:destination.folderId,
+  })
  }
  async function publishRedaction(){
   if(!copies||redacting||!review)return
   if(!recoverRedaction){
    if(!confirming||!selected.size||review.truncated||copies.hasPending())return
    if(!isClean()||review.revision!==grant.current().revision){
-    reviewError='PDF 有未保存修改或版本已变更。请保存或撤销修改后重新查找。';confirming=false;render();return
+    reviewError=copyText.changed;confirming=false;render();return
    }
   }
   redacting=true;reviewError='';render()
   try{
-   const ok=recoverRedaction?await copies.confirm():await copies.redact({patterns:review.patterns,ids:[...selected]})
-   if(!ok)reviewError='当前无法生成副本，请稍后核对。'
+   const ok=recoverRedaction?await copies.confirm(browserActions.signal):await saveRedactedCopy(copies,{patterns:review.patterns,ids:[...selected]})
+   if(ok===null)return
+   if(!ok)reviewError=copyText.failed
    else{recoverRedaction=false;clearReview()}
   }catch(error){
    recoverRedaction=copies.hasPending()
-   reviewError=error instanceof Error?error.message:'涂黑副本保存失败。'
+   reviewError=recoverRedaction&&error instanceof TypeError?copyText.pending:error instanceof Error?error.message:copyText.failed
   }finally{
    redacting=false;confirming=false
    if(!disposed)render()
   }
  }
  async function publishManualRedaction(regions:RedactionInput[]){
-  if(!copies||redacting||disposed)throw Error('当前不能生成涂黑副本。')
-  if(!recoverManual&&(review||copies.hasPending()))throw Error('请先清除查找候选或确认待保存的副本。')
+  if(!copies||redacting||disposed)throw Error(copyText.failed)
+  if(!recoverManual&&(review||copies.hasPending()))throw Error(copyText.clearFirst)
   redacting=true
   try{
-   const ok=recoverManual?await copies.confirm():await copies.redact({regions})
-   if(!ok)throw Error('当前不能生成涂黑副本。')
+   const ok=recoverManual?await copies.confirm(browserActions.signal):await saveRedactedCopy(copies,{regions})
+   if(ok===null)return false
+   if(!ok)throw Error(copyText.failed)
    recoverManual=false
    return true
   }catch(error){
    recoverManual=copies.hasPending()
+   if(recoverManual&&error instanceof TypeError)throw Error(copyText.pending)
    throw error
   }finally{
    redacting=false
@@ -641,8 +715,7 @@ async function mount(){
   waitForSave:()=>editor?.waitForSave?.(),
   save:()=>editor?.saveForClose()??Promise.resolve(false),
   release:async()=>{},cleanup,
-  confirm:()=>window.confirm('PDF 有未保存修改。保存并关闭？'),
-  notify:()=>window.alert('PDF 保存尚未完成，请在文档中核对保存结果。'),
+  ...editorCloseDialogs(window,language,()=>grant.path.split('/').at(-1)!),
  }))
  let captured:AnalysisTargetCapture|undefined,applied:{id:string;matches:()=>boolean}|undefined
  const target:AnalysisDocumentTarget={
@@ -741,13 +814,7 @@ async function mount(){
    if(!current?.doc||current.pages[current.currentPage-1]===undefined)return ''
    const context=`The user is viewing visible page ${current.currentPage} of ${current.pages.length}.`+
     (current.editRestriction?` The current PDF is read only: ${current.editRestriction}. Explain the restriction if asked to edit it.`:'')
-   const selection=current.selection
-   if(!selection?.text.trim())return context
-   const pages=selection.pages.map(page=>current.pages.indexOf(page)+1).sort((a,b)=>a-b)
-   if(!pages.length||pages[0]===0)return context
-   const where=pages.length===1?`visible page ${pages[0]}`:`visible pages ${pages.join(', ')}`
-   const text=selection.text.length>12_000?`${selection.text.slice(0,12_000)}…`:selection.text
-   return `${context}\nThe user has selected the following text on ${where}:\n"""\n${text}\n"""`
+   return context
   },
   async executeTool(call,signal){
    const current=view,doc=current?.doc
@@ -791,12 +858,13 @@ async function mount(){
    }
    if(call.name==='crop_pages'||call.name==='set_page_size'){
     const crop=call.name==='crop_pages',input=call.input
-    let operation:PdfPageGeometryOperation
+    let operation:PdfPageGeometryOperation,paperLabel:string|undefined
     try{
      const keys=Object.keys(input)
      if(keys.some(key=>!(crop?['pages','left','top','right','bottom']:['preset','width','height']).includes(key)))throw Error('Invalid fields')
      if(!crop&&input.preset!==undefined&&(input.width!==undefined||input.height!==undefined))throw Error('Choose one paper size')
      const preset=PDF_PAPER_SIZES.find(size=>size.label.toLowerCase()===String(input.preset).toLowerCase())
+     paperLabel=preset?.label
      if(!crop&&input.preset!==undefined&&!preset)throw Error('Unknown paper size')
      operation=validatePdfPageOperations([crop
       ?{op:'cropPages',pages:parsePdfPageRanges(input.pages,doc.numPages),left:input.left,top:input.top,right:input.right,bottom:input.bottom}
@@ -806,9 +874,20 @@ async function mount(){
     const revision=grant.current()
     const check=()=>!disposed&&!signal?.aborted&&view?.doc===doc&&grant.current()===revision
     if(!check())return invalid('The PDF is no longer current.')
-    const message=operation.op==='cropPages'
-     ?`裁剪第 ${operation.pages.join('、')} 页（保留区域：左 ${operation.left*100}%，上 ${operation.top*100}%，右 ${operation.right*100}%，下 ${operation.bottom*100}%）并保存新版本？隐藏内容仍会保留。`
-     :`将所有页面调整为 ${operation.width} × ${operation.height} 磅并保存新版本？`
+    const en=prefs?.language==='en'
+    let message:string
+    if(operation.op==='cropPages'){
+     const percent=new Intl.NumberFormat(en?'en':'zh',{style:'percent',maximumSignificantDigits:15})
+     const [left,top,right,bottom]=[operation.left,operation.top,operation.right,operation.bottom].map(value=>percent.format(value))
+     const pages=operation.pages.join(en?', ':'、')
+     message=en
+      ?`Crop ${operation.pages.length===1?'page':'pages'} ${pages} (keep left ${left}, top ${top}, right ${right}, bottom ${bottom}) and save a new revision? Hidden content will remain in the PDF.`
+      :`裁剪第 ${pages} 页（保留区域：左 ${left}，上 ${top}，右 ${right}，下 ${bottom}）并保存新版本？隐藏内容仍会保留。`
+    }else{
+     const dimensions=`${operation.width} × ${operation.height} ${en?'pt':'磅'}`
+     const size=paperLabel?`${paperLabel} (${dimensions})`:dimensions
+     message=en?`Resize all pages to ${size} and save a new revision?`:`将所有页面调整为 ${size} 并保存新版本？`
+    }
     if(!window.confirm(message))return invalid('The user canceled the PDF page adjustment.')
     if(!await view?.savePageRewrite(()=>grant.writer.pageGeometry(operation,check,signal),check))return invalid('The page adjustment was not confirmed. Check the editor save status before retrying.')
     return {output:crop?'Cropped the selected pages and saved a new revision. Hidden content remains.':'Resized all pages and saved a new revision.',summary:call.name,mutated:true}
@@ -995,7 +1074,7 @@ async function mount(){
     signal?.throwIfAborted()
     if(!index||!samePages())return invalid('The PDF changed. Read the current pages again.')
     const pages=current.pages.map(i=>index[i]??{text:'',lower:'',items:[]})
-    const deps={...visible,searchIndex:()=>Promise.resolve(pages),editFonts:()=>EDIT_FONTS.map(font=>font.id)}
+    const deps={...visible,searchIndex:()=>Promise.resolve(pages),editFonts:current.textInsertApi.editFonts}
     if(Object.hasOwn(annotationActions,call.name)){
      const original=(page:number)=>current.pages[page]!
      const check=()=>{
@@ -1087,22 +1166,45 @@ async function mount(){
    }:tool)
   },
  }
+ function selectedVisiblePages(current:PdfAssistantView){
+  return current.selection?.pages.map(page=>current.pages.indexOf(page)+1).sort((a,b)=>a-b)??[]
+ }
+ function visibleSelection(current:PdfAssistantView){
+  const pages=selectedVisiblePages(current)
+  const page=pages[0]??0
+  return current.selection&&page>0?{page,lastPage:pages.at(-1)??page,text:current.selection.text}:null
+ }
+ function captureSelection(t:Parameters<typeof pdfSelectionQuote>[1]){
+  const selection=view&&visibleSelection(view)
+  if(!selection?.text.trim()||!view)return null
+  const pages=selectedVisiblePages(view)
+  const where=pages.length===1?`visible page ${pages[0]}`:`visible pages ${pages.join(', ')}`
+  const text=selection.text.length>12_000?`${selection.text.slice(0,12_000)}…`:selection.text
+  return {quote:pdfSelectionQuote(selection,t),context:`The user has selected the following text on ${where}:\n"""\n${text}\n"""`}
+ }
  function Dock({value}:{value:PdfAssistantView}){
+  const {t}=useI18n()
+  const selection=visibleSelection(value)
   useLayoutEffect(()=>{view=value;return()=>{view=undefined}},[value])
   const citationPage=(href:string)=>{
    const page=parsePdfNavHref(href)
    return page!==null&&Number.isSafeInteger(page)&&page>=1&&page<=value.pages.length?page:null
   }
-  return assistant?.available?<SharedEditorAssistant assistant={assistant} lang={prefs?.language??'zh'} dock={value} preset={value.preset} onPresetHandled={value.onPresetHandled} onMovePanel={side=>appearance.movePanel(side,assistant?.sessionProof)} widthKey="dyoffice:native-pdf:ai-panel-width" imageAttachmentReferences onLocalEditDone={()=>{void autoSaveBlank()}} assistantNav={{
+  return assistant?.available?<SharedEditorAssistant assistant={assistant} lang={prefs?.language??'zh'} dock={value} getSelection={()=>captureSelection(t)}
+   selectionHint={selection&&<PdfSelectionHint selection={selection} onClear={value.clearSelection}/>} emptyActions={<div className="ai-quick-actions">
+   <button type="button" className="ai-quick-btn" onClick={()=>value.runPreset(t(value.selection?'aiQuickSummarySelPrompt':'aiQuickSummaryPrompt'))}>{t('aiQuickSummary')}</button>
+   <button type="button" className="ai-quick-btn" onClick={()=>value.runPreset(t(value.selection?'aiQuickKeyPointsSelPrompt':'aiQuickKeyPointsPrompt'))}>{t('aiQuickKeyPoints')}</button>
+  </div>} preset={value.preset} onPresetHandled={value.onPresetHandled} onMovePanel={side=>appearance.movePanel(side,assistant?.sessionProof)} widthKey="dyoffice:native-pdf:ai-panel-width" imageAttachmentReferences onLocalEditDone={()=>{void autoSaveBlank()}} assistantNav={{
    scheme:PDF_NAV_SCHEME,accepts:href=>!!value.doc&&citationPage(href)!==null,
    onNavigate:href=>{const page=citationPage(href);if(value.doc&&page!==null)value.gotoPage(page)},
   }}/>:null
  }
  async function autoSaveBlank(){
   const base=grant.current().revision
-  const check=()=>!disposed&&editor?.status==='ready'&&!editor.state().blocked&&grant.current().revision===base
-  if(!check()||!view?.textInsertApi.textInserts().length)return
-  try{if(await grant.canAutoSave()&&check()&&view?.textInsertApi.textInserts().length)await editor?.save()}
+  const check=()=>allowAutosave()&&grant.current().revision===base
+  const pending=()=>editor?.status==='ready'&&editor.state().dirty&&!editor.state().blocked
+  if(!check()||!pending())return
+  try{if(await grant.canAutoSave()&&check()&&pending())await editor?.saveGeneratedBlank(check)}
   catch{/* Keep the dirty draft available for manual save if authority changed. */}
  }
  let notice=''
@@ -1128,7 +1230,7 @@ async function mount(){
   if(disposed||ribbonBusy||ribbonPending||redacting||review?.candidates.length||publisher?.hasPending())throw Error(failure)
   const base=grant.current()
   const active=()=>!disposed&&grant.current()===base
-  const suggested=copyName((grant.path.split('/').at(-1)??'').replace(/\.pdf$/i,'')+'-small','document-small')
+  const suggested=copyName(documentStem()+'-small','document-small')
   ribbonBusy=true;ribbonError='';saveCopyNotice=''
   try{
    const destination=publisher
@@ -1171,7 +1273,7 @@ async function mount(){
   try{
    const blob=await grant.convertOffice(format,pdfPassword,signal,draft)
    signal.throwIfAborted()
-   const suggested=(grant.path.split('/').at(-1)??'').replace(/\.pdf$/i,'')+'.'+format
+   const suggested=documentStem()+'.'+format
    if(publisher&&officeFormat){
     if(blob.size<=MAX_WORKSPACE_COPY_BYTES){
      const destination=await confirmWorkspaceCopy(copyName(suggested,'document',format),{locale,signal,request:grant.workspaceRequest,fileId})
@@ -1209,58 +1311,63 @@ async function mount(){
   }
  }
  const saveCopy: PdfHostSaveCopy = async (draft,count,modified,stamps,imageBakes)=>{
-  if(disposed||ribbonBusy||ribbonPending||redacting)return null
+  if(disposed||ribbonBusy||ribbonPending||redacting||saveAsCopies.hasPending())return null
   const locale=prefs?.language==='en'?'en':'zh',signal=browserActions.signal
   const base=grant.current()
-  ribbonBusy=true;saveCopyNotice=''
+  ribbonBusy=true;ribbonError='';saveCopyNotice=''
   try{
-   const chosen=await confirmWorkspaceCopy(grant.path.split('/').pop()??'document.pdf',{locale,signal,request:grant.workspaceRequest,fileId})
+   const chosen=await confirmWorkspaceCopy(documentName(),{locale,signal,request:grant.workspaceRequest,fileId})
    if(!chosen)return null
    if(disposed||base!==grant.current())throw Error('PDF copy authorization changed.')
-   const name=browserFileName(chosen.name.replace(/\.pdf$/i,''),'document')+'.pdf'
-   const result=await grant.writer.saveCopy(draft,count,name,modified,stamps,imageBakes,signal,chosen.folderId)
+   const name=copyName(chosen.name,'document')
+   const result=await grant.writer.saveCopy(draft,count,modified,stamps,imageBakes,saveAsCopies,{name,folderId:chosen.folderId},signal)
    if(result.ok)saveCopyNotice=locale==='zh'?`已保存副本：${name}`:`Saved copy: ${name}`
    return result
+  }catch(error){
+   if(!saveAsCopies.hasPending())throw error
+   ribbonPending=true;ribbonError=copyText.pending
+   return null
   }finally{ribbonBusy=false;if(!disposed)render()}
  }
  const render=()=>root.render(<LocaleProvider initial={prefs?.language??'zh'}>
-  <App hostAssistantOpenState hostOpenFile={openWorkspaceFile} hostInspectDocument={inspectDocument} hostLastZoomStorage={lastZoomStorage} hostSave={hostSave} hostSaveCopy={params.has('sourceRevision')||params.get('guest')==='1'?undefined:saveCopy} hostPageLimits={{maxPages:MAX_PDF_EDIT_PAGES,maxBlankPagesPerSave:MAX_PDF_DRAFT_BLANK_PAGES}} hostMergePdf={api.mergePdf} hostConvertOffice={convertOffice} hostReduceFileSize={reduceFileSize} hostProtectCopy={protectedCopyHost} hostOcr={grant.recognizeOcr} hostImageBakePreview={grant.previewImageBakes} hostLifecycle={onLifecycle} hostAssistant={assistant?.available?value=><Dock value={value}/>:undefined}
+  <App hostDocumentName={documentName} hostAssistantOpenState hostOpenFile={openWorkspaceFile} hostInspectDocument={inspectDocument} hostReadingStorage={readingStorage} hostViewStateKey={fileId} hostSave={hostSave} hostSaveCopy={params.has('sourceRevision')||params.get('guest')==='1'?undefined:saveCopy} hostPageLimits={{maxPages:MAX_PDF_EDIT_PAGES,maxBlankPagesPerSave:MAX_PDF_DRAFT_BLANK_PAGES}} hostMergePdf={api.mergePdf} hostConvertOffice={convertOffice} hostReduceFileSize={reduceFileSize} hostProtectCopy={protectedCopyHost} hostOcr={grant.recognizeOcr} hostImageBakePreview={grant.previewImageBakes} hostLifecycle={onLifecycle} hostAssistant={assistant?.available?value=><Dock value={value}/>:undefined}
    hostCertificateWorkspaceIntro={workspaceCopies?(prefs?.language==='en'
     ?'Sign the saved PDF and choose where to save the copy. The certificate file and password stay in this browser.'
     :'为已保存的 PDF 签名并选择副本的保存位置。证书文件和密码仅在当前浏览器中处理。'):undefined}
+   hostImageFolder={imageFolder}
    hostSavePrintSelection={!!workspaceCopies}
    hostFindSensitive={copies?findRedactionCandidates:undefined}
-   hostRedact={copies?publishManualRedaction:undefined} hostRedactionPending={recoverManual?'确认保存结果':undefined}
-   hostReview={ribbonPending?<section className="native-pdf-redaction-review" aria-label="页面副本保存">
+   hostRedact={copies?publishManualRedaction:undefined} hostRedactionPending={recoverManual?confirmSaveOutcome:undefined}
+   hostReview={ribbonPending?<section className="native-pdf-redaction-review" aria-label={copyText.copyReview}>
     {ribbonError&&<p role="alert">{ribbonError}</p>}
-    <button type="button" disabled={ribbonBusy} onClick={()=>{void ribbonCopy(grant.path)}}>确认副本保存结果</button>
-   </section>:review&&<section className="native-pdf-redaction-review" aria-label="涂黑候选审查">
-    <strong>涂黑候选 · 已选 {selected.size} / {review.candidates.length}</strong>
-    <p>仅检查可提取文字，未运行 OCR。{review.unsupportedPages.length>0&&`第 ${review.unsupportedPages.join('、')} 页有无法定位的文字。`}</p>
-    {review.truncated&&<p role="alert">候选超出上限，请缩小查找范围后重试。</p>}
-    {review.candidates.length===0&&<p>没有可定位的候选。</p>}
+    <button type="button" disabled={ribbonBusy} onClick={()=>{void ribbonCopy(grant.path)}}>{copyText.confirmCopy}</button>
+   </section>:review&&<section className="native-pdf-redaction-review" aria-label={copyText.review}>
+    <strong>{copyText.selection(selected.size,review.candidates.length)}</strong>
+    <p>{copyText.searchScope}{review.unsupportedPages.length>0&&' '+copyText.unlocated(review.unsupportedPages)}</p>
+    {review.truncated&&<p role="alert">{copyText.truncated}</p>}
+    {review.candidates.length===0&&<p>{copyText.empty}</p>}
     <ul>{review.candidates.map(candidate=><li key={candidate.id}>
      <label><input type="checkbox" checked={selected.has(candidate.id)} disabled={redacting||recoverRedaction} onChange={event=>{
       if(event.target.checked)selected.add(candidate.id);else selected.delete(candidate.id)
       confirming=false;render()
-     }}/> 第 {candidate.page} 页：{candidate.text}</label>
-     <button type="button" disabled={review?.revision!==grant.current().revision} onClick={()=>editor?.gotoPage(candidate.page)}>查看位置</button>
+     }}/> {copyText.page(candidate.page)}{candidate.text}</label>
+     <button type="button" disabled={review?.revision!==grant.current().revision} onClick={()=>editor?.gotoPage(candidate.page)}>{copyText.showLocation}</button>
     </li>)}</ul>
-    {confirming&&<p role="alert">将从副本永久删除所选 {selected.size} 处内容，原文件保留。</p>}
+    {confirming&&<p role="alert">{copyText.permanent(selected.size)}</p>}
     {reviewError&&<p role="alert">{reviewError}</p>}
     <div className="native-pdf-redaction-actions">
      {recoverRedaction
-      ?<button type="button" disabled={redacting} onClick={()=>{void publishRedaction()}}>确认保存结果</button>
+      ?<button type="button" disabled={redacting} onClick={()=>{void publishRedaction()}}>{confirmSaveOutcome}</button>
       :<button type="button" disabled={!selected.size||review.truncated||redacting} onClick={()=>{
        if(confirming)void publishRedaction();else{confirming=true;render()}
-      }}>{confirming?'确认永久涂黑并另存':'生成涂黑副本'}</button>}
-     <button type="button" disabled={redacting||recoverRedaction} onClick={clearReview}>清除标记</button>
+      }}>{confirming?copyText.confirm:copyText.create}</button>}
+     <button type="button" disabled={redacting||recoverRedaction} onClick={clearReview}>{copyText.clear}</button>
     </div>
    </section>}
    hostPageOverlay={(page,width,height)=>{
     if(review?.revision!==grant.current().revision)return null
     const marks=review.candidates.filter(candidate=>candidate.page===page+1&&selected.has(candidate.id))
-    return marks.length>0&&<svg className="native-pdf-redaction-overlay" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-label="待确认的涂黑标记">
+    return marks.length>0&&<svg className="native-pdf-redaction-overlay" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-label={copyText.marks}>
      {marks.map(({id,displayRect:box})=><rect key={id} x={box.left} y={box.top} width={box.width} height={box.height}/>)}
     </svg>
    }}
@@ -1282,7 +1389,12 @@ async function mount(){
   if(disposed)return
   const skills=[skill,...creation]
   if(copies){
-   const copySkill=createNativePdfPageCopies(copies,()=>review?.candidates.length?undefined:savedPageCount(),()=>!redacting&&!recoverRedaction&&!recoverManual&&!ribbonBusy&&!ribbonPending)
+   const copySkill=createNativePdfPageCopies(
+    copies,()=>review?.candidates.length?undefined:savedPageCount(),
+    ()=>!redacting&&!recoverRedaction&&!recoverManual&&!ribbonBusy&&!ribbonPending,
+    (en,zh)=>window.confirm(prefs?.language==='en'?en:zh),
+    signal=>pickSplitDestination(documentStem(),signal?AbortSignal.any([signal,browserActions.signal]):browserActions.signal),
+   )
    skills.push({...copySkill,get tools(){return view?.editRestriction?[]:copySkill.tools}})
   }
   const result=await loadEditorAssistant({fileId,editorId,conversationId,generation:()=>1,continuationRevision:()=>isClean()?grant.current().revision:undefined},false,'pdf',new Set(skills.flatMap(item=>item.tools.map(tool=>tool.name))),skills)

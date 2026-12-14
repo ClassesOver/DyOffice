@@ -1,3 +1,9 @@
+.database-connections .dc-icon { flex: none; vertical-align: -0.125em; }
+@keyframes dc-spin { to { rotate: 1turn; } }
+@media (prefers-reduced-motion: no-preference) {
+  .database-connections .dc-spinner { animation: dc-spin 0.9s linear infinite; }
+}
+
 .database-connections{--dc-border:var(--border-subtle);--dc-muted:var(--text-secondary);color:var(--text-primary);background:var(--surface-subtle);width:100%;height:100%;min-height:0}
 .database-connections--dialog{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:24px;background:var(--color-bg-overlay)}
 .database-connections .database-connections-surface{height:100%;min-height:0;display:flex;flex-direction:column;overflow:auto;background:var(--surface-subtle)}
@@ -417,7 +423,7 @@
   margin-bottom: 0;
   color: var(--text-primary);
 }
-.database-connections .dc-picker > summary .anticon { color: var(--accent); }
+.database-connections .dc-picker > summary .dc-icon { color: var(--accent); }
 .database-connections .dc-picker > summary::after {
   content: '';
   inline-size: 6px;
@@ -486,13 +492,13 @@
 .database-connections .dc-row-test--success { background: var(--success-bg); color: var(--success); }
 .database-connections .dc-row-test--error { background: var(--danger-bg); color: var(--danger); }
 
-.database-connections .dc-search-field > .anticon,
+.database-connections .dc-search-field > .dc-icon,
 .database-connections .dc-search-field > button {
   position: absolute;
   inset-block-start: 50%;
   transform: translateY(-50%);
 }
-.database-connections .dc-search-field > .anticon {
+.database-connections .dc-search-field > .dc-icon {
   inset-inline-start: 11px;
   color: var(--dc-muted);
   pointer-events: none;
@@ -538,8 +544,8 @@
 .database-connections .dc-engine-mark--http { color: var(--dc-muted); background: var(--surface-subtle); }
 .database-connections .dc-row-actions .dc-row-test-action:enabled { color: var(--accent); }
 .database-connections .dc-catalog-name { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
-.database-connections .dc-catalog-name .anticon { flex: none; color: var(--dc-muted); }
-.database-connections .dc-catalog-placeholder .anticon { font-size: 20px; color: var(--accent); }
+.database-connections .dc-catalog-name .dc-icon { flex: none; color: var(--dc-muted); }
+.database-connections .dc-catalog-placeholder .dc-icon { font-size: 20px; color: var(--accent); }
 
 .database-connections .dc-selection > summary {
   display: flex;

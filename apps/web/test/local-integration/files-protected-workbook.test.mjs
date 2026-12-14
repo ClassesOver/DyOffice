@@ -202,6 +202,8 @@ test('Save As stages an encrypted DOCX copy without changing the source revision
  assert.equal(copy.documentPasswordProtected,true)
  assert.notEqual(copy.file.fileId,file.fileId)
  const copyBytes=await f.files.readFile(f.alice.token,copy.file.fileId,copy.file.revision)
+ assert.equal(staged.json().sha256,createHash('sha256').update(copyBytes).digest('hex'))
+ assert.equal(staged.json().size,copyBytes.length)
  assert.deepEqual(Buffer.from(await officeCrypto.decrypt(copyBytes,{password})),draft)
  const selected='copy only 文档'
  assert.equal((await prepare({},auth,randomUUID(),'')).statusCode,423)
@@ -213,6 +215,8 @@ test('Save As stages an encrypted DOCX copy without changing the source revision
   const ready=done.json()
   assert.equal(ready.documentPasswordProtected,secret?true:undefined)
   const bytes=await f.files.readFile(f.alice.token,ready.file.fileId,ready.file.revision)
+  assert.equal(next.json().sha256,createHash('sha256').update(bytes).digest('hex'))
+  assert.equal(next.json().size,bytes.length)
   assert.deepEqual(secret?Buffer.from(await officeCrypto.decrypt(bytes,{password:secret})):bytes,draft)
  }
  assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)

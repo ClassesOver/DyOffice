@@ -11,6 +11,12 @@ import {
 const srcs = (n: number) => Array.from({ length: n }, (_x, i) => `blob:img-${i}`)
 
 describe('parsePrintRange', () => {
+  it('accepts fullwidth IME digits and hyphens while keeping page bounds', () => {
+    expect(parsePrintRange('５，１－３、2', 5)).toEqual([0, 1, 2, 4])
+    expect(parsePrintRange('２－６', 5)).toBeNull()
+    expect(parsePrintRange('３－１', 5)).toBeNull()
+  })
+
   it('parses singles, ranges and mixed separators, deduped and sorted', () => {
     expect(parsePrintRange('1,3,5-8', 10)).toEqual([0, 2, 4, 5, 6, 7])
     expect(parsePrintRange('3，1、2 5;4', 5)).toEqual([0, 1, 2, 3, 4])

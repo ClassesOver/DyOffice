@@ -191,6 +191,7 @@ describe('widgetsFromAnnotations', () => {
         geom: { pw: 612, ph: 792, rot: 0 },
         scale: 1,
         edits: new Map(),
+        missingRequiredNames: new Set(),
         signedWidgetIds: new Set(['sig']),
         signatureLabel: 'Click to sign',
         onEdit: () => {},

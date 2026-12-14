@@ -2,14 +2,15 @@ import {DocumentLoading} from '../editors/DocumentLoading'
 import type {DocumentLoadingState} from '../editors/document-loading-state'
 import type {DraftCopyFrame} from '../editors/draft-copy-authority'
 import {dispatchBrowserDocumentCommand,type BrowserDocumentCommand,type WorkspaceOpenFrame} from '../editors/browser-document-command'
-import {Alert,Button} from 'antd'
-import {useEffect,useRef,useState} from 'react'
+import {useI18n} from '../../../shell/src/renderer/src/locale'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import type {DocumentTab,DocumentCloseGuard} from './document-tabs'
 import {isWorkspaceFileName,type WorkspaceImportFormat} from './workspace-file-formats'
 
 type EditorWindow=Omit<Window,'dyofficeEditorCanClose'>&{dyofficeEditorCanClose?:()=>boolean|Promise<boolean>;dyofficeEditorDispose?:()=>boolean|Promise<boolean>;dyofficeEditorCanSleep?:()=>boolean}
 export type DocumentMenuCommand={id:string;command:BrowserDocumentCommand;claim:()=>boolean;complete:(handled:boolean)=>void}
 export function DocumentFrame({file,registerGuard,registerSleepGuard,sessionActive=()=>false,onAutoFileName,documentShortcutsActive=false,onOpenShortcut,onOpenWorkspaceFile,onSaveAssistantSide,takeOfficeImportUnlock,menuCommand,onPaneInteraction,onDropWorkspaceFiles,fileImports=[]}:{file:DocumentTab;registerGuard:(id:string,guard:DocumentCloseGuard|null)=>void;registerSleepGuard?:(id:string,guard:DocumentCloseGuard|null)=>void;sessionActive?:()=>boolean;onAutoFileName?:(id:string,previous:string,name:string)=>void;documentShortcutsActive?:boolean;onOpenShortcut?:(event:KeyboardEvent)=>void;onOpenWorkspaceFile?:()=>boolean;onSaveAssistantSide?:WorkspaceOpenFrame['dyofficeSaveAssistantSide'];takeOfficeImportUnlock?:(fileId:string,revision:string)=>string|undefined;menuCommand?:DocumentMenuCommand|null;onPaneInteraction?:()=>void;onDropWorkspaceFiles?:(files:File[])=>void;fileImports?:readonly WorkspaceImportFormat[]}){
+ const {lang}=useI18n()
  const embedded=window.parent!==window&&new URLSearchParams(location.search).get('dshEmbed')==='1'
  const source=embedded?file.src+'&dshEmbed=1':file.src
  const frame=useRef<HTMLIFrameElement>(null)
@@ -39,20 +40,35 @@ export function DocumentFrame({file,registerGuard,registerSleepGuard,sessionActi
   })
  }
  const retrying=useRef(false)
- useEffect(()=>{
+ useLayoutEffect(()=>{
   if(!documentShortcutsActive||failed||loadingState!=='ready')return
   const handleShortcut=(event:KeyboardEvent)=>{
-   if(event.defaultPrevented||event.altKey||event.isComposing||
-      !(event.ctrlKey||event.metaKey)||!session.current())return
+   if(event.defaultPrevented||event.isComposing||!(event.ctrlKey||event.metaKey)||!session.current())return
+   const wordGoTo=file.format==='docx'&&event.code==='KeyG'&&!event.shiftKey&&
+    (/mac/i.test(navigator.platform)?event.altKey&&event.metaKey&&!event.ctrlKey:event.ctrlKey&&!event.metaKey&&!event.altKey)
+   if(event.altKey&&!wordGoTo)return
    const key=event.key.toLowerCase()
+   const editor=frame.current?.contentWindow
+   if(!editor)return
+   const find=key==='f'&&!event.shiftKey
+   const replace=key==='h'&&event.ctrlKey&&!event.metaKey&&!event.shiftKey&&(file.format==='docx'||file.format==='xlsx')
+   const pdfZoom=file.format==='pdf'&&(event.key==='+'||(!event.shiftKey&&['=','-','0'].includes(key)))
+   if(find||replace||wordGoTo||pdfZoom){
+    // Univer resolves shortcuts in the grid's event path using the native keyCode.
+    const target=file.format==='xlsx'?frame.current?.contentDocument?.querySelector('#univer-container canvas'):editor
+    if(!target)return
+    const forwarded=new KeyboardEvent('keydown',{key:event.key,code:event.code,keyCode:event.keyCode,bubbles:true,ctrlKey:event.ctrlKey,
+     metaKey:event.metaKey,altKey:event.altKey,shiftKey:event.shiftKey,repeat:event.repeat,cancelable:true})
+    if(!target.dispatchEvent(forwarded))event.preventDefault()
+    return
+   }
    const command=key==='s'?(event.shiftKey?'save-as':'save'):key==='p'&&!event.shiftKey?'print':undefined
    if(!command)return
-   const editor=frame.current?.contentWindow
-   if(editor&&(event.repeat||dispatchBrowserDocumentCommand(editor,command)))event.preventDefault()
+   if(event.repeat||dispatchBrowserDocumentCommand(editor,command))event.preventDefault()
   }
   window.addEventListener('keydown',handleShortcut)
   return()=>window.removeEventListener('keydown',handleShortcut)
- },[failed,loadingState,documentShortcutsActive])
+ },[failed,loadingState,documentShortcutsActive,file.format])
  useEffect(()=>{
   if((file.format!=='docx'&&file.format!=='pptx')||failed||loadingState!=='ready'||
      (!documentShortcutsActive&&!onPaneInteraction))return
@@ -189,13 +205,13 @@ export function DocumentFrame({file,registerGuard,registerSleepGuard,sessionActi
   registerGuard(file.id,async canDispose=>{
    if(entryFailed.current&&failedEntry())return true
    const editor=frame.current?.contentWindow as EditorWindow|null
-   if(!editor?.dyofficeEditorCanClose||!editor.dyofficeEditorDispose){window.alert('编辑器正在加载，请稍候再关闭。');return false}
+   if(!editor?.dyofficeEditorCanClose||!editor.dyofficeEditorDispose){window.alert(lang==='en'?`“${file.name}” is still loading. Wait for it to finish before closing.`:`“${file.name}”正在加载，请稍候再关闭。`);return false}
    if(!await editor.dyofficeEditorCanClose())return false
    if(canDispose&&!canDispose())return false
    return await editor.dyofficeEditorDispose()
   })
   return()=>registerGuard(file.id,null)
- },[file.id,registerGuard])
+ },[file.id,file.name,lang,registerGuard])
  useEffect(()=>{
   if(!registerSleepGuard||failed||loadingState!=='ready')return
   registerSleepGuard(file.id,async canDispose=>{
@@ -204,10 +220,20 @@ export function DocumentFrame({file,registerGuard,registerSleepGuard,sessionActi
     const editor=frame.current?.contentWindow as EditorWindow|null
     // Dispose checks dirty and pending work without invoking the close prompt.
     if(!editor||editor.document.fullscreenElement||!editor.dyofficeEditorDispose||editor.dyofficeEditorCanSleep?.()===false)return false
+    // Modal inputs such as print settings may exist only in the renderer.
+    if(editor.document.querySelector('dialog[open], [aria-modal="true"]'))return false
     return await editor.dyofficeEditorDispose()
    }catch{return false}
   })
   return()=>registerSleepGuard(file.id,null)
  },[file.id,registerSleepGuard,failed,loadingState])
- return <div className="document-loading-host">{!failed&&loadingState!=='ready'&&<DocumentLoading key={attempt} name={file.name} format={file.format} state={loadingState} onRetry={()=>{void retryEditor()}}/>}{failed&&<Alert role="alert" type="error" title="编辑器加载失败" description="请重新加载编辑器，或关闭此文档页签后再打开。" action={<Button onClick={retry}>重新加载编辑器</Button>}/>}<div className="document-loading-content" data-loading={!failed&&loadingState!=='ready'} aria-busy={!failed&&loadingState!=='ready'}><iframe key={attempt} ref={bindFrame} data-document-id={file.id} src={source} title={file.name} allow={file.format==='pptx'?'display-capture; fullscreen':undefined} onLoad={loaded} className="workspace-document-frame" hidden={failed} style={failed?{display:'none'}:undefined}/></div></div>
+ const displayState=failed?'error':loadingState
+ return <div className="document-loading-host">
+  {displayState!=='ready'&&<DocumentLoading key={attempt} name={file.name} format={file.format} state={displayState} onRetry={failed?retry:retryEditor}/>}
+  <div className="document-loading-content" data-loading={displayState!=='ready'} aria-busy={displayState==='reading'||displayState==='rendering'}>
+   <iframe key={attempt} ref={bindFrame} data-document-id={file.id} src={source} title={file.name}
+    allow={file.format==='pptx'?'display-capture; fullscreen':undefined} onLoad={loaded} className="workspace-document-frame"
+    hidden={failed} style={failed?{display:'none'}:undefined}/>
+  </div>
+ </div>
 }

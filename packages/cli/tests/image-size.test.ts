@@ -63,6 +63,29 @@ describe('imageSize', () => {
     })
   })
 
+  it('reads JPEG dimensions with fill bytes before frame and standalone markers', () => {
+    const image = jpegWithDims(40, 30, true)
+    const restart = image.indexOf(0xd0) - 1
+    const frame = image.indexOf(0xc0) - 1
+    const padded = Uint8Array.of(
+      ...image.subarray(0, restart), 0xff, ...image.subarray(restart, frame), 0xff, 0xff, ...image.subarray(frame),
+    )
+    expect(imageSize(padded)).toEqual({ width: 40, height: 30, mime: 'image/jpeg' })
+    expect(imageSize(Uint8Array.of(0xff, 0xd8, ...Array(20).fill(0xff)))).toBeNull()
+  })
+
+  it('does not read frame dimensions past a segment or the end of the JPEG header', () => {
+    const image = jpegWithDims(40, 30)
+    const frame = image.indexOf(0xc0) - 1
+    expect(imageSize(image.subarray(0, frame + 10))).toBeNull()
+    const shortFrame = image.slice()
+    shortFrame[frame + 3] = 2
+    expect(imageSize(shortFrame)).toBeNull()
+    for (const endMarker of [0xda, 0xd9]) {
+      expect(imageSize(Uint8Array.of(...image.subarray(0, frame), 0xff, endMarker, ...image.subarray(frame)))).toBeNull()
+    }
+  })
+
   it('rejects zero JPEG frame dims', () => {
     expect(imageSize(jpegWithDims(0, 30))).toBeNull()
   })

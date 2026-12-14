@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Readable} from 'node:stream'
-import {PDFDocument} from 'pdf-lib'
+import {PDFDocument,PDFName} from 'pdf-lib'
 import {expect} from '@playwright/test'
 import JSZip from 'jszip'
 import {buildLocalApp} from '../../server/src/app.ts'
@@ -15,7 +15,7 @@ import {mockProviderNetwork} from '../helpers/provider-network.mjs'
 import {officeBrowserAsset} from '../helpers/office-browser-assets.mjs'
 
 const nativePdfDirectory=(process.env.DYOFFICE_TEST_NATIVE_PDF_DIST||process.env.DYOFFICE_TEST_OFFICE_ASSETS)&&officeBrowserAsset('pdf')
-test('the homepage blank PDF saves and takes the first heading after Office writes following a connection failure',{skip:!nativePdfDirectory,timeout:90000},async t=>{
+for(const noteOnly of [false,true])test('the homepage blank PDF saves '+(noteOnly?'an assistant note':'the first heading')+' and autosaves later edits',{skip:!nativePdfDirectory,timeout:90000},async t=>{
  const origin='http://localhost:4248',f=await fileFixture(t,{origin,buildApp:false})
  const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,
   csrfKey:f.csrfKey,objectStore:f.objects,nativePdfDirectory,localShellDirectory:officeBrowserAsset('local-shell')})
@@ -42,7 +42,7 @@ test('the homepage blank PDF saves and takes the first heading after Office writ
   return r.fulfill({contentType:'text/event-stream',body:!writable
   ?'event: delta\ndata: {"text":"office"}\n\nevent: done\ndata: {}\n\n'
   :!writeResult
-  ?'event: tool_call\ndata: '+JSON.stringify({id:'write',name:'insert_text',input:{page:1,text:heading+'\nReviewed by Office',x:30,y:70,font_size:16}})+'\n\nevent: done\ndata: {}\n\n'
+  ?'event: tool_call\ndata: '+JSON.stringify({id:'write',name:noteOnly?'add_note':'insert_text',input:noteOnly?{page:1,text:'Check the totals',x:30,y:70}:{page:1,text:heading+'\nReviewed by Office',x:30,y:70,font_size:16}})+'\n\nevent: done\ndata: {}\n\n'
   :'event: delta\ndata: {"text":"Draft written"}\n\nevent: done\ndata: {}\n\n'})
  })
  await page.goto(origin)
@@ -52,6 +52,7 @@ test('the homepage blank PDF saves and takes the first heading after Office writ
  const frame=page.frameLocator('iframe[data-document-id]')
  await expect(frame.locator('html')).toHaveAttribute('data-document-loading','ready',{timeout:20000})
  const [blank]=(await f.files.listFiles(f.alice.token)).files
+ const original=noteOnly?undefined:await importFile(f,f.alice.token,await f.files.readFile(f.alice.token,blank.id,blank.revision),heading+'.PDF')
  assert.equal(blank.name,'未命名.pdf')
  assert.equal((await f.files.openFile(f.alice.token,blank.id)).pdfAutoNamePending,true)
  await frame.getByRole('button',{name:'AI 助手',exact:true}).click()
@@ -65,12 +66,35 @@ test('the homepage blank PDF saves and takes the first heading after Office writ
  await assistant.getByRole('button',{name:'发送',exact:true}).click()
  await expect(assistant.getByText('Draft written',{exact:true})).toBeVisible()
  assert.ok(writeResult&&!writeResult.isError,JSON.stringify({writeResult,modelRequests,timeline}))
- try{await expect.poll(async()=>(await f.files.openFile(f.alice.token,blank.id)).name,{timeout:12000}).toBe(heading+'.pdf')}
+ const head=async()=>(await f.files.openFile(f.alice.token,blank.id)).file.revision
+ try{await expect.poll(head,{timeout:12000}).not.toBe(blank.revision)}
  catch(error){throw Error('PDF file flow: '+JSON.stringify(timeline),{cause:error})}
- await expect(page.locator('iframe[data-document-id]')).toHaveAttribute('title',heading+'.pdf')
- const saved=(await f.files.openFile(f.alice.token,blank.id)).file
- assert.notEqual(saved.revision,blank.revision)
- assert.ok((await readPdfLeafObjects(await f.files.readFile(f.alice.token,blank.id,saved.revision))).some(item=>item.text===heading))
+ const saved=await head(),bytes=await f.files.readFile(f.alice.token,blank.id,saved)
+ if(noteOnly){
+  const doc=await PDFDocument.load(bytes)
+  assert.ok(doc.getPage(0).node.Annots().asArray().some(ref=>doc.context.lookup(ref).lookup(PDFName.of('Contents'))?.decodeText()==='Check the totals'))
+ }else{
+  await expect(page.locator('iframe[data-document-id]')).toHaveAttribute('title',heading+'-2.pdf')
+  assert.equal((await f.files.openFile(f.alice.token,original.file.fileId)).file.revision,original.file.revision)
+  assert.ok((await readPdfLeafObjects(bytes)).some(item=>item.text===heading))
+ }
+ const dirty=frame.locator('.dyoffice-pdf-persistence-state')
+ await expect(dirty).toHaveAttribute('data-dirty','false')
+ await f.preferences.update(f.alice.token,{autoSave:false})
+ await frame.getByRole('button',{name:'页面',exact:true}).click()
+ await frame.getByRole('button',{name:'向右旋转',exact:true}).click()
+ await expect(dirty).toHaveAttribute('data-dirty','true')
+ const blur=()=>frame.locator('html').evaluate(()=>window.dispatchEvent(new FocusEvent('blur')))
+ const prefs=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/preferences'&&r.request().method()==='GET',{timeout:5000})
+ await blur()
+ assert.equal((await (await prefs).json()).autoSave,false)
+ assert.equal(await head(),saved)
+ await f.preferences.update(f.alice.token,{autoSave:true})
+ await blur()
+ await expect.poll(head,{timeout:12000}).not.toBe(saved)
+ await expect(dirty).toHaveAttribute('data-dirty','false')
+ const rotated=await PDFDocument.load(await f.files.readFile(f.alice.token,blank.id,await head()))
+ assert.equal(rotated.getPage(0).getRotation().angle,90)
  assert.equal(modelRequests.filter(call=>call.writable).length,3)
 })
 
@@ -79,7 +103,7 @@ test('native PDF assistant creates saved PDF and DOCX separately from the source
  const keyring={activeKeyId:'creation',keys:{creation:new Uint8Array(32).fill(37)}}
  const seed=await PDFDocument.create()
  seed.addPage([400,300]).drawText('Source text',{x:30,y:250})
- const original=Buffer.from(await seed.save()),{file}=await importFile(f,f.alice.token,original,'source.pdf')
+ const original=Buffer.from(await seed.save()),{file}=await importFile(f,f.alice.token,original,'Report pdf.PDF')
  await createGlobalConfigService({transactions:f.transactions,keyring}).saveGlobalConfig(f.adminSigned.token,0,{upserts:[{id:'fixture',kind:'chat',providerId:'openai',label:'Fixture',model:'synthetic',baseUrl:'https://provider.example/v1/chat/completions',apiKey:'fixture-key',enabled:true}],defaults:{chat:'fixture'}})
  const app=await buildLocalApp({
   db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,
@@ -132,7 +156,7 @@ test('native PDF assistant creates saved PDF and DOCX separately from the source
    await sourceFrame.getByRole('button',{name:'AI 助手',exact:true}).click()
    await assistant.getByRole('textbox',{name:'消息'}).fill(limitedPrompt)
    const savedCutoff=page.waitForResponse(response=>response.ok()&&new URL(response.url()).pathname===`/api/v1/files/${file.fileId}/assistant-chat`
-    &&response.request().postDataJSON()?.updates?.some(update=>update.role==='assistant'&&update.state==='failed'&&update.text==='这里只完成了开头。'))
+    &&response.request().postDataJSON()?.updates?.some(update=>update.role==='assistant'&&update.state==='failed'&&/^这里只完成了开头。\s+回复达到模型长度上限。请将剩余内容分段继续。$/.test(update.text)))
    await assistant.getByRole('button',{name:'发送',exact:true}).click()
    await expect(assistant.getByText('这里只完成了开头。',{exact:true})).toBeVisible()
    await expect(assistant.getByRole('alert')).toHaveText(/长度上限.*分段/)
@@ -163,7 +187,7 @@ test('native PDF assistant creates saved PDF and DOCX separately from the source
    })
    await expect(assistant.getByRole('button',{name:'移除附件 pixel.png',exact:true})).toBeVisible()
   }else{
-   await page.getByText('source.pdf',{exact:true}).first().click()
+   await page.getByText('Report pdf.PDF',{exact:true}).first().click()
   }
   const composer=assistant.getByRole('textbox',{name:'消息'})
   // After switching back to the PDF, focus its iframe before filling the composer.
@@ -181,8 +205,10 @@ test('native PDF assistant creates saved PDF and DOCX separately from the source
   assert.deepEqual(tools.find(tool=>tool.name==='create_document')?.inputSchema.properties.type.enum,['pdf','docx'])
   await expect(assistant.getByText('Created result '+type,{exact:true})).toBeAttached({timeout:45000})
   const reply=JSON.parse(network.wire.toString()).messages.filter(message=>message.role==='tool').at(-1)
-  const created=(await f.files.listFiles(f.alice.token)).files.find(entry=>entry.name==='Report '+type+'.'+type)
+  const expectedName=type==='pdf'?'Report pdf-2.pdf':'Report docx.docx'
+  const created=(await f.files.listFiles(f.alice.token)).files.find(entry=>entry.name===expectedName)
   assert.ok(created,reply?.content)
+  assert.ok(reply.content.includes(expectedName),reply.content)
   await expect(page).toHaveURL(origin+'/#/file/'+created.id)
   const saved=(await f.files.openFile(f.alice.token,created.id)).file
   assert.ok(reply.content.includes(saved.fileId)&&reply.content.includes(saved.revision),reply.content)

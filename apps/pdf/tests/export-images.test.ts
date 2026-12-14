@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -9,6 +10,12 @@ const state = vi.hoisted(() => ({
   senderId: 1,
   showOpenDialog: vi.fn(),
   showItemInFolder: vi.fn(),
+}))
+
+vi.mock('@genoffice/electron-utils', async importOriginal => ({
+  ...await importOriginal<typeof import('@genoffice/electron-utils')>(),
+  rendererUrl: () => 'about:blank',
+  showOpenDialogWithMemory: (...args: unknown[]) => state.showOpenDialog(...args),
 }))
 
 vi.mock('electron', () => ({
@@ -128,6 +135,19 @@ describe('PDF image export paths', () => {
     expect(readdirSync(dir)).toEqual(['page-p3.jpg'])
     expect(readFileSync(join(dir, 'page-p3.jpg'), 'utf8')).toBe('a')
     expect(state.showItemInFolder).toHaveBeenCalledWith(join(resolve(dir), 'page-p3.jpg'))
+  })
+
+  it('writes the original sparse page numbers for a long Unicode source name', async () => {
+    const prefix = 'a'.repeat(199) + '界'.repeat(15)
+    const result = await invoke({
+      images: ['YQ==', 'Yg=='],
+      pageNumbers: [12, 7],
+      baseName: prefix + '📈xyz',
+      format: 'jpg',
+    })
+    expect(result).toEqual({ ok: true, savedDir: dir, count: 2 })
+    expect(readFileSync(join(dir, prefix + '-p12.jpg'), 'utf8')).toBe('a')
+    expect(readFileSync(join(dir, prefix + '📈-p7.jpg'), 'utf8')).toBe('b')
   })
 
   it('builds jpg paths in the path builder', () => {

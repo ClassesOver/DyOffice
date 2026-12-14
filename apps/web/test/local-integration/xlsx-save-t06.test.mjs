@@ -54,6 +54,7 @@ test('actual XLSX text number formula and style edits pass real T06 and RustFS; 
  const saved=await f.revisions.commitRevision(f.alice.token,input)
  assert.deepEqual(await f.revisions.commitRevision(f.alice.token,input),saved)
  assert.deepEqual(await verifySaved(f,saved),result.buffer)
+ assert.deepEqual(await f.files.readFile(f.alice.token,f.initial.fileId,f.initial.revision),f.original)
  const after=await state(f);assert.equal(after.versions,before.versions+1);assert.equal(after.receipts,1);assert.equal(after.events,1);assert.equal(after.reserved,'0')
 })
 test('actual XLSX output cannot stage after edit lease takeover',async t=>{

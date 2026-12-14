@@ -74,11 +74,13 @@ test('invalid password confirmation focuses its field and clearing inputs releas
 test('failed preference loading leaves retry available and announces the loading state',async()=>{
  document.body.innerHTML='<div id="load-feedback-test"></div>'
  const root=createRoot(document.getElementById('load-feedback-test')!)
+ let guard:(()=>boolean)|null=null
  let reject!:(error:Error)=>void
  const load=vi.fn().mockImplementationOnce(()=>new Promise((_resolve,no)=>{reject=no})).mockResolvedValue(initial)
  try{
-  await act(async()=>root.render(h(WorkspaceSettings,{user:{username:'alice',displayName:'Alice',roles:['personal']},activeTab:'general',load,save:vi.fn(),security:{changePassword:async()=>{},onCurrentRevoked:()=>{}},skills:null,onClose:()=>{},onLogout:()=>{},onCloseGuardChange:()=>{}})))
+  await act(async()=>root.render(h(WorkspaceSettings,{user:{username:'alice',displayName:'Alice',roles:['personal']},activeTab:'general',load,save:vi.fn(),security:{changePassword:async()=>{},onCurrentRevoked:()=>{}},skills:null,onClose:()=>{},onLogout:()=>{},onCloseGuardChange:value=>{guard=value}})))
   expect(document.querySelector('.personal-page-save-state')?.textContent).toContain('正在读取')
+  expect(guard?.()).toBe(true)
   await act(async()=>reject(new Error('暂时无法读取')))
   const retry=[...document.querySelectorAll<HTMLButtonElement>('button')].find(node=>node.textContent==='重新读取')!
   expect(retry.disabled).toBe(false)

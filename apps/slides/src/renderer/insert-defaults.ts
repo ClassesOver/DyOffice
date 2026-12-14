@@ -9,7 +9,7 @@
  *  - Summary Zoom: a grid of slide-aspect tiles inside the body placeholder of the new
  *    "Title and Content" slide, 90% fill, gap = tile height / 15, last row left-aligned.
  */
-import { PX_PER_INCH } from './app-constants'
+import { FIT_WIDTH, PX_PER_INCH } from './app-constants'
 
 const PX_PER_PT = PX_PER_INCH / 72
 
@@ -25,8 +25,14 @@ export const EQUATION_FONT_PT = 18
 export const EQUATION_FONT_FAMILY = 'Cambria Math'
 export const EQUATION_BODY_PR = { wrap: 'none', autoFit: 'resize' } as const
 
-/** widthPx is always the FIT_WIDTH viewport; scale = viewport px per 96 dpi px, so absolute pt sizes multiply by it */
+/** scale is the number of viewport pixels per 96 dpi pixel. */
 type SlideSize = { widthPx: number; heightPx: number; scale: number }
+
+/** Insert commands use FIT_WIDTH coordinates even when the host renders at another width. */
+export function insertionViewport(slide: SlideSize): SlideSize {
+  const factor = FIT_WIDTH / slide.widthPx
+  return { widthPx: FIT_WIDTH, heightPx: slide.heightPx * factor, scale: slide.scale * factor }
+}
 
 function centered(slide: SlideSize, w: number, h: number): InsertFrame {
   return {

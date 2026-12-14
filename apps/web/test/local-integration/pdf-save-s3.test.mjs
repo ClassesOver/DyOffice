@@ -18,12 +18,13 @@ import {objectKey} from '../../server/src/modules/files/queries.ts'
 const request=JSON.stringify({version:1,action:'rotatePages',operations:[{page:1,degrees:90}]})
 async function fixture(t,options={}){
  const s3=await s3Fixture(t),f=await fileFixture(t,{buildApp:false,objectStore:s3.store,...options}),doc=await PDFDocument.create();doc.addPage([200,100]);
- const initial=(await importFile(f,f.alice.token,Buffer.from(await doc.save()),'sample.pdf')).file
+ const original=Buffer.from(await doc.save())
+ const initial=(await importFile(f,f.alice.token,original,'sample.pdf')).file
  const leases=createLeaseService({transactions:f.transactions}),revisions=createRevisionService({transactions:f.transactions,objects:f.objects,files:f.files}),editorId=randomUUID()
  const lease=await leases.acquireLease(f.alice.token,initial.fileId,{editorId})
  const input={token:f.alice.token,fileId:initial.fileId,baseRevision:initial.revision,editorId,leaseEpoch:lease.leaseEpoch,idempotencyKey:randomUUID(),request}
  const preparation=createPdfSavePreparation({files:f.files,leases,revisions,processor:createPdfRotationJob()})
- return {...f,s3,initial,leases,revisions,input,preparation}
+ return {...f,s3,original,initial,leases,revisions,input,preparation}
 }
 async function state(f){return f.transactions.withPrincipalTransaction({kind:'session',token:f.alice.token},async c=>(await c.query('SELECT (SELECT current_revision FROM files WHERE id=$1) head,(SELECT count(*)::int FROM file_revisions) versions,(SELECT count(*)::int FROM revision_commits) receipts,(SELECT count(*)::int FROM revision_outbox) events,(SELECT reserved_bytes::text FROM storage_accounts WHERE owner_id=$2) reserved',[f.initial.fileId,f.alice.user.id])).rows[0])}
 async function outputKey(f,uploadId){return f.transactions.withPrincipalTransaction({kind:'session',token:f.alice.token},async(c,p)=>objectKey(p,(await c.query('SELECT revision_id FROM uploads WHERE id=$1',[uploadId])).rows[0].revision_id))}
@@ -34,6 +35,7 @@ test('real PDF rotation persists through PostgreSQL T06 and RustFS with exact re
  assert.deepEqual(await f.revisions.commitRevision(f.alice.token,prepared.commitInput),saved)
  const bytes=await f.files.readFile(f.alice.token,saved.fileId,saved.revision),pdf=await PDFDocument.load(bytes)
  assert.equal(pdf.getPage(0).getRotation().angle,90);assert.equal(saved.sha256,prepared.sha256);assert.equal(bytes.length,prepared.size)
+ assert.deepEqual(await f.files.readFile(f.alice.token,f.initial.fileId,f.initial.revision),f.original)
  const after=await state(f);assert.equal(after.versions,before.versions+1);assert.equal(after.receipts,1);assert.equal(after.events,1);assert.equal(after.reserved,'0')
 })
 test('committed PDF save with lost client confirmation recovers using original commitInput without rerunning rotation',async t=>{
@@ -44,6 +46,29 @@ test('committed PDF save with lost client confirmation recovers using original c
  const committed=await state(f),saved=await f.revisions.commitRevision(f.alice.token,prepared.commitInput)
  assert.equal(saved.revision,committed.head);assert.deepEqual(await state(f),committed);assert.equal(committed.receipts,1)
  const bytes=await f.files.readFile(f.alice.token,saved.fileId,saved.revision);assert.equal((await PDFDocument.load(bytes)).getPage(0).getRotation().angle,90)
+})
+test('PDF save checks the upload receipt before returning a committable draft',async t=>{
+ const f=await fixture(t),before=await state(f)
+ const original=await f.files.readFile(f.alice.token,f.initial.fileId,f.initial.revision)
+ for(const mismatch of [{uploadId:randomUUID()},{sha256:'0'.repeat(64)},{size:0}]){
+  let uploadId
+  const files={...f.files,async receiveUpload(...args){
+   const receipt=await f.files.receiveUpload(...args)
+   uploadId=receipt.uploadId
+   return {...receipt,...mismatch}
+  }}
+  const preparation=createPdfSavePreparation({files,leases:f.leases,revisions:f.revisions,processor:createPdfRotationJob()})
+  await assert.rejects(preparation.prepare(f.input),{statusCode:503})
+  const row=await f.transactions.withPrincipalTransaction({kind:'session',token:f.alice.token},async c=>(await c.query('SELECT state FROM uploads WHERE id=$1',[uploadId])).rows[0])
+  assert.equal(row.state,'cancelled')
+  assert.deepEqual(await state(f),before)
+ }
+ const prepared=await f.preparation.prepare(f.input)
+ const saved=await f.revisions.commitRevision(f.alice.token,prepared.commitInput)
+ assert.deepEqual(await f.files.readFile(f.alice.token,f.initial.fileId,f.initial.revision),original)
+ const pdf=await PDFDocument.load(await f.files.readFile(f.alice.token,saved.fileId,saved.revision))
+ assert.equal(pdf.getPage(0).getRotation().angle,90)
+ assert.equal((await state(f)).receipts,1)
 })
 test('real RustFS object corruption refuses commit and leaves head receipts and outbox unchanged',async t=>{
  const f=await fixture(t),prepared=await f.preparation.prepare(f.input),before=await state(f)

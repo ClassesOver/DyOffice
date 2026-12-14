@@ -56,6 +56,8 @@ function applyRow(row: number, count = 1): number {
     univerAPI: {
       getActiveWorkbook: () => ({
         getSheetBySheetId: () => ({
+          getWorkbook: () => ({ getActiveSheet: () => ({ getSheetId: () => 'sh1' }) }),
+          getSheetId: () => 'sh1',
           deleteRows: (rowIndex: number) => calls.push(rowIndex),
         }),
       }),

@@ -5,6 +5,8 @@
  * fresh per call (wrapped in useCallback with the original dependency lists)
  * so state never goes stale.
  */
+import type { BrowserPageExport } from './browser-page-export'
+import { GRID_STRUT_FAMILY } from './text-layout/strut-face'
 import {
   appRootEl,
   previewIsOpen,
@@ -14,7 +16,7 @@ import {
 import type { Editor } from '@tiptap/core'
 import { history } from '@tiptap/pm/history'
 import { Selection } from '@tiptap/pm/state'
-import { suggestFileName } from '@genoffice/ui'
+import { exportImageNames, suggestFileName } from '@genoffice/ui'
 import { modelTextOf, type RedactableNode } from './ai/redact-view'
 import {
   applyPageNumType,
@@ -116,16 +118,14 @@ import { showToast } from './components/toast-bus'
 import { buildStandaloneHtml } from './html-export'
 import { aiPanelInitiallyOpen } from '@genoffice/ui'
 
-/** An export waiting for the pagination preview to mount; resolve settles the caller's exportPdf promise. */
-export type PendingPdfExport = {
+/** A PDF or image export waiting for the pagination preview to mount. */
+export type PendingPageExport = {
   outPath?: string
-  browser?: BrowserPdfExport
+  browser?: BrowserPageExport
   resolve: (ok: boolean) => void
-  /** the export opened the preview itself and closes it once the PDF is written */
+  /** Close a preview opened by the export once the job settles. */
   closePreview: boolean
 }
-
-export type BrowserPdfExport = { active: () => boolean }
 
 export type OfficeHandoffFailure = 'conflict' | 'outputLimit' | 'timedOut' | 'emptyOutput' | 'noTool' | 'failed'
 export type OfficeHandoffRunner = (input: {
@@ -164,7 +164,7 @@ export interface FileActionContext {
   dirtyRef: { current: boolean }
   saveInFlightRef: { current: boolean }
   saveIncompleteRef: { current: boolean }
-  pendingMixedExportRef: { current: PendingPdfExport | false }
+  pendingMixedExportRef: { current: PendingPageExport | false }
   /** re-arms the deferred-export effect even when the preview is already open */
   bumpPendingExportTick: () => void
   /** the print dialog auto-opened the pagination preview: closing the dialog closes it again */
@@ -821,7 +821,7 @@ function pmNodeText(node: PmNode): string {
 export function sanitizeFileBaseName(raw: string): string | null {
   const cleaned = raw
     // eslint-disable-next-line no-control-regex -- stripping control chars is the point here
-    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
+    .replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     // Strip leading/trailing dots (Windows disallows a trailing dot; a hidden-file prefix is meaningless here)
@@ -832,7 +832,7 @@ export function sanitizeFileBaseName(raw: string): string | null {
   // CON): decline them so the first save keeps the Untitled name instead of
   // proposing a file Windows cannot create (same family as the pdf/shell guards).
   if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(cleaned)) return null
-  return cleaned.length > 40 ? cleaned.slice(0, 40).trim() : cleaned
+  return Array.from(cleaned).slice(0, 40).join('').trim()
 }
 
 /**
@@ -1110,6 +1110,40 @@ export function currentDocGeneration(): number {
   return docGeneration
 }
 
+/** A canceled open also resolves its waiters. The same editor instance can
+ * already contain a different document by the time a queued action resumes. */
+export function currentDocumentCheck(editor: Editor | null, readContext?: () => FileActionContext): () => boolean {
+  const generation = docGeneration
+  return () => generation === docGeneration && !editor?.isDestroyed && (!readContext || readContext().editor === editor)
+}
+
+/** Browser Save As and draft downloads read live React state after the last chunk. */
+export function createDraftFileActions(
+  editor: Editor,
+  readContext: () => FileActionContext,
+): Required<Pick<DocsEditorHandle, 'exportCopy' | 'serialize'>> {
+  return {
+    async exportCopy(format, name, active) {
+      const isCurrent = currentDocumentCheck(editor, readContext)
+      const available = () => active() && isCurrent() && !hasDocumentWriterDraft(editor)
+      await waitForFullContent()
+      if (!available()) return false
+      if (format === 'pdf') return exportPaginated(readContext(), name, { active: available })
+      const exportTo = format === 'html' ? exportHtml : exportMarkdown
+      return exportTo(readContext(), name)
+    },
+    async serialize() {
+      const isCurrent = currentDocumentCheck(editor, readContext)
+      await waitForFullContent()
+      if (!isCurrent()) return null
+      window.dispatchEvent(new Event('ai-docs-commit-tables'))
+      if (!isCurrent()) return null
+      const bytes = await buildDocBytes(readContext())
+      return isCurrent() ? bytes : null
+    },
+  }
+}
+
 /**
  * The name a Save As dialog opens on.
  *
@@ -1163,7 +1197,7 @@ export function save(
     )
     if (docGeneration !== generation) return false
     const exportTo =
-      target.format === 'html' ? exportHtml : target.format === 'md' ? exportMarkdown : exportPdf
+      target.format === 'html' ? exportHtml : target.format === 'md' ? exportMarkdown : exportPaginated
     await exportTo(ctx, target.path)
     return false // an exported copy: the document itself was not saved
   })
@@ -1548,10 +1582,13 @@ async function saveOnce(
  * preview is mounted (visually hidden behind the dialog) as its print source.
  */
 export function printDoc(ctx: FileActionContext): void {
-  if (!ctx.doc) return
+  if (!ctx.doc || ctx.editor?.isDestroyed) return
   // the print sheet prints the live preview pages: needs the whole document mounted
   if (isPhasedContentPending()) {
-    void waitForFullContent().then(() => printDoc(ctx))
+    const isCurrent = currentDocumentCheck(ctx.editor)
+    void waitForFullContent().then(() => {
+      if (isCurrent()) printDoc(ctx)
+    })
     return
   }
   if (!previewIsOpen()) {
@@ -1631,7 +1668,7 @@ async function printGroupsMerged(
 }
 
 /** Park the export until the preview mounts; the App effect re-runs it and settles the promise. */
-function deferExportToPreview(ctx: FileActionContext, outPath?: string, browser?: BrowserPdfExport): Promise<boolean> {
+function deferExportToPreview(ctx: FileActionContext, outPath?: string, browser?: BrowserPageExport): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     const closePreview = !previewIsOpen()
     ctx.pendingMixedExportRef.current = { outPath, browser, resolve, closePreview }
@@ -1648,24 +1685,40 @@ function deferExportToPreview(ctx: FileActionContext, outPath?: string, browser?
 // in the meantime, and the resume call claims (clears) it before re-entering.
 let printJobActive = false
 
-/** Resolves true on a desktop write or after the browser print dialog closes. */
-export async function exportPdf(ctx: FileActionContext, outPath?: string, browser?: BrowserPdfExport): Promise<boolean> {
+/** Print or rasterize the actual paginated sheets, opening the preview when needed. */
+export async function exportPaginated(ctx: FileActionContext, outPath?: string, browser?: BrowserPageExport): Promise<boolean> {
   const { doc } = ctx
   if (!doc) return false
+  const isCurrent = currentDocumentCheck(ctx.editor)
   await waitForFullContent()
-  if (browser && !browser.active()) return false
+  if (!isCurrent() || (browser && !browser.active())) return false
   if (printJobActive || ctx.pendingMixedExportRef.current) {
-    ctx.setStatus(t('appExportingPdf'))
+    ctx.setStatus(t(browser?.images ? 'appExportingImages' : 'appExportingPdf'))
     return false
   }
   printJobActive = true
   try {
-    ctx.setStatus(t('appExportingPdf'))
+    ctx.setStatus(t(browser?.images ? 'appExportingImages' : 'appExportingPdf'))
     // with the pagination preview open: group by actual pv-page size. Mixed paper →
     // print group by group (other pages hidden for printing), then merge in page order
     // with pdf-lib; each page keeps its section's paper size
     const pvPages = previewPageEls()
     if (pvPages.length > 0) {
+      if (browser?.images) {
+        const count = pvPages.length
+        ctx.setStatus(t('appExportImagesProgress', { count }))
+        try {
+          const strutFaces = Array.from(pvPages[0]!.ownerDocument.fonts).filter(face =>
+            face.family.startsWith(GRID_STRUT_FAMILY + ' '),
+          )
+          const dir = await browser.images(pvPages, doc.fileName, doc.parsed.embeddedFonts, strutFaces, browser.active)
+          ctx.setStatus(t('appExportImagesDone', { count, dir }))
+          return true
+        } catch (error) {
+          ctx.setStatus(t('appExportImagesFailed', { error: error instanceof Error ? error.message : String(error) }))
+          return false
+        }
+      }
       if (browser) {
         const app = pvPages[0]?.closest('.app')
         const removeLinks = addBrowserPrintLinks(pvPages, pvPages, doc.parsed.blocks)
@@ -1743,7 +1796,7 @@ export async function exportPdf(ctx: FileActionContext, outPath?: string, browse
           : []
       ).map((st) => `${st.pageWidth}x${st.pageHeight}`),
     )
-    if (sizes.size > 1) ctx.setStatus(t('appMixedExportOpening'))
+    if (sizes.size > 1 && !browser?.images) ctx.setStatus(t('appMixedExportOpening'))
     return deferExportToPreview(ctx, outPath, browser)
   } finally {
     clearPrintZoom()
@@ -1783,7 +1836,7 @@ export async function exportImages(ctx: FileActionContext): Promise<boolean> {
       if (!pdfDone.some((re) => re.test(s))) ctx.setStatus(s)
     },
   }
-  if (!(await exportPdf(staged, target.pdfPath))) {
+  if (!(await exportPaginated(staged, target.pdfPath))) {
     void window.desktop.takeExportPdf(target.pdfPath)
     return false
   }
@@ -1800,10 +1853,10 @@ export async function exportImages(ctx: FileActionContext): Promise<boolean> {
     try {
       const count = pdfDoc.numPages
       ctx.setStatus(t('appExportImagesProgress', { count }))
-      const pad = count >= 100 ? 3 : 2
+      const names = exportImageNames(baseName, count, 'png')
       const canvas = document.createElement('canvas')
-      for (let i = 1; i <= count; i++) {
-        const page = await pdfDoc.getPage(i)
+      for (const [index, name] of names.entries()) {
+        const page = await pdfDoc.getPage(index + 1)
         const viewport = page.getViewport({ scale: IMAGE_EXPORT_DPI / 72 })
         canvas.width = Math.round(viewport.width)
         canvas.height = Math.round(viewport.height)
@@ -1819,7 +1872,7 @@ export async function exportImages(ctx: FileActionContext): Promise<boolean> {
         }
         const r = await window.desktop.writeExportImage(
           target.dir,
-          `${baseName}-${String(i).padStart(pad, '0')}.png`,
+          name,
           btoa(b64),
         )
         if (!r.ok) return fail(r.error ?? '')
@@ -1838,7 +1891,9 @@ export async function exportImages(ctx: FileActionContext): Promise<boolean> {
 export async function exportHtml(ctx: FileActionContext, outPath?: string): Promise<boolean> {
   const { doc, editor } = ctx
   if (!doc || !editor) return false
+  const isCurrent = currentDocumentCheck(editor)
   await waitForFullContent()
+  if (!isCurrent()) return false
   ctx.setStatus(t('appExportingHtml'))
   const root = editor.view.dom as HTMLElement
   const textWidthPx = sectionContentWidthPx(root)
@@ -1862,7 +1917,9 @@ export async function exportHtml(ctx: FileActionContext, outPath?: string): Prom
 export async function exportMarkdown(ctx: FileActionContext, outPath?: string): Promise<boolean> {
   const { doc, editor } = ctx
   if (!doc || !editor) return false
+  const isCurrent = currentDocumentCheck(editor)
   await waitForFullContent()
+  if (!isCurrent()) return false
   ctx.setStatus(t('appExportingMarkdown'))
   const { markdown, images } = documentToMarkdown(editor)
   const result = await window.desktop.exportMarkdown(doc.fileName, markdown, images, outPath)

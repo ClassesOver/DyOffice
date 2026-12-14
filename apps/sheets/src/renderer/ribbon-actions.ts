@@ -413,6 +413,14 @@ export function handleRibbonCommand(ctx: RibbonCommandContext, command: string):
   }
   // Read-only-safe commands work on imported workbooks too.
   const worksheet = runtime.univerAPI.getActiveWorkbook()?.getActiveSheet()
+  // A mixed date filter keeps Excel's saved row visibility. Don't let a
+  // rejected toggle replace the reason with a selection hint, or open an
+  // advanced filter dialog whose changes can't be applied.
+  if (command.startsWith('filter-') && worksheet &&
+      ctx.lazyWorkbookRef.current?.filterOrigins.get(worksheet.getSheetId())?.preserveOnly) {
+    ctx.setMessage(t('appDateFilterPreserved'))
+    return
+  }
   switch (command) {
     case 'find':
       void runtime.univerAPI.executeCommand('ui.operation.open-find-dialog')

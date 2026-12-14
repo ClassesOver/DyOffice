@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { parsePrintRange } from '../src/renderer/print-range'
 
 describe('parsePrintRange', () => {
+  it('accepts fullwidth IME digits and hyphens while keeping page bounds', () => {
+    expect(parsePrintRange('５，１－３、2', 5)).toEqual([0, 1, 2, 4])
+    expect(parsePrintRange('２－６', 5)).toBeNull()
+    expect(parsePrintRange('３－１', 5)).toBeNull()
+  })
+
   it('parses single pages and ranges into 0-based indices', () => {
     expect(parsePrintRange('1,3,5-8', 10)).toEqual([0, 2, 4, 5, 6, 7])
   })

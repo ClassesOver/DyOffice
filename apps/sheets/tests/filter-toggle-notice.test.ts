@@ -24,22 +24,29 @@ import {
 interface Harness {
   ctx: RibbonCommandContext
   messages: string[]
+  commands: string[]
 }
 
 function makeFilterHarness(options: {
   ok: boolean
   preloadComplete?: boolean
+  preserveDateFilter?: boolean
   /** no lazy workbook state yet (plain in-memory workbook) */
   noState?: boolean
   /** the effective protection of the active sheet; `'unknown'` = not indexed yet */
   sheetProtection?: SheetProtectionInfo | 'unknown'
 }): Harness {
   const messages: string[] = []
+  const commands: string[] = []
   const sheetId = 'sh1'
   const protection =
     options.sheetProtection === undefined ? UNPROTECTED_SHEET : options.sheetProtection
   const state = {
     flags: { preloadComplete: options.preloadComplete ?? true },
+    filterOrigins: options.preserveDateFilter ? new Map([[sheetId, {
+      origin: 'worksheet', preserveOnly: true,
+      range: { startRow: 0, endRow: 4, startColumn: 0, endColumn: 1 },
+    }]]) : new Map(),
     sheetProtections:
       protection && protection !== 'unknown' ? new Map([[sheetId, protection]]) : new Map(),
     editJournal: { sheetProtection: new Map(), sheets: { added: new Set() } },
@@ -48,22 +55,35 @@ function makeFilterHarness(options: {
     univerRef: {
       current: {
         univerAPI: {
-          executeCommand: () => Promise.resolve(options.ok),
-          getActiveWorkbook: () => ({ getActiveSheet: () => ({ getSheetId: () => sheetId }) }),
+          executeCommand: async (command: string) => { commands.push(command); return options.ok },
+          getActiveWorkbook: () => ({ getActiveSheet: () => ({ getSheetId: () => sheetId, getFilter: () => null }) }),
           getActiveSheet: () => undefined,
         },
       },
     },
     lazyWorkbookRef: { current: options.noState ? null : state },
+    dataToolsContext: () => ctx,
     setMessage: (message: string) => {
       messages.push(message)
     },
   } as unknown as RibbonCommandContext
-  return { ctx, messages }
+  return { ctx, messages, commands }
 }
 
 /** let the ribbon's own `then` run */
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+it.each(['filter-toggle', 'filter-clear', 'filter-reapply', 'filter-advanced'])(
+  '%s explains why a saved Excel date filter is locked without editing it or asking for another selection',
+  async command => {
+    const { ctx, messages, commands } = makeFilterHarness({ ok: false, preserveDateFilter: true })
+    handleRibbonCommand(ctx, command)
+    await settle()
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatch(/Excel.*(?:date filter|日期筛选|日期篩選)/i)
+    expect(commands).toEqual([])
+  },
+)
 
 describe('the Filter toggle', () => {
   it('says so when the command declines', async () => {

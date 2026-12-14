@@ -312,6 +312,7 @@ export interface Props {
   onExportImages: () => void
   /** Export as images (one JPG per page, hidden slides skipped) */
   onExportImagesJpg: () => void
+  imageFolderExport?: {pngLabel: string; jpgLabel: string; run: (format: 'png' | 'jpg') => void} | undefined
   /** Export as video (MP4 of the show, hidden slides skipped) */
   onExportVideo: () => void
   onFormat: (cmd: FormatCmd) => void
@@ -348,6 +349,8 @@ export interface Props {
   hasSelection: boolean
   /** Whether the selection contains text-capable elements (text boxes/shapes/tables): font group availability outside editing (pictures/charts etc. grayed) */
   hasTextSelection: boolean
+  canCopy: boolean
+  canCut: boolean
   canPaste: boolean
   onCopy: () => void
   onCut: () => void
@@ -606,6 +609,8 @@ export interface RibbonTabCtx extends Pick<
   | 'aiAvailable'
   | 'brushMode'
   | 'canDistribute'
+  | 'canCopy'
+  | 'canCut'
   | 'canPaste'
   | 'curBulletChar'
   | 'curAlign'

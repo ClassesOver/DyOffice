@@ -20,6 +20,7 @@
  */
 import type { Fragment as PmFragment, Mark, MarkType, Schema } from '@tiptap/pm/model'
 import { Fragment } from '@tiptap/pm/model'
+import { cssLengthToTwips } from '../units'
 
 /** Our own copies (and any other ProseMirror editor's) carry a data-pm-slice
  *  wrapper; explicit run payloads carry data-doc-style. Everything else is a
@@ -28,14 +29,44 @@ export function isForeignPasteHtml(html: string): boolean {
   return !html.includes('data-pm-slice') && !html.includes('data-doc-style')
 }
 
-const PUSHDOWN_PROPS = ['font-family', 'font-size', 'color'] as const
+const PUSHDOWN_PROPS = ['font-family', 'font-size', 'color', 'letter-spacing'] as const
 
 /** Table subtrees are left alone: spreadsheet payloads route through the
  *  cell-unwrap lanes, and web-table cell styling keeps today's behavior. */
 const TABLE_SUBTREE = /^(TABLE|THEAD|TBODY|TFOOT|TR|TD|TH)$/
 
+/** An em in font-size uses the parent size. An em in letter-spacing uses
+ * this element's size, and descendants inherit the resulting length even
+ * if they change size. Resolve both before copying declarations to spans.
+ * A detached clipboard fragment has no reliable default font size. */
+function resolveRelativeLengths(el: HTMLElement, parentPt: number | null): number | null {
+  const style = el.style
+  if (!style) return parentPt
+  const size = style.fontSize
+  let points = parentPt
+  if (size) {
+    const relative = /^([\d.]+)(em|%)$/.exec(size)
+    if (relative) {
+      const scale = Number(relative[1]) / (relative[2] === '%' ? 100 : 1)
+      points = parentPt === null ? null : parentPt * scale
+      if (points !== null) style.fontSize = String(points) + 'pt'
+    } else if (size === 'inherit' || size === 'unset') {
+      style.removeProperty('font-size')
+    } else {
+      const twips = cssLengthToTwips(size)
+      points = twips === null ? null : twips / 20
+    }
+  }
+  if (style.letterSpacing === 'inherit' || style.letterSpacing === 'unset') style.removeProperty('letter-spacing')
+  if (style.letterSpacing === 'initial') style.letterSpacing = 'normal'
+  const spacing = /^(-?[\d.]+)em$/.exec(style.letterSpacing)
+  if (spacing && (points !== null || Number(spacing[1]) === 0))
+    style.letterSpacing = String(Number(spacing[1]) * (points ?? 0)) + 'pt'
+  return points
+}
+
 /**
- * Copy block-level inline font/size/color declarations down onto the spans
+ * Copy inheritable inline text styles down onto the spans
  * the mark parser reads. Every text node outside table subtrees gets its
  * nearest ancestor declaration per property, either on its existing direct
  * span parent (without overriding what that span declares itself) or via a
@@ -46,18 +77,22 @@ export function pushDownWebInlineStyles(html: string): string {
     const doc = new window.DOMParser().parseFromString(html, 'text/html')
     const body = doc.body
     const textNodes: Text[] = []
-    const collect = (el: Element): void => {
+    let changed = false
+    const collect = (el: HTMLElement, parentPt: number | null): void => {
+      const before = el.getAttribute('style')
+      const points = before ? resolveRelativeLengths(el, parentPt) : parentPt
+      if (before && el.getAttribute('style') !== before) changed = true
       for (const child of [...el.childNodes]) {
         if (child.nodeType === 3 /* TEXT_NODE */) {
           if ((child.textContent ?? '').trim()) textNodes.push(child as Text)
         } else if (child.nodeType === 1 /* ELEMENT_NODE */) {
           const tag = (child as Element).tagName
           if (TABLE_SUBTREE.test(tag) || tag === 'SCRIPT' || tag === 'STYLE') continue
-          collect(child as Element)
+          collect(child as HTMLElement, points)
         }
       }
     }
-    collect(body)
+    collect(body, null)
     if (textNodes.length === 0) return html
 
     // nearest inline declaration per property, from the text node's element
@@ -71,7 +106,6 @@ export function pushDownWebInlineStyles(html: string): string {
       return ''
     }
 
-    let changed = false
     for (const node of textNodes) {
       const parent = node.parentElement
       if (!parent) continue

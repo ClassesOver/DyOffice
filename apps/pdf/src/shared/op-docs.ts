@@ -128,15 +128,15 @@ export const OP_DOCS: Record<string, OpDoc> = {
 
   // ── form ──────────────────────────────────────────────────────────────
   setFormValue: {
-    sig: '{value:{name,kind:"text"|"checkbox"|"radio"|"choice",value?,checked?}} — field names from list_form_fields',
+    sig: '{value:{name,kind:"text"|"checkbox"|"radio"|"choice",value?,values?,checked?}} — field names from list_form_fields',
     aiSig:
-      '{value:{name,value?,checked?}} — field name from list_form_fields; checkboxes take checked, everything else value (radio/choice: an option exportValue)',
+      '{value:{name,value?,values?,checked?}} — field name from list_form_fields; pass checked for checkboxes, values (array of option export values, [] clears) for multi-select fields, otherwise value',
     group: 'form',
   },
   addFormField: {
     sig: '{field:{name,kind:"text"|"checkbox"|"radio"|"choice"|"signature",pageIndex,rect:[x1,y1,x2,y2],required?,multiLine?,maxLen?,fontSize?,textAlignment?,value?,checked?,exportValue?,options?,dateFormat?}} — author a new fillable AcroForm field (Form Design); it becomes a real widget on save',
     aiSig:
-      '{field:{name,kind:"text"|"checkbox"|"radio"|"choice"|"signature",page,x,y,width,height,required?,multiLine?,maxLen?,value?,checked?,exportValue?,options?,dateFormat?}} — author a new fillable field (Form Design); 1-based page number, x/y = TOP-LEFT in points from the page top-left as displayed (like insert_text), width/height in points; name must be unique (check list_form_fields) except radio buttons, which share one name per group and each need an exportValue; choice needs options:[…] (value = preselected option); dateFormat like "yyyy-mm-dd" makes a text field a date field',
+      '{field:{name,kind:"text"|"checkbox"|"radio"|"choice"|"signature",page,x,y,width,height,required?,multiLine?,maxLen?,value?,checked?,exportValue?,options?,dateFormat?}} — author a new fillable field (Form Design); 1-based page number, x/y = TOP-LEFT in points from the page top-left as displayed (like insert_text), width/height in points; name must be unique (check list_form_fields) except radio buttons, which share one name per group, each need a distinct exportValue, and may have one checked default; choice needs options:[…] (value = preselected option); dateFormat like "yyyy-mm-dd" makes a text field a date field',
     group: 'form',
   },
   patchFormField: {

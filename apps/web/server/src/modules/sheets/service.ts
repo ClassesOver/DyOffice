@@ -247,7 +247,7 @@ export function createSheetsService({ files, native, readPackage, leases, fetchQ
       const {links}=externalLinksResultSchema.parse(await readPackage(bytes,signal,{externalLinks:true}))
       return native.refreshExternalLinks?{links,workspaceSources:true}:{links}
     },signal,unlockId),
-    previewExternalLinkRefresh: (token:string,fileId:string,revision:string,bindings:readonly ExternalLinkBinding[],signal?:AbortSignal)=>read(token,fileId,revision,async bytes=>{
+    previewExternalLinkRefresh: (token:string,fileId:string,revision:string,bindings:readonly ExternalLinkBinding[],signal?:AbortSignal,unlockId?:string)=>read(token,fileId,revision,async bytes=>{
       if(!native.refreshExternalLinks)throw authError(501)
       const indices=new Set(bindings.map(binding=>binding.index))
       if(bindings.length>256||indices.size!==bindings.length||
@@ -256,11 +256,10 @@ export function createSheetsService({ files, native, readPackage, leases, fetchQ
       const sources:BoundWorkbookSource[]=[]
       for(const binding of bindings){
         signal?.throwIfAborted()
-        const source=await files.download(token,binding.fileId,binding.revision,remaining)
-        if(!isSpreadsheetArchive(source.format))throw authError(415)
-        if(source.workbookPasswordProtected)throw authError(423)
-        remaining-=source.bytes.length
-        sources.push({index:binding.index,bytes:source.bytes})
+        const source=await files.readWorkbookLinkSource(token,binding.fileId,binding.revision,remaining,signal)
+        if(source===null)continue
+        remaining-=source.length
+        sources.push({index:binding.index,bytes:source})
       }
       signal?.throwIfAborted()
       const report=await native.refreshExternalLinks(bytes,sources,signal)
@@ -269,7 +268,7 @@ export function createSheetsService({ files, native, readPackage, leases, fetchQ
         await files.openFile(token,sourceFileId)
       }
       return report
-    },signal),
+    },signal,unlockId),
     readPackage: (token: string, fileId: string, revision: string, signal?: AbortSignal, unlockId?:string) => read(token,fileId,revision,bytes => { if (!readPackage) throw authError(501); return readPackage(bytes,signal) },signal,unlockId),
     inspect: (token: string, fileId: string, revision: string, signal?: AbortSignal, openingViewport=false, unlockId?:string) => read(token, fileId, revision, async (bytes, emptyCsv) => {
       const result = await native.inspect(bytes, signal, openingViewport)
@@ -278,7 +277,7 @@ export function createSheetsService({ files, native, readPackage, leases, fetchQ
     readRange: (token: string, fileId: string, revision: string, sheetName: string, range: SheetRange, signal?: AbortSignal, unlockId?:string) => read(token, fileId, revision, bytes => native.readRange(bytes, sheetName, range, signal), signal,unlockId),
     async openMergeWorkbook(token:string,fileId:string,revision:string,input:Uint8Array,name:string,signal?:AbortSignal){
       pruneMergeSessions()
-      if(!input||input.byteLength<1||input.byteLength>maxMergeBytes||typeof name!=='string'||name.length<1||name.length>255||/[\\/\x00-\x1f\x7f]/.test(name)||!/\.(xlsx|xlsm|xls|csv|tsv)$/i.test(name))throw authError(400)
+      if(!input||input.byteLength<1||input.byteLength>maxMergeBytes||typeof name!=='string'||name.length<1||name.length>255||/[\\/\x00-\x1f\x7f]/.test(name)||!/\.(xlsx|xlsm|xls|csv|tsv|ods|ots)$/i.test(name))throw authError(400)
       const format=name.split('.').at(-1)?.toLowerCase()
       if(mergeSessions.size>=maxMergeSessions||active>=maxConcurrent)throw Object.assign(authError(429),{retryAfter:1})
       active++
@@ -287,7 +286,10 @@ export function createSheetsService({ files, native, readPackage, leases, fetchQ
         await assertMergeContext(token,fileId,revision)
         const source=Buffer.from(input)
         let bytes:Buffer=source
-        if(format==='csv'||format==='tsv'||format==='xls'){
+        if(format==='ods'||format==='ots'){
+          if(!native.convertOdfSpreadsheet)throw authError(501)
+          bytes=await native.convertOdfSpreadsheet(source,signal)
+        }else if(format==='csv'||format==='tsv'||format==='xls'){
           if(!native.convertMergeSource)throw authError(501)
           bytes=await native.convertMergeSource(source,format,signal)
         }

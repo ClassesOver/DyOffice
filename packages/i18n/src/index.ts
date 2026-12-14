@@ -225,3 +225,4 @@ export function createI18n<D extends Record<string, string>>(dicts: LangDicts<D>
 
 export * from './font-names'
 export * from './common-ribbon'
+export { parsePrintRange } from './print-range'

@@ -1,8 +1,10 @@
+import type {CreatedDocumentReceipt} from '../shell/pdf-create-document-skill'
 import type {SessionFileHost} from '../../../../packages/browser-host/src/files.ts'
 import {isSpreadsheetArchive} from '../../../../packages/web-contracts/src/api.ts'
-import {hostError} from '../../../../packages/web-contracts/src/errors.ts'
+import {HostError,hostError} from '../../../../packages/web-contracts/src/errors.ts'
 import {messages} from './messages.ts'
 import {browserEditorTheme} from './browser-editor-theme'
+import {browserEditorAuthor} from './browser-editor-author'
 import {browserAutoSaveDefault} from './browser-autosave-default'
 import {pickLocalFiles} from './pick-local-files.ts'
 import {createAiPdf} from './create-ai-pdf.ts'
@@ -33,8 +35,8 @@ type ParentAiWindow = Window & {
   aiOffice?: Pick<HomeApi,'revealPath'>
   dyofficeRegisterWorkbookPicker?:RegisterWorkbookPicker
   dyofficeCreateAiCsv?: (request:{title:string;content:string}) => Promise<string>
-  dyofficeCreateAiXlsx?: (request:{title:string;sheetName?:string;content:string;layout?:import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout})=>Promise<void>
-  dyofficeCreateAiDoc?: (request:{type?:'docx'|'pdf';title:string;content:string;file?:Blob})=>Promise<void>
+  dyofficeCreateAiXlsx?: (request:{title:string;sheetName?:string;content:string;layout?:import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout})=>Promise<string|void>
+  dyofficeCreateAiDoc?: (request:{type?:'docx'|'pdf';title:string;content:string;file?:Blob})=>Promise<CreatedDocumentReceipt|void>
 }
 type SaveResult = {canceled: false; file: WorkbookFile; touchedEntries: string[]}
 type SavedWorkbook = Awaited<ReturnType<SessionFileHost['saveSheets']>>
@@ -45,7 +47,6 @@ type Session = {openingViewport?:OpeningViewport; revision: string; file: Workbo
 type WorkspaceWorkbook = {id:string;name:string;revision:string}
 const mergeExtensions = ['xlsx','xlsm','xls','csv','tsv'] as const
 const mergeMaxFiles=8
-const localMergeAccept=mergeExtensions.map(ext=>'.'+ext).join(',')
 const workbookId=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 type SheetsBridgeOptions = {
   fetchImpl?: typeof fetch
@@ -55,13 +56,16 @@ type SheetsBridgeOptions = {
   isCsv?: boolean
   confirmCsvSave?: ()=>Promise<'csv'|'xlsx'|'cancel'>
   getExportLayout?: (sheetName:string)=>import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout
+  odfMergeAvailable?: boolean
   pickMergeFiles?: (signal:AbortSignal)=>Promise<File[]>
   workspaceSources?: WorkspaceSourceAccess & {proof: string}
 }
 export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs: Preferences, {
   fetchImpl = fetch, onChange = () => {},getAttachmentFile,getExportLayout,docxCreationAvailable=false,
-  isCsv=false,confirmCsvSave=async()=>'cancel',pickMergeFiles,workspaceSources,
+  isCsv=false,confirmCsvSave=async()=>'cancel',odfMergeAvailable=false,pickMergeFiles,workspaceSources,
 }: SheetsBridgeOptions = {}) {
+  const ribbonMergeExtensions:readonly string[] = odfMergeAvailable ? [...mergeExtensions,'ods','ots'] : mergeExtensions
+  const localMergeAccept = ribbonMergeExtensions.map(ext=>'.'+ext).join(',')
   let saveFence:(()=>boolean)|null=null
   async function guardedSave(check:()=>boolean,action:()=>Promise<boolean>){
     if(saveFence||!check())return false
@@ -98,7 +102,7 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
   const unavailable = async (): Promise<never> => { throw new Error(text.unavailable) }
   const session = (id: string) => { const current = sessions.get(id); if (disposed || !current) throw hostError('INVALID_REVISION','workbook session'); return current }
   async function prepareDraftCopy(id: string, phases: WorkbookSaveRequest[], name: string, proof: string, signal: AbortSignal, folderId?: string):
-    Promise<{blob:Blob}|{uploadId:string;check:()=>void}> {
+    Promise<{blob:Blob}|{uploadId:string;fileId:string;content:{sha256:string;size:number};check:()=>void}> {
     const current = session(id), { lease } = host.getState(fileId)
     const grant = unlockGrant
     const revision = current.revision
@@ -122,9 +126,9 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
       headers:{'content-type':'application/json','x-csrf-token':proof,...(protectedCopy?{'x-dyoffice-workbook-unlock':protectedCopy.id}:{})},body})
     if (!response.ok) throw hostError('UNAVAILABLE','workbook draft copy')
     if (protectedCopy) {
-      const {uploadId} = await response.json()
-      if (typeof uploadId !== 'string' || !workbookId.test(uploadId)) throw hostError('INVALID_RESPONSE','workbook draft copy')
-      return {uploadId,check}
+      const {uploadId,fileId:copyId,sha256,size} = await response.json()
+      if (typeof uploadId !== 'string' || !workbookId.test(uploadId)||typeof copyId!=='string'||!workbookId.test(copyId)||copyId===fileId) throw hostError('INVALID_RESPONSE','workbook draft copy')
+      return {uploadId,fileId:copyId,content:{sha256,size},check}
     }
     if (response.headers.get('content-type') !== 'application/octet-stream') throw hostError('UNAVAILABLE','workbook draft copy')
     const blob = await response.blob()
@@ -208,27 +212,50 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
         const proof=sessionProof??csrf,query=new URLSearchParams({revision,name})
         const response=await fetchImpl(`/api/v1/files/${fileId}/sheets/merge-sources/open?${query}`,{method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{'content-type':'application/octet-stream','x-csrf-token':proof!},body:file})
         if(!sessionProof&&response.status===403&&attempt===0){if(csrf===proof)csrf=undefined;continue}
-        if(!response.ok)throw hostError(response.status===401||response.status===403?'UNAUTHORIZED':response.status===409?'CONFLICT':'UNAVAILABLE','merge attachment')
+        if(response.status===401||response.status===403)throw hostError('UNAUTHORIZED','merge attachment')
+        if(response.status===409)throw hostError('CONFLICT','merge attachment')
+        if(!response.ok){
+          const en=prefs.language==='en'
+          if(response.status===413)throw new HostError('PAYLOAD_TOO_LARGE',en?`“${name}” exceeds the merge size limit.`:`“${name}”超过了合并大小限制。`)
+          throw new HostError('UNAVAILABLE',en?`Could not open “${name}” for merging.`:`无法打开“${name}”进行合并。`)
+        }
         if(!response.headers.get('content-type')?.includes('application/json'))throw hostError('INVALID_RESPONSE','merge attachment')
         return await response.json()
       }
     }finally{controllers.delete(controller)}
   }
-  async function openMergeFiles(files:File[],revision:string,check=()=>true,sessionProof?:string){
-    const supported:readonly string[]=mergeExtensions
-    if(files.length>mergeMaxFiles||files.some(file=>!file.size||file.size>50*1024*1024||!supported.includes(file.name.split('.').at(-1)?.toLowerCase()??''))){
-      throw new Error(prefs.language==='zh'?'请选择最多 8 个工作簿，每个最多 50 MiB。':'Choose up to 8 supported workbooks, each at most 50 MiB.')
+  function mergeTarget() {
+    const state=host.getState(fileId)
+    return {revision:state.revision.revision,lease:state.lease && {editorId:state.lease.editorId,leaseEpoch:state.lease.leaseEpoch}}
+  }
+  async function openMergeFiles(files:File[],target:ReturnType<typeof mergeTarget>,sessionProof?:string){
+    const {revision}=target
+    function checkTarget(){
+      const current=host.getState(fileId)
+      if(disposed||!target.lease||!current.lease||current.revision.revision!==revision||
+          current.lease.editorId!==target.lease.editorId||current.lease.leaseEpoch!==target.lease.leaseEpoch){
+        throw hostError('CONFLICT','merge source revision')
+      }
+    }
+    const en=prefs.language==='en'
+    if(files.length>mergeMaxFiles)throw new Error(en?'Choose up to 8 workbooks.':'最多选择 8 个工作簿。')
+    for(const file of files){
+      if(!file.size)throw new Error(en?`“${file.name}” is empty.`:`“${file.name}”是空文件。`)
+      if(file.size>50*1024*1024)throw new Error(en?`“${file.name}” exceeds the 50 MiB merge limit.`:`“${file.name}”超过了 50 MiB 的合并上限。`)
+      if(!ribbonMergeExtensions.includes(file.name.split('.').at(-1)?.toLowerCase()??'')){
+        throw new Error(en?`The file type of “${file.name}” is unsupported for merging.`:`合并不支持“${file.name}”的文件类型。`)
+      }
     }
     const opened:WorkbookFile[]=[]
     try{
       for(const file of files){
-        if(!check()||host.getState(fileId).revision.revision!==revision)throw hostError('CONFLICT','merge source revision')
+        checkTarget()
         const raw=await requestAttachment(revision,file.name,file,sessionProof)
         const source=workbookFileSchema.parse({...raw,readOnly:true,needsSaveAs:false,automaticRecoveryDisabled:true})
         sessions.set(source.sessionId,{revision,file:source,attachment:true})
         opened.push(source)
       }
-      if(disposed||!check()||host.getState(fileId).revision.revision!==revision)throw hostError('CONFLICT','merge source revision')
+      checkTarget()
       return opened
     }catch(error){
       await Promise.allSettled(opened.map(async file=>{
@@ -371,15 +398,14 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
     catch { return undefined }
   })()
   const workspaceLinks = {
-    async pickSource(signal:AbortSignal) {
-      if(!workspaceSources)throw hostError('UNAVAILABLE','workspace source')
+    ...(workspaceSources ? {async pickSource(signal:AbortSignal) {
       const {pickWorkspaceSourceRevision}=await import('./workspace-source-picker')
       const source=await pickWorkspaceSourceRevision(workspaceSources,{
         title:prefs.language==='en'?'Choose a workbook source':'选择来源工作簿',
         formats:['xlsx','xlsm'],language:prefs.language,excludeFileId:fileId,
       },signal)
       return source?{id:source.fileId,revision:source.revision}:null
-    },
+    }} : {}),
     sourceTarget:workspaceSourceTarget,
     ...(workspaceHome?.revealPath ? {async revealSource(sessionId:string,index:number){
       const current=session(sessionId), revision=current.revision
@@ -416,6 +442,7 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
       return {...report,links:savedLinks}
     },
   }
+  const author = browserEditorAuthor(prefs)
   const parentWindow = () => typeof window === 'undefined' ? undefined : window.parent as ParentAiWindow
   const api = {
     saveEditsInlineMaxBytes: 4 * 1024 * 1024,
@@ -423,8 +450,8 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
     ...browserEditorTheme(prefs),
     ...browserAutoSaveDefault(prefs),
     getAiPanelPrefs: async () => ({side:'left' as const,fontSize:'default' as const,customFontSize:14,spellcheck:true,openInNewDocs:false,showAiSidebar:false,showAiAskTrigger:true}),
-    getUserDisplayName: async () => prefs.authorName ?? '',
-    onLanguageChanged:noEvent,onAiPanelPrefsChanged:noEvent,onUserDisplayNameChanged:noEvent,
+    getUserDisplayName: author.getAuthorName,
+    onLanguageChanged:noEvent,onAiPanelPrefsChanged:noEvent,onUserDisplayNameChanged:author.onAuthorNameChanged,
     onWorkbookPickArmed:picker?.onArmed??noEvent,onWorkbookPickSelected:picker?.onSelected??noEvent,onWorkbookPickCancelled:picker?.onCancelled??noEvent,
     isCopyEmfAvailable:async()=>false,
     onChromePressed:noEvent,onCloseSaveRequest:noEvent,onRecoveryPrompt:noEvent,onSidecarCrashed:noEvent,
@@ -540,36 +567,38 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
           downloadWebCsv({type:'csv',title,content:'\ufeff'+content})
           return {ok:true,downloaded:true}
         }
-        if(input.type==='xlsx'&&typeof parent?.dyofficeCreateAiXlsx==='function'){await parent.dyofficeCreateAiXlsx({title:input.title,...(input.sheetName?{sheetName:input.sheetName,...(getExportLayout?{layout:getExportLayout(input.sheetName)}:{})}:{}),content:input.content});return {ok:true}}
-        if(input.type==='docx'&&docxCreationAvailable&&typeof parent?.dyofficeCreateAiDoc==='function'){await parent.dyofficeCreateAiDoc({title:input.title,content:input.content});return {ok:true}}
+        if(input.type==='xlsx'&&typeof parent?.dyofficeCreateAiXlsx==='function'){
+          const name=await parent.dyofficeCreateAiXlsx({title:input.title,...(input.sheetName?{sheetName:input.sheetName,...(getExportLayout?{layout:getExportLayout(input.sheetName)}:{})}:{}),content:input.content})
+          return typeof name==='string'?{ok:true,name}:{ok:true}
+        }
+        if(input.type==='docx'&&docxCreationAvailable&&typeof parent?.dyofficeCreateAiDoc==='function'){
+          const receipt=await parent.dyofficeCreateAiDoc({title:input.title,content:input.content})
+          return receipt?.name?{ok:true,name:receipt.name}:{ok:true}
+        }
         if(input.type==='pdf'&&typeof parent?.dyofficeCreateAiDoc==='function'){
           const response=await fetchImpl(new URL('../../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2',import.meta.url))
           if(!response.ok)throw new Error(text.unavailable)
           const bytes=await createAiPdf(input.title,input.content,new Uint8Array(await response.arrayBuffer()))
           if(disposed)throw new Error(text.unavailable)
-          await parent.dyofficeCreateAiDoc({type:'pdf',title:input.title,content:input.content,file:new Blob([new Uint8Array(bytes).buffer as ArrayBuffer],{type:'application/pdf'})})
-          return {ok:true}
+          const receipt=await parent.dyofficeCreateAiDoc({type:'pdf',title:input.title,content:input.content,file:new Blob([new Uint8Array(bytes).buffer as ArrayBuffer],{type:'application/pdf'})})
+          return receipt?.name?{ok:true,name:receipt.name}:{ok:true}
         }
         return {ok:false,error:text.unavailable}
       }catch(error){return {ok:false,error:error&&typeof error==='object'&&'message'in error&&typeof error.message==='string'?error.message:text.unavailable}}
     },
     async selectWorkbooksForMerge(){
-      const base=host.getState(fileId)
+      const target=mergeTarget()
       const controller=new AbortController()
       controllers.add(controller)
       try{
         const files=await chooseMergeFiles(controller.signal)
         if(!files.length)return []
-        const stillCurrent=()=>{
-          const current=host.getState(fileId)
-          return !disposed&&!!base.lease&&!!current.lease&&base.revision.revision===current.revision.revision&&
-            base.lease.editorId===current.lease.editorId&&base.lease.leaseEpoch===current.lease.leaseEpoch
-        }
-        return await openMergeFiles(files,base.revision.revision,stillCurrent,workspaceSources?.proof)
+        return await openMergeFiles(files,target,workspaceSources?.proof)
       }finally{controllers.delete(controller)}
     },
     async openWorkbooksForMerge(paths:string[]){
       if(!getAttachmentFile||!Array.isArray(paths)||paths.length<1||paths.length>mergeMaxFiles)throw new Error(text.unavailable)
+      const target=mergeTarget()
       const files:File[]=[]
       for(const path of paths){
         if(typeof path!=='string'||!path.startsWith('web-attachment:'))throw new Error(text.unavailable)
@@ -577,7 +606,7 @@ export function createSheetsBridge(host: SessionFileHost, fileId: string, prefs:
         if(!file)throw new Error(text.unavailable)
         files.push(file)
       }
-      return openMergeFiles(files,host.getState(fileId).revision.revision)
+      return openMergeFiles(files,target)
     },
     openEncryptedWorkbook:unavailable,reopenWorkbook:unavailable,
     async listExternalLinks(input){

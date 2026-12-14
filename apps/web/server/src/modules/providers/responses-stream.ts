@@ -3,6 +3,7 @@ import {
   isPlainObject, MAX_RESPONSE_BODY_BYTES, MAX_TOOL_JSON_CHARS, sseDataEvents,
 } from '../../../../../../packages/ai-provider/src/protocols/shared.ts'
 import { reasoningSignature } from '../../../../../../packages/ai-provider/src/protocols/openai-responses.ts'
+import {cachedInputTokens} from './cached-input.ts'
 import type { TurnEvent } from './turns.ts'
 
 type ObjectValue = Record<string, unknown>
@@ -184,6 +185,8 @@ function usageEvent(value: unknown): TurnEvent | undefined {
     if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) throw invalid()
     usage[target] = count
   }
+  const cached=cachedInputTokens(value.input_tokens_details,invalid)
+  if(cached!==undefined)usage.cacheReadTokens=cached
   return usage
 }
 

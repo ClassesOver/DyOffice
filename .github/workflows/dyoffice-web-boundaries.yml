@@ -133,6 +133,10 @@ jobs:
         run: node --experimental-strip-types --test apps/web/test/unit/http-files.test.mjs
       - name: Test save generation guard
         run: node --experimental-strip-types --test apps/web/test/unit/save-generation.test.mjs
+      - name: Verify image exports reject missing or extra pages
+        run: node --import tsx --test apps/web/test/unit/page-image-count.test.mjs
+      - name: Verify PowerPoint read-only mode, editing takeover and save receipts
+        run: node --import tsx --test apps/web/test/native-slides/entry.test.mjs
       - name: Test revision commits and leases
         run: node --experimental-strip-types --test apps/web/test/integration/revision-commit.test.mjs
       - name: Test editor host inventory scanner
@@ -166,6 +170,15 @@ jobs:
           node --import tsx --test apps/web/test/unit/pdf-ocr.test.mjs
       - name: Build the four native Web editors and local workspace
         run: npm run build:saas
+      - name: Verify PDF edits with the compiled worker
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import {pdfWorkerLaunch} from './apps/web/server/src/pdf/worker-launch.mjs'
+          const expected = new URL('./apps/web/dist-pdf-worker/pdf-edit-worker.mjs', import.meta.url)
+          assert.equal(pdfWorkerLaunch().url.href, expected.href)
+          NODE
+          node --import tsx --test apps/web/test/pdf-apply-ops-isolated.test.mjs apps/web/test/pdf-form-fields-isolated.test.mjs
       - name: Build the XLSX engine for browser file verification
         run: npm run build:web:native
       - name: Install pinned DBHub for Chromium source tests
@@ -353,6 +366,8 @@ jobs:
         run: node tools/dyoffice/runtime-lock.mjs --runtime
       - name: Install original renderer and gateway dependencies
         run: npm ci --ignore-scripts --include=dev
+      - name: Check Excel page breaks, print settings and pagination
+        run: npx vitest run --root apps/sheets --maxWorkers=1 tests/page-break-preview.test.ts tests/print-paginate.test.ts tests/print-scale.test.ts tests/print-settings.test.ts
       - name: Provision host database and Redis
         run: sudo --preserve-env=GITHUB_ACTIONS bash tools/dyoffice/ci-host-services.sh
       - name: Install Chromium for the workspace Playwright version
@@ -374,5 +389,5 @@ jobs:
         run: sudo --preserve-env=PATH,DYOFFICE_TEST_HOST_MANIFEST,DYOFFICE_TEST_DATABASE_URL,PLAYWRIGHT_BROWSERS_PATH npm run test:native-sheets --workspace=@dyoffice/web
       - name: Regress original XLSX gateway
         run: npx vitest run --root packages/xlsx-gateway --maxWorkers=1
-      - name: Regress original name calculation and undo
-        run: npx vitest run --root apps/sheets --maxWorkers=1 tests/defined-name-recalculation.test.ts
+      - name: Regress workbook readiness, filter notices, name calculation and undo
+        run: npx vitest run --root apps/sheets --maxWorkers=1 tests/defined-name-recalculation.test.ts tests/workbook-ready.test.ts tests/filter-toggle-notice.test.ts

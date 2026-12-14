@@ -63,6 +63,23 @@ describe('native custom shows', () => {
     expect(getCustomShows(reopened)).toEqual([{ id: '1', name: 'Original show', slidePaths: [first] }])
   })
 
+  it('ignores commented slide references during playback and slide deletion', async () => {
+    const opened = await openPptx(await createBlankPptx())
+    const first = opened.deck.slides[0]!.path
+    insertBlankSlide(opened, 0)
+    const rid = [...opened.archive.readRels(PRESENTATION).values()].find(rel => rel.target.endsWith('/slide2.xml'))!.id
+    const comment = `<!-- old order: <p:sld r:id="${rid}"/> -->`
+    const show = { id: '1', name: 'Live slides', slidePaths: [first] }
+    expect(setCustomShows(opened, [show])).toBe(true)
+    const xml = opened.archive.readText(PRESENTATION)!.replace('<p:sldLst>', '<p:sldLst>' + comment)
+    opened.archive.entries.set(PRESENTATION, Buffer.from(xml))
+    expect(getCustomShows(opened)).toEqual([show])
+    expect(deleteSlide(opened, 1)).toBe(true)
+    const reopened = await openPptx(await savePptx(opened))
+    expect(reopened.archive.readText(PRESENTATION)).toContain(comment)
+    expect(getCustomShows(reopened)).toEqual([show])
+  })
+
   it('rejects missing slide paths before writing any custom-show changes', async () => {
     const opened = await openPptx(await createBlankPptx())
     const before = opened.archive.readText(PRESENTATION)

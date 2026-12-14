@@ -76,6 +76,12 @@ export function CustomShowDialog({
     })
   }
 
+  const duplicatePage = (position: number) => {
+    const order = selIndices.slice()
+    order.splice(position + 1, 0, order[position]!)
+    patchSel({ slideIndices: order })
+  }
+
   /** Move an item up/down in the playback order */
   const movePage = (posInShow: number, dir: -1 | 1) => {
     const next = posInShow + dir
@@ -180,6 +186,22 @@ export function CustomShowDialog({
                           {posInShow + 1}. {t('paneCsdSlideN', { n: slideIdx + 1 })}
                         </span>
                         <span className="csd-order-btns">
+                          <button
+                            disabled={locked}
+                            onClick={() => duplicatePage(posInShow)}
+                            data-tip={t('appCtxDuplicateSlide')}
+                            aria-label={t('appCtxDuplicateSlide')}
+                          >
+                            +
+                          </button>
+                          <button
+                            disabled={locked}
+                            onClick={() => patchSel({ slideIndices: selIndices.filter((_, pos) => pos !== posInShow) })}
+                            data-tip={t('paneCsdDelete')}
+                            aria-label={t('paneCsdDelete')}
+                          >
+                            −
+                          </button>
                           <button
                             disabled={locked || posInShow === 0}
                             onClick={() => movePage(posInShow, -1)}

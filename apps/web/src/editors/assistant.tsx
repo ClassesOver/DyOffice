@@ -1,7 +1,7 @@
 import {createFileChat} from './file-chat'
 import {FileChatComposer} from './file-chat-composer'
 import {DocumentHandoffMessages,hasDocumentHandoffMessages,resetDocumentHandoffMessages,subscribeDocumentHandoff} from './document-handoff'
-import {Children,Fragment,isValidElement,useCallback,useEffect,useState,useSyncExternalStore,type ReactNode} from 'react'
+import {Children,Fragment,isValidElement,useCallback,useEffect,useRef,useState,useSyncExternalStore,type ReactNode} from 'react'
 import {createAnalysisDocumentRegistry} from '../../../../packages/browser-host/src/analysis-document-registry.ts'
 import {createAnalysisDeliveryClient} from '../../../../packages/browser-host/src/analysis-delivery-client.ts'
 import {ANALYSIS_INSERT_TOOLS,createAnalysisInsertSkill} from '../../../../packages/browser-host/src/analysis-insert-skill.ts'
@@ -13,7 +13,7 @@ import {createAssistantClient} from '../../../../packages/browser-host/src/assis
 import {createLocalShellClient} from '../shell/local-client'
 import {createWebAttachments} from './web-attachments'
 import {createUserSkillsClient} from '../shell/user-skills-client'
-import {AiModelPicker,Markdown,SentAttachments,type MarkdownNav} from '@genoffice/ui'
+import {AiModelPicker,AiScopeQuote,Markdown,SentAttachments,type MarkdownNav} from '@genoffice/ui'
 import {configuredAiTool,createWebAiSearchApi,officeToolsWithConfiguredAiTools} from './web-ai-search-api.ts'
 import {createWebAiMediaApi,createDocumentImageApi} from './web-ai-media-api.ts'
 import {createPdfMediaSkill} from './pdf-media-skill.ts'
@@ -41,10 +41,13 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
     // Native rows reuse their indices after a switch. Reset the feed's ordering with the thread.
     return <AssistantTeamConversation key={fileChat?.viewKey()} client={workspace} lang={lang()} accountName={name}>
       {messages.map(m=><div key={m.turnId+':'+m.role} data-sender={m.sender} className={'ai-msg ai-msg-'+m.role} dir="auto">
+        {m.scope&&<AiScopeQuote scope={m.scope}/>}
         {!!m.attachments?.length&&<SentAttachments atts={m.attachments.map((attachment,index)=>({...attachment,path:m.turnId+':'+index}))} previews={{}}/>}
-        {m.text
+        {m.text.trim()
           ? m.role==='assistant'?<Markdown text={m.text} navs={navs}/>:<span style={{whiteSpace:'pre-wrap'}}>{m.text}</span>
           : m.state==='streaming'?(lang()==='zh'?'正在思考…':'Thinking…'):null}
+        {m.role==='assistant'&&m.state==='done'&&!m.text.trim()&&<small className="assistant-reply-status">{lang()==='zh'?'（无回复）':'(no reply)'}</small>}
+        {m.state==='stopped'&&<small className="assistant-reply-status">{lang()==='zh'?'已停止':'Stopped'}</small>}
         {m.state==='failed'&&<small className="assistant-reply-status">{lang()==='zh'?'未完成':'Not completed'}</small>}
       </div>)}
       {format!=='docx'&&channelOptions&&<DocumentHandoffMessages fileId={channelOptions.fileId}/>}{visible(children)}
@@ -118,22 +121,27 @@ export async function createEditorAssistant(channelOptions?:{fileId:string;edito
   async function connectChannel(){
     try{await channel!.start();return channel!.connected()&&!channel!.error()}catch{return false}
   }
-  const initialConnection=channel?connectChannel():undefined
+  let latestConnection=channel?connectChannel():undefined
   function ChannelConnection(){
     const [state,setState]=useState<'connecting'|'connected'|'failed'>('connecting')
+    const mounted=useRef(true)
     const connect=useCallback(async()=>{
       setState('connecting')
-      setState(await connectChannel()?'connected':'failed')
+      const attempt=connectChannel()
+      latestConnection=attempt
+      const ok=await attempt
+      if(mounted.current&&latestConnection===attempt)setState(ok?'connected':'failed')
     },[])
     useEffect(()=>{
+      mounted.current=true
       const unsubscribe=channel!.subscribe(()=>{
         if(channel!.error())setState('failed')
         else if(channel!.connected())setState('connected')
         else if(!channel!.snapshot())setState('failed')
       })
-      let active=true
-      void initialConnection!.then(ok=>{if(active)setState(ok&&channel!.connected()&&!channel!.error()?'connected':'failed')})
-      return()=>{active=false;unsubscribe()}
+      const attempt=latestConnection!
+      void attempt.then(ok=>{if(mounted.current&&latestConnection===attempt)setState(ok&&channel!.connected()&&!channel!.error()?'connected':'failed')})
+      return()=>{mounted.current=false;unsubscribe()}
     },[])
     if(state==='connected')return null
     const zh=lang()==='zh'

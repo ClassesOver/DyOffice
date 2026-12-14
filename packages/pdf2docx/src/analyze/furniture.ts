@@ -256,7 +256,8 @@ export function detectFurniture(
   const top: BandLine[] = []
   const bottom: BandLine[] = []
   for (const { page, at } of textPages) {
-    for (const raw of groupIntoLines(page.chars)) {
+    // Header/footer fields cannot preserve hidden character formatting.
+    for (const raw of groupIntoLines(page.chars.filter(c => !c.invisible))) {
       const text = raw.chars
         .filter(isVisible)
         .map((c) => c.text)

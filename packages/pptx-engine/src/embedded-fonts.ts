@@ -8,10 +8,32 @@
 import { XMLParser } from 'fast-xml-parser'
 import { mtxToSfnt } from './vendor/mtx'
 import { PackageArchive, resolveTarget } from './zip'
+import { packageRelationshipGraph } from './resource-cleanup'
+import { indexFontFamilies } from './font-family'
 import { asXmlNode, xmlArray } from './xml-utils'
 import type { GroupElement, Slide, SlideElement, TableElement, TextElement, TextRun } from './types'
 
 export type EmbeddedFontStyle = 'regular' | 'bold' | 'italic' | 'boldItalic'
+
+export function embeddedFontStyle(bold: boolean, italic: boolean): EmbeddedFontStyle {
+  if (bold) return italic ? 'boldItalic' : 'bold'
+  return italic ? 'italic' : 'regular'
+}
+
+const preferred: Record<EmbeddedFontStyle, readonly EmbeddedFontStyle[]> = {
+  regular: ['regular'],
+  bold: ['bold', 'regular'],
+  italic: ['italic', 'regular'],
+  boldItalic: ['boldItalic', 'bold', 'italic', 'regular'],
+}
+
+/** After the requested styles and regular, PowerPoint tries the other faces in declaration order. */
+export function* matchingEmbeddedFaces<T>(styles: ReadonlyMap<EmbeddedFontStyle, T>, style: EmbeddedFontStyle) {
+  for (const key of new Set([...preferred[style], ...styles.keys()])) {
+    const face = styles.get(key)
+    if (face !== undefined) yield face
+  }
+}
 
 export interface EmbeddedFontFace {
   typeface: string
@@ -65,13 +87,6 @@ export function demandKey(typeface: string, style: EmbeddedFontStyle): string {
   return `${typeface.toLowerCase()}|${style}`
 }
 
-function runStyle(r: TextRun): EmbeddedFontStyle {
-  if (r.bold && r.italic) return 'boldItalic'
-  if (r.bold) return 'bold'
-  if (r.italic) return 'italic'
-  return 'regular'
-}
-
 const EAST_ASIAN_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\u3000-\u303F\uFF00-\uFFEF]/u
 
@@ -106,7 +121,7 @@ export function editedGlyphDemand(deck: { slides: Slide[] }): GlyphDemand | null
   if (!edited) return null
   const demand: GlyphDemand = new Map()
   for (const r of runs) {
-    const style = runStyle(r)
+    const style = embeddedFontStyle(!!r.bold, !!r.italic)
     const fam = r.fontFamily ?? '*'
     const latin = r.latinFamily
     for (const ch of r.text) {
@@ -191,26 +206,24 @@ export function sfntCmapLookup(sfnt: Uint8Array): ((cp: number) => boolean) | nu
 interface EmbeddedFontBlock {
   xml: string
   typeface: string
-  relIds: string[]
-  parts: Partial<Record<EmbeddedFontStyle, string>>
+  parts: Map<EmbeddedFontStyle, string>
 }
 
 function embeddedFontBlocks(pres: string): EmbeddedFontBlock[] {
   const out: EmbeddedFontBlock[] = []
   for (const m of pres.matchAll(/<p:embeddedFont>[\s\S]*?<\/p:embeddedFont>/g)) {
     const typeface = /<p:font\b[^>]*\btypeface="([^"]*)"/.exec(m[0])?.[1] ?? ''
-    const parts: EmbeddedFontBlock['parts'] = {}
+    const parts = new Map<EmbeddedFontStyle, string>()
     for (const r of m[0].matchAll(/<p:(regular|bold|italic|boldItalic)\b[^>]*\br:id="([^"]*)"/g))
-      parts[r[1] as EmbeddedFontStyle] = r[2]!
-    out.push({ xml: m[0], typeface, relIds: Object.values(parts), parts })
+      parts.set(r[1] as EmbeddedFontStyle, r[2]!)
+    out.push({ xml: m[0], typeface, parts })
   }
   return out
 }
 
 /**
  * Embedded typefaces whose subsets no longer cover the glyphs the edited text
- * asks of them. Each style is checked against its own part; a style with no
- * part of its own renders from the regular one (synthetic bold/italic). A part
+ * asks of them. Each style is checked against the face selected for rendering. A part
  * that cannot be decoded or has no readable cmap counts as stale when anything
  * demands it: unverifiable is not safe.
  */
@@ -230,17 +243,32 @@ export function staleEmbeddedTypefaces(archive: PackageArchive, demand: GlyphDem
     }
     return lookups.get(relId) ?? null
   }
+  const blocks = embeddedFontBlocks(pres)
+  const resolveFamily = indexFontFamilies(blocks.map(({ typeface }) => [typeface, typeface] as const))
+  // Keep demand attached to the exact declaration when a file embeds distinct names
+  // that share a desktop lookup key. Several run spellings can use the same subset.
+  const byFace = new Map<string, Set<number>>()
+  for (const [key, points] of demand) {
+    const separator = key.lastIndexOf('|')
+    const name = key.slice(0, separator)
+    const declared = name === '*' ? '*' : resolveFamily(name)
+    if (!declared) continue
+    const resolvedKey = declared.toLowerCase() + key.slice(separator)
+    let needed = byFace.get(resolvedKey)
+    if (!needed) byFace.set(resolvedKey, (needed = new Set()))
+    for (const cp of points) needed.add(cp)
+  }
   const stale: string[] = []
-  for (const face of embeddedFontBlocks(pres)) {
-    if (!face.relIds.length) continue
+  for (const face of blocks) {
+    if (!face.parts.size) continue
     const covers = EMBEDDED_STYLES.every((style) => {
       const needed = new Set([
-        ...(demand.get(demandKey(face.typeface, style)) ?? []),
-        ...(demand.get(demandKey('*', style)) ?? []),
+        ...(byFace.get(demandKey(face.typeface, style)) ?? []),
+        ...(byFace.get(demandKey('*', style)) ?? []),
       ])
       if (!needed.size) return true
-      const relId = face.parts[style] ?? face.parts.regular ?? face.relIds[0]!
-      const lookup = lookupFor(relId)
+      const [relId] = matchingEmbeddedFaces(face.parts, style)
+      const lookup = relId && lookupFor(relId)
       return !!lookup && [...needed].every(lookup)
     })
     if (!covers) stale.push(face.typeface)
@@ -250,10 +278,10 @@ export function staleEmbeddedTypefaces(archive: PackageArchive, demand: GlyphDem
 
 /**
  * Remove embedded faces from the package: their <p:embeddedFont> entries, font
- * relationships, fntdata parts and [Content_Types] overrides. With no typeface
+ * relationships, unreferenced fntdata parts and their [Content_Types] overrides. With no typeface
  * filter every face goes; once no face remains the <p:embeddedFontLst> itself,
- * the embedTrueTypeFonts/saveSubsetFonts attributes and the fntdata Default are
- * dropped too. Idempotent; returns whether anything was removed.
+ * the embedTrueTypeFonts/saveSubsetFonts attributes are dropped too. Keep the
+ * fntdata Default while the package has parts that use it.
  */
 export function stripEmbeddedFonts(
   archive: PackageArchive,
@@ -281,7 +309,12 @@ export function stripEmbeddedFonts(
   }
   archive.entries.set(presPath, Buffer.from(nextPres, 'utf8'))
 
-  const relIds = new Set(removed.flatMap((b) => b.relIds))
+  const removedIds = new Set(removed.flatMap((b) => [...b.parts.values()]))
+  for (const block of blocks) {
+    if (wanted && !wanted.has(block.typeface.toLowerCase())) {
+      for (const id of block.parts.values()) removedIds.delete(id)
+    }
+  }
   const parts = new Set<string>()
   const relsPath = 'ppt/_rels/presentation.xml.rels'
   const rels = archive.readText(relsPath)
@@ -289,9 +322,9 @@ export function stripEmbeddedFonts(
     const nextRels = rels.replace(/<Relationship\b[^>]*\/>/g, (tag) => {
       const isFont = /\bType=["'][^"']*\/font["']/.test(tag)
       const id = /\bId=["']([^"']*)["']/.exec(tag)?.[1] ?? ''
-      if (!isFont || !(removeAll || relIds.has(id))) return tag
+      if (!isFont || !(removeAll || removedIds.has(id))) return tag
       const target = /\bTarget=["']([^"']*)["']/.exec(tag)?.[1]
-      if (target) parts.add(resolveTarget(presPath, target))
+      if (target && !/\bTargetMode=["']External["']/.test(tag)) parts.add(resolveTarget(presPath, target))
       return ''
     })
     if (nextRels !== rels) archive.entries.set(relsPath, Buffer.from(nextRels, 'utf8'))
@@ -299,7 +332,13 @@ export function stripEmbeddedFonts(
   if (removeAll)
     for (const path of archive.entries.keys())
       if (/^ppt\/fonts\/[^/]+\.fntdata$/.test(path)) parts.add(path)
-  for (const path of parts) archive.entries.delete(path)
+  if (parts.size) {
+    const { incoming } = packageRelationshipGraph(archive)
+    for (const path of parts) {
+      if (incoming.has(path)) parts.delete(path)
+      else archive.entries.delete(path)
+    }
+  }
 
   const ctPath = '[Content_Types].xml'
   const ct = archive.readText(ctPath)
@@ -308,7 +347,7 @@ export function stripEmbeddedFonts(
       const partName = /\bPartName=["']([^"']*)["']/.exec(tag)?.[1] ?? ''
       return parts.has(partName.replace(/^\//, '')) ? '' : tag
     })
-    if (removeAll)
+    if (removeAll && !Array.from(archive.entries.keys()).some(path => /\.fntdata$/i.test(path)))
       nextCt = nextCt.replace(/<Default\b[^>]*\bExtension=["']fntdata["'][^>]*\/>/g, '')
     if (nextCt !== ct) archive.entries.set(ctPath, Buffer.from(nextCt, 'utf8'))
   }
@@ -359,8 +398,7 @@ export function listEmbeddedFonts(
   for (const ef of xmlArray(lst['p:embeddedFont'])) {
     const typeface = String(asXmlNode(asXmlNode(ef)['p:font'] ?? {})['@_typeface'] ?? '')
     if (!typeface || (limits && (typeface.length > 200 || /[\u0000-\u001f\u007f]/u.test(typeface)))) continue
-    const styles: EmbeddedFontStyle[] = ['regular', 'bold', 'italic', 'boldItalic']
-    for (const style of styles) {
+    for (const style of EMBEDDED_STYLES) {
       const relId = asXmlNode(asXmlNode(ef)[`p:${style}`] ?? {})['@_r:id']
       if (relId == null) continue
       const rel = rels.get(String(relId))

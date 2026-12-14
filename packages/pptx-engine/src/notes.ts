@@ -9,6 +9,7 @@
  * All changes land in archive.entries: savePptx persists automatically, and the
  * main process's snapshot-style undo (shallow copy of entries) covers them.
  */
+import { notesBodyText, patchNotesBody } from './notes-text'
 import type { OpenedPptx } from './index'
 import { relsPathFor, resolveTarget, type PackageArchive } from './zip'
 import {
@@ -16,6 +17,7 @@ import {
   escapeXmlText,
   hasContentTypeOverride,
   maxRelationshipIdNumber,
+  sliceXmlChildren,
 } from './xml-utils'
 
 const XMLDECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
@@ -37,14 +39,14 @@ function setEntry(archive: PackageArchive, path: string, xml: string): void {
   archive.entries.set(path, Buffer.from(xml, 'utf8'))
 }
 
-/** Unescape XML text (for reading <a:t>). */
+const namedEntities: Record<string, string> = {
+  '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'",
+}
+
+/** Decode each reference once, even when the decoded character starts another reference. */
 export function unescapeXml(s: string): string {
-  return decodeNumericCharRefs(s)
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, '&')
+  return s.replace(/&(?:amp|lt|gt|quot|apos|#(?:x[0-9a-fA-F]+|[0-9]+));/g,
+    reference => namedEntities[reference] ?? decodeNumericCharRefs(reference))
 }
 
 /** Path of the slide's notesSlide part (null if there is no notes slide). */
@@ -55,12 +57,12 @@ export function notesPathForSlide(archive: PackageArchive, slidePath: string): s
   return null
 }
 
-const notesTextBody = /<p:txBody\s*>([\s\S]*?)<\/p:txBody\s*>/
+const notesTextBody = new Set(['p:txBody'])
 const xmlComment = /<!--[\s\S]*?-->/g
 
 /** Find the body placeholder sp block in the notesSlide XML. */
 function findBodySp(xml: string): { xml: string; start: number; end: number } | null {
-  for (const m of xml.matchAll(/<p:sp\s*>[\s\S]*?<\/p:sp\s*>/g)) {
+  for (const m of xml.matchAll(/<p:sp(?=[\s>])(?:[^<>"']|"[^"]*"|'[^']*')*>(?:[\s\S]*?)<\/p:sp\s*>/g)) {
     // quote-agnostic: a deck written with type='body' is still a body placeholder
     if (/<p:ph\b[^>]*\btype=["']body["']/.test(m[0])) {
       return { xml: m[0], start: m.index!, end: m.index! + m[0].length }
@@ -77,16 +79,8 @@ export function getSlideNotes(archive: PackageArchive, slidePath: string): strin
   if (!xml) return ''
   const body = findBodySp(xml.replace(xmlComment, ''))
   if (!body) return ''
-  const tx = notesTextBody.exec(body.xml)?.[1]
-  if (!tx) return ''
-  const paras = [...tx.matchAll(/<a:p>([\s\S]*?)<\/a:p>/g)].map((p) =>
-    [...p[1]!.matchAll(/<a:t(?:\s[^>]*[^/>])?>([\s\S]*?)<\/a:t>/g)]
-      .map((t) => unescapeXml(t[1]!))
-      .join(''),
-  )
-  // Drop trailing empty paragraphs (PowerPoint templates often carry an empty placeholder paragraph)
-  while (paras.length && paras[paras.length - 1] === '') paras.pop()
-  return paras.join('\n')
+  const tx = sliceXmlChildren(body.xml, notesTextBody)[0]?.xml
+  return tx ? notesBodyText(tx, unescapeXml) : ''
 }
 
 /** text (\n-separated) → notes txBody. */
@@ -140,18 +134,19 @@ export function setSlideNotes(opened: OpenedPptx, slideIndex: number, text: stri
   if (!/^\s*(?:<\?xml\s[^?]*\?>\s*)?<p:notes(?=[\s>])/.test(markup) ||
     /<!\[CDATA\[|<!DOCTYPE|<!ENTITY|<\?(?!xml\s)/i.test(markup)) return false
 
-  const txBody = buildNotesTxBody(text)
   const body = findBodySp(markup)
   let next: string
   if (body) {
-    const existing = notesTextBody.exec(body.xml)
-    if (!existing) return false
-    const start = body.start + existing.index
-    next = xml.slice(0, start) + txBody + xml.slice(start + existing[0].length)
+    const [existing] = sliceXmlChildren(body.xml, notesTextBody)
+    if (!existing || existing.xml.endsWith('/>')) return false
+    const start = body.start + existing.start
+    const end = start + existing.xml.length
+    const updated = patchNotesBody(xml.slice(start, end), text, unescapeXml)
+    next = xml.slice(0, start) + updated + xml.slice(end)
   } else {
     const end = /<\/p:spTree\s*>/.exec(markup)
     if (!end) return false
-    next = xml.slice(0, end.index) + `${NOTES_BODY_SP_OPEN}${txBody}</p:sp>` + xml.slice(end.index)
+    next = xml.slice(0, end.index) + `${NOTES_BODY_SP_OPEN}${buildNotesTxBody(text)}</p:sp>` + xml.slice(end.index)
   }
   setEntry(archive, notesPath, next)
   return true

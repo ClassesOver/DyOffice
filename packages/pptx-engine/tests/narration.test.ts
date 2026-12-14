@@ -16,6 +16,8 @@ import {
   openPptx,
   savePptx,
   setShowNarration,
+  areSlideTimingsEnabled,
+  getSlideShowSettings,
   setSlideAnimations,
   NARRATION_NAME,
 } from '../src/index'
@@ -53,6 +55,37 @@ const mediaParts = (zip: JSZip) =>
   Object.keys(zip.files).filter((p) => /^ppt\/media\/media\d+\./.test(p))
 
 describe('recorded narration', () => {
+  it('reads the presentation timing flag without creating or changing parts', async () => {
+    const opened = await openPptx(await createBlankPptx())
+    const { entries } = opened.archive
+    const before = new Map(entries)
+    expect(areSlideTimingsEnabled(opened)).toBe(true)
+    expect(entries).toEqual(before)
+    setShowNarration(opened)
+    const path = 'ppt/presProps.xml'
+    const original = opened.archive.readText(path)!
+    for (const [value, enabled] of [['false', false], ['0', false], ['true', true], ['1', true]] as const) {
+      entries.set(path, Buffer.from(original.replace('useTimings="1"', `useTimings="${value}"`)))
+      expect(areSlideTimingsEnabled(opened)).toBe(enabled)
+    }
+    entries.set(path, Buffer.from(original.replace('useTimings="1"', 'useTimings="0"')))
+    expect(areSlideTimingsEnabled(opened)).toBe(false)
+    setShowNarration(opened)
+    expect(areSlideTimingsEnabled(opened)).toBe(true)
+  })
+
+  it('reads animation settings from the slide show independently of HTML export settings', async () => {
+    const opened = await openPptx(await createBlankPptx())
+    setShowNarration(opened)
+    const path = 'ppt/presProps.xml'
+    const original = opened.archive.readText(path)!
+    const withWebSettings = original.replace('<p:showPr ', '<p:webPr showAnimation="0"/><p:showPr ')
+    opened.archive.entries.set(path, Buffer.from(withWebSettings))
+    expect(getSlideShowSettings(opened)).toEqual({ showNarration: true })
+    opened.archive.entries.set(path, Buffer.from(withWebSettings.replace('<p:showPr ', '<p:showPr showAnimation="false" ')))
+    expect(getSlideShowSettings(opened)).toEqual({ showAnimation: false, showNarration: true })
+  })
+
   it('stores a hidden audio picture that plays from the slide start, as PowerPoint does', async () => {
     const opened = await openPptx(await createBlankPptx())
     const added = addNarration(opened, 0, narration(1500))

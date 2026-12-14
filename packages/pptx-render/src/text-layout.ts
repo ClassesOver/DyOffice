@@ -595,12 +595,13 @@ function bulletRunStyle(
   scale: number,
   fontScale: number,
 ): RunStyle {
+  const style = b?.type === 'char' && b.font ? { ...base, fontFamily: b.font } : base
   if (b?.sizePt != null) {
     const pt = fontScale !== 1 ? Math.max(1, Math.round(b.sizePt * fontScale)) : b.sizePt
-    return { ...base, fontSizePx: ptToPx(pt, scale) }
+    return { ...style, fontSizePx: ptToPx(pt, scale) }
   }
-  if (b?.sizePct != null) return { ...base, fontSizePx: base.fontSizePx * (b.sizePct / 100) }
-  return base
+  if (b?.sizePct != null) return { ...style, fontSizePx: style.fontSizePx * (b.sizePct / 100) }
+  return style
 }
 
 const isBulletKind = (t: string | undefined): boolean =>
@@ -1723,17 +1724,14 @@ function layoutTextVertical(
     const num = autoNum.next(p, hasText)
     if (hasBullet && p.runs[0]) {
       const base = runStyle(p.runs[0], scale, fontScale)
-      let st = bulletRunStyle(base, p.bullet, scale, fontScale)
+      const st = bulletRunStyle(base, p.bullet, scale, fontScale)
       // Picture bullets have no vertical-text form: a dot stands in
       let glyph =
         bulletType === 'number'
           ? formatAutoNum(num ?? 1, p.bullet?.numType)
           : (p.bullet?.char ?? '•')
       const sym = bulletType === 'char' ? symbolBulletText(p.bullet?.font, glyph) : undefined
-      if (sym) {
-        glyph = sym
-        st = { ...st, fontFamily: p.bullet!.font! }
-      }
+      if (sym) glyph = sym
       pushCell(
         {
           text: '',
@@ -1902,7 +1900,6 @@ function layoutAll(
     let bulletImgH = 0
     if (hasBullet) {
       bulletSt = bulletRunStyle(runStyle(p.runs[0]!, scale, fontScale), p.bullet, scale, fontScale)
-      if (symText) bulletSt = { ...bulletSt, fontFamily: p.bullet!.font! }
       // Picture bullets stand on the baseline about cap-height tall (PowerPoint sizes them to
       // the text, real decks fit them inside a hanging indent smaller than the em), keeping their aspect
       if (bulletImage) {

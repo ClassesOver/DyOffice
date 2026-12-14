@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto'
 import {mkdir,writeFile} from 'node:fs/promises'
 import {PDFDocument,PDFName,degrees} from 'pdf-lib'
 import {fileFixture,importFile} from '../helpers/files.mjs'
+import {createWorkspaceService} from '../../server/src/modules/workspace/service.ts'
 import {createLeaseService} from '../../server/src/modules/leases/service.ts'
 import {createRevisionService} from '../../server/src/modules/revisions/service.ts'
 import {createPdfService} from '../../server/src/modules/pdf/service.ts'
@@ -24,6 +25,10 @@ test('redaction review binds candidates to source revision and publishes only a 
  const editorId=randomUUID(),lease=await leases.acquireLease(f.alice.token,source.fileId,{editorId}),input={baseRevision:source.revision,editorId,leaseEpoch:lease.leaseEpoch,patterns:['email'],ids:selected.map(c=>c.id),name:'private-redacted.pdf'}
  await assert.rejects(pdf.stageRedactedCopy(f.alice.token,source.fileId,{...input,ids:['0'.repeat(64)]}),e=>e.statusCode===400)
  await assert.rejects(pdf.stageRedactedCopy(f.alice.token,source.fileId,{...input,leaseEpoch:lease.leaseEpoch+1}),e=>e.statusCode===409)
+ const workspace=createWorkspaceService(f.transactions)
+ const privateFolder=await workspace.createFolder(f.bob.token,{name:'Bob only',parentId:null})
+ await assert.rejects(pdf.stageRedactedCopy(f.alice.token,source.fileId,{...input,folderId:privateFolder.id}),e=>e.statusCode===404)
+ assert.equal((await f.files.listFiles(f.alice.token)).files.length,1)
  const staged=await pdf.stageRedactedCopy(f.alice.token,source.fileId,input)
  assert.notEqual(staged.fileId,source.fileId)
  await assert.rejects(f.files.openFile(f.alice.token,staged.fileId),e=>e.statusCode===404)

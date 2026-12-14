@@ -5,6 +5,64 @@ import { readFile } from 'node:fs/promises'
 import { JSDOM } from 'jsdom'
 import { createDocsBridge } from '../../src/editors/docs-bridge.ts'
 
+test('Web Word keeps desktop snapshot line heights after font prefetch', async t => {
+  const { prefetchFaces, resolveDeclaredFace, setFontMetricsProvider } = await import('../../../docs/src/renderer/font-resolve.ts')
+  const host = { getState: () => ({ name: 'report.docx' }) }
+  const previousWindow = globalThis.window
+  globalThis.window = { desktop: createDocsBridge(host, 'file', { language: 'en' }, () => {}).api }
+  t.after(() => {
+    setFontMetricsProvider(undefined)
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+  })
+  const names = ['Times New Roman', 'Georgia']
+  const factors = () => names.map(name => resolveDeclaredFace(name)?.lineFactor)
+  assert.deepEqual(factors(), [1.1499, 1.1362])
+  await prefetchFaces(names)
+  assert.deepEqual(factors(), [1.1499, 1.1362])
+})
+
+test('Web Word resolves localized CJK names only when the browser can draw the alias', async t => {
+  const { resolveFontAliases } = await import('../../../docs/src/renderer/system-fonts.ts')
+  const { cssFontFamily } = await import('../../../docs/src/renderer/text-layout/font-rules/index.ts')
+  const { forgetFontAvailability } = await import('../../../docs/src/renderer/text-layout/font-rules/availability.ts')
+  const host = { getState: () => ({ name: 'report.docx' }) }
+  const { api } = createDocsBridge(host, 'file', { language: 'en' }, () => {})
+  const previousWindow = globalThis.window
+  const previousDocument = globalThis.document
+  const available = new Set()
+  const ctx = { font: '', measureText() { return { width: available.has(this.font.split('"')[1]) ? 200 : 100 } } }
+  globalThis.window = { desktop: api }
+  globalThis.document = { createElement: () => ({ getContext: () => ctx }) }
+  const names = ['仿宋_GB2312', 'FangSong_GB2312']
+  const firstFace = () => cssFontFamily(names[0]).split(',')[0].replace(/['"]/g, '').trim()
+  t.after(() => {
+    forgetFontAvailability(names)
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+    if (previousDocument === undefined) delete globalThis.document
+    else globalThis.document = previousDocument
+  })
+  // A drawable declared face can have its own script-specific CSS chain.
+  available.add(names[0])
+  const originalChain = cssFontFamily(names[0])
+  available.clear()
+  forgetFontAvailability(names)
+  await resolveFontAliases([names[0]])
+  assert.equal(firstFace(), names[0])
+  available.add(names[1])
+  forgetFontAvailability(names)
+  assert.equal(firstFace(), names[1])
+  available.add(names[0])
+  forgetFontAvailability(names)
+  assert.equal(cssFontFamily(names[0]), originalChain)
+  assert.deepEqual(await api.fontAliases(['malgun gothic', 'MS ゴシック', '微軟正黑體', 'Unknown', '等线 Bold']), {
+    'malgun gothic': ['맑은 고딕'],
+    'MS ゴシック': ['MS Gothic'],
+    '微軟正黑體': ['Microsoft JhengHei', '微软正黑体'],
+  })
+})
+
 test('a native save reporting newer metadata retains an unsaved UI state', async () => {
   const host = { getState: () => ({ name: 'a.docx', status: 'idle' }), save: async () => ({}) }
   const bridge = createDocsBridge(host, 'file', { language: 'en' }, () => {})
@@ -39,7 +97,7 @@ test('Web docs bridge advertises DOCX and PDF, rejecting Markdown and HTML', asy
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => font.buffer.slice(font.byteOffset,font.byteOffset+font.byteLength) })
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
-    value: { parent: { dyofficeCreateAiDoc: async request => created.push(request) } },
+    value: { parent: { dyofficeCreateAiDoc: async request => {created.push(request);return {name:`Report-2.${request.type}`}} } },
   })
   const bridge = createDocsBridge(
     { getState: () => ({ name: 'blank.docx', status: 'idle' }) },
@@ -49,8 +107,8 @@ test('Web docs bridge advertises DOCX and PDF, rejecting Markdown and HTML', asy
   )
   try {
     assert.deepEqual(bridge.supportedCreateDocumentTypes, ['docx', 'pdf'])
-    assert.deepEqual(await bridge.api.createDocument({ type: 'docx', title: 'Report', content: '<p>Body</p>' }), { ok: true, destination: 'workspace' })
-    assert.deepEqual(await bridge.api.createDocument({ type: 'pdf', title: 'Report', content: '<p>Body</p>' }), { ok: true, destination: 'workspace' })
+    assert.deepEqual(await bridge.api.createDocument({ type: 'docx', title: 'Report', content: '<p>Body</p>' }), { ok: true, destination: 'workspace', name: 'Report-2.docx' })
+    assert.deepEqual(await bridge.api.createDocument({ type: 'pdf', title: 'Report', content: '<p>Body</p>' }), { ok: true, destination: 'workspace', name: 'Report-2.pdf' })
     for (const type of ['md', 'html']) {
       assert.deepEqual(await bridge.api.createDocument({ type, title: 'Report', content: 'Body' }), { ok: false, error: 'This feature is currently unavailable.' })
     }

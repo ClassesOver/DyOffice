@@ -62,6 +62,7 @@ describe('remote image paste', () => {
       'data:image/png;base64,aGVsbG8=',
       'Image (pasted)',
       expect.any(Function),
+      expect.any(Function),
     )
     expect(editor.getText()).toBe('')
     expect(failed).not.toHaveBeenCalled()

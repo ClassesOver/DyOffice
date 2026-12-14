@@ -1,5 +1,5 @@
 import {bindDocumentHandoff} from '@genoffice/agent-core'
-import { AssistantSendButton, useAssistantFocusRoot, useAiPanelResize } from '@genoffice/ui'
+import { AssistantSendButton, useAssistantFocusRoot, useAssistantPendingWork, useAiPanelResize } from '@genoffice/ui'
 import {
   AssistantConversation,
   useAssistantFileHistory, useAssistantThreadChange,
@@ -191,6 +191,7 @@ interface AiPanelProps {
   selectedIds: string[]
   /** no slide carries real content yet — the empty-state copy offers generation instead of polish */
   deckEmpty?: boolean
+  readPresentationStyle?: DeckAccess['readSidecar']
   onGeneratedDraftReady?:()=>Promise<void>
   /** Decoded image cache from App (SlideThumb needs it) — powers AI-vision slide screenshots */
   images: Map<string, HTMLImageElement>
@@ -307,6 +308,7 @@ export function AiPanel({
   current,
   selectedIds,
   deckEmpty,
+  readPresentationStyle,
   onGeneratedDraftReady,
   images,
   applySlide,
@@ -343,6 +345,7 @@ export function AiPanel({
   const msgQueue = useChatRunQueue<{
     attachments: AttachmentMeta[]
     scope: AiScopeQuoteData | undefined
+    skills: string[]
   }>({
     busy,
     submit: (text, meta) => {
@@ -350,8 +353,7 @@ export function AiPanel({
       if (qcRunningRef.current || runStartingRef.current) return false
       const loop = loopRef.current
       if (!loop || loop.busy) return false
-      runWith(text, text, { attachments: meta.attachments, scope: meta.scope })
-      return true
+      return !!runWith(text, text, { attachments: meta.attachments, scope: meta.scope, queuedSkills: meta.skills })
     },
   })
   const [chat, setChat] = useState<ChatEntry[]>([])
@@ -506,6 +508,7 @@ export function AiPanel({
 
   const instructionRef = useRef('')
   const lastInstructionRef = useRef('')
+  const lastSkillsRef = useRef<string[]>([])
   /** Paired with lastInstructionRef: keeps the bubble showing only the user's request on retries */
   const lastDisplayTextRef = useRef<string | undefined>(undefined)
   /** Mirror of the last turn's (the final reply's turn) tool activity — used when persisting the assistant message,
@@ -659,6 +662,7 @@ export function AiPanel({
 
   /** Synchronous re-entry guard between runWith trigger and loop.run (see the comment inside runWith) */
   const runStartingRef = useRef(false)
+  const preparationRef = useRef<AbortController | undefined>(undefined)
   const conversationEpoch = useRef(0)
   /**
    * Resolves the in-flight queue page run: AgentLoop reports completion through
@@ -695,6 +699,15 @@ export function AiPanel({
     : 'Could not continue the original conversation. See the task card for its result.'
   const composerTextRef = useRef(input)
   composerTextRef.current = input
+  const restoreComposerDraft = () => {
+    const draft = recoverableDraftRef.current
+    recoverableDraftRef.current = undefined
+    if (draft && !composerTextRef.current && !attachmentsRef.current.length && !attachedSkillsRef.current.length) {
+      setInput(draft.text)
+      setAttachments(draft.attachments)
+      setAttachedSkills(draft.skills)
+    }
+  }
   const continueOfficeRunRef = useRef<(instruction: string, token?: string) => void>(() => {})
 
   const patchLastAssistant = (
@@ -749,6 +762,22 @@ export function AiPanel({
       console.warn('[slides-history] batch closure not confirmed; retry before the next run:', error)
     }).finally(() => { closingBatch.current = undefined })
     return closingBatch.current
+  }
+
+  const prepareRun = async (epoch: number, signal: AbortSignal) => {
+    signal.throwIfAborted()
+    await onBeforeRunRef.current?.()
+    signal.throwIfAborted()
+    await finishHistoryBatch()
+    signal.throwIfAborted()
+    await beginHistoryBatch(epoch)
+  }
+
+  const showPreparationFailure = (error: unknown, cancelled: boolean) => {
+    const message = cancelled
+      ? t('aiStoppedNote')
+      : t('aiErrRequestFailed', { msg: error instanceof Error ? error.message : String(error) })
+    patchLastAssistant(cancelled ? { streaming: false, text: message } : { streaming: false, error: message })
   }
 
   const rollback = async (snapshotId: number) => {
@@ -1283,6 +1312,7 @@ export function AiPanel({
           /* fail-open */
         }
       },
+      readSidecar: readPresentationStyle,
       saveStyleTemplate: async (name, data) => {
         try {
           return await window.slidesApi.saveStyleTemplate(name, data)
@@ -1481,13 +1511,7 @@ export function AiPanel({
           const epoch = conversationEpoch.current
           if (resumedHarnessRun.current) setRecoveryError(recoveryFailed)
           resumedHarnessRun.current = false
-          const draft = recoverableDraftRef.current
-          recoverableDraftRef.current = undefined
-          if (draft && !composerTextRef.current && !attachmentsRef.current.length && !attachedSkillsRef.current.length) {
-            setInput(draft.text)
-            setAttachments(draft.attachments)
-            setAttachedSkills(draft.skills)
-          }
+          restoreComposerDraft()
           const runToken = assistantRunTokenRef.current
           assistantRunTokenRef.current = undefined
           logRunFailure('error', error)
@@ -1691,7 +1715,8 @@ export function AiPanel({
             label: `${t('aiScopeSlide', { n: current + 1 })} · ${t('aiScopeSelection', { count: selectedRef.current.length })}`,
           }
         : undefined
-    msgQueue.enqueue(text, { attachments, scope })
+    msgQueue.enqueue(text, { attachments, scope, skills: attachedSkillsRef.current })
+    setAttachedSkills([])
     setInput('')
   }
 
@@ -1756,7 +1781,9 @@ export function AiPanel({
       scope?: AiScopeQuoteData
       /** resend of the last message: quote what it quoted */
       retry?: boolean
-      /** only the composer's own send takes the attached skills along */
+      /** Present even for an empty skill list when the queue owns this message. */
+      queuedSkills?: string[]
+      /** A direct composer send consumes its live skill selection. */
       attachSkills?: boolean
       continuationToken?: string
       handoff?: import('@genoffice/agent-core').DocumentHandoffOptions
@@ -1775,7 +1802,10 @@ export function AiPanel({
     assistantRunTokenRef.current = runToken
     runStartingRef.current = true
     setRecoveryError('')
-    if(!opts?.handoff)setInput('')
+    const preparation = new AbortController()
+    preparationRef.current = preparation
+    const preserveComposer = opts?.handoff || opts?.queuedSkills || opts?.retry
+    if (!preserveComposer) setInput('')
     // The message consumes the composer attachments: they ride along (echoed on the
     // bubble, images multimodal, files via the files skill) and the composer clears.
     const sentAtts = opts?.attachments ?? attachmentsRef.current
@@ -1786,9 +1816,13 @@ export function AiPanel({
     }
     lastAttachmentsRef.current = sentAtts
     // skills ride with this one message only: the chips clear like attachments do
-    const sentSkills = opts?.attachSkills ? attachedSkillsRef.current : []
-    if (sentSkills.length > 0) setAttachedSkills([])
-    inputEditedSinceRunRef.current = false
+    const sentSkills = opts?.retry ? lastSkillsRef.current : opts?.queuedSkills ?? (opts?.attachSkills ? attachedSkillsRef.current : [])
+    recoverableDraftRef.current = sharedTransport && opts?.composerDraft !== undefined
+      ? { text: opts.composerDraft, attachments: sentAtts, skills: sentSkills }
+      : undefined
+    lastSkillsRef.current = sentSkills
+    if (opts?.attachSkills && sentSkills.length > 0) setAttachedSkills([])
+    if (!preserveComposer) inputEditedSinceRunRef.current = false
     instructionRef.current = instruction
     lastInstructionRef.current = instruction
     lastDisplayTextRef.current = displayText
@@ -1836,12 +1870,9 @@ export function AiPanel({
         let modelInstruction = await withSkillBodies(instruction, sentSkills)
         const shot = requestedShot ? await captureSlideShot(screenshotPage) : null
         if (epoch !== conversationEpoch.current) return
-        await onBeforeRunRef.current?.()
-        if (epoch !== conversationEpoch.current) return
-        await finishHistoryBatch()
-        if (epoch !== conversationEpoch.current) return
-        await beginHistoryBatch(epoch)
-        if (epoch !== conversationEpoch.current) return
+        await prepareRun(epoch, preparation.signal)
+        preparation.signal.throwIfAborted()
+        preparationRef.current = undefined
         if (requestedShot && canSendSlideImage()) {
           if (shot) {
             images.push(shot)
@@ -1853,19 +1884,22 @@ export function AiPanel({
           }
         }
         runStartingRef.current = false
-        const draft = opts?.composerDraft
-        recoverableDraftRef.current = sharedTransport && draft !== undefined
-          ? { text: draft, attachments: sentAtts, skills: sentSkills }
-          : undefined
         if(opts?.handoff)return loop.runDocumentHandoff(modelInstruction,opts.handoff)
-        loop.run(modelInstruction, images,undefined,opts?.continuationToken?undefined:{text:shown,attachments:sentAtts})
+        loop.run(modelInstruction, images,undefined,opts?.continuationToken?undefined:{text:shown,attachments:sentAtts,...(scope&&{scope})})
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (epoch !== conversationEpoch.current) return
         runStartingRef.current = false
+        preparationRef.current = undefined
+        restoreComposerDraft()
+        const cancelled = preparation.signal.aborted
+        showPreparationFailure(error, cancelled)
         const token = assistantRunTokenRef.current
         assistantRunTokenRef.current = undefined
-        if (token) assistantControl?.endRun?.(token, {text:'The presentation task failed.',cancelled:false,failed:true})
+        if (token) assistantControl?.endRun?.(token, {
+          text: cancelled ? t('aiStoppedNote') : 'The presentation task failed.',
+          cancelled, failed: !cancelled,
+        })
         void finishHistoryBatch().finally(() => { if (epoch === conversationEpoch.current) setBusy(false) })
       })
   }
@@ -1876,7 +1910,11 @@ export function AiPanel({
     if (!assistantControl) return
     return assistantControl.register({
       isBusy: () => !!loopRef.current?.busy || runStartingRef.current,
-      cancelRun: token => { if (assistantRunTokenRef.current === token) loopRef.current?.cancel() },
+      cancelRun: token => {
+        if (assistantRunTokenRef.current !== token) return
+        preparationRef.current?.abort()
+        loopRef.current?.cancel()
+      },
       requestYield: taskIds => loopRef.current?.requestYield(taskIds),
       continue: (instruction, token) => { continueOfficeRunRef.current(instruction, token); return true },
       async execute(instruction, signal) {
@@ -1924,6 +1962,7 @@ export function AiPanel({
       runStartingRef.current = true
       instructionRef.current = instruction
       lastInstructionRef.current = instruction
+      lastSkillsRef.current = []
       lastDisplayTextRef.current = undefined
       lastTurnToolsRef.current = []
       runToolsRef.current = []
@@ -1940,19 +1979,20 @@ export function AiPanel({
       runStartedAtRef.current = Date.now()
       setBusy(true)
       queueRunResolverRef.current = resolve
-      void Promise.resolve(onBeforeRunRef.current?.())
-        .then(async () => {
-          if (epoch !== conversationEpoch.current) return
-          await finishHistoryBatch()
-          if (epoch !== conversationEpoch.current) return
-          await beginHistoryBatch(epoch)
-          if (epoch !== conversationEpoch.current) return
+      const preparation = new AbortController()
+      preparationRef.current = preparation
+      void prepareRun(epoch, preparation.signal)
+        .then(() => {
+          preparation.signal.throwIfAborted()
+          preparationRef.current = undefined
           runStartingRef.current = false
           loop.run(instruction)
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           if (epoch !== conversationEpoch.current) return
           runStartingRef.current = false
+          preparationRef.current = undefined
+          showPreparationFailure(error, preparation.signal.aborted)
           queueRunResolverRef.current = null
           void finishHistoryBatch().finally(() => { if (epoch === conversationEpoch.current) setBusy(false) })
           resolve(false)
@@ -2173,6 +2213,7 @@ export function AiPanel({
   }
 
   const cancel = () => {
+    preparationRef.current?.abort()
     msgQueue.hold()
     dismissClarify()
     qcAbortRef.current?.abort()
@@ -2180,8 +2221,11 @@ export function AiPanel({
     loopRef.current?.cancel()
   }
 
-  // Abort a QC pass still running when the panel unmounts (new file / panel remount by key)
-  useEffect(() => () => qcAbortRef.current?.abort(), [])
+  // A panel remounted for another file must not dispatch its old request.
+  useEffect(() => () => {
+    preparationRef.current?.abort()
+    qcAbortRef.current?.abort()
+  }, [])
 
   const retry = () =>
     runWith(lastInstructionRef.current, lastDisplayTextRef.current, {
@@ -2191,6 +2235,8 @@ export function AiPanel({
 
   const newChat = (local: boolean) => {
     conversationEpoch.current++
+    preparationRef.current?.abort()
+    preparationRef.current = undefined
     recoveryObserver.current?.abort()
     recoveryObserver.current = undefined
     resumedHarnessRun.current = false
@@ -2209,6 +2255,8 @@ export function AiPanel({
     qcAbortRef.current?.abort()
     loopRef.current?.reset()
     setBusy(false)
+    lastInstructionRef.current = ''
+    lastSkillsRef.current = []
     setChat([])
     // Same as docs (#195): the restored transcript is painted above the live
     // turn, so it must clear too — otherwise the old conversation survives.
@@ -2265,7 +2313,7 @@ export function AiPanel({
   const onPasteFiles = async (files: File[]) => {
     const paths: string[] = []
     for (const f of files) {
-      const p = window.desktop.getPathForFile(f)
+      const p = window.desktop.getPathForFile(f, 'clipboard')
       if (p) {
         paths.push(p)
         continue
@@ -2279,6 +2327,7 @@ export function AiPanel({
   const removeAttachment = (path: string) =>
     setAttachments((prev) => prev.filter((a) => a.path !== path))
 
+  useAssistantPendingWork(busy || !!input || !!attachments.length || !!attachedSkills.length || !!msgQueue.queued.length || !!editQueue?.length || !!activeClarify)
   // collapsed: rail only — after all hooks, so the instance and its state survive
   if (!open) {
     if (hideRail) return null

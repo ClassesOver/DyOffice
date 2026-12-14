@@ -7,13 +7,13 @@ let root:Root|undefined
 let clicks=0,blobs:Blob[]=[]
 let filenames:string[]=[]
 afterEach(async()=>{if(root)await act(async()=>root!.unmount());root=undefined;document.body.replaceChildren();vi.restoreAllMocks();vi.unstubAllGlobals();clicks=0;blobs=[];filenames=[]})
-async function fixture(serialize:()=>Promise<Uint8Array|null>,authority={current:()=>true,verify:async()=>true},seal?:(bytes:Uint8Array)=>Promise<Uint8Array>){
+async function fixture(serialize:()=>Promise<Uint8Array|null>,authority={current:()=>true,verify:async()=>true},seal?:(bytes:Uint8Array)=>Promise<Uint8Array>,name='private.docx'){
  const editor={serialize,save:vi.fn(()=>{throw Error('must not save')}),isDirty:()=>true},host=document.createElement('div');document.body.append(host)
  let current:typeof editor|null=editor
  vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(function(){clicks++;filenames.push(this.download)})
  vi.stubGlobal('URL',Object.assign(URL,{createObjectURL:vi.fn((blob:Blob)=>{blobs.push(blob);return 'blob:local-copy'}),revokeObjectURL:vi.fn()}))
  root=createRoot(host)
- await act(async()=>root!.render(h(LocalDraftCopy,{name:'private.docx',locale:'en',getEditor:()=>current,authority,seal})))
+ await act(async()=>root!.render(h(LocalDraftCopy,{name,locale:'en',getEditor:()=>current,authority,seal})))
  return {button:()=>host.querySelector('button')!,host,editor,detach(){current=null},replace(){current={...editor}}}
 }
 test('draft bytes are serialized only after explicit click; not an implicit save',async()=>{
@@ -24,6 +24,17 @@ test('draft bytes are serialized only after explicit click; not an implicit save
  expect(f.editor.save).not.toHaveBeenCalled();expect(f.editor.isDirty()).toBe(true);expect(filenames).toEqual(['private-unsaved-draft.docx'])
  expect(blobs[0].size).toBe(4);expect(blobs[0].type).toContain('wordprocessingml.document')
  expect(f.host.textContent).toContain('Confirm the local copy before closing')
+})
+test('download preserves an emoji spanning the former 80-character cutoff',async()=>{
+ const stem='a'.repeat(79)+'📈季度'
+ const f=await fixture(async()=>new Uint8Array([80,75]),undefined,undefined,stem+'.DOCX')
+ await act(async()=>f.button().click())
+ expect(filenames).toEqual([stem+'-unsaved-draft.docx'])
+})
+test('a dotted Windows device name produces a portable recovery filename',async()=>{
+ const f=await fixture(async()=>new Uint8Array([80,75]),undefined,undefined,'CON.minutes.docx')
+ await act(async()=>f.button().click())
+ expect(filenames).toEqual(['_CON.minutes-unsaved-draft.docx'])
 })
 test('pending duplicate clicks serialize once and removed editor cannot download',async()=>{
  let finish!:(bytes:Uint8Array)=>void

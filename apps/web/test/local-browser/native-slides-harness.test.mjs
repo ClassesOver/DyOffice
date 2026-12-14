@@ -15,7 +15,7 @@ import {mockProviderNetwork} from '../helpers/provider-network.mjs'
 
 const slidesDirectory=process.env.DYOFFICE_TEST_SLIDES_DIST
 test('a new PPTX tab resumes the conversation once and keeps its edit in the draft until save',{skip:!slidesDirectory,timeout:90000},async t=>{
- const origin='http://localhost:43682',f=await fileFixture(t,{origin,buildApp:false})
+ const port=24682,origin='http://localhost:'+port,f=await fileFixture(t,{origin,buildApp:false})
  const original=await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url))
  const {file}=await importFile(f,f.alice.token,original,'recover-task.pptx')
  const keyring={activeKeyId:'slides-recovery',keys:{'slides-recovery':new Uint8Array(32).fill(43)}}
@@ -37,7 +37,7 @@ test('a new PPTX tab resumes the conversation once and keeps its edit in the dra
   }}]},
  })
  f.cleanup.unshift(async()=>{release();await app.close()})
- await app.listen({port:43682,host:'127.0.0.1'})
+ await app.listen({port,host:'127.0.0.1'})
  const browser=await launchTestBrowser();f.cleanup.unshift(()=>browser.close())
  const context=await browser.newContext({viewport:{width:1360,height:900}})
  let page=await context.newPage()

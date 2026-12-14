@@ -5,7 +5,7 @@ import { bytesBase64 } from '../../../../../packages/browser-host/src/analysis-i
 import { imageSize } from '../../../../../packages/cli/src/formats/image-size'
 import { insertImageFromDataUrl } from '../components/ribbon-tabs'
 import { t } from '../i18n/locale'
-import { pendingDocumentOperation } from './pending-document-operation'
+import { pendingDocumentInsertion } from './pending-document-operation'
 
 /** same formats as Insert > Picture and the clipboard lane */
 const IMAGE_MIME: Record<string, string> = {
@@ -49,15 +49,17 @@ export function nearestTextSelection(doc: PmNode, pos: number): TextSelection | 
 export async function insertImageFilesAt(
   editor: Editor,
   files: File[],
-  pos: number,
+  pos?: number,
 ): Promise<number> {
   if (editor.isDestroyed) return 0
-  const { current, dispose } = pendingDocumentOperation(editor)
-  let inserted = 0
-  try {
+  if (pos !== undefined) {
     const sel = nearestTextSelection(editor.state.doc, pos)
     if (!sel) return 0
     editor.view.dispatch(editor.state.tr.setSelection(sel))
+  }
+  const { current, atSelection, dispose } = pendingDocumentInsertion(editor)
+  let inserted = 0
+  try {
     for (const file of files) {
       if (!current()) break
       const mime = droppedImageMime(file)
@@ -66,7 +68,7 @@ export async function insertImageFilesAt(
       if (!current()) break
       if (!dataUrl) continue
       if (await insertImageFromDataUrl(
-        editor, dataUrl, t('ribbonPictureLabel', { name: file.name }), current,
+        editor, dataUrl, t('ribbonPictureLabel', { name: file.name }), current, atSelection,
       )) inserted++
     }
     return inserted
@@ -95,7 +97,7 @@ function readImageDataUrl(file: File, mime: string): Promise<string | null> {
       const payload = typeof reader.result === 'string' ? reader.result.split(',')[1] : undefined
       resolve(payload ? `data:${mime};base64,${payload}` : null)
     }
-    reader.onerror = () => resolve(null)
+    reader.onerror = reader.onabort = () => resolve(null)
     reader.readAsDataURL(file)
   })
 }

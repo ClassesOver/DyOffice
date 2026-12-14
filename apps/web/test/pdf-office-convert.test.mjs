@@ -1,12 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
-import {PDFDocument} from 'pdf-lib'
+import {beginMarkedContent,endMarkedContent,PDFDocument,setTextRenderingMode} from 'pdf-lib'
 import JSZip from 'jszip'
 import {PNG} from 'pngjs'
 import {encryptDocument} from '../../pdf/src/main/pdf-crypt.ts'
 import {createIsolatedPdfOfficeConversionJob,createPdfOfficeConversionJob} from '../server/src/pdf/convert-office-job.mjs'
-import {buildImagePdf,buildListPdf,buildTablePdf} from '../../../packages/pdf2docx/tests/helpers/fixtures.ts'
+import {findFontCovering} from '@genoffice/font-metrics'
+import {loadPdfium} from '../../../packages/pdf2docx/tests/helpers/wasm.ts'
+import {buildImagePdf,buildListPdf,buildMultilingualPdf,buildTablePdf} from '../../../packages/pdf2docx/tests/helpers/fixtures.ts'
 
 test('PDF to Markdown reconstructs the source table',async()=>{
  const job=createIsolatedPdfOfficeConversionJob()
@@ -91,4 +94,105 @@ test('PDF to Excel reports when an image-only scan needs OCR',async()=>{
  const job=createIsolatedPdfOfficeConversionJob()
  await assert.rejects(job.execute(Buffer.from(await pdf.save()),
   JSON.stringify({version:1,action:'convertOffice',operation:{format:'xlsx'}})),{code:'PDF_CONVERSION_NEEDS_OCR'})
+})
+
+test('Excel conversion recovers only explicitly marked short OCR layers on scans',async()=>{
+ const pdf=await PDFDocument.create()
+ const png=new PNG({width:120,height:80})
+ png.data.fill(255)
+ const paper=await pdf.embedPng(PNG.sync.write(png))
+ for(const kind of ['marked','unmarked','mixed']){
+  const page=pdf.addPage([120,80])
+  page.drawImage(paper,{x:0,y:0,width:120,height:80})
+  page.pushOperators(setTextRenderingMode(3))
+  if(kind!=='unmarked')page.pushOperators(beginMarkedContent('GenOfficeOCR'))
+  page.drawText('Title',{x:12,y:52,size:14})
+  if(kind!=='unmarked')page.pushOperators(endMarkedContent())
+  if(kind==='mixed')page.drawText('Hidden',{x:12,y:24,size:14})
+ }
+ const job=createIsolatedPdfOfficeConversionJob()
+ const {bytes}=await job.execute(Buffer.from(await pdf.save()),JSON.stringify({version:1,action:'convertOffice',operation:{format:'xlsx'}}))
+ const workbook=await JSZip.loadAsync(bytes)
+ const sheet=index=>workbook.file('xl/worksheets/sheet'+index+'.xml').async('string')
+ assert.match(await sheet(1),/Title/)
+ assert.doesNotMatch(await sheet(2),/Title/)
+ assert.doesNotMatch(await sheet(3),/Title|Hidden/)
+})
+
+const rtlFont=findFontCovering('رقم 25 هنا')
+test('PDF Office copies keep an Arabic sentence and its left-to-right number together',{skip:!rtlFont},async()=>{
+ const text='رقم 25 هنا'
+ // The PDF writer places glyphs from left to right. The digit run retains its visual order.
+ const input=Buffer.from(await buildMultilingualPdf(await loadPdfium(),rtlFont,[{text:'انه 25 مقر',x:300,y:700}]))
+ const job=createIsolatedPdfOfficeConversionJob()
+ for(const [format,part,tag] of [
+  ['docx','word/document.xml','w:p'],['xlsx','xl/worksheets/sheet1.xml','c'],['pptx','ppt/slides/slide1.xml','a:p'],
+ ]){
+  const {bytes}=await job.execute(input,JSON.stringify({version:1,action:'convertOffice',operation:{format}}))
+  const zip=await JSZip.loadAsync(bytes)
+  const xml=await zip.file(part).async('string')
+  const blocks=xml.match(new RegExp('<'+tag+'(?=[ >])[^>]*>[\\s\\S]*?</'+tag+'>','g'))??[]
+  assert.ok(blocks.some(block=>block.replace(/<[^>]+>/g,'')===text),format)
+ }
+})
+
+const numericFont=findFontCovering('١٬٢٣٤٫٥٠۴۵٫۳٪٠٠٧')
+test('Excel conversion writes Arabic and Persian numbers as numeric cells',{skip:!numericFont},async()=>{
+ const lines=['١٬٢٣٤٫٥٠','۴۵٫۳٪','٠٠٧'].map((text,i)=>({text,x:120,y:700-i*50}))
+ const input=Buffer.from(await buildMultilingualPdf(await loadPdfium(),numericFont,lines))
+ const job=createIsolatedPdfOfficeConversionJob()
+ const {bytes}=await job.execute(input,JSON.stringify({version:1,action:'convertOffice',operation:{format:'xlsx'}}))
+ const workbook=await JSZip.loadAsync(bytes)
+ const sheet=await workbook.file('xl/worksheets/sheet1.xml').async('string')
+ assert.match(sheet,/<v>1234\.5<\/v>/)
+ assert.match(sheet,/<v>0\.453<\/v>/)
+ assert.match(sheet,/>٠٠٧</)
+})
+
+test('Excel conversion retains the displayed decimal places of a PDF price',async()=>{
+ const pdf=await PDFDocument.create()
+ pdf.addPage().drawText('$0.0050',{x:100,y:700})
+ const job=createIsolatedPdfOfficeConversionJob()
+ const {bytes}=await job.execute(Buffer.from(await pdf.save()),JSON.stringify({version:1,action:'convertOffice',operation:{format:'xlsx'}}))
+ const workbook=await JSZip.loadAsync(bytes)
+ const sheet=await workbook.file('xl/worksheets/sheet1.xml').async('string')
+ const styles=await workbook.file('xl/styles.xml').async('string')
+ const cell=/<c\b[^>]*\bs="(\d+)"[^>]*><v>0\.005<\/v><\/c>/.exec(sheet)
+ assert.ok(cell,'expected a numeric price with a cell style')
+ const formats=/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)[1].match(/<xf\b[^>]*>/g)
+ const id=/numFmtId="(\d+)"/.exec(formats[Number(cell[1])])[1]
+ assert.ok(styles.includes('<numFmt numFmtId="'+id+'" formatCode="&quot;$&quot;#,##0.0000"/>'))
+})
+
+test('Word, Markdown and HTML recover text from a paper scan',{skip:process.env.DYOFFICE_TEST_PDF_OCR!=='1'},async()=>{
+ const pdf=await PDFDocument.create()
+ for(const name of ['smoke-en.png','smoke-zh.png']){
+  const scan=await pdf.embedPng(await readFile(new URL('../../../packages/pdf2docx/ocr-helper/fixtures/'+name,import.meta.url)))
+  const page=pdf.addPage([scan.width/2,scan.height/2])
+  page.drawImage(scan,{x:0,y:0,width:page.getWidth(),height:page.getHeight()})
+ }
+ const job=createIsolatedPdfOfficeConversionJob()
+ const input=Buffer.from(await pdf.save())
+ for(const format of ['docx','md','html']){
+  const {bytes}=await job.execute(input,JSON.stringify({version:1,action:'convertOffice',operation:{format}}))
+  const output=format==='docx' ? await (await JSZip.loadAsync(bytes)).file('word/document.xml').async('string') : bytes.toString('utf8')
+  const text=output.replace(/<[^>]+>/g,'')
+  assert.match(text,/quick brown fox/i,format)
+  assert.match(text,/扫描文件识别测试/,format)
+ }
+})
+
+test('scanned PDF to Word retains a dark image with a text caption as artwork',{skip:process.env.DYOFFICE_TEST_PDF_OCR!=='1'},async()=>{
+ const caption=PNG.sync.read(await readFile(new URL('../../../packages/pdf2docx/ocr-helper/fixtures/smoke-en.png',import.meta.url)))
+ const dark=new PNG({width:caption.width,height:caption.height*3})
+ for(let i=3;i<dark.data.length;i+=4)dark.data[i]=255
+ PNG.bitblt(caption,dark,0,0,caption.width,caption.height,0,caption.height)
+ const pdf=await PDFDocument.create(),scan=await pdf.embedPng(PNG.sync.write(dark))
+ pdf.addPage([scan.width/2,scan.height/2]).drawImage(scan,{x:0,y:0,width:scan.width/2,height:scan.height/2})
+ const job=createIsolatedPdfOfficeConversionJob()
+ const {bytes}=await job.execute(Buffer.from(await pdf.save()),JSON.stringify({version:1,action:'convertOffice',operation:{format:'docx'}}))
+ const zip=await JSZip.loadAsync(bytes)
+ const xml=await zip.file('word/document.xml').async('string')
+ assert.match(xml,/<w:drawing>/)
+ assert.doesNotMatch(xml.replace(/<[^>]+>/g,''),/quick brown fox/i)
 })

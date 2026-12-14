@@ -1,5 +1,5 @@
 import {afterEach,expect,test,vi} from 'vitest'
-import {act,createElement as h} from 'react'
+import {act,createElement as h,useLayoutEffect} from 'react'
 import {createRoot,type Root} from 'react-dom/client'
 import {DocumentFrame} from '../../src/shell/DocumentFrame'
 import type {WorkspaceOpenFrame} from '../../src/editors/browser-document-command'
@@ -24,13 +24,13 @@ async function load(mime='application/json',body=JSON.stringify({type:'about:bla
 }
 for(const mime of ['application/json','application/problem+json'])test(`${mime} entry failure can retry or close before an editor starts`,async()=>{
  await mount();await load(mime)
- expect(host.querySelector('[role="alert"]')?.textContent).toContain('编辑器加载失败')
+ expect(host.querySelector('[role="alert"]')?.textContent).toContain('文档打开失败')
  expect(await guard()).toBe(true)
  const previous=host.querySelector('iframe')!
  await act(async()=>host.querySelector<HTMLButtonElement>('button')!.click())
  expect(host.querySelector('iframe')).not.toBe(previous)
  const alert=vi.spyOn(window,'alert').mockImplementation(()=>{})
- expect(await guard()).toBe(false);expect(alert).toHaveBeenCalledOnce()
+ expect(await guard()).toBe(false);expect(alert).toHaveBeenCalledWith('“Test.docx”正在加载，请稍候再关闭。')
  await load('text/html','Editor',1)
  const editor=host.querySelector('iframe')!.contentWindow!
  Object.assign(editor,{dyofficeEditorCanClose:vi.fn(async()=>true),dyofficeEditorDispose:vi.fn(async()=>true)})
@@ -143,10 +143,16 @@ test('workspace print, Save and Save As shortcuts target only the active, ready 
  let sessionActive=true
  host=document.createElement('div');document.body.append(host);root=createRoot(host)
  const second={...file,id:'b',name:'Test.xlsx',format:'xlsx' as const,src:'/native-xlsx/?fileId=b'}
- const render=(active:string)=>act(async()=>root.render([file,second].map(document=>h(DocumentFrame,{
-  key:document.id,file:document,registerGuard:()=>{},sessionActive:()=>sessionActive,
-  documentShortcutsActive:active===document.id,
- }))))
+ function Workspace({active,saveOnSwitch}:{active:string;saveOnSwitch:boolean}){
+  useLayoutEffect(()=>{
+   if(saveOnSwitch)window.dispatchEvent(new KeyboardEvent('keydown',{key:'s',ctrlKey:true,cancelable:true}))
+  },[active,saveOnSwitch])
+  return [file,second].map(document=>h(DocumentFrame,{
+   key:document.id,file:document,registerGuard:()=>{},sessionActive:()=>sessionActive,
+   documentShortcutsActive:active===document.id,
+  }))
+ }
+ const render=(active:string,saveOnSwitch=false)=>act(async()=>root.render(h(Workspace,{active,saveOnSwitch})))
  await render('a')
  const [firstFrame,secondFrame]=[...host.querySelectorAll('iframe')]
  const firstPrint=vi.fn((event:Event)=>event.preventDefault())
@@ -185,6 +191,9 @@ test('workspace print, Save and Save As shortcuts target only the active, ready 
  expect(shortcut({key:'s'})).toBe(true)
  expect(shortcut({key:'s',repeat:true})).toBe(true)
  expect(firstSave).not.toHaveBeenCalled()
+ expect(secondSave).toHaveBeenCalledOnce()
+ await render('a',true)
+ expect(firstSave).toHaveBeenCalledOnce()
  expect(secondSave).toHaveBeenCalledOnce()
  sessionActive=false
  expect(shortcut()).toBe(false)

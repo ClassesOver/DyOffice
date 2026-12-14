@@ -3,6 +3,7 @@ import type { LinkTargetOp } from '../shared/ipc'
 import { animatedNodeLayout, groupParagraphStates } from './animated-node-layout'
 import type { NodeAnimState } from './animation-play'
 import { boxPivotProps } from './konva-adapter'
+import { textRunLinkBounds } from './text-hit-area'
 
 type Point = { x: number; y: number }
 
@@ -60,11 +61,10 @@ export function hitShowLink(
       let para = -1
       for (const line of text.lines) {
         if (line.paraStart !== false) para++
-        if (y < line.top || y > line.top + line.height) continue
         for (const run of line.runs) {
-          if (run.srcRunIdx == null || x < run.x || x > run.x + run.widthPx) continue
+          if (run.srcRunIdx == null) continue
           const target = runLinks.get(`${node.sourceId}:${para}:${run.srcRunIdx}`)
-          if (target) return target
+          if (target && inRect({ x, y }, textRunLinkBounds(text, line, run))) return target
         }
       }
     }

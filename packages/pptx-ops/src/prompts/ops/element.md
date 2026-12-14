@@ -115,6 +115,7 @@ all four numbers even when only one changes (read the current values from
 | box             | `{x, y, cx, cy}` EMU | Required for top-level elements                                            |
 | rotDeg          | number               | Degrees clockwise; omitted = 0                                             |
 | absBox          | `{x, y, cx, cy}` EMU | Group children only: document-space frame (the op converts to child space) |
+| groupLocalBox   | `{x, y, cx, cy}` EMU | Group children only. Scaled frame relative to the group origin. Supply one frame. |
 | group           | string               | Group children only                                                        |
 | resizeTableGrid | boolean              | Tables only: redistribute columns/rows to the new frame                    |
 

@@ -9,6 +9,8 @@
 import { offsetFormulaRefs } from '@genoffice/xlsx-gateway/domain/formula-shift'
 import {
   FORMULA_REFERENCE_PATTERN,
+  formulaCodeSegments,
+  isCellLikeDefinedName,
   qualifierMatches,
 } from '@genoffice/xlsx-gateway/gateway/xlsx-structure'
 
@@ -72,11 +74,11 @@ function largestReferenceCells(
   sheets: readonly FormulaCostSheet[],
 ): number {
   let largest = 0
-  const segments = fragment.split('"')
-  for (let index = 0; index < segments.length; index += 2) {
-    for (const match of (segments[index] ?? '').matchAll(FORMULA_REFERENCE_PATTERN)) {
+  for (const { code } of formulaCodeSegments(fragment)) {
+    for (const match of code.matchAll(FORMULA_REFERENCE_PATTERN)) {
       const qualifier = match[2]
-      const token = match[3] ?? ''
+      const token = (match[3] ?? '').toUpperCase()
+      if (isCellLikeDefinedName(token)) continue
       const targetName =
         qualifier === undefined
           ? hostSheet

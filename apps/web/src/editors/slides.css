@@ -1,5 +1,6 @@
 .dyoffice-native-slides { height: 100vh; display: flex; flex-direction: column; color: var(--text); background: var(--surface); }
 .dyoffice-native-slides > .app-shell { flex: 1; min-height: 0; }
+.dyoffice-native-slides:has(.comment-new) > .document-notifications { left: 16px; right: auto; align-items: flex-start; }
 .dyoffice-shared-assistant-dock { flex: 0 0 360px; min-height: 240px; max-height: 42vh; border-top: 1px solid var(--border); }
 .dyoffice-native-slides .dyoffice-slides-download-saved {
   display: block;

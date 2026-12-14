@@ -7,7 +7,12 @@ import { dirname, join } from 'node:path'
  * ships no node_modules (everything is bundled) — electron-builder copies them
  * into Resources/wasm instead (see apps/shell/electron-builder.cjs extraResources).
  */
-const packagedPath = (fileName: string) => join(process.resourcesPath, 'wasm', fileName)
+function packagedPath(fileName: string): string {
+  if (!('resourcesPath' in process) || typeof process.resourcesPath !== 'string') {
+    throw new Error(`Cannot locate WASM asset: ${fileName}`)
+  }
+  return join(process.resourcesPath, 'wasm', fileName)
+}
 
 const req = () => createRequire(import.meta.url)
 

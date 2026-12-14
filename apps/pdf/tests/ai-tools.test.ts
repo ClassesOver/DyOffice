@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { widgetsFromAnnotations } from '../src/renderer/form-catalog'
+import { AcroChoiceFlags } from '../src/shared/pdf-lib'
 import type { Op } from '../src/renderer/edit-ops'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { AGENT_TOOLS, executePdfTool, type PdfAiDeps } from '../src/renderer/ai/tools'
@@ -42,6 +44,11 @@ interface Widget {
   readOnly?: boolean
   checkBox?: boolean
   radioButton?: boolean
+  combo?: boolean
+  fieldFlags?: number
+  password?: boolean
+  maxLen?: number
+  multiSelect?: boolean
   options?: { exportValue?: unknown; displayValue?: unknown }[]
 }
 
@@ -104,6 +111,7 @@ function makeDeps(over: Partial<PdfAiDeps> = {}): PdfAiDeps {
     editText: vi.fn(async () => null),
     moveTextBlock: vi.fn(async (_idx, _block, d: [number, number]) => ({ moveBy: d })),
     addFormMark: vi.fn(),
+    radioGroupDraft: () => ({ options: [], hasPendingDefault: false, readOnly: false }),
     formWidgets: () => [],
     pageBoxes: async () => [],
     insertText: vi.fn(() => ({ id: 'i1' })),
@@ -1101,22 +1109,102 @@ describe('form tools', () => {
         fieldType: 'Ch',
         fieldName: 'size',
         fieldValue: 'M',
-        options: [{ exportValue: 'S' }, { exportValue: 'M' }, { displayValue: 'Large' }],
+        options: [{ exportValue: 'S', displayValue: 'Small' }, { exportValue: 'M', displayValue: 'Medium' }, { displayValue: 'Large' }],
       },
+      {
+        subtype: 'Widget', fieldType: 'Ch', fieldName: 'department', combo: true,
+        fieldFlags: AcroChoiceFlags.Edit, fieldValue: 'Field team', options: [],
+      },
+      { subtype: 'Widget', fieldType: 'Ch', fieldName: 'regions', multiSelect: true, fieldValue: ['A, B'],
+        options: [{ exportValue: 'A, B' }, { exportValue: 'C' }] },
+      { subtype: 'Widget', fieldType: 'Tx', fieldName: 'code', maxLen: 3 },
+      { subtype: 'Widget', fieldType: 'Tx', fieldName: 'pin', password: true, fieldValue: 'stored-example' },
       { subtype: 'Widget', fieldType: 'Tx', fieldName: 'locked', readOnly: true },
       { subtype: 'Link' },
     ],
   ]
+  const formWidgets = (pages: Widget[][]) => (page: number) => widgetsFromAnnotations(
+    (pages[page] ?? []).map((widget, i) => ({ ...widget, id: String(i), rect: [0, 0, 100, 20] })), page,
+  )
   const withForm = (over: Partial<PdfAiDeps> = {}) =>
-    makeDeps({ doc: () => fakeDoc(['form page'], widgets), pageCount: () => 1, ...over })
+    makeDeps({ doc: () => fakeDoc(['form page']), formWidgets: formWidgets(widgets), pageOrder: () => [0], pageCount: () => 1, ...over })
 
   it('lists fields with kinds, aggregated radio options, and skips read-only widgets', async () => {
     const result = await executePdfTool(withForm(), call('list_form_fields'))
     expect(result.output).toContain('name (text, page 1)')
     expect(result.output).toContain('agree (checkbox, page 1)')
     expect(result.output).toContain('options[red, blue]')
-    expect(result.output).toContain('options[S, M, Large]')
+    expect(result.output).toContain(JSON.stringify([{ exportValue: 'S', displayValue: 'Small' }, { exportValue: 'M', displayValue: 'Medium' }, { exportValue: 'Large', displayValue: 'Large' }]))
+    expect(result.output).toContain('options: ["A, B","C"] current values: ["A, B"]')
+    expect(result.output).toContain('department (editable choice, page 1) options: [] current value: "Field team"')
     expect(result.output).not.toContain('locked')
+  })
+
+  it('validates radio options against the surviving widgets after each page edit in a batch', async () => {
+    const radio = (buttonValue: string) => ({ subtype: 'Widget', fieldType: 'Btn', radioButton: true, fieldName: 'route', buttonValue })
+    const deps = makeDeps({ formWidgets: formWidgets([[radio('A')], [radio('B')]]) })
+    const set = (value: string) => ({ op: 'setFormValue', value: { name: 'route', value } })
+    const remove = { op: 'deletePage', page: 1 }
+    const run = (ops: unknown[]) => executePdfTool(deps, call('apply_ops', { ops }))
+    expect((await run([set('B'), remove, set('A')])).isError).toBe(true)
+    expect(deps.applyOps).not.toHaveBeenCalled()
+    expect((await run([remove, set('B')])).mutated).toBe(true)
+    expect(deps.gotoPage).toHaveBeenCalledWith(2)
+  })
+
+  it('masks saved, pending and empty password values in the tool result', async () => {
+    const stored = await executePdfTool(withForm(), call('list_form_fields'))
+    expect(stored.output).toContain('pin (password, page 1) current value: (hidden)')
+    expect(stored.output).not.toContain('stored-example')
+    for (const value of ['pending-example', '']) {
+      const edits = new Map<string, FormValueInput>([['pin', { name: 'pin', kind: 'text', value }]])
+      expect((await executePdfTool(withForm({ formEdits: () => edits }), call('list_form_fields'))).output).toBe(stored.output)
+    }
+  })
+
+  it('checks new radio options against saved buttons, drafts, and earlier ops in the same group', async () => {
+    const deps = withForm({ radioGroupDraft: name => ({
+      options: name === 'route' ? ['saved', 'pending'] : [],
+      hasPendingDefault: name === 'route',
+      readOnly: name === 'locked',
+    }) })
+    const add = (name: string, exportValue: string, checked = false) => ({
+      op: 'addFormField', field: { kind: 'radio', name, exportValue, checked, page: 1, x: 20, y: 30, width: 20, height: 20 },
+    })
+    const run = (ops: unknown[]) => executePdfTool(deps, call('apply_ops', { ops }))
+    for (const ops of [
+      [add('locked', 'new')], [add('route', 'saved')], [add('route', 'pending')], [add('route', 'new', true)],
+      [add('other', 'new'), add(' other ', 'new')], [add('other', 'a', true), add('other', 'b', true)],
+    ]) expect((await run(ops)).isError).toBe(true)
+    expect(deps.applyOps).not.toHaveBeenCalled()
+    expect((await run([add('route', 'new'), add('other', 'saved', true)])).mutated).toBe(true)
+  })
+
+  it('applies the same UTF-16 text limit as the form control when filling and creating fields', async () => {
+    const deps = withForm()
+    const set = (value: string) => ({ op: 'setFormValue', value: { name: 'code', value } })
+    const add = (value: string) => ({ op: 'addFormField', field: { name: 'next', kind: 'text', value, maxLen: 3, page: 1, x: 10, y: 10, width: 80, height: 20 } })
+    const run = (ops: unknown[]) => executePdfTool(deps, call('apply_ops', { ops }))
+    expect((await executePdfTool(deps, call('list_form_fields'))).output).toContain('code (text, page 1) maxLength: 3 UTF-16 code units')
+    for (const invalid of [set('AB😀'), add('AB😀')]) {
+      expect((await run([set(''), invalid])).isError).toBe(true)
+    }
+    expect(deps.applyOps).not.toHaveBeenCalled()
+    expect((await run([set('A😀'), add('A😀')])).mutated).toBe(true)
+  })
+
+  it('requires an explicit dropdown default to match a normalized option before staging fields', async () => {
+    const deps = withForm()
+    const create = (value?: string) => ({
+      op: 'addFormField',
+      field: { name: 'location', kind: 'choice', page: 1, x: 10, y: 10, width: 120, height: 20, options: [' North ', 'South'], value },
+    })
+    const run = (ops: unknown[]) => executePdfTool(deps, call('apply_ops', { ops }))
+    expect((await run([create('South'), create('East')])).isError).toBe(true)
+    expect(deps.applyOps).not.toHaveBeenCalled()
+    for (const value of ['North', '', undefined]) {
+      expect((await run([create(value)])).mutated).toBe(true)
+    }
   })
 
   it('shows pending unsaved edits instead of stored values', async () => {
@@ -1130,6 +1218,21 @@ describe('form tools', () => {
     )
     expect(result.output).toContain('current value: Alice')
     expect(result.output).toContain('current value: true')
+  })
+
+  it('validates complete multi-select updates before applying a batch', async () => {
+    const deps = withForm()
+    const op = (name: string, values: unknown) => ({ op: 'setFormValue', value: { name, values } })
+    const run = (ops: unknown[]) => executePdfTool(deps, call('apply_ops', { ops }))
+    for (const invalid of [op('size', []), op('regions', ['bad']), op('regions', ['C', 'C']), op('regions', 'C'),
+      { op: 'setFormValue', value: { name: 'regions', value: ['C'] } }]) {
+      expect((await run([op('regions', ['C']), invalid])).isError).toBe(true)
+    }
+    expect(deps.applyOps).not.toHaveBeenCalled()
+    for (const values of [['C', 'A, B'], []]) {
+      expect((await run([op('regions', values)])).mutated).toBe(true)
+      expect(vi.mocked(deps.applyOps).mock.lastCall![0]).toEqual([{ op: 'setFormValue', value: { name: 'regions', kind: 'choice', values } }])
+    }
   })
 
   it('apply_ops fills the form kind from the catalog and validates options', async () => {

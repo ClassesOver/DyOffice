@@ -30,6 +30,16 @@ describe('translateSharedFormula', () => {
     expect(translateSharedFormula('Other!C3*2', 1, 1)).toBe('Other!D4*2')
   })
 
+  it('shifts mixed-case addresses while preserving literal text, names and structured headers', () => {
+    const formula = 'sum(a1:b$2,$c3,d:e,"a1",Data[a1],a1.rate,\\a1,\'Mixed Case\'!aB2)'
+    expect(translateSharedFormula(formula, 1, 2)).toBe(
+      'sum(C2:D$2,$C4,F:G,"a1",Data[a1],a1.rate,\\a1,\'Mixed Case\'!AD3)',
+    )
+    expect(translateSharedFormula('ytd2025+a1048577+[Q1]Data!b2', 1, 1)).toBe(
+      'ytd2025+a1048577+[Q1]Data!C3',
+    )
+  })
+
   it('returns null when a shifted reference leaves the sheet', () => {
     expect(translateSharedFormula('A1+B1', -1, 0)).toBeNull()
   })

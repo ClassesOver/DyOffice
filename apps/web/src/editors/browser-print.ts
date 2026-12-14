@@ -30,7 +30,7 @@ export async function printInBrowser(html: string, fileName: string, {decodeSvgI
         image.src = url
         return [image]
       })
-      await Promise.all([target.fonts.ready,...Array.from(target.images).concat(images).map(image => image.decode().catch(() => {}))])
+      await Promise.all([target.fonts.ready,...Array.from(target.images).concat(images).map(image => image.decode())])
     } else await target.fonts.ready
 
     let started = false

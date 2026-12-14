@@ -15,7 +15,7 @@ import {parseSheetProtectionAttributes,protectedRangeHasCredentials} from '../..
 import {withoutFutureFunctionMarkers} from '../../../../packages/xlsx-gateway/src/gateway/future-functions.ts'
 import {normalizeOoxmlPartPrefix,readRelationshipId,readRootStartTag} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-namespace.ts'
 import {hyperlinkAnchorReference} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-hyperlinks.ts'
-import {elementText as worksheetElementText,isElement,lastWorksheetView,scopedChildren,spreadsheetSheetRoot,withNamespaces,X14_CF_EXT_URI,X14_CF_RULE_ID_EXT_URI,X14_XMLNS,XM_XMLNS,type ScopedElement} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-worksheet-xml.ts'
+import {elementText as worksheetElementText,isElement,lastWorksheetView,normalViewZoom,scopedChildren,spreadsheetSheetRoot,withNamespaces,X14_CF_EXT_URI,X14_CF_RULE_ID_EXT_URI,X14_XMLNS,XM_XMLNS,type ScopedElement} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-worksheet-xml.ts'
 import {inferWorksheetAddresses,readDefinedNameText,worksheetChildren,worksheetRowPositions} from '../../../../packages/xlsx-gateway/src/gateway/xlsx-structure.ts'
 import {readPivotPartMetadata,pivotTheme} from './pivot-band-metadata'
 import {readNodeSheetComments} from './xlsx-node-comments'
@@ -520,11 +520,7 @@ function readWorksheetMetadata(xml:string,resolveColor:ResolveColor,linkTargets:
   }
   const view=lastWorksheetView(children.find(child=>child.local==='sheetViews'))
   const pane=view && scopedChildren(view).find(child=>isElement(child,'pane',view.namespace))
-  const viewKind=view?.attributes.get('view')
-  const zoomAttribute=(name:string)=>sizeValue(view?.attributes.get(name))||undefined
-  const savedZoom=viewKind==='pageBreakPreview'||viewKind==='pageLayout'
-    ?zoomAttribute('zoomScaleNormal'):zoomAttribute('zoomScale')??zoomAttribute('zoomScaleNormal')
-  const zoomScale=savedZoom===undefined?100:Math.max(10,Math.min(400,Math.round(savedZoom)))
+  const zoomScale=normalViewZoom(view?.attributes.get('view'),view?.attributes.get('zoomScale'),view?.attributes.get('zoomScaleNormal'))
   const split=(name:string,max:number)=>{const n=Number(pane?.attributes.get(name));return Number.isInteger(n)&&n>=0&&n<=max?n:0}
   const frozenRows=split('ySplit',1_048_576),frozenColumns=split('xSplit',16_384)
   const frozen=['frozen','frozenSplit'].includes(pane?.attributes.get('state')??'')
@@ -541,7 +537,7 @@ function readWorksheetMetadata(xml:string,resolveColor:ResolveColor,linkTargets:
       showFormulas:enabled(view?.attributes.get('showFormulas'))||undefined,
       showRowColHeaders:disabled(view?.attributes.get('showRowColHeaders'))?false:undefined,
       rightToLeft:enabled(view?.attributes.get('rightToLeft'))||undefined,
-      zoomScale:zoomScale===100?undefined:zoomScale,
+      zoomScale,
       outlineLevelRow:outlineLevelRow||undefined,
       outlineLevelCol:outlineLevelCol||undefined,
       outlineSummaryBelow:disabled(outline?.get('summaryBelow'))?false:undefined,

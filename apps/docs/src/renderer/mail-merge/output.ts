@@ -1,6 +1,8 @@
 import { mergeOutputFileName, type MergeRecord } from '@genoffice/docx-engine'
 import type { MergeOutputMode } from '../../shared/ipc'
-import { buildDocBytes, type FileActionContext } from '../file-actions'
+import { buildDocBytes, currentDocumentCheck, type FileActionContext } from '../file-actions'
+import { waitForFullContent } from '../phased-content'
+import { t } from '../i18n/locale'
 import type { PmNode } from '../editor/convert'
 import { mergeAllRecords, substituteMergeFields } from './template'
 import { cellContentOf, labelSheetDoc, layoutSection, type MergePageLayout } from './layout'
@@ -50,6 +52,42 @@ export interface MailMergeResponse {
   error?: string
 }
 
+type MergeLimit = { bytes: number; message: string }
+
+export async function writeMailMerge(
+  readContext: () => FileActionContext,
+  request: MailMergeRequest,
+  outputLimit?: MergeLimit,
+): Promise<MailMergeResponse> {
+  const editor = readContext().editor
+  const isCurrent = currentDocumentCheck(editor, readContext)
+  const canMerge = () => isCurrent() && (!outputLimit || !!editor?.isEditable)
+  try {
+    await waitForFullContent()
+    if (!canMerge()) return { ok: false, canceled: true }
+    const current = readContext()
+    const files = await buildMailMergeFiles(current, request, outputLimit, canMerge)
+    if (!canMerge()) return { ok: false, canceled: true }
+    if (files.length === 0) return { ok: false, error: t('appMergeNothingToWrite') }
+    const written = await window.desktop.writeMergeOutput({
+      mode: request.mode,
+      files: files.map((file) => ({
+        name: file.name,
+        data: file.bytes.buffer.slice(
+          file.bytes.byteOffset,
+          file.bytes.byteOffset + file.bytes.byteLength,
+        ) as ArrayBuffer,
+      })),
+    })
+    if (written.ok && isCurrent()) {
+      current.setStatus(t('appMergeWritten', { n: written.count ?? files.length }))
+    }
+    return written
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
 /**
  * The documents a merge writes.
  *
@@ -62,7 +100,8 @@ export interface MailMergeResponse {
 export async function buildMailMergeFiles(
   ctx: FileActionContext,
   request: MailMergeRequest,
-  outputLimit?: { bytes: number; message: string },
+  outputLimit?: MergeLimit,
+  canMerge?: () => boolean,
 ): Promise<MailMergeFile[]> {
   const editor = ctx.editor
   if (!editor || request.records.length === 0) return []
@@ -93,6 +132,7 @@ export async function buildMailMergeFiles(
       return files
     }
     for (const record of request.records) {
+      if (canMerge && !canMerge()) return []
       const merged = substituteMergeFields(template, record)
       newStructureCheck()?.(merged)
       const bytes = await buildDocBytes(ctx, merged, section)
@@ -104,6 +144,7 @@ export async function buildMailMergeFiles(
   }
   if (request.mode === 'perRecord') {
     for (const record of request.records) {
+      if (canMerge && !canMerge()) return []
       const merged = substituteMergeFields(template, record)
       newStructureCheck()?.(merged)
       const bytes = await buildDocBytes(ctx, merged)

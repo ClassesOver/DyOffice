@@ -2,7 +2,7 @@
  * Excel's Paste Special dialog. Univer already ships the plain paste
  * variants (values / formulas / formats / column widths / all except
  * borders) as commands that read the system clipboard; the dialog delegates
- * to them whenever no extra switch is on. Operation, Skip blanks, Transpose,
+ * to them for an in-app copy when no extra switch is on. Operation, Skip blanks, Transpose,
  * Paste Link and the "+ number formats" variants are ours: the copy source is
  * resolved from Univer's copy cache (or the clipboard's plain text when the
  * copy came from another app), cells are transformed here, and one
@@ -29,6 +29,7 @@ import {
 } from '@univerjs/core'
 import { LexerTreeBuilder } from '@univerjs/engine-formula'
 import {
+  InterceptCellContentPriority,
   InsertColCommand,
   InsertRowCommand,
   SelectionMoveType,
@@ -38,6 +39,8 @@ import {
 import { COPY_TYPE, ISheetClipboardService } from '@univerjs/sheets-ui'
 
 import { formatAddress } from '@genoffice/xlsx-gateway/domain/cell-address'
+import { extractRichText } from './edit-journal'
+import { settleFormulas } from './formula-settle'
 import { sharedFormulaResolverFor } from './shared-formula-journal'
 import type { UniverRuntime } from './univer-state'
 
@@ -193,7 +196,7 @@ export function isBlankSourceCell(cell: SourceCell): boolean {
   return !hasValue && !cell.f && !cell.p
 }
 
-function numericValue(cell: SourceCell | ICellData | null | undefined): number | null {
+function numericValue(cell: Nullable<ICellData | SourceCell>): number | null {
   if (!cell || cell.v === null || cell.v === undefined || cell.v === '') return null
   if (cell.t === CellValueType.BOOLEAN) return null
   if (typeof cell.v === 'number') return cell.v
@@ -216,7 +219,7 @@ export function applyOperation(
 ): ICellData | null {
   const s = numericValue(source)
   if (s === null) return null
-  const hasTarget = !!target && target.v !== null && target.v !== undefined && target.v !== ''
+  const hasTarget = !isBlankSourceCell(target ?? null)
   const tv = hasTarget ? numericValue(target) : 0
   if (tv === null) return null
   switch (operation) {
@@ -297,8 +300,8 @@ export function transformCell(
     ? { f: formula, si: null, v: null, p: null }
     : { v: source?.v ?? null, t: source?.t ?? null, f: null, si: null, p: source?.p ?? null }
   const plainValue: ICellData = {
-    v: source?.v ?? null,
-    t: source?.t ?? null,
+    v: source?.v ?? extractRichText(source?.p)?.text ?? null,
+    t: source?.t ?? (source?.p ? CellValueType.STRING : null),
     f: null,
     si: null,
     p: null,
@@ -499,23 +502,50 @@ function internalSource(
 export async function readPasteSpecialSource(runtime: UniverRuntime): Promise<PasteSpecialSource> {
   const cache = copyCache(runtime)
   const lastCopy = internalSource(cache, cache?.getLastCopyId() ?? null)
-  let html = ''
-  let text = ''
+  const textSource = (text: string): PasteSpecialSource =>
+    text.length ? { kind: 'text', rows: parseClipboardText(text) } : { kind: 'none' }
+  let tryReadText = false
   try {
-    const items = await navigator.clipboard.read()
-    const item = items[0]
-    if (item) {
-      if (item.types.includes('text/html')) html = await (await item.getType('text/html')).text()
-      if (item.types.includes('text/plain')) text = await (await item.getType('text/plain')).text()
+    for (const item of await navigator.clipboard.read()) {
+      if (item.types.includes('text/html')) {
+        try {
+          const html = await (await item.getType('text/html')).text()
+          const copyId = /data-copy-id="([^\s"]+)"/.exec(html)?.[1] ?? null
+          const internal = internalSource(cache, copyId)
+          if (internal) return internal
+        } catch {
+          // The item can still provide its plain-text representation.
+        }
+      }
+      if (item.types.includes('text/plain')) {
+        try {
+          return textSource(await (await item.getType('text/plain')).text())
+        } catch {
+          tryReadText = true
+        }
+      }
     }
   } catch {
-    return lastCopy ?? { kind: 'none' }
+    tryReadText = true
   }
-  const copyId = /data-copy-id="([^\s"]+)"/.exec(html)?.[1] ?? null
-  const internal = internalSource(cache, copyId)
-  if (internal) return internal
-  if (text.trim() !== '') return { kind: 'text', rows: parseClipboardText(text) }
+  if (tryReadText) {
+    try {
+      return textSource(await navigator.clipboard.readText())
+    } catch {
+      // Both clipboard reads failed. The workbook can still use its cached copy.
+    }
+  }
   return lastCopy ?? { kind: 'none' }
+}
+
+// Keep calculated values (including array results) before number formatting replaces them with display text.
+function pasteCellAt(sheet: Worksheet, row: number, column: number) {
+  return sheet.getCellWithFilteredInterceptors(
+    row,
+    column,
+    'genoffice.paste-special.typed-value',
+    (interceptor) => interceptor.priority !== InterceptCellContentPriority.NUMFMT,
+  )
 }
 
 function readSourceGrid(
@@ -529,7 +559,7 @@ function readSourceGrid(
   return source.rows.map((row) =>
     source.cols.map((column) => {
       const raw = worksheet.getCellRaw(row, column)
-      const shown = worksheet.getCell(row, column)
+      const shown = pasteCellAt(worksheet, row, column)
       const f = raw?.f ?? (raw?.si ? resolveShared(row, column, raw.si) : null) ?? null
       const style = worksheet.getComposedCellStyleByCellData(row, column, raw)
       const cell: SourceCell =
@@ -550,14 +580,14 @@ function readSourceGrid(
 export type PasteSpecialResult =
   { ok: true } | { ok: false; reason: 'no-selection' | 'out-of-bounds' | 'nothing' }
 
-/// Runs the dialog's choice; Univer's own command for plain variants.
+/// Use the captured rows for external text. Univer's native commands read the clipboard again.
 export async function applyPasteSpecial(
   runtime: UniverRuntime,
   source: PasteSpecialSource,
   options: PasteSpecialOptions,
 ): Promise<PasteSpecialResult> {
   if (source.kind === 'none') return { ok: false, reason: 'nothing' }
-  if (!needsOwnLayer(options) || (source.kind === 'internal' && source.cut)) {
+  if (source.kind === 'internal' && (source.cut || !needsOwnLayer(options))) {
     const id = UNIVER_DELEGATE[options.type] ?? UNIVER_DELEGATE.all!
     await runtime.univerAPI.executeCommand(id)
     return { ok: true }
@@ -568,6 +598,19 @@ export async function applyPasteSpecial(
   const selection = fWorkbook?.getActiveRange()
   if (!fWorkbook || !fSheet || !selection) return { ok: false, reason: 'no-selection' }
   const targetSheet: Worksheet = fSheet.getSheet()
+  const arithmetic = options.operation !== 'none' && pasteTypeCarriesValues(options.type)
+  const readsSourceValue = source.kind === 'internal' && (
+    options.type === 'values' || options.type === 'values-numfmt' ||
+    (options.transpose && pasteTypeCarriesValues(options.type))
+  )
+  if (!options.link && (arithmetic || readsSourceValue)) {
+    await settleFormulas(runtime)
+    const active = runtime.univerAPI.getActiveWorkbook()
+    if (active?.getId() !== fWorkbook.getId() || active.getActiveSheet()?.getSheet() !== targetSheet) {
+      return { ok: false, reason: 'no-selection' }
+    }
+  }
+
   let grid: CellGrid<SourceGridCell> | null
   let linkSheetName: string | null = null
   if (source.kind === 'internal') {
@@ -596,7 +639,7 @@ export async function applyPasteSpecial(
       startColumn,
       rows: selection.getHeight(),
       columns: selection.getWidth(),
-      cellAt: (row, column) => targetSheet.getCell(row, column),
+      cellAt: (row, column) => pasteCellAt(targetSheet, row, column),
     },
     relocate,
     linkSheetName,

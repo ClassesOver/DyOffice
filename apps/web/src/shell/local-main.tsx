@@ -1,14 +1,16 @@
+import {generatedFileName} from '../../../../packages/web-contracts/src/generated-file-name'
 import {WorkspaceLoading} from './WorkspaceLoading'
 import {applyBrowserEditorTheme} from '../editors/browser-editor-theme'
 import {publishBrowserAssistantPreferences} from '../editors/browser-assistant-appearance'
 import {createAssistantPreferenceSync} from '../editors/assistant-preference-sync'
+import {publishBrowserAuthor} from '../editors/browser-editor-author'
 import {publishBrowserAutoSaveDefault} from '../editors/browser-autosave-default'
 import type {AiPanelSide} from '@genoffice/ui/ai-panel-prefs'
 import {ASSISTANT_PREFERENCES_FIELDS} from '../../../../packages/web-contracts/src/preferences'
 import type {ConvertedCopyDestination,ImportPromptPreferences} from '../../../../packages/web-contracts/src/file-imports'
 import type {WorkspaceFolderList} from '../../../../packages/web-contracts/src/workspace'
 import {HomeHero} from './HomeHero'
-import type {PreparedAiDocumentCreator} from './pdf-create-document-skill'
+import type {CreatedDocumentReceipt,PreparedAiDocumentCreator} from './pdf-create-document-skill'
 import {createAiDocCreationQueue,type AiDocCreationResult} from './ai-doc-creation'
 import {isRevisionRef,type OpenFileResult,type RevisionRef} from '../../../../packages/web-contracts/src/api'
 import {AssistantChannelsPage} from './AssistantChannelsPage'
@@ -65,7 +67,7 @@ import zhCN from 'antd/locale/zh_CN'
 const workspacePages={channels:'频道分享',tasks:'后台任务',settings:'个人设置',trash:'回收站',results:'数据结果',documentResults:'文档数据结果',sources:'数据连接',global:'全局配置',users:'用户管理'} as const
 type WorkspacePage=keyof typeof workspacePages
 import {AccountMenu} from './AccountMenu'
-import {CitationTabUnverified,createDocumentTabs,tabCloseTargets,tabMoveIndex,type DocumentFormat,type TabBulkClose} from './document-tabs'
+import {CitationTabUnverified,createDocumentTabs,tabCloseTargets,tabMoveIndex,type DocumentTab,type TabBulkClose} from './document-tabs'
 import {resolvedDocument,readOpenDocument} from './document-entry-reader'
 import {CitedRevisionChanged} from '../../../../packages/browser-host/src/session-files'
 import {createEntryNavigator} from './workspace-entry-navigation'
@@ -130,9 +132,9 @@ declare global {
   dyofficeRevealPdfCopy?:(receipt:RevisionRef,proof:string,signal?:AbortSignal)=>Promise<void>
   dyofficePdfCopySaved?:(receipt:RevisionRef,proof:string,signal?:AbortSignal)=>Promise<void>
   dyofficeOpenKnowledgeSource?:(id:string,revision:string)=>Promise<void>
-  dyofficeCreateAiDoc?:(request:{type?:'docx'|'pdf';title:string;content:string;file?:Blob})=>Promise<RevisionRef>
+  dyofficeCreateAiDoc?:(request:{type?:'docx'|'pdf';title:string;content:string;file?:Blob})=>Promise<CreatedDocumentReceipt>
   dyofficeCreateAiCsv?:(request:{title:string;content:string})=>Promise<string>
-  dyofficeCreateAiXlsx?:(request:{title:string;sheetName?:string;content:string;layout?:import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout})=>Promise<void>
+  dyofficeCreateAiXlsx?:(request:{title:string;sheetName?:string;content:string;layout?:import('@genoffice/xlsx-gateway/gateway/csv-import').SheetExportLayout})=>Promise<string>
  }
 }
 let entryRecovery:ReturnType<typeof createEntryRecovery>|undefined
@@ -158,8 +160,10 @@ function applyWorkspaceEditorPreferences(saved:Awaited<ReturnType<typeof prefere
  for(const tab of documentTabs.renderedDocuments()){
   const root=nativeFrame(surface(tab.id))?.contentDocument?.documentElement
   if(root){
+   applyBrowserEditorTheme(root,saved)
    publishBrowserAssistantPreferences(root,saved)
    publishBrowserAutoSaveDefault(root,saved)
+   if(tab.format==='docx'||tab.format==='xlsx'||tab.format==='pdf')publishBrowserAuthor(root,saved)
   }
  }
 }
@@ -173,14 +177,7 @@ async function saveWorkspacePreferences(patch:Parameters<typeof preferences.upda
  const saved=await preferences.updatePreferences(patch)
  const updateTheme=patch.documentTheme!==undefined||patch.theme!==undefined
  const updateAssistantPreferences=patch.showAssistant!==undefined||ASSISTANT_PREFERENCES_FIELDS.some(field=>patch[field]!==undefined)
- if(updateTheme){
-  for(const tab of documentTabs.renderedDocuments()){
-   const root=nativeFrame(surface(tab.id))?.contentDocument?.documentElement
-   if(!root)continue
-   if(tab.format==='docx'||tab.format==='xlsx')applyBrowserEditorTheme(root,saved)
-  }
- }
- if(updateAssistantPreferences||patch.autoSave!==undefined){
+ if(updateTheme||updateAssistantPreferences||patch.autoSave!==undefined||patch.authorName!==undefined){
   assistantPreferenceSync?.saved()
   applyWorkspaceEditorPreferences(saved)
  }
@@ -262,7 +259,7 @@ async function upload(file:File,expectedProof:string|undefined,autoName=false,pa
    if((nativeProtectedWorkbook||nativeProtectedDocument)&&!prepared)return 'password-required' as const
   }catch{
    discardOfficeImportUnlock(fileId)
-   notifyFilesChanged();throw new Error('文件已上传，但打开失败。请从最近文件中打开，不要重复上传。')
+   notifyFilesChanged();throw new Error('文件已上传，但打开失败。请到工作区的目标文件夹中打开，不要重复上传。')
   }finally{releaseDocx?.()}
  }finally{busy=false}
 }
@@ -328,80 +325,100 @@ function installBridge(deploymentId?:string){
    saveSignal?.throwIfAborted()
    if(used)throw new Error('此创建请求已发起，请核对现有文件，不要重复创建。')
    if(!['docx','pdf'].includes(type)||typeof title!=='string'||!title.trim()||typeof content!=='string'||!content.trim())throw new Error('文档创建请求无效。')
-   const stem=title.replace(/[\\/:*?"<>|]/g,' ').trim().slice(0,120)||'未命名'
+   const name=generatedFileName(title,'.'+type)
    let createdFile:File
    if(type==='pdf'){
     if(!file||file.type!=='application/pdf'||file.size===0)throw new Error('PDF 文档生成失败。')
-    createdFile=new File([file],`${stem}.pdf`,{type:'application/pdf'})
+    createdFile=new File([file],name,{type:'application/pdf'})
    }else{
     if(!docxEditable||(await bound.request<Record<string,string>>('/api/v1/capabilities','GET',undefined,saveSignal)).docx!=='editable')throw new Error('当前运行环境未启用安全的 DOCX 编辑，暂不支持新建。')
     const response=await fetch(blankDocx,{signal:saveSignal})
     if(!response.ok)throw new Error('原版空白模板不可用')
-    createdFile=new File([await response.arrayBuffer()],`${stem}.docx`)
+    createdFile=new File([await response.arrayBuffer()],name)
    }
    saveSignal?.throwIfAborted()
    // Reusing this closure after any write is unsafe, including a late auth error.
    used=true
    const stage=await bound.request<{uploadId:string;fileId:string}>('/api/v1/files/uploads','POST',{name:createdFile.name,size:createdFile.size},saveSignal)
-   await bound.request(`/api/v1/uploads/${encodeURIComponent(stage.uploadId)}/content`,'PUT',createdFile,saveSignal)
-   const result=await bound.request<{file:RevisionRef}>(`/api/v1/uploads/${encodeURIComponent(stage.uploadId)}/finish`,'POST',undefined,saveSignal)
-   if(!isRevisionRef(result?.file)||result.file.size<1||result.file.fileId!==stage.fileId)throw new Error('无法确认文档创建的保存版本，请核对工作区文件，不要重复创建。')
+   const upload='/api/v1/uploads/'+encodeURIComponent(stage.uploadId)
+   const ready=await bound.request<{uploadId:string;sha256:string;size:number}>(upload+'/content','PUT',createdFile,saveSignal)
+   if(ready?.uploadId!==stage.uploadId||ready.size!==createdFile.size||!/^[a-f0-9]{64}$/i.test(ready.sha256)){
+    await bound.request(upload,'DELETE').catch(()=>{})
+    throw new Error('上传回执与生成的文档不一致。')
+   }
+   const finish=()=>bound.request<OpenFileResult>(upload+'/finish?uniqueName=1','POST',undefined,saveSignal)
+   let result:OpenFileResult
+   try{result=await finish()}catch(error){
+    saveSignal?.throwIfAborted()
+    const status=(error as {status?:number}).status
+    if(!(error instanceof TypeError||error instanceof SyntaxError||status===408||(status!==undefined&&status>=500)))throw error
+    // The upload ID is fixed. Replaying finish returns the original revision if it was published.
+    try{result=await finish()}catch{
+     saveSignal?.throwIfAborted()
+     notifyFilesChanged()
+     throw new Error('无法确认文档是否已创建，请到“个人文件”中核对，不要重复创建。')
+    }
+   }
+   if(!isRevisionRef(result?.file)||result.format!==type||result.file.fileId!==stage.fileId||result.file.sha256!==ready.sha256||result.file.size!==ready.size){
+    notifyFilesChanged()
+    throw new Error('无法确认文档创建的保存版本，请到“个人文件”中核对，不要重复创建。')
+   }
    const id=result.file.fileId
    const saved=type==='docx'?pendingAiDocContents.begin(id,{title,html:content}):null
    notifyFilesChanged()
    // The Word editor must write and save the generated body even if another tab is selected.
    try{await openCreatedDocument(documentTabs,capabilities,id,bound.request,{mountInBackground:type==='docx'})}catch{
-    const error=`${type==='pdf'?'PDF':'Word 文档'}已写入工作区，但打开失败。请从最近文件中打开，不要重复创建。`
+    const error=`${type==='pdf'?'PDF':'Word 文档'}已写入工作区，但打开失败。请从“个人文件”中打开，不要重复创建。`
     if(saved)pendingAiDocContents.complete(id,{ok:false,error})
     throw new Error(error)
    }
    const receipt=saved?await saved:result.file
    const confirmed=await bound.request<RevisionRef>(`/api/v1/files/${encodeURIComponent(id)}/revisions/${encodeURIComponent(receipt.revision)}`,'GET',undefined,saveSignal)
    if(!isRevisionRef(confirmed)||confirmed.fileId!==id||confirmed.revision!==receipt.revision||confirmed.sha256!==receipt.sha256||confirmed.size!==receipt.size)throw new Error('无法确认正文的保存版本，请核对工作区文件，不要重复创建。')
-   return confirmed
+   return {...confirmed,name:result.name}
   }}
  }
  window.dyofficeCreateAiDoc=async input=>(await window.dyofficePrepareAiDoc!()).save({...input,type:input.type??'docx'})
- const createAiCsv:NonNullable<Window['dyofficeCreateAiCsv']>=async({title,content})=>{
-  const proof=sourceWorkspace?.bound.proof
-  if(!proof)throw new Error('登录状态未核验，请重新加载当前工作区。')
-  const bound=await client.bindSession(proof)
-  const catalog=await bound.request<Record<string,string>>('/api/v1/capabilities')
-  if(catalog.csvImport!=='editable')throw new Error('当前运行环境未启用 CSV 编辑，暂不支持新建。')
-  const bytes=new Blob([content])
-  if(bytes.size>32*1024*1024-3)throw new Error('生成的 CSV 超过 32 MiB 存储上限。')
-  const path='/api/v1/ai/csv-documents?'+new URLSearchParams({title})
+ async function publishGeneratedSheet(format:'csv'|'xlsx',catalog:Record<string,string>,request:Parameters<typeof openCreatedDocument>[3],path:string,payload:Blob|object){
+  const label=format==='csv'?'CSV':'电子表格'
   let result:OpenFileResult & {name:string}
   try{
-   result=await bound.request<typeof result>(path,'POST',bytes)
-   if(!isRevisionRef(result?.file)||result.format!=='csv'||typeof result.name!=='string'||!/\.csv$/i.test(result.name))throw new Error('Invalid CSV receipt')
+   result=await request<typeof result>(path,'POST',payload)
+   if(!isRevisionRef(result?.file)||result.format!==format||typeof result.name!=='string'||!result.name.toLowerCase().endsWith('.'+format))throw new Error('Invalid creation receipt')
   }catch(error){
-   const status=(error as {status?:number}).status
+   const status=(error as {status?:number})?.status
    if(status===undefined||status===408||status>=500){
     notifyFilesChanged()
-    throw new Error('无法确认 CSV 创建结果，请先核对工作区文件，不要重复创建。')
+    throw new Error(`无法确认 ${label} 创建结果，请先到“个人文件”中核对，不要重复创建。`)
    }
    throw error
   }
   notifyFilesChanged()
   const id=result.file.fileId
   try{
-   await openCreatedDocument(documentTabs,catalog,id,bound.request)
-   if(!documentTabs.renderedDocuments().some(tab=>tab.id===id))throw new Error('CSV 未打开')
-  }catch{throw new Error('CSV 已写入工作区，但打开失败。请从最近文件中打开，不要重复创建。')}
+   await openCreatedDocument(documentTabs,catalog,id,request)
+   if(!documentTabs.renderedDocuments().some(tab=>tab.id===id))throw new Error('文件未打开')
+  }catch{throw new Error(`${label} 已写入工作区，但打开失败。请从“个人文件”中打开，不要重复创建。`)}
   return result.name
  }
- Object.defineProperty(window,'dyofficeCreateAiCsv',{configurable:true,get:()=>capabilities.csvImport==='editable'?createAiCsv:undefined})
- window.dyofficeCreateAiXlsx=async request=>{
+ async function generatedSheetSession(){
   const proof=sourceWorkspace?.bound.proof
   if(!proof)throw new Error('登录状态未核验，请重新加载当前工作区。')
-  const bound=await client.bindSession(proof)
-  if((await bound.request<Record<string,string>>('/api/v1/capabilities')).xlsx!=='editable')throw new Error('当前运行环境未启用安全的 XLSX 编辑，暂不支持新建。')
-  const result=await bound.request<{file:{fileId:string}}>('/api/v1/ai/xlsx-documents','POST',request)
-  const id=result?.file?.fileId
-  if(!id)throw new Error('电子表格创建失败')
-  notifyFilesChanged()
-  try{await openCreatedDocument(documentTabs,capabilities,id,bound.request)}catch{throw new Error('电子表格已创建，但打开失败。请从最近文件中打开，不要重复创建。')}
+  const {request}=await client.bindSession(proof)
+  return {request,catalog:await request<Record<string,string>>('/api/v1/capabilities')}
+ }
+ const createAiCsv:NonNullable<Window['dyofficeCreateAiCsv']>=async({title,content})=>{
+  const {catalog,request}=await generatedSheetSession()
+  if(catalog.csvImport!=='editable')throw new Error('当前运行环境未启用 CSV 编辑，暂不支持新建。')
+  const bytes=new Blob([content])
+  if(bytes.size>32*1024*1024-3)throw new Error('生成的 CSV 超过 32 MiB 存储上限。')
+  return publishGeneratedSheet('csv',catalog,request,'/api/v1/ai/csv-documents?'+new URLSearchParams({title}),bytes)
+ }
+ Object.defineProperty(window,'dyofficeCreateAiCsv',{configurable:true,get:()=>capabilities.csvImport==='editable'?createAiCsv:undefined})
+ window.dyofficeCreateAiXlsx=async input=>{
+  const {catalog,request}=await generatedSheetSession()
+  if(catalog.xlsx!=='editable')throw new Error('当前运行环境未启用安全的 XLSX 编辑，暂不支持新建。')
+  return publishGeneratedSheet('xlsx',catalog,request,'/api/v1/ai/xlsx-documents',input)
  }
  window.aiOfficeTabs={list:async()=>documentTabs.list(),activate:async id=>documentTabs.activate(id),close:async id=>{await documentTabs.close(id)},onChanged:documentTabs.subscribe,onStartRename:listener=>{tabRenameListeners.add(listener);return()=>{tabRenameListeners.delete(listener)}},showNewMenu:async(x,y)=>showChromeMenu('new',x,y),showAppMenu:async(x,y)=>showChromeMenu('app',x,y),showMenu:async(x,y)=>showChromeMenu('tabs',x,y),showTabMenu:async(id,x,y)=>showChromeMenu('tab',x,y,id),detach:unsupported,tearOff:async()=>false,dragTornWindow:()=>{},dockTornWindow:unsupported,endTornDrag:async()=>{},onDockPreview:()=>()=>{},reportDockIndex:()=>{},reorder:async(id,index)=>documentTabs.reorder(id,index),notifyChromePressed:()=>{},onChromePressed:()=>()=>{}} satisfies TabsApi
 }
@@ -723,16 +740,19 @@ function Shell({recovery=false}:{recovery?:boolean}){
   notice('已复制文件名。')
  }
  async function downloadSavedTab(id:string){
-  const workspace=sourceWorkspace
   const file=documentTabs.documents().find(document=>document.id===id)
-  if(recoveryBlocked.current||!workspace||!file)return
+  if(file)await downloadWorkspaceFile(id,file)
+ }
+ async function downloadWorkspaceFile(id:string,file?:DocumentTab){
+  const workspace=sourceWorkspace
+  if(recoveryBlocked.current||!workspace)return
   const path=`/api/v1/files/${encodeURIComponent(id)}`
   const metadata=await workspace.bound.request<OpenFileResult>(path)
   if(recoveryBlocked.current||workspace!==sourceWorkspace)return
-  if(!isRevisionRef(metadata?.file)||metadata.file.fileId!==id||metadata.format!==file.format||typeof metadata.name!=='string'||!metadata.name){
+  if(!isRevisionRef(metadata?.file)||metadata.file.fileId!==id||(file&&metadata.format!==(file.sourceFormat??file.format))||typeof metadata.name!=='string'||!metadata.name){
    throw new Error('无法核对下载文件的信息。')
   }
-  if(file.sourceRevision&&file.sourceRevision!==metadata.file.revision){
+  if(file?.sourceRevision&&file.sourceRevision!==metadata.file.revision){
    throw new Error('引用的版本已失效，请重新检索知识库。')
   }
   const content=`${path}/content?revision=${encodeURIComponent(metadata.file.revision)}`
@@ -852,7 +872,7 @@ function Shell({recovery=false}:{recovery?:boolean}){
  }
  notice=setMessage;showTrash=()=>setPage('trash')
  return <>
-  <AppFrame hideAppMenu hideSingleTabList allowHomeTabMenu renameTabFile={renameTabFile} closeTabWithKeyboard={closeTabWithKeyboard} detachTabOnDrop={moveTabToWindow} homeBeside={split?.left==='home'?'left':split?.right==='home'?'right':undefined} initialOnboardingSeen={true} homeProps={{copyWorkspaceFileLink,renderHero:({language,...fallback})=><HomeHero key={sourceWorkspace?.bound.proof} fallback={fallback} language={language} request={sourceWorkspace?.bound.request??client.request} csrfToken={sourceWorkspace?.bound.proof??''} enabled={!recovery}/>,capabilities:{localFolders:false,copyPath:false,cloudProjects:false,semanticRanking:false,serverFileSort:true},supportedFormats:['docx','xlsx','pptx','pdf',...fileImports],supportedNewFormats:localNewFormats(capabilities),accountEntry:<Account onOpen={setPage}/>,folderDeleteDescription:name=>`仅可删除空文件夹「${name}」。请先移出文件和子文件夹；回收站中仍属于此目录的文件需先恢复并移出。`}} editorContent={<>{documentTabs.renderedDocuments().map(file=>{
+  <AppFrame hideAppMenu hideSingleTabList allowHomeTabMenu renameTabFile={renameTabFile} closeTabWithKeyboard={closeTabWithKeyboard} detachTabOnDrop={moveTabToWindow} homeBeside={split?.left==='home'?'left':split?.right==='home'?'right':undefined} initialOnboardingSeen={true} homeProps={{copyWorkspaceFileLink,downloadWorkspaceFile,renderHero:({language,...fallback})=><HomeHero key={sourceWorkspace?.bound.proof} fallback={fallback} language={language} request={sourceWorkspace?.bound.request??client.request} csrfToken={sourceWorkspace?.bound.proof??''} enabled={!recovery}/>,capabilities:{localFolders:false,copyPath:false,cloudProjects:false,semanticRanking:false,serverFileSort:true},supportedFormats:['docx','xlsx','pptx','pdf',...fileImports],supportedNewFormats:localNewFormats(capabilities),accountEntry:<Account onOpen={setPage}/>,folderDeleteDescription:name=>`仅可删除空文件夹「${name}」。请先移出文件和子文件夹；回收站中仍属于此目录的文件需先恢复并移出。`}} editorContent={<>{documentTabs.renderedDocuments().map(file=>{
    const active=tabs.some(tab=>tab.id===file.id&&tab.active)
    const pane=split?.left===file.id?'left':split?.right===file.id?'right':undefined
    const selectPane=pane&&!active&&workspaceShortcutsActive?()=>{

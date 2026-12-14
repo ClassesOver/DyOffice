@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   closeSync,
   fsyncSync,
@@ -27,10 +27,20 @@ const isRetryableRename = (error: unknown) => RETRYABLE_RENAME_CODES.has(errorCo
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
+function siblingPath(filePath: string, suffix: string): string {
+  const name = basename(filePath)
+  // Long targets can fit on disk while their staging or rescue suffix cannot.
+  // Hash the entire name so adjacent pages retain distinct stable rescue copies.
+  const stem = Buffer.byteLength(name + suffix) <= 255
+    ? name
+    : 'genoffice-' + createHash('sha256').update(name).digest('hex')
+  return join(dirname(filePath), stem + suffix)
+}
+
 // No leading dot: the macOS SMB client marks dot-files hidden and the flag
 // survives the rename onto the real document (genoffice#2145).
 const tempPathBeside = (filePath: string) =>
-  join(dirname(filePath), `${basename(filePath)}.${randomBytes(6).toString('hex')}.tmp`)
+  siblingPath(filePath, `.${randomBytes(6).toString('hex')}.tmp`)
 
 /**
  * Where a failed save parks the new bytes: beside the target, under ONE
@@ -43,7 +53,7 @@ const tempPathBeside = (filePath: string) =>
  * every attempt, and the user's folder fills with them (genoffice#2567).
  */
 const rescuePathFor = (filePath: string) =>
-  join(dirname(filePath), `${basename(filePath)}.unsaved.tmp`)
+  siblingPath(filePath, '.unsaved.tmp')
 
 /**
  * Park the new bytes beside the target, replacing the copy an earlier failed

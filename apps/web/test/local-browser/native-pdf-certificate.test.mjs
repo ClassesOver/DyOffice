@@ -162,7 +162,7 @@ test('Web PDF signs with a local PKCS#12 and downloads or saves a verifiable cop
   }, { times: 1 })
   await destination.getByRole('button', { name: 'Save copy', exact: true }).click()
   await expect(workspaceDialog).toHaveCount(0, { timeout: 20000 })
-  const confirm = editor.getByRole('button', { name: '确认副本保存结果', exact: true })
+  const confirm = editor.getByRole('button', { name: 'Confirm save outcome', exact: true })
   await expect(confirm).toBeVisible()
   assert.ok(committed)
   await confirm.click()

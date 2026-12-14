@@ -1,10 +1,10 @@
 /**
  * Fixture PDFs generated on the fly:
  * - Latin/image/scanned fixtures via pdf-lib (deterministic, always available)
- * - CJK fixtures via PDFium itself (pdf-lib's built-in fonts have no CJK; we
- *   embed a system CJK-capable font instead — tests skip when none exists)
+ * - multilingual fixtures via PDFium, embedding a subset of an installed font
  */
-import { readFileSync } from 'node:fs'
+import { identityCffCharset, subsetTtf } from '../../../../apps/pdf/src/main/font-subset'
+import { isTruetype } from '@genoffice/font-metrics'
 import type { PdfiumModule } from '../../src'
 import { encodeRgbaPng } from '../../src/extract'
 
@@ -368,32 +368,8 @@ export async function buildScannedPdf(): Promise<Uint8Array> {
 
 // ── PDFium-generated CJK fixtures ──
 
+const FPDF_FONT_TYPE1 = 1
 const FPDF_FONT_TRUETYPE = 2
-
-/** single-face sfnt fonts with CJK coverage (no .ttc — FPDFText_LoadFont takes raw sfnt) */
-const CJK_FONT_PATHS = [
-  '/System/Library/Fonts/Supplemental/Arial Unicode.ttf',
-  'C:\\Windows\\Fonts\\arialuni.ttf',
-  '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
-]
-
-let cjkFontCache: Buffer | null | undefined
-
-export function cjkFontBytes(): Buffer | null {
-  if (cjkFontCache === undefined) {
-    cjkFontCache = null
-    for (const p of CJK_FONT_PATHS) {
-      try {
-        if (p.endsWith('.ttc')) continue
-        cjkFontCache = readFileSync(p)
-        break
-      } catch {
-        /* try next */
-      }
-    }
-  }
-  return cjkFontCache
-}
 
 /** functions only the fixture builder needs (kept out of the package's interface) */
 interface FixturePdfium extends PdfiumModule {
@@ -428,20 +404,23 @@ export interface FixtureLine {
   size?: number
 }
 
-/** Build a one-page PDF with the given text lines using an embedded CJK font. */
-export function buildCjkPdf(
+/** Build a one-page PDF with the given text lines using an embedded system font. */
+export async function buildMultilingualPdf(
   pdfium: PdfiumModule,
   fontBytes: Buffer,
   lines: FixtureLine[],
-): Uint8Array {
+): Promise<Uint8Array> {
+  // Only embed the requested characters: a full CJK cmap can assign the same
+  // glyph to both a unified ideograph and a compatibility radical.
+  const subset = identityCffCharset(await subsetTtf(fontBytes, lines.map(line => line.text).join('')))
   const m = pdfium as FixturePdfium
   const doc = m._FPDF_CreateNewDocument()
   if (!doc) throw new Error('FPDF_CreateNewDocument failed')
   try {
     const page = m._FPDFPage_New(doc, 0, 612, 792)
-    const fontPtr = m._malloc(fontBytes.length)
-    m.HEAPU8.set(fontBytes, fontPtr)
-    const font = m._FPDFText_LoadFont(doc, fontPtr, fontBytes.length, FPDF_FONT_TRUETYPE, 1)
+    const fontPtr = m._malloc(subset.length)
+    m.HEAPU8.set(subset, fontPtr)
+    const font = m._FPDFText_LoadFont(doc, fontPtr, subset.length, isTruetype(subset) ? FPDF_FONT_TRUETYPE : FPDF_FONT_TYPE1, 1)
     m._free(fontPtr)
     if (!font) throw new Error('FPDFText_LoadFont failed')
 

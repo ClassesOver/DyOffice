@@ -94,13 +94,16 @@ describe('printAreasFromFormula', () => {
     expect(printAreasFromFormula('Sheet1!$B$2')).toEqual(['B2:B2'])
   })
 
-  it('falls back to the used range for refs it cannot crop to', () => {
-    expect(printAreasFromFormula("'S'!$A:$C")).toEqual([])
+  it('reads whole rows and columns within the worksheet grid', () => {
+    expect(printAreasFromFormula("'S'!$A:$XFD,'S'!$1:$1048576")).toEqual(['A:XFD', '1:1048576'])
+    expect(printAreasFromFormula("'S'!$XFD:$XFE")).toEqual([])
+    expect(printAreasFromFormula("'S'!$0:$2")).toEqual([])
     expect(printAreasFromFormula("'S'!#REF!")).toEqual([])
   })
 
   it('skips #REF! parts but keeps the used-range fallback for uncroppable ones', () => {
-    expect(printAreasFromFormula("'S'!$A$1:$B$2,'S'!$C:$D")).toEqual([])
+    expect(printAreasFromFormula("'S'!$A$1:$B$2,'S'!$D:$C")).toEqual(['A1:B2', 'C:D'])
+    expect(printAreasFromFormula("'S'!$A$1:$B$2,'S'!$C:$D4")).toEqual([])
     expect(printAreasFromFormula("'S'!#REF!,'S'!$D$3")).toEqual(['D3:D3'])
   })
 
@@ -340,6 +343,14 @@ describe('resolveEffectivePageSetup', () => {
       { kind: 'insert-rows', index: 0, count: 2 },
     ])
     expect(setup.printAreas).toEqual(['A3:K86'])
+  })
+
+  it('shifts saved whole-axis print areas only along their specified axis', () => {
+    const setup = resolveEffectivePageSetup({}, null, { printArea: "'S'!$B:$C,'S'!$4:$4" }, [
+      { kind: 'insert-cols', index: 1, count: 2 },
+      { kind: 'remove-rows', index: 1, count: 1 },
+    ])
+    expect(setup.printAreas).toEqual(['D:E', '3:3'])
   })
 
   it('shrinks the file print area when a column inside it is deleted', () => {
@@ -869,6 +880,23 @@ describe('layoutSheetPrint', () => {
     expect(html).not.toContain('A3')
   })
 
+  it('clips whole-axis print areas to used cells and paginates each area separately', () => {
+    const { pages } = layout(fakeWorksheet(), payloadSetup({ printAreas: ['B:XFD', '3:1048576', 'A2:A2'] }))
+    expect(pages.map(({ page }) => [page.rowStart, page.rowEnd, page.colStart, page.colEnd]))
+      .toEqual([[0, 2, 1, 1], [2, 2, 0, 1], [1, 1, 0, 0]])
+    expect(pages[0]?.body).toContain('B1')
+    expect(pages[1]?.body).toContain('A3')
+    expect(pages[2]?.body).toContain('A2')
+    expect(pages.every(({ body }) => !body.includes('>A1<'))).toBe(true)
+  })
+
+  it('keeps an empty whole-column area outside the data from printing unrelated cells', () => {
+    const { pages } = layout(fakeWorksheet(), payloadSetup({ printAreas: ['F:F'] }))
+    expect(pages).toHaveLength(1)
+    expect(pages[0]?.page).toMatchObject({ rowStart: 0, rowEnd: 2, colStart: 5, colEnd: 5 })
+    expect(pages[0]?.body).not.toContain('>A1<')
+  })
+
   it('prints a selection instead of the print area', () => {
     const html = assemblePrintHtml([
       layout(fakeWorksheet(), payloadSetup({ printAreas: ['A1:A2'] }), new Map(), undefined, {
@@ -1375,6 +1403,10 @@ describe('layoutSheetPrint', () => {
     expect(whole.pages[0]?.body).toContain('class="ov" style="left:0pt;top:0pt;width:300pt;height:75pt"')
     expect(whole.pages[0]?.body).toContain('style="left:82.5pt;top:18.75pt;width:150pt;height:48.75pt"')
     expect(whole.pages[0]?.body).toContain('B3')
+
+    const column = layout(worksheet, payloadSetup({ printAreas: ['B:B'] }), new Map(), visuals)
+    expect(column.pages[0]?.page).toMatchObject({ rowEnd: 4, colStart: 1, colEnd: 1 })
+    expect(column.pages[0]?.body).toContain('<img alt="Logo">')
 
     const gridSetup = payloadSetup({ printGridlines: true })
     const withGridlines = layout(worksheet, gridSetup, new Map(), visuals)

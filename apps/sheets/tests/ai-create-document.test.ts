@@ -217,6 +217,7 @@ function fakeSheet(rows: string[][], options: FakeSheetOptions = {}): CsvWorkshe
         }),
     }),
     getSheet: () => ({
+      getCell: (row, column) => ({ v: rows[row]?.[column] }),
       getCellMatrix: () => ({
         getValue: (row, column) => ({ v: rows[row]?.[column] ?? '' }),
         forValue: (callback) => {

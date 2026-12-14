@@ -13,6 +13,10 @@ export interface PdfiumModule {
   _malloc(size: number): number
   _free(ptr: number): void
 
+  _FPDFPageObj_CountMarks(obj: number): number
+  _FPDFPageObj_GetMark(obj: number, index: number): number
+  _FPDFPageObjMark_GetName(mark: number, buffer: number, size: number, length: number): number
+
   // document / page
   _FPDF_LoadMemDocument(ptr: number, size: number, password: number): number
   _FPDF_GetLastError(): number

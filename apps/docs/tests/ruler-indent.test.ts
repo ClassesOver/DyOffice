@@ -129,6 +129,8 @@ describe('cssLengthToTwips', () => {
   it('converts computed px and custom-property units', () => {
     expect(cssLengthToTwips('96px')).toBe(1440)
     expect(cssLengthToTwips('18pt')).toBe(360)
+    expect(cssLengthToTwips('1pc')).toBe(240)
+    expect(cssLengthToTwips('101.6q')).toBe(1440)
     expect(cssLengthToTwips(' 0.25in ')).toBe(360)
     expect(cssLengthToTwips('2.54cm')).toBe(1440)
     expect(cssLengthToTwips('-12px')).toBe(-180)

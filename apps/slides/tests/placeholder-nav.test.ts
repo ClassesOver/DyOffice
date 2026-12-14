@@ -102,7 +102,7 @@ describe('nextPlaceholder', () => {
 
   it('commits changed text, then enters the next placeholder', async () => {
     const ctx = makeCtx({ sourceId: 'title' })
-    await nextPlaceholder(ctx, paragraphs)
+    await nextPlaceholder(() => ctx, paragraphs)
     expect(api.editText).toHaveBeenCalledWith({ slideIndex: 0, sourceId: 'title', paragraphs })
     expect(ctx.applySlide).toHaveBeenCalledWith(0, { nodes })
     expect(ctx.setEditing).toHaveBeenCalledWith({ sourceId: 'body' })
@@ -112,14 +112,14 @@ describe('nextPlaceholder', () => {
 
   it('skips the commit when the text is unchanged', async () => {
     const ctx = makeCtx({ sourceId: 'title' })
-    await nextPlaceholder(ctx, null)
+    await nextPlaceholder(() => ctx, null)
     expect(api.editText).not.toHaveBeenCalled()
     expect(ctx.setEditing).toHaveBeenCalledWith({ sourceId: 'body' })
   })
 
   it('on the last placeholder inserts a same-layout slide and enters its first placeholder', async () => {
     const ctx = makeCtx({ sourceId: 'body' })
-    await nextPlaceholder(ctx, null)
+    await nextPlaceholder(() => ctx, null)
     expect(api.addBlankSlide).toHaveBeenCalledWith({
       sourceIndex: 0,
       fitWidthPx: expect.any(Number),
@@ -139,14 +139,31 @@ describe('nextPlaceholder', () => {
       index: 1,
     })
     const ctx = makeCtx({ sourceId: 'body' })
-    await nextPlaceholder(ctx, null)
+    await nextPlaceholder(() => ctx, null)
     expect(ctx.setEditing).toHaveBeenCalledWith(null)
     expect(ctx.setSelectedIds).toHaveBeenCalledWith([])
   })
 
+  it('keeps the later slide the user entered while slide insertion was pending', async () => {
+    const ctx = makeCtx({ sourceId: 'body' })
+    api.addBlankSlide.mockResolvedValueOnce({
+      slides: [newSlide] as unknown as RenderSlide[], order: ['old', 'new', 'later'], index: 1,
+    })
+    let active = ctx
+    const pending = nextPlaceholder(() => active, null)
+    active = { ...ctx, editing: { sourceId: 'later-title' }, current: 1, selectedSlides: [1],
+      slides: [{ partPath: 'old' }, { partPath: 'later' }] as RenderSlide[] }
+    await pending
+    expect(ctx.setSlides).toHaveBeenCalled()
+    expect(ctx.setCurrent).toHaveBeenCalledWith(2)
+    expect(ctx.setSelectedSlides).toHaveBeenCalledWith([2])
+    expect(ctx.setEditing).not.toHaveBeenCalled()
+    expect(ctx.setSelectedIds).not.toHaveBeenCalled()
+  })
+
   it('drops an untouched click-to-type text box instead of committing it', async () => {
     const ctx = makeCtx({ sourceId: 'free', discardIfEmpty: true })
-    await nextPlaceholder(ctx, null)
+    await nextPlaceholder(() => ctx, null)
     expect(api.deleteElement).toHaveBeenCalledWith({ slideIndex: 0, sourceId: 'free' })
     expect(api.editText).not.toHaveBeenCalled()
     expect(ctx.setEditing).toHaveBeenCalledWith({ sourceId: 'body' })
@@ -159,7 +176,7 @@ describe('nextPlaceholder', () => {
     ]
     const ctx = makeCtx({ sourceId: 'child', groupId: 'g' })
     ;(ctx as { slide: RenderSlide }).slide = { nodes: grouped } as unknown as RenderSlide
-    await nextPlaceholder(ctx, paragraphs)
+    await nextPlaceholder(() => ctx, paragraphs)
     expect(api.editText).toHaveBeenCalledWith({
       slideIndex: 0,
       sourceId: 'child',

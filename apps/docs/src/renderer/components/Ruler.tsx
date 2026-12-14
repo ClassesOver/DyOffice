@@ -4,7 +4,8 @@ import type { Editor } from '@tiptap/core'
 import type { SectionSettings, TabStop } from '@genoffice/docx-engine'
 import { t, type StringKey } from '../i18n/locale'
 import { useMeasurement } from '../use-measurement'
-import type { MeasurementUnit } from '../units'
+import { cssLengthToTwips, type MeasurementUnit } from '../units'
+export { cssLengthToTwips } from '../units'
 
 const twipsToPx = (twips: number) => (twips / 1440) * 96
 
@@ -246,26 +247,6 @@ export function clampMarginDrag(
   }
   const min = dims.marginLeft + MIN_BODY_TWIPS
   return dims.pageWidth - Math.max(Math.min(abs, dims.pageWidth), Math.min(min, dims.pageWidth))
-}
-
-/** CSS length (computed px, or a custom property in pt/in/px) to twips. */
-export function cssLengthToTwips(value: string | null | undefined): number | null {
-  const m = /^\s*(-?[\d.]+)\s*(px|pt|in|cm|mm)?\s*$/.exec(value ?? '')
-  if (!m) return null
-  const n = Number(m[1])
-  if (!Number.isFinite(n)) return null
-  switch (m[2]) {
-    case 'pt':
-      return Math.round(n * 20)
-    case 'in':
-      return Math.round(n * 1440)
-    case 'cm':
-      return Math.round((n / 2.54) * 1440)
-    case 'mm':
-      return Math.round((n / 25.4) * 1440)
-    default:
-      return Math.round(n * 15)
-  }
 }
 
 const paraAttrsOf = (editor: Editor): Record<string, unknown> =>

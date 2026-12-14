@@ -4438,12 +4438,12 @@ fn serializes_sparklines_in_expected_shape() {
     );
 }
 
-/// The autoFilter's filterColumn criteria round-trip through the range
-/// result: checked values (with XML escapes and the blank flag), comparison
-/// criteria, and colId offsets. Color-filter columns and customSheetViews
-/// copies of the autoFilter are ignored.
-#[test]
-fn reads_auto_filter_column_criteria() {
+fn read_fixture_filter(filter_xml: &str) -> RangeResult {
+    let worksheet = format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>h</t></is></c></row>
+          <row r="2" hidden="1"><c r="A2"><v>1</v></c></row></sheetData>{filter_xml}</worksheet>"#
+    );
     let (_dir, path) = open_fixture(&[
         (
             "xl/workbook.xml",
@@ -4453,10 +4453,7 @@ fn reads_auto_filter_column_criteria() {
             "xl/_rels/workbook.xml.rels",
             r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
         ),
-        (
-            "xl/worksheets/sheet1.xml",
-            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>h</t></is></c></row><row r="2" hidden="1"><c r="A2"><v>1</v></c></row></sheetData><autoFilter ref="A1:C9"><filterColumn colId="0"><filters blank="1"><filter val="Tello &amp; Co"/><filter val="Café"/></filters></filterColumn><filterColumn colId="1"><customFilters and="1"><customFilter operator="greaterThan" val="5"/><customFilter operator="lessThanOrEqual" val="20"/></customFilters></filterColumn><filterColumn colId="2"><colorFilter dxfId="0"/></filterColumn></autoFilter><customSheetViews><customSheetView guid="{1}"><autoFilter ref="A1:A2"><filterColumn colId="0"><filters><filter val="stale"/></filters></filterColumn></autoFilter></customSheetView></customSheetViews></worksheet>"#,
-        ),
+        ("xl/worksheets/sheet1.xml", &worksheet),
     ]);
     let mut sessions = WorkbookSessions::new();
     let metadata = sessions.open(&path).unwrap();
@@ -4467,15 +4464,32 @@ fn reads_auto_filter_column_criteria() {
         start_column: 0,
         end_column: 0,
     };
-    let result = loop {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
         let result = sessions
             .read_range(&metadata.session_id, &sheet_id, &range)
             .unwrap();
         if result.indexing_complete {
             break result;
         }
+        assert!(std::time::Instant::now() < deadline, "worksheet indexing timed out");
         std::thread::sleep(std::time::Duration::from_millis(5));
-    };
+    }
+}
+
+#[test]
+fn reads_auto_filter_column_criteria() {
+    let result = read_fixture_filter(
+        r#"<autoFilter ref="A1:C9">
+             <filterColumn colId="0"><filters blank="1"><filter val="Tello &amp; Co"/><filter val="Café"/></filters></filterColumn>
+             <filterColumn colId="1"><customFilters and="1"><customFilter operator="greaterThan" val="5"/><customFilter operator="lessThanOrEqual" val="20"/></customFilters></filterColumn>
+             <filterColumn colId="2"><colorFilter dxfId="0"/></filterColumn>
+           </autoFilter>
+           <customSheetViews><customSheetView guid="{1}"><autoFilter ref="A1:A2"><filterColumn colId="0">
+             <filters><filter val="stale"/></filters>
+           </filterColumn></autoFilter></customSheetView></customSheetViews>"#,
+    );
+    assert!(!result.preserve_date_auto_filter);
     let area = result.auto_filter.expect("autoFilter range");
     assert_eq!(
         (
@@ -4509,6 +4523,39 @@ fn reads_auto_filter_column_criteria() {
         customs.filters[1].operator.as_deref(),
         Some("lessThanOrEqual")
     );
+}
+
+#[test]
+fn preserves_mixed_worksheet_date_filter_without_exposing_partial_criteria() {
+    let date_group = r#"<dateGroupItem year="2026" month="2" dateTimeGrouping="month"/>"#;
+    for (item, active) in [
+        (date_group, true),
+        (r#"<dateGroupItem xmlns="urn:extension" year="2026"/>"#, false),
+        ("", false),
+    ] {
+        let xml = format!(r#"
+          <autoFilter xmlns="urn:foreign" ref="B1:B4"/>
+          <autoFilter xmlns:ext="urn:extension" ext:ref="C1:C4" ref="A1:B4">
+            <filterColumn ext:colId="7" colId="0"><filters ext:blank="0" blank="1"><filter ext:val="Else" val="Open"/>{item}<filter val="Later"/></filters></filterColumn>
+            <filterColumn colId="1"><filters><filter val="Visible"/></filters></filterColumn>
+          </autoFilter>
+          <customSheetViews><customSheetView><autoFilter ref="B1:B4"><filterColumn colId="0">
+            <filters>{date_group}</filters></filterColumn></autoFilter></customSheetView></customSheetViews>"#);
+        let result = read_fixture_filter(&xml);
+        let wire = serde_json::to_value(&result).unwrap();
+        assert_eq!(
+            wire.get("preserveDateAutoFilter").and_then(|v| v.as_bool()),
+            active.then_some(true)
+        );
+        assert!(result.rows.iter().any(|row| row.row == 1 && row.hidden));
+        let columns = result.auto_filter_columns;
+        assert_eq!(columns.len(), if active { 1 } else { 2 });
+        assert_eq!(columns.last().unwrap().col_id, 1);
+        if !active {
+            assert_eq!(columns[0].values.as_ref().unwrap(), &["Open", "Later"]);
+            assert!(columns[0].blank);
+        }
+    }
 }
 
 /// `c:numFmt sourceLinked="1"` follows the referenced cells' number format

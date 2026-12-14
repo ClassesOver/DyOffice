@@ -54,6 +54,14 @@ export function waitForFullContent(): Promise<void> {
   return settled
 }
 
+/** A cancelled open also resolves its waiters. A navigation request must
+ *  only run if the same document is still mounted when the tail lands. */
+export async function waitForCurrentContent(): Promise<boolean> {
+  const generation = token
+  await settled
+  return generation === token
+}
+
 /** true while a phased open still has tail chunks to append */
 export function isPhasedContentPending(): boolean {
   return cancelPending !== null

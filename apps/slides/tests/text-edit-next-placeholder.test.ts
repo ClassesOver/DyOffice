@@ -59,7 +59,7 @@ describe('Ctrl+Enter in the text edit overlay', () => {
     const ev = press(editor, { ctrlKey: true })
 
     expect(ev.defaultPrevented).toBe(true)
-    expect(onNextPlaceholder).toHaveBeenCalledWith(null)
+    expect(onNextPlaceholder).toHaveBeenCalledWith(null, expect.any(Function))
     expect(onCancel).not.toHaveBeenCalled()
   })
 
@@ -97,5 +97,27 @@ describe('Ctrl+Enter in the text edit overlay', () => {
 
     expect(ev.defaultPrevented).toBe(true)
     expect(onCommit).toHaveBeenCalledTimes(1)
+  })
+
+  it('queues a second commit that restores the original text before the first receipt', async () => {
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    const onCommit = vi.fn<Parameters<typeof TextEditOverlay>[0]['onCommit']>(async (_paragraphs, acceptSnapshot) => {
+      await pending
+      return acceptSnapshot()
+    })
+    const onCancel = vi.fn()
+    const editor = mount({ onCommit, onCancel })
+    editor.textContent = 'temporary'
+    press(editor, { key: 'F2' })
+    editor.textContent = ''
+    press(editor, { key: 'F2' })
+    expect(onCommit).toHaveBeenCalledTimes(1)
+    release()
+    expect(await onCommit.mock.results[0]!.value).toBe(false)
+    await vi.waitFor(() => expect(onCommit).toHaveBeenCalledTimes(2))
+    expect(onCommit.mock.calls[1]![0][0]!.runs[0]!.text).toBe('')
+    expect(await onCommit.mock.results[1]!.value).toBe(true)
+    expect(onCancel).not.toHaveBeenCalled()
   })
 })

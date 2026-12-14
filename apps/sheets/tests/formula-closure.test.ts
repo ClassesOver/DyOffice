@@ -21,6 +21,14 @@ const sheet = (
 ): ClosureSheetInput => ({ id, name, rowCount, columnCount, formulas })
 
 describe('parseFormulaReferences', () => {
+  it('locates mixed-case precedents without treating headers or defined names as cells', () => {
+    expect(parseFormulaReferences('sum(Data!aB2:$aC$5,Table1[a1],ytd2025)')).toEqual([
+      {qualifier:'Data', token:{startRow:1,endRow:4,startColumn:27,endColumn:28}},
+    ])
+    expect(containsUnresolvedNames('sum(Data!aB2:$aC$5)')).toBe(false)
+    expect(containsUnresolvedNames('sum(ytd2025)')).toBe(true)
+    expect(containsUnresolvedNames('sum([@a1])')).toBe(true)
+  })
   it('parses cells, ranges, absolutes, and qualified references', () => {
     const refs = parseFormulaReferences("SUM(B2:B10)+$C$1+'My Sheet'!A5+Data!D1:D3")
     expect(refs).toHaveLength(4)

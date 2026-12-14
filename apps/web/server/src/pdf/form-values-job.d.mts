@@ -6,5 +6,6 @@ export function validatePdfFormValueOperations(input:unknown):readonly PdfFormVa
 export function parsePdfFormValuesRequest(raw:unknown):readonly PdfFormValueOperation[]
 export function createPdfFormValuesJob():PdfAnnotationProcessor
 export function pdfFormValueFields(doc:PDFDocument):Map<string,PDFField>
-export function preparePdfFormValues(doc:PDFDocument,operations:readonly PdfFormValueOperation[]):readonly (PdfFormValueOperation['value']&{kind:'text'|'checkbox'|'radio'|'choice'})[]
+type PendingFormValue = PdfFormValueOperation['value'] & {readonly values?:readonly string[]}
+export function preparePdfFormValues(doc:PDFDocument,operations:readonly {readonly op:'setFormValue';readonly value:PendingFormValue}[]):readonly (PendingFormValue&{kind:'text'|'checkbox'|'radio'|'choice'})[]
 export function updatePdfFormValueAppearances(doc:PDFDocument,names:readonly string[],signal?:AbortSignal):Promise<void>

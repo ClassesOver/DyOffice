@@ -66,6 +66,84 @@ test('native analysis picture and provenance commit atomically with bounded imag
  assert.equal((await session.apply(undone.generation,[asJpeg(jpeg),provenance])).transaction.applied,true)
 })
 
+test('text autofit writes the final shape bounds and shrink scale to the moved slide in one undo step',async t=>{
+ const open=async data=>{
+  const session=await openIsolatedPptxSession({fileId:'autofit',revision:'r1',bytes:data},{timeoutMs:60000,unsafeTestOnly:true})
+  t.after(()=>session.close())
+  return session
+ }
+ const original=await bytes(),session=await open(original)
+ const before=await session.renderAll(0)
+ const title=slide=>slide.nodes.find(node=>node.durableId==='e_904989a1')
+ const label=slide=>slide.nodes.find(node=>node.durableId==='e_eb117e0a')
+ const target={slide:0,el:'e_904989a1'},second={slide:0,el:'e_eb117e0a'}
+ const paragraphs=Array.from({length:9},(_,i)=>({runs:[{text:'Quarterly results '+i,fontSize:28}]}))
+ const ops=[{op:'setText',target,paragraphs},{op:'setText',target:second,paragraphs},
+  {op:'setTextBodyProps',target:second,props:{autofit:'shrink'}},{op:'moveSlide',target:{slide:0},to:1}]
+ assert.equal((await session.apply(0,ops,undefined,{dryRun:true})).generation,0)
+ assert.deepEqual(await session.renderAll(0),before)
+ const applied=await session.apply(0,ops)
+ assert.equal(applied.transaction.applied,true)
+ const edited=await session.render(1,1)
+ assert.ok(title(edited).box.h>title(before[0]).box.h)
+ assert.ok(Math.abs(title(edited).box.h-title(edited).text.contentHeight-title(edited).text.insets.t-title(edited).text.insets.b)<1)
+ assert.equal(title(edited).box.w,title(before[0]).box.w)
+ assert.deepEqual(label(edited).box,label(before[0]).box)
+ const exported=await session.exportBytes(1),zip=await JSZip.loadAsync(exported.bytes)
+ const xml=await zip.file('ppt/slides/slide1.xml').async('string')
+ const scale=Number(xml.match(/<a:normAutofit[^>]* fontScale="(\d+)"/)?.[1])
+ assert.ok(scale>0&&scale<100000)
+ assert.equal(scale,Math.round(label(edited).text.fontScale*100000))
+ const source=await JSZip.loadAsync(original)
+ assert.equal(await zip.file('ppt/slides/slide2.xml').async('string'),await source.file('ppt/slides/slide2.xml').async('string'))
+ const reopened=await (await open(exported.bytes)).render(0,1)
+ assert.equal(title(reopened).box.h,title(edited).box.h)
+ assert.equal(label(reopened).text.fontScale,label(edited).text.fontScale)
+ const undone=await session.undo(1)
+ assert.deepEqual(undone.slides,before)
+ const redone=await session.redo(undone.generation)
+ assert.deepEqual(redone.slides[1],edited)
+})
+
+test('a grouped list refreshes its inherited level on the final page and preserves live edit targets',async t=>{
+ const zip=await JSZip.loadAsync(await bytes()),part='ppt/slides/slide1.xml'
+ const xml=await zip.file(part).async('string')
+ const list='<a:lstStyle><a:lvl1pPr marL="342900" indent="-228600"><a:buChar char="•"/><a:defRPr sz="2400"/></a:lvl1pPr>'+
+  '<a:lvl2pPr marL="914400" indent="-228600"><a:buChar char="–"/><a:defRPr sz="1600"/></a:lvl2pPr></a:lstStyle>'
+ zip.file(part,xml.replace('<a:lstStyle/>',list).replace('<a:t>Acceptance title</a:t></a:r>',
+  '<a:t>Headline</a:t></a:r><a:r><a:rPr sz="3000"/><a:t>Override</a:t></a:r>'))
+ const session=await openIsolatedPptxSession({fileId:'list-levels',revision:'r1',bytes:await zip.generateAsync({type:'uint8array'})},{timeoutMs:60000,unsafeTestOnly:true})
+ t.after(()=>session.close())
+ const grouped=await session.apply(0,[{op:'groupElements',target:{slide:0},els:['e_904989a1','e_eb117e0a']}])
+ assert.equal(grouped.transaction.applied,true)
+ const before=await session.renderAll(1),group=before[0].nodes.find(n=>n.type==='group'),child=group.children[0]
+ const format={op:'setParagraphFormat',target:{slide:0,el:child.sourceId},group:group.sourceId,format:{indentDelta:1}}
+ const failed=await session.apply(1,[format,{...format,target:{slide:0,el:'missing-child'}}])
+ assert.equal(failed.transaction.applied,false)
+ assert.deepEqual(await session.renderAll(1),before)
+ const applied=await session.apply(1,[format,{op:'moveSlide',target:{slide:0},to:1}])
+ assert.equal(applied.transaction.applied,true)
+ const page=await session.render(2,1)
+ const moved=page.nodes.find(n=>n.sourceId===group.sourceId)?.children.find(n=>n.sourceId===child.sourceId)
+ assert.ok(moved)
+ const runs=node=>node.text.lines.flatMap(line=>line.runs)
+ const font=(node,text)=>runs(node).find(run=>run.text===text).fontSizePx
+ assert.equal(runs(moved).find(run=>run.isBullet).text,'–')
+ assert.ok(font(moved,'Headline')<font(child,'Headline'))
+ assert.equal(font(moved,'Override'),font(child,'Override'))
+ assert.deepEqual((await session.undo(2)).slides,before)
+ assert.deepEqual((await session.redo(3)).slides[1],page)
+ const promote=await session.apply(4,[{op:'setText',group:group.sourceId,target:{slide:1,el:child.sourceId},
+  paragraphs:[{level:0,runs:[{text:'Headline'},{text:'Override'}]}]}])
+ assert.equal(promote.transaction.applied,true)
+ const promoted=(await session.render(5,1)).nodes.find(n=>n.sourceId===group.sourceId).children[0]
+ assert.equal(runs(promoted).find(run=>run.isBullet).text,'•')
+ assert.equal(font(promoted,'Headline'),font(child,'Headline'))
+ assert.equal(runs(promoted).find(r=>r.text==='Headline').x,runs(child).find(r=>r.text==='Headline').x)
+ const saved=await JSZip.loadAsync((await session.exportBytes(5)).bytes)
+ assert.equal(await saved.file('ppt/slides/slide2.xml').async('string'),await zip.file('ppt/slides/slide2.xml').async('string'))
+})
+
 test('isolated AI history batches restore the exact pre-run deck and remain undoable',async t=>{
  const session=await openIsolatedPptxSession({fileId:'f-ai-history',revision:'r-1',bytes:await bytes()},{timeoutMs:60000,unsafeTestOnly:true})
  t.after(()=>session.close())
@@ -222,6 +300,24 @@ test('isolated session accepts GenOffice chart and SmartArt insert operations',a
  assert.ok(rendered.nodes.some(node=>node.type==='group'))
 })
 
+test('inserted field and WordArt run validation preserves the session on invalid input',async t=>{
+ const session=await openIsolatedPptxSession({fileId:'f-run-properties',revision:'r1',bytes:await bytes()},{timeoutMs:60000,unsafeTestOnly:true})
+ t.after(()=>session.close())
+ const inserted=run=>({op:'addElement',kind:'textbox',target:{slide:0},offset:{x:0,y:0,cx:914400,cy:914400},paragraphs:[{runs:[{text:'Label',...run}]}]})
+ const before=(await session.exportBytes(0)).sha256
+ for(const run of [
+  {field:17},{field:' '},{field:'bad\u0000field'},{field:'x'.repeat(257)},
+  {outline:null},{outline:{color:'orange',widthEmu:19050}},{outline:{color:'#ED7D31',widthEmu:-1}},
+  {outline:{color:'#ED7D31',widthEmu:20116801}},
+ ]){
+  await assert.rejects(session.apply(0,[inserted(run)]),{message:'INVALID_RUN'})
+ }
+ await assert.rejects(session.apply(0,[inserted({outline:{color:'#ED7D31',widthEmu:19050,dash:'dash'}})]),{message:'UNSUPPORTED_FIELD'})
+ const edit={op:'setText',target:{slide:0,el:'e_904989a1'},paragraphs:[{runs:[{text:'1',field:'slidenum'}]}]}
+ await assert.rejects(session.apply(0,[edit]),{message:'UNSUPPORTED_FIELD'})
+ assert.equal((await session.exportBytes(0)).sha256,before)
+})
+
 test('isolated session moves a grouped child in rendered slide coordinates',async t=>{
  const session=await openIsolatedPptxSession({fileId:'f-script-group',revision:'r1',bytes:await bytes()},{timeoutMs:60000,unsafeTestOnly:true})
  t.after(()=>session.close())
@@ -252,6 +348,41 @@ test('isolated session moves a grouped child in rendered slide coordinates',asyn
  const savedBox=savedChild.box
  assert.ok(Math.abs(savedBox.x-x-10)<0.1,JSON.stringify(savedBox))
  assert.ok(Math.abs(savedBox.w-w)<0.1,JSON.stringify(savedBox))
+})
+
+test('interactive transforms preserve a resized group child frame after export and reopen',async t=>{
+ const session=await openIsolatedPptxSession({fileId:'f-script-group',revision:'r1',bytes:await bytes()},{timeoutMs:60000,unsafeTestOnly:true})
+ t.after(()=>session.close())
+ const inserted=await session.apply(0,[{
+  op:'addSmartArt',target:{slide:0},layout:'process',items:['Plan','Build','Ship'],
+  offset:{x:5486400,y:914400,cx:3657600,cy:1828800},
+ }])
+ const before=await session.render(inserted.generation,0)
+ const group=before.nodes.find(node=>node.type==='group'&&node.sourceId&&node.children.some(child=>child.sourceId&&child.type==='shape'))
+ assert.ok(group)
+ const child=group.children.find(child=>child.sourceId&&child.type==='shape')
+ const scale=inserted.size.cx/before.widthPx
+ const parentBox={x:5486400,y:914400,cx:5486400,cy:1463040}
+ const scaled=await session.apply(inserted.generation,[{op:'setTransform',target:{slide:0,el:group.sourceId},box:parentBox}])
+ const scaledPage=await session.render(scaled.generation,0)
+ const groupIndex=before.nodes.indexOf(group),childIndex=group.children.indexOf(child)
+ const frame=scaledPage.nodes[groupIndex].children[childIndex].box
+ assert.ok(Math.abs(frame.w-child.box.w*1.5)<0.1)
+ const target={x:frame.x+15,y:frame.y+12,w:frame.w-8,h:frame.h+7}
+ const groupLocalBox={x:Math.round(target.x*scale),y:Math.round(target.y*scale),cx:Math.round(target.w*scale),cy:Math.round(target.h*scale)}
+ const edit={op:'setTransform',target:{slide:0,el:child.sourceId},group:group.sourceId,groupLocalBox,rotDeg:12}
+ for(const invalid of [{...edit,group:undefined},{...edit,absBox:groupLocalBox},{...edit,box:groupLocalBox}]){
+  await assert.rejects(session.apply(scaled.generation,[invalid]),{message:'UNSUPPORTED_FIELD'})
+ }
+ const committed=await session.apply(scaled.generation,[edit])
+ assert.equal(committed.transaction.applied,true,JSON.stringify(committed.transaction))
+ const saved=await session.exportBytes(committed.generation)
+ const reopened=await openIsolatedPptxSession({fileId:'f-script-group',revision:'r2',bytes:saved.bytes},{timeoutMs:60000,unsafeTestOnly:true})
+ t.after(()=>reopened.close())
+ const resized=await reopened.render(0,0)
+ const savedBox=resized.nodes[groupIndex].children[childIndex].box
+ for(const key of ['x','y','w','h'])assert.ok(Math.abs(savedBox[key]-target[key])<0.1,JSON.stringify({savedBox,target}))
+ assert.equal(savedBox.rotationDeg,12)
 })
 
 test('isolated session edits a chart atomically after import confirmation',async t=>{
@@ -335,7 +466,7 @@ test('isolated AI ops preserve paragraph, shape and table formatting in the PPTX
  t.after(()=>session.close())
  const target={slide:0,el:'e_904989a1'}
  const edits=[
-  {op:'setText',target,paragraphs:[{runs:[{text:'Formatted item'}],bullet:'char',bulletChar:'◆',lineSpacingPct:125,spaceBeforePt:4,spaceAfterPt:7,rtl:true}]},
+  {op:'setText',target,paragraphs:[{runs:[{text:'Formatted item'}],bullet:'char',bulletChar:'ü',bulletFont:'Wingdings',lineSpacingPct:125,spaceBeforePt:4,spaceAfterPt:7,rtl:true}]},
   {op:'setFill',target,fill:{path:'circle',stops:[{pos:0,color:'#FFFFFF'},{pos:1,color:'#123456'}]}},
   {op:'setStroke',target,stroke:{color:'#123456',widthEmu:25400,cap:'rnd',join:'bevel',compound:'dbl'}},
   {op:'addTable',target:{slide:0},offset:{x:952500,y:3810000,cx:3000000,cy:1200000},
@@ -347,11 +478,26 @@ test('isolated AI ops preserve paragraph, shape and table formatting in the PPTX
  const exported=await session.exportBytes(changed.generation)
  const zip=await JSZip.loadAsync(exported.bytes)
  const xml=await zip.file('ppt/slides/slide1.xml').async('string')
- for(const pattern of [/<a:buChar char="◆"/, /<a:spcPct val="125000"/, /<a:spcBef><a:spcPts val="400"/, /<a:spcAft><a:spcPts val="700"/, /rtl="1"/,
+ for(const pattern of [/<a:buChar char="ü"/, /<a:buFont typeface="Wingdings"/, /<a:spcPct val="125000"/, /<a:spcBef><a:spcPts val="400"/, /<a:spcAft><a:spcPts val="700"/, /rtl="1"/,
   /<a:path path="circle"/, /cap="rnd"/, /cmpd="dbl"/, /<a:bevel\s*\//, /<a:gridCol w="1000000"/, /<a:gridCol w="2000000"/,
   /<a:tr h="450000"/, /<a:tr h="750000"/, /gridSpan="2"/, /hMerge="1"/, /Merged header/])assert.match(xml,pattern)
  await assert.rejects(session.apply(changed.generation,[{...edits[3],cellProps:[[{anchor:'ctr" unsafe="1'}]]}]),{message:'INVALID_TABLE'})
  await assert.rejects(session.apply(changed.generation,[{...edits[1],fill:{...edits[1].fill,path:'unsupported'}}]),{message:'INVALID_FILL'})
+ for(const numbering of [{numType:'unknown'},{startAt:0},{startAt:32768},{startAt:1.5}]){
+  await assert.rejects(session.apply(changed.generation,[{op:'setText',target,paragraphs:[
+   {runs:[{text:'Invalid numbering'}],bullet:'number',...numbering},
+  ]}]),{message:'INVALID_PARAGRAPHS'})
+ }
+ for(const bulletFont of [42,'x'.repeat(257)]){
+  await assert.rejects(session.apply(changed.generation,[{op:'setText',target,paragraphs:[
+   {runs:[{text:'Invalid bullet font'}],bullet:'char',bulletChar:'ü',bulletFont},
+  ]}]),{message:'INVALID_PARAGRAPHS'})
+ }
+ const webp={ext:'webp',base64:'UklGRhwAAABXRUJQVlA4TA8AAAAvA8AAAAcQ/Y/+ByKi/wEA'}
+ const paragraphWithPicture=bulletImage=>({runs:[{text:'Picture marker'}],bullet:'blip',bulletImage})
+ for(const image of [{ext:'png',base64:webp.base64},{ext:'webp',base64:webp.base64.slice(4)},{ext:'png',base64:'AA'}]){
+  await assert.rejects(session.apply(changed.generation,[{op:'setText',target,paragraphs:[paragraphWithPicture(image)]}]),{message:'INVALID_MEDIA'})
+ }
  const coveredText=await session.apply(changed.generation,[{...edits[3],cells:[['Header','Would be lost'],['A','B']]}])
  assert.equal(coveredText.transaction.applied,false)
  assert.match(coveredText.transaction.failures[0].error,/put text in the merge anchor/)
@@ -368,7 +514,15 @@ test('isolated AI ops preserve paragraph, shape and table formatting in the PPTX
  const savedXml=await saved.file('ppt/slides/slide1.xml').async('string')
  assert.match(savedXml,/<a:buChar char="◇"[^>]*\/>[\s\S]*?Cell item/)
  assert.match(savedXml,/<a:srgbClr val="CC8844"/i)
+ const picture=await session.apply(formatted.generation,[{op:'setParagraphFormat',target,format:{bullet:'blip',bulletImage:webp}}])
+ assert.equal(picture.transaction.applied,true)
+ assert.ok(!JSON.stringify(picture.records).includes(webp.base64))
+ const media=await JSZip.loadAsync((await session.exportBytes(picture.generation)).bytes)
+ const image=media.file(/^ppt\/media\/image[0-9]+\.webp$/)[0]
+ assert.equal(await image.async('base64'),webp.base64)
  assert.match(savedXml,/<a:gridCol w="2000000"\/><a:gridCol w="4000000"/)
+ assert.match(savedXml,/<a:tr h="900000"/)
+ assert.match(savedXml,/<a:tr h="1500000"/)
 })
 
 test('isolated session accepts GenOffice link, timing, animation and connector operations',async t=>{
@@ -395,6 +549,35 @@ test('isolated session accepts GenOffice link, timing, animation and connector o
  assert.equal(fourth.generation,4)
  const fifth=await session.apply(4,[{op:'removeAnimation',target:{slide:0},seq:0}])
  assert.equal(fifth.generation,5)
+})
+
+test('built-in slide layouts are installed only on a successful edit and reused by later inserts',async t=>{
+ const {createBlankPptx}=await import('@genoffice/pptx-engine')
+ const session=await openIsolatedPptxSession({fileId:'f-builtin-layout',revision:'r1',bytes:await createBlankPptx()},{timeoutMs:60000,unsafeTestOnly:true})
+ t.after(()=>session.close())
+ const target={slide:0},layout='builtin:twoContent'
+ const change={op:'setSlideLayout',target,layout},insert={op:'addSlideWithLayout',target,layoutPath:layout}
+ const layoutPaths=async generation=>(await session.layouts(generation)).layouts.filter(l=>l.name==='Two Content').map(l=>l.path)
+ const plan=await session.apply(0,[change,insert],undefined,{dryRun:true})
+ assert.equal(plan.transaction.failures?.length??0,0)
+ assert.equal(plan.transaction.plan.length,2)
+ assert.deepEqual(await layoutPaths(0),[layout])
+ await assert.rejects(session.apply(0,[{...insert,layoutPath:'builtin:unknown'}]),{message:'INVALID_LAYOUT'})
+ const failed=await session.apply(0,[change,{op:'deleteSlide',target}])
+ assert.deepEqual(failed.transaction.failures.map(f=>f.index),[1])
+ assert.equal(failed.generation,0)
+ assert.deepEqual(await layoutPaths(0),[layout])
+ const result=await session.apply(0,[change,insert])
+ assert.equal(result.transaction.applied,true)
+ const paths=await layoutPaths(1)
+ assert.deepEqual(paths,['ppt/slideLayouts/slideLayout2.xml'])
+ const zip=await JSZip.loadAsync((await session.exportBytes(1)).bytes)
+ for(const n of [1,2]){
+  assert.match(await zip.file('ppt/slides/_rels/slide'+n+'.xml.rels').async('string'),/Target="\.\.\/slideLayouts\/slideLayout2\.xml"/)
+  const xml=await zip.file('ppt/slides/slide'+n+'.xml').async('string')
+  assert.equal((xml.match(/<p:ph(?=[\s/>])/g)??[]).length,3)
+ }
+ assert.deepEqual(await layoutPaths((await session.undo(1)).generation),[layout])
 })
 
 test('isolated session accepts GenOffice page-size, arrange, equation and theme operations',async t=>{

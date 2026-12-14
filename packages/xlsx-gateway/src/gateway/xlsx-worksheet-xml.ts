@@ -1,3 +1,4 @@
+import { finiteDecimalCellValue } from '../shared/decimal-cell-value.ts'
 import { decodeXlsxEscapes, decodeXmlText } from './xlsx-escapes.ts'
 import { childElements, type ChildElement } from './xlsx-style-entries.ts'
 
@@ -23,6 +24,22 @@ export interface XmlPatch {
   readonly start: number
   readonly length: number
   readonly xml: string
+}
+
+// Both the editor and the read-only worksheet grid open in normal view.
+export function normalViewZoom(
+  view: string | null | undefined,
+  zoomScale: string | null | undefined,
+  zoomScaleNormal: string | null | undefined,
+): number | undefined {
+  const percent = (raw: string | null | undefined) => {
+    const value = finiteDecimalCellValue(raw)
+    return value !== null && value > 0 ? value : undefined
+  }
+  const normal = percent(zoomScaleNormal)
+  const saved = view === 'pageLayout' || view === 'pageBreakPreview' ? normal : percent(zoomScale) ?? normal
+  const zoom = Math.min(400, Math.max(10, Math.round(saved ?? 100)))
+  return zoom === 100 ? undefined : zoom
 }
 
 export function prefixOf(name: string): string {
@@ -133,7 +150,11 @@ export function sharedStringAt<T>(entries: readonly T[], indexText: string): T |
 /// Mirrors the sidecar: raw CRLF folds first so `_x000D_` + LF (Excel's CR LF)
 /// ends up as one line break.
 export function decodeCellText(input: string, preserveSpace = true): string {
-  let text = elementText(input).replace(/\r\n?/g, '\n')
+  return normalizeCellText(elementText(input), preserveSpace)
+}
+
+export function normalizeCellText(value: string, preserveSpace = true): string {
+  let text = value.replace(/\r\n?/g, '\n')
   // The XML whitespace policy applies before escaped spreadsheet characters.
   if (!preserveSpace) text = text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '')
   return decodeXlsxEscapes(text).replace(/\r\n?/g, '\n')

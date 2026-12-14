@@ -282,6 +282,57 @@ test('historical restore stages a verified new object and commits a new child of
   assert.equal(row.source,'restore'); assert.equal(row.parentRevision,saved.revision); assert.equal(row.restoredFrom,f.initial.revision)
 })
 
+test('a staged historical restore cannot replace edits committed after its confirmation',async t=>{
+  const f=await revisionFixture(t),token=f.alice.token,h=await headers(f)
+  const api='/api/v1/files/'+f.fileId
+  const stageRestore=baseRevision=>f.app.inject({method:'POST',url:api+'/restoration-uploads',headers:h,payload:{
+    revision:f.initial.revision,baseRevision,leaseEpoch:f.lease.leaseEpoch,editorId:f.editorId,
+  }})
+  const commitRestore=(uploadId,baseRevision)=>f.app.inject({method:'POST',url:api+'/commits',headers:h,payload:{
+    fileId:f.fileId,uploadId,baseRevision,leaseEpoch:f.lease.leaseEpoch,idempotencyKey:randomUUID(),
+  }})
+  const first=await f.revisions.commitRevision(token,await stage(f,await edited(f.original,'before confirmation')))
+  const restore=await stageRestore(first.revision)
+  assert.equal(restore.statusCode,201)
+  const later=await edited(f.original,'after confirmation')
+  const latest=await f.revisions.commitRevision(token,await stage(f,later,{baseRevision:first.revision}))
+  assert.equal((await commitRestore(restore.json().uploadId,first.revision)).statusCode,409)
+  assert.equal((await stageRestore(first.revision)).statusCode,409)
+  assert.equal((await f.files.openFile(token,f.fileId)).file.revision,latest.revision)
+  assert.deepEqual(await f.files.readFile(token,f.fileId,latest.revision),later)
+  const confirmed=await stageRestore(latest.revision)
+  assert.equal(confirmed.statusCode,201)
+  const restored=await commitRestore(confirmed.json().uploadId,latest.revision)
+  assert.equal(restored.statusCode,200)
+  assert.deepEqual(await f.files.readFile(token,f.fileId,restored.json().revision),f.original)
+  const history=(await f.revisions.listRevisions(token,f.fileId)).revisions
+  assert.deepEqual(history.filter(row=>row.source==='restore').map(row=>[row.parentRevision,row.restoredFrom]),[[latest.revision,f.initial.revision]])
+})
+
+test('lease takeover before historical restore receives bytes frees its reservation for the next editor',async t=>{
+  const f=await revisionFixture(t,{filePolicy:{maxUploads:1}})
+  const token=f.alice.token, nextEditor=randomUUID()
+  const changed=await edited(f.original,'current before restore')
+  const saved=await f.revisions.commitRevision(token,await stage(f,changed))
+  const target={revision:f.initial.revision,baseRevision:saved.revision}
+  const receive=f.files.receiveUpload
+  let nextLease
+  f.files.receiveUpload=async(...args)=>{
+    nextLease=await f.leases.takeoverLease(token,f.fileId,{editorId:nextEditor,expectedEpoch:f.lease.leaseEpoch})
+    return receive(...args)
+  }
+  try{
+    await assert.rejects(f.revisions.stageRestore(token,f.fileId,{...target,editorId:f.editorId,leaseEpoch:f.lease.leaseEpoch}),{statusCode:409})
+  }finally{f.files.receiveUpload=receive}
+  assert.equal((await f.files.usage(token)).reservedBytes,0)
+  assert.equal((await f.files.openFile(token,f.fileId)).file.revision,saved.revision)
+  assert.deepEqual(await f.files.readFile(token,f.fileId,saved.revision),changed)
+  const restore=await f.revisions.stageRestore(token,f.fileId,{...target,editorId:nextEditor,leaseEpoch:nextLease.leaseEpoch})
+  const restored=await f.revisions.commitRevision(token,{fileId:f.fileId,uploadId:restore.uploadId,baseRevision:saved.revision,leaseEpoch:nextLease.leaseEpoch,idempotencyKey:randomUUID()})
+  assert.deepEqual(await f.files.readFile(token,f.fileId,restored.revision),f.original)
+  assert.equal((await f.revisions.listRevisions(token,f.fileId)).revisions.length,3)
+})
+
 function headers(f, token = f.alice.token) {
   return import('../../server/src/modules/auth/csrf.ts').then(({ createCsrfService }) => {
     const csrf = createCsrfService({ db: f.db, deploymentId: f.deploymentId, origin: 'https://office.example', key: f.csrfKey })

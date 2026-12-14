@@ -10,6 +10,7 @@ export function ComparePanel({
   t,
   result,
   otherName,
+  openPageCount,
   busy,
   onPick,
   onSwap,
@@ -18,11 +19,12 @@ export function ComparePanel({
   t: TFunc
   result: CompareResult | null
   otherName: string | null
+  openPageCount: number
   busy: boolean
   onPick: () => void
   /** treat the picked document as the old side instead of the new one */
   onSwap: () => void
-  onGoToPage: (pageIndex: number) => void
+  onGoToPage: (pageNumber: number) => void
 }): React.JSX.Element {
   const differing = result?.pages.filter((p) => p.addedCount > 0 || p.removedCount > 0) ?? []
   return (
@@ -54,6 +56,7 @@ export function ComparePanel({
             <button
               type="button"
               className="pdf-compare-row"
+              disabled={page.pageIndex >= openPageCount}
               onClick={() => onGoToPage(page.pageIndex + 1)}
             >
               <span className="pdf-compare-page">

@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {expect} from '@playwright/test'
 import JSZip from 'jszip'
+import officeCrypto from 'officecrypto-tool'
 import {buildLocalApp} from '../../server/src/app.ts'
 import {buildSheetsGateway} from '../../server/sheets/build.mjs'
 import {configuredSheetsRuntime} from '../../server/src/modules/sheets/runtime.ts'
@@ -26,12 +27,12 @@ const engine=process.env.DYOFFICE_TEST_XLSX_EXTERNAL_ENGINE
 const modes=engine ? [engine] : [
  ...(hostManifest?['rust','hybrid']:[]),
  ...(wasiRunner?['wasi']:[]),
- ...(!hostManifest&&!wasiRunner?['node']:[]),
+ 'node',
 ]
 
 for(const mode of modes)test(mode!=='node'
  ?`XLSX (${mode}) preserves external formulas while relinking, refreshing and breaking workbook links`
- :'XLSX lists, preserves and breaks workbook links without fetching the source',
+ :'XLSX (node) changes workbook sources and breaks links without a refresh engine',
 {skip:!sheetsDirectory,timeout:180000},async t=>{
  let app,externalRequests=0,downloadRevision
  const downloadStatuses=[]
@@ -109,18 +110,16 @@ for(const mode of modes)test(mode!=='node'
  sourceZip.file(worksheet,(await sourceZip.file(worksheet).async('string')).replace(
   '<c r="A1" t="inlineStr"><is><t>Revenue</t></is></c>','<c r="A1"><v>37</v></c>'))
  const sourceBytes=await sourceZip.generateAsync({type:'nodebuffer'})
- const macroSourceBytes=refreshAvailable?await macroWorkbook(sourceBytes):null
- const source=macroSourceBytes?(await importFile(f,f.alice.token,macroSourceBytes,'Source catalog.xlsm')).file:null
- if(refreshAvailable){
-  const workspace=createWorkspaceService(f.transactions)
-  const archive=await workspace.createFolder(f.alice.token,{name:'Archive',parentId:null})
-  const sales=await workspace.createFolder(f.alice.token,{name:'Sales',parentId:null})
-  const distractor=(await importFile(f,f.alice.token,macroSourceBytes,'Source catalog.xlsm')).file
-  await workspace.moveFile(f.alice.token,distractor.fileId,{folderId:archive.id})
-  await workspace.moveFile(f.alice.token,source.fileId,{folderId:sales.id})
-  await importFile(f,f.alice.token,sourceBytes,'Source catalog.xlsx')
-  await importFile(f,f.bob.token,macroSourceBytes,'Private catalog.xlsm')
- }
+ const macroSourceBytes=await macroWorkbook(sourceBytes)
+ const source=(await importFile(f,f.alice.token,macroSourceBytes,'Source catalog.xlsm')).file
+ const workspace=createWorkspaceService(f.transactions)
+ const archive=await workspace.createFolder(f.alice.token,{name:'Archive',parentId:null})
+ const sales=await workspace.createFolder(f.alice.token,{name:'Sales',parentId:null})
+ const distractor=(await importFile(f,f.alice.token,macroSourceBytes,'Source catalog.xlsm')).file
+ await workspace.moveFile(f.alice.token,distractor.fileId,{folderId:archive.id})
+ await workspace.moveFile(f.alice.token,source.fileId,{folderId:sales.id})
+ await importFile(f,f.alice.token,sourceBytes,'Source catalog.xlsx')
+ await importFile(f,f.bob.token,macroSourceBytes,'Private catalog.xlsm')
  app=await buildLocalApp({
   db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,
   csrfKey:f.csrfKey,objectStore:f.objects,codingHarnesses:false,
@@ -220,44 +219,45 @@ for(const mode of modes)test(mode!=='node'
  const reopenedPanel=await openExternalLinks()
  const revisionCount=()=>f.transactions.withPrincipalTransaction({kind:'session',token:f.alice.token},async connection=>
   (await connection.query('SELECT count(*)::int AS count FROM file_revisions WHERE file_id=$1',[initial.fileId])).rows[0].count)
- let beforeBreak=head,expectedValue=84
+ const sourceTarget=origin+'/api/v1/files/'+source.fileId+'/content?revision='+source.revision
+ const beforeSourceChange=await revisionCount()
+ await expect(reopenedPanel.getByRole('button',{name:'Change Source',exact:true})).toBeVisible()
+ await reopenedPanel.getByRole('button',{name:'Change Source',exact:true}).click()
+ const picker=page.getByRole('dialog',{name:'Choose a workbook source',exact:true})
+ const choices=picker.getByRole('listbox',{name:'Workspace files',exact:true})
+ await expect(choices.getByRole('option',{name:'Source catalog.xlsx',exact:true})).toHaveCount(1)
+ await expect(choices.getByRole('option',{name:'external-reference.xlsx',exact:true})).toHaveCount(0)
+ await picker.getByRole('button',{name:'Cancel',exact:true}).click()
+ assert.equal(await revisionCount(),beforeSourceChange)
+ await reopenedPanel.getByRole('button',{name:'Change Source',exact:true}).click()
+ await picker.getByRole('combobox',{name:'File type',exact:true}).selectOption('xlsm')
+ await picker.getByRole('searchbox',{name:'Search files',exact:true}).fill('catalog')
+ await expect(choices.getByRole('option',{name:'Archive / Source catalog.xlsm',exact:true})).toHaveCount(1)
+ await expect(choices.getByRole('option',{name:'Sales / Source catalog.xlsm',exact:true})).toHaveCount(1)
+ await expect(choices.getByRole('option',{name:'Private catalog.xlsm',exact:true})).toHaveCount(0)
+ const prematureSourceReads=[]
+ const trackSource=request=>{
+  if(new URL(request.url()).pathname===`/api/v1/files/${source.fileId}/content`)prematureSourceReads.push(request.url())
+ }
+ page.on('request',trackSource)
+ await choices.selectOption({label:'Sales / Source catalog.xlsm'})
+ await picker.getByRole('button',{name:'Use selected file',exact:true}).click()
+ await expect.poll(revisionCount,{timeout:20000}).toBe(beforeSourceChange+1)
+ page.off('request',trackSource)
+ assert.deepEqual(prematureSourceReads,[])
+ const changed=(await f.files.openFile(f.alice.token,initial.fileId)).file
+ const savedSource=await JSZip.loadAsync(await f.files.readFile(f.alice.token,initial.fileId,changed.revision))
+ assert.ok((await savedSource.file(linkRelationships).async('string')).includes(`Target="${sourceTarget}"`))
+ assert.ok((await savedSource.file(worksheet).async('string')).includes(formula))
+ await expect(reopenedPanel.getByRole('cell',{name:'Source catalog.xlsm',exact:true})).toBeVisible()
+ let openedSource
+ await expect.poll(async()=>{
+  openedSource=await app.inject({method:'GET',url:sourceTarget,headers:{cookie:SESSION_COOKIE+'='+f.alice.token}})
+  return openedSource.statusCode
+ },{timeout:12000}).toBe(200)
+ assert.deepEqual(openedSource.rawPayload,macroSourceBytes)
+ let beforeBreak=changed,expectedValue=84
  if(refreshAvailable){
-  const beforeSourceChange=await revisionCount()
-  await reopenedPanel.getByRole('button',{name:'Change Source',exact:true}).click()
-  const picker=page.getByRole('dialog',{name:'Choose a workbook source',exact:true})
-  const choices=picker.getByRole('listbox',{name:'Workspace files',exact:true})
-  await expect(choices.getByRole('option',{name:'Source catalog.xlsx',exact:true})).toHaveCount(1)
-  await expect(choices.getByRole('option',{name:'external-reference.xlsx',exact:true})).toHaveCount(0)
-  await picker.getByRole('button',{name:'Cancel',exact:true}).click()
-  assert.equal(await revisionCount(),beforeSourceChange)
-  await reopenedPanel.getByRole('button',{name:'Change Source',exact:true}).click()
-  await picker.getByRole('combobox',{name:'File type',exact:true}).selectOption('xlsm')
-  await picker.getByRole('searchbox',{name:'Search files',exact:true}).fill('catalog')
-  await expect(choices.getByRole('option',{name:'Archive / Source catalog.xlsm',exact:true})).toHaveCount(1)
-  await expect(choices.getByRole('option',{name:'Sales / Source catalog.xlsm',exact:true})).toHaveCount(1)
-  await expect(choices.getByRole('option',{name:'Private catalog.xlsm',exact:true})).toHaveCount(0)
-  const prematureSourceReads=[]
-  const trackSource=request=>{
-   if(new URL(request.url()).pathname===`/api/v1/files/${source.fileId}/content`)prematureSourceReads.push(request.url())
-  }
-  page.on('request',trackSource)
-  await choices.selectOption({label:'Sales / Source catalog.xlsm'})
-  await picker.getByRole('button',{name:'Use selected file',exact:true}).click()
-  await expect.poll(revisionCount,{timeout:20000}).toBe(beforeSourceChange+1)
-  page.off('request',trackSource)
-  assert.deepEqual(prematureSourceReads,[])
-  const changed=(await f.files.openFile(f.alice.token,initial.fileId)).file
-  const savedSource=await JSZip.loadAsync(await f.files.readFile(f.alice.token,initial.fileId,changed.revision))
-  const sourceTarget=origin+'/api/v1/files/'+source.fileId+'/content?revision='+source.revision
-  assert.ok((await savedSource.file(linkRelationships).async('string')).includes(`Target="${sourceTarget}"`))
-  assert.ok((await savedSource.file(worksheet).async('string')).includes(formula))
-  await expect(reopenedPanel.getByRole('cell',{name:'Source catalog.xlsm',exact:true})).toBeVisible()
-  let openedSource
-  await expect.poll(async()=>{
-   openedSource=await app.inject({method:'GET',url:sourceTarget,headers:{cookie:SESSION_COOKIE+'='+f.alice.token}})
-   return openedSource.statusCode
-  },{timeout:12000}).toBe(200)
-  assert.deepEqual(openedSource.rawPayload,macroSourceBytes)
   const preview=page.waitForResponse(response=>response.url().endsWith('/sheets/external-links/preview'),{timeout:20000})
   await reopenedPanel.getByRole('button',{name:'Update Values',exact:true}).click()
   const previewResult=await preview
@@ -379,5 +379,96 @@ for(const mode of modes)test(mode!=='node'
  const remainingFormula=()=>page.evaluate(()=>
   window.__genofficeDebug?.univerAPI.getActiveWorkbook()?.getActiveSheet()?.getRange('K3').getFormula())
  await expect.poll(remainingFormula).toBe('="[1]Catalog!A1"')
+ if(mode==='hybrid')await t.test('refreshes after unlocking a password-protected dependent workbook',async()=>{
+  const password='Linked workbook fixture'
+  const linked=await f.files.readFile(f.alice.token,initial.fileId,changed.revision)
+  const ciphertext=Buffer.from(officeCrypto.encrypt(linked,{password}))
+  const upload=await f.files.stageUpload(f.alice.token,{name:'Protected links.xlsx',size:ciphertext.length})
+  await f.files.receiveUpload(f.alice.token,upload.uploadId,ciphertext,{password})
+  const {file}=await f.files.finishUpload(f.alice.token,upload.uploadId)
+  const unlock=async()=>{
+   const dialog=page.getByRole('dialog',{name:'Open password-protected workbook'})
+   await dialog.getByLabel('Password').fill(password)
+   await dialog.getByRole('button',{name:'Open',exact:true}).click()
+  }
+  await page.goto(origin+'/native-xlsx/?fileId='+file.fileId)
+  await unlock()
+  await expect.poll(async()=>(await readExternalCell()).value,{timeout:30000}).toBe(84)
+  await page.getByRole('button',{name:'Formulas',exact:true}).click()
+  await page.getByRole('button',{name:'External Links',exact:true}).click()
+  const preview=page.waitForResponse(response=>response.url().endsWith('/sheets/external-links/preview'))
+  await reopenedPanel.getByRole('button',{name:'Update Values',exact:true}).click()
+  assert.equal((await preview).status(),200)
+  const current=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  await expect.poll(current,{timeout:30000}).not.toBe(file.revision)
+  const committed=await f.files.readFile(f.alice.token,file.fileId,await current())
+  const workbook=await JSZip.loadAsync(await officeCrypto.decrypt(committed,{password}))
+  assert.match(await workbook.file(worksheet).async('string'),/<c r="G3"><f>\[1\]Catalog!\$A\$1<\/f><v>37<\/v><\/c>/)
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),ciphertext)
+  await page.reload()
+  await unlock()
+  await expect.poll(async()=>(await readExternalCell()).value,{timeout:30000}).toBe(37)
+ })
+ if(mode==='hybrid'||mode==='wasi')await t.test('refreshes a readable source alongside locked and damaged workbook sources',async()=>{
+  const password='Protected source fixture'
+  const ciphertext=Buffer.from(officeCrypto.encrypt(sourceBytes,{password}))
+  const upload=await f.files.stageUpload(f.alice.token,{name:'Locked source.xlsx',size:ciphertext.length})
+  await f.files.receiveUpload(f.alice.token,upload.uploadId,ciphertext,{password})
+  const {file:locked}=await f.files.finishUpload(f.alice.token,upload.uploadId)
+  const lockedTarget=origin+'/api/v1/files/'+locked.fileId+'/content?revision='+locked.revision
+  const incomplete=await JSZip.loadAsync(sourceBytes)
+  incomplete.remove('xl/styles.xml')
+  const damagedBytes=await incomplete.generateAsync({type:'nodebuffer'})
+  const {file:damaged}=await importFile(f,f.alice.token,damagedBytes,'Damaged catalog.xlsx')
+  const damagedTarget=origin+'/api/v1/files/'+damaged.fileId+'/content?revision='+damaged.revision
+  const mixed=await JSZip.loadAsync(original)
+  const append=async(path,end,xml)=>mixed.file(path,(await mixed.file(path).async('string')).replace(end,xml+end))
+  const rels=await mixed.file(linkRelationships).async('string')
+  const linkXml=await mixed.file(link).async('string')
+  const sourceRels=target=>rels.replace(externalTarget.replace('&','&amp;'),target)
+  mixed.file(linkRelationships,sourceRels(sourceTarget))
+  for(const [index,target,value] of [[2,lockedTarget,96],[3,damagedTarget,72]]){
+   const part=link.replace('Link1','Link'+index)
+   await append(book,'</externalReferences>',`<externalReference r:id="rIdExternal${index}"/>`)
+   await append(bookRelationships,'</Relationships>',relationship.replace('External1','External'+index).replace('Link1','Link'+index))
+   await append('[Content_Types].xml','</Types>',`<Override PartName="/${part}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml"/>`)
+   mixed.file(part,linkXml.replace('<v>84</v>',`<v>${value}</v>`))
+   mixed.file(linkRelationships.replace('Link1','Link'+index),sourceRels(target))
+  }
+  const cached='<c r="I3"><f>[2]Catalog!$A$1</f><v>96</v></c>'
+  const combined='<c r="J3"><f>[1]Catalog!A1+[3]Catalog!A1</f><v>109</v></c>'
+  mixed.file(worksheet,(await mixed.file(worksheet).async('string')).replace(formula,formula+cached+combined))
+  const bytes=await mixed.generateAsync({type:'nodebuffer'})
+  const {file}=await importFile(f,f.alice.token,bytes,'Mixed sources.xlsx')
+  await page.goto(origin+'/native-xlsx/?fileId='+file.fileId)
+  await expect.poll(async()=>(await readExternalCell()).value,{timeout:30000}).toBe(84)
+  await page.getByRole('button',{name:'Formulas',exact:true}).click()
+  await page.getByRole('button',{name:'External Links',exact:true}).click()
+  await expect(reopenedPanel.getByText('Locked source.xlsx',{exact:true})).toBeVisible()
+  const [preview]=await Promise.all([
+   page.waitForResponse(response=>response.url().endsWith('/sheets/external-links/preview')),
+   reopenedPanel.getByRole('button',{name:'Update Values',exact:true}).click(),
+  ])
+  assert.equal(preview.status(),200)
+  assert.deepEqual((await preview.json()).links.map(row=>[row.index,row.reachable]),[[1,true],[2,false],[3,false]])
+  const head=async()=>(await f.files.openFile(f.alice.token,file.fileId)).file.revision
+  await expect.poll(head,{timeout:30000}).not.toBe(file.revision)
+  const saved=await JSZip.loadAsync(await f.files.readFile(f.alice.token,file.fileId,await head()))
+  const xml=await saved.file(worksheet).async('string')
+  assert.ok(xml.includes(formula.replace('<v>84</v>','<v>37</v>')))
+  assert.ok(xml.includes(cached))
+  assert.ok(xml.includes(combined))
+  for(const [index,target] of [[2,lockedTarget],[3,damagedTarget]]){
+   assert.ok((await saved.file(linkRelationships.replace('Link1','Link'+index)).async('string')).includes(target))
+  }
+  await page.reload()
+  await expect.poll(()=>page.evaluate(()=>{
+   const sheet=window.__genofficeDebug?.univerAPI.getActiveWorkbook()?.getActiveSheet()
+   return ['G3','I3','J3'].map(cell=>sheet?.getRange(cell).getValue())
+  }),{timeout:30000}).toEqual([37,96,109])
+  assert.deepEqual(await f.files.readFile(f.alice.token,file.fileId,file.revision),bytes)
+  assert.deepEqual(await f.files.readFile(f.alice.token,damaged.fileId,damaged.revision),damagedBytes)
+  assert.deepEqual(await f.files.readFile(f.alice.token,locked.fileId,locked.revision),ciphertext)
+ })
  assert.equal(externalRequests,0)
 })

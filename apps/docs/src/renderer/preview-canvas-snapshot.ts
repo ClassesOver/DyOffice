@@ -913,7 +913,7 @@ export function appRootEl(): Element | null {
 
 /** the mounted preview sheets, in page order */
 export function previewPageEls(): HTMLElement[] {
-  return [...document.querySelectorAll('.pv-page')] as HTMLElement[]
+  return [...document.querySelectorAll('.pagination-preview .pv-page')] as HTMLElement[]
 }
 
 /** the section text width the canvas publishes on the editor root (px) */

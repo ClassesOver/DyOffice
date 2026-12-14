@@ -343,6 +343,7 @@ export const ko = {
   appDialogCancel: '취소',
   appPivotSheetNoMove: '이 시트에는 피벗 테이블이 있어 아직 범위 이동을 지원하지 않습니다.',
   appMergeOverTable: '선택 영역이 Excel 표와 겹칩니다 — 표 안의 셀 병합은 아직 지원되지 않습니다.',
+  appDateFilterPreserved: 'Excel 날짜 필터가 유지됩니다. 필터를 변경하려면 Excel에서 파일을 여세요.',
   appFilterToggleFailed: '필터가 적용되지 않았습니다 — 먼저 데이터가 있는 범위를 선택하세요.',
   appAutofillStreaming: '아직 스트리밍 로드 중인 영역으로는 자동 채우기를 할 수 없습니다.',
   appDvNeedsIndexed:

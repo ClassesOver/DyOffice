@@ -4,17 +4,48 @@
  * sends back intents. The list is owned by App (refreshed after page switch/add/delete), keeping
  * the ribbon badge in sync.
  */
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useReducer, useRef } from 'react'
 import type { SlideComment } from '../../shared/ipc'
+import { useImeEnterGuard } from '@genoffice/ui'
 import { useI18n } from '../i18n/locale'
 import { IconComment, IconSidebarCollapse } from './icons'
+
+/** The editor owns drafts so switching slides or closing the pane preserves unfinished text. */
+export function useSlideCommentDraft(documentEpoch: number, slideKey: string | number, onAdd: (text: string) => Promise<boolean>) {
+  const entries = useMemo(() => new Map<string | number, { text: string; posting: boolean }>(), [documentEpoch])
+  const [, refresh] = useReducer((version: number) => version + 1, 0)
+  const entry = entries.get(slideKey)
+  function setText(text: string) {
+    const posting = entries.get(slideKey)?.posting ?? false
+    if (text || posting) entries.set(slideKey, { text, posting })
+    else entries.delete(slideKey)
+    refresh()
+  }
+  async function submit() {
+    const draft = entries.get(slideKey)
+    if (!draft || draft.posting || !draft.text.trim()) return
+    draft.posting = true
+    refresh()
+    try {
+      if (await onAdd(draft.text.trim()) && entries.get(slideKey) === draft) entries.delete(slideKey)
+    } finally {
+      const latest = entries.get(slideKey)
+      if (latest) {
+        latest.posting = false
+        if (!latest.text) entries.delete(slideKey)
+      }
+      refresh()
+    }
+  }
+  return { text: entry?.text ?? '', posting: entry?.posting ?? false, setText, submit }
+}
 
 interface Props {
   slideIndex: number
   comments: SlideComment[]
   /** Focus the input when it changes (the "new comment" entry increments it per click) */
   focusNonce?: number
-  onAdd: (text: string) => void
+  draft: ReturnType<typeof useSlideCommentDraft>
   onDelete: (c: SlideComment) => void
   onCollapse: () => void
 }
@@ -35,24 +66,17 @@ export function CommentsPane({
   slideIndex,
   comments,
   focusNonce,
-  onAdd,
+  draft,
   onDelete,
   onCollapse,
 }: Props) {
   const { t, dateLocale } = useI18n()
-  const [draft, setDraft] = useState('')
+  const ime = useImeEnterGuard()
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     if (focusNonce) inputRef.current?.focus()
   }, [focusNonce])
-
-  const submit = () => {
-    const text = draft.trim()
-    if (!text) return
-    onAdd(text)
-    setDraft('')
-  }
 
   return (
     <aside className="comments-pane">
@@ -104,17 +128,23 @@ export function CommentsPane({
         <textarea
           ref={inputRef}
           rows={3}
-          value={draft}
+          value={draft.text}
           placeholder={t('paneCommentsPlaceholder')}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => draft.setText(e.target.value)}
+          onCompositionStart={ime.handleCompositionStart}
+          onCompositionEnd={ime.handleCompositionEnd}
           onKeyDown={(e) => {
+            if ((e.key === 'Enter' || e.key === 'Escape') && ime.isImeConfirm(e.nativeEvent)) {
+              e.stopPropagation()
+              return
+            }
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
               e.preventDefault()
-              submit()
+              void draft.submit()
             }
           }}
         />
-        <button className="btn-primary" disabled={!draft.trim()} onClick={submit}>
+        <button className="btn-primary" disabled={draft.posting || !draft.text.trim()} onClick={draft.submit}>
           {t('paneCommentsPost')}
         </button>
       </div>

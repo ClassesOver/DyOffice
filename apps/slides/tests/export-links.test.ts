@@ -42,7 +42,7 @@ describe('collectSlideLinkRects', () => {
     expect(rects).toEqual([{ x: 50, y: 60, w: 200, h: 80, target: url('https://x.test/') }])
   })
 
-  it('offsets group children by the group box and clips them to it', () => {
+  it('keeps the visible part of a linked child that extends beyond its group', () => {
     const child = shape('c', { x: 90, y: 10, w: 40, h: 20 }) // group-local, overflows the 100px-wide group
     const group = {
       type: 'group',
@@ -51,7 +51,25 @@ describe('collectSlideLinkRects', () => {
       children: [child],
     } as unknown as RenderNode
     const rects = collectSlideLinkRects(slide([group]), new Map([['c', url('u:c')]]), new Map())
-    expect(rects).toEqual([{ x: 190, y: 110, w: 10, h: 20, target: url('u:c') }])
+    expect(rects).toEqual([{ x: 190, y: 110, w: 40, h: 20, target: url('u:c') }])
+  })
+
+  it('rotates and mirrors nested run bounds at the same location as slideshow hit testing', () => {
+    const label = textShape('t', { x: 10, y: 20, w: 60, h: 20 }, [
+      { top: 0, height: 12, runs: [{ x: 0, widthPx: 20, srcRunIdx: 0 }] },
+    ])
+    const group = {
+      type: 'group',
+      sourceId: 'g',
+      box: { x: 100, y: 200, w: 100, h: 80, rotationDeg: 90, flipH: true },
+      children: [label],
+    } as unknown as RenderNode
+    const rects = collectSlideLinkRects(
+      slide([group]),
+      new Map(),
+      new Map([['t:0:0', url('u:run')]]),
+    )
+    expect(rects).toEqual([{ x: 153, y: 230, w: 12, h: 20, target: url('u:run') }])
   })
 
   it('clips element rects to the page', () => {

@@ -9,6 +9,7 @@
     ".": "./src/index.ts",
     "./atomic-write": "./src/atomic-write.ts",
     "./disk-watch": "./src/disk-watch.ts",
+    "./export-image-names": "./src/export-image-names.ts",
     "./font-catalog": "./src/font-catalog.ts",
     "./font-store": "./src/font-store.ts",
     "./generated-images": "./src/generated-images.ts",

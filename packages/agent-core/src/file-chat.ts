@@ -1,14 +1,16 @@
 import type {AgentMessage,AgentTransport} from './types'
 
 export interface VisibleChatAttachment {readonly name:string;readonly ext:string;readonly sizeBytes:number}
-export interface VisibleChatMessage {text:string; renderFromTranscript?:boolean; sender?:'dsh'; attachments?:readonly VisibleChatAttachment[]}
+export interface VisibleChatMessage {text:string; renderFromTranscript?:boolean; scope?:{readonly label:string;readonly text?:string}; sender?:'dsh'; attachments?:readonly VisibleChatAttachment[]}
 export interface FileChatTurn {
   readonly turnId?: string
   consumedTurns?(): readonly string[]
   restoreConsumedTurns?(ids: readonly string[]): void
   history():Promise<AgentMessage[]>
   text(text:string):void
-  finish(text:string,failed:boolean):void
+  endSegment?():void
+  stop?(text:string):void
+  finish(text:string,failed:boolean,notice?:string):void
 }
 type Start=(message:VisibleChatMessage,loop:object)=>FileChatTurn
 const chats=new WeakMap<AgentTransport,Start>()

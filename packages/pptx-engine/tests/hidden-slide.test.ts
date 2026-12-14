@@ -6,6 +6,8 @@ import {
   getSlideHidden,
   openPptx,
   patchSlideShowMasterSpXml,
+  readSlideHiddenXml,
+  patchSlideHiddenXml,
   savePptx,
   setSlideHidden,
 } from '../src/index'
@@ -15,6 +17,21 @@ const here = dirname(fileURLToPath(import.meta.url))
 const fx = (name: string) => readFileSync(join(here, 'fixtures', name))
 
 describe('hidden slide (<p:sld show="0">)', () => {
+  it.each(["show='0'", 'show="false"', "show = 'false'"])('reads and toggles %s on the slide root', flag => {
+    const prefix = `<p:sld showMasterSp='0' ${flag}><p:cSld>`
+    expect(readSlideHiddenXml(prefix)).toBe(true)
+    expect(patchSlideHiddenXml(prefix, false)).toBe("<p:sld showMasterSp='0'><p:cSld>")
+    expect(patchSlideHiddenXml(prefix, true)).toBe(`<p:sld showMasterSp='0' show="0"><p:cSld>`)
+  })
+
+  it('preserves other attributes and descendant visibility when unhiding', () => {
+    const prefix = `<p:sld label="text > show='0'" show='false'><p:cSld show="0">`
+    const shown = `<p:sld label="text > show='0'"><p:cSld show="0">`
+    expect(readSlideHiddenXml(prefix)).toBe(true)
+    expect(patchSlideHiddenXml(prefix, false)).toBe(shown)
+    expect(readSlideHiddenXml(shown)).toBe(false)
+  })
+
   it('defaults to visible', async () => {
     const opened = await openPptx(fx('01_standard_business.pptx'))
     for (const s of opened.deck.slides) expect(getSlideHidden(s)).toBe(false)

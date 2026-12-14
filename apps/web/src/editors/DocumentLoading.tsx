@@ -1,3 +1,4 @@
+import {useI18n} from '../../../shell/src/renderer/src/locale'
 import {useEffect,useState} from 'react'
 import type {DocumentFormat} from '../shell/document-tabs'
 import type {DocumentLoadingState} from './document-loading-state'
@@ -6,7 +7,8 @@ import './document-loading.css'
 export function DocumentLoading({name,format,state,onRetry}:{name:string;format:DocumentFormat;state:DocumentLoadingState;onRetry?:()=>void}) {
  const [slow,setSlow]=useState(false)
  useEffect(()=>{const timer=setTimeout(()=>setSlow(true),8000);return()=>clearTimeout(timer)},[])
- const english=document.documentElement.lang.startsWith('en'),expired=state==='citation-expired',failed=expired||state==='error'
+ const {lang}=useI18n()
+ const english=lang==='en',expired=state==='citation-expired',failed=expired||state==='error'
  const status=expired?(english?'The cited version is no longer current':'引用的版本已失效'):failed?(english?'Unable to open document':'文档打开失败'):state==='rendering'?(english?'Preparing pages…':'正在准备页面…'):(english?'Reading document…':'正在读取文档…')
  return <div className="document-loading" data-format={format} data-state={state}>
   <div className="document-loading-card" role={failed?'alert':'status'} aria-live="polite">

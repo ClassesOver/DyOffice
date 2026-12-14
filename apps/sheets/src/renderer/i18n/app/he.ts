@@ -314,6 +314,7 @@ export const he = {
   appDialogCancel: 'ביטול',
   appPivotSheetNoMove: 'גיליון זה מכיל טבלת ציר — הזזת טווחים אינה נתמכת עדיין.',
   appMergeOverTable: 'הבחירה חופפת לטבלת Excel — מיזוג תאים בתוך טבלה עדיין אינו נתמך.',
+  appDateFilterPreserved: 'מסנן התאריכים של Excel נשמר. כדי לשנות אותו, יש לפתוח את הקובץ ב-Excel.',
   appFilterToggleFailed: 'המסנן לא הוחל — בחר תחילה את הטווח שמכיל את הנתונים שלך.',
   appAutofillStreaming: 'מילוי אוטומטי לאזור שעדיין נטען בהזרמה אינו מותר עדיין.',
   appDvNeedsIndexed:

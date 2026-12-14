@@ -6,7 +6,7 @@
  */
 import { columnLabel, parseRange } from '@genoffice/xlsx-gateway/domain/cell-address'
 import {
-  encodeHeaderFooterSections, formatPrintTitleSpan, readPrintTitleSpans, type PrintTitleSpan,
+  encodeHeaderFooterSections, formatPrintTitleSpan, parsePrintTitleSpan, readPrintTitleSpans, type PrintTitleSpan,
 } from '@genoffice/xlsx-gateway/gateway/xlsx-page-setup'
 import { MAX_GRID_COLUMNS, MAX_GRID_ROWS } from '@genoffice/xlsx-gateway/shared/grid-bounds'
 import type { WorkbookPagePrintSettings } from '../shared/desktop-api'
@@ -60,7 +60,7 @@ export interface EffectivePageSetup {
   readonly verticalCentered: boolean
   /// Starting page number saved in the file, or undefined for automatic numbering.
   readonly firstPageNumber?: number | undefined
-  /// Plain A1 ranges to print ([] = the used range).
+  /// Cell ranges, whole rows, or whole columns in print order ([] = the used range).
   readonly printAreas: readonly string[]
   /// Rows repeated at the top of every page ("1:2"), or null.
   readonly printTitles: string | null
@@ -219,16 +219,20 @@ function plainReference(part: string): string {
     .trim()
 }
 
-/// `'S 1'!$A$1:$K$84,'S 1'!$M$1:$N$9` → ['A1:K84', 'M1:N9']. Stale `#REF!`
-/// parts are skipped (Excel prints the rest); a part the print layout cannot
-/// crop to (full-column spans, 3-D refs) yields [] so the export falls back
-/// to the used range instead of dropping the columns Excel would print.
+/// Preserve the order of printable ranges, skipping stale #REF! components.
 export function printAreasFromFormula(formula: string | undefined): string[] {
   if (formula === undefined || formula === '') return []
   const areas: string[] = []
   for (const part of splitAreas(formula)) {
     if (/#REF!/i.test(part.replace(/'(?:[^']|'')*'/g, ''))) continue
     const reference = plainReference(part).toUpperCase()
+    const endpoints = reference.split(':')
+    const span = parsePrintTitleSpan(reference) ??
+      (endpoints.length === 2 ? parsePrintTitleSpan(`${endpoints[1]}:${endpoints[0]}`) : null)
+    if (span) {
+      areas.push(formatPrintTitleSpan(span))
+      continue
+    }
     if (!/^[A-Z]{1,3}[1-9]\d{0,6}(?::[A-Z]{1,3}[1-9]\d{0,6})?$/.test(reference)) return []
     const bounds = parseRange(reference)
     if (bounds.endRow >= MAX_GRID_ROWS || bounds.endColumn >= MAX_GRID_COLUMNS) return []

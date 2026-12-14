@@ -7,11 +7,12 @@ const call=(input)=>({id:'call',name:'create_document',input})
 
 test('PDF creation offers PDF and capability-gated DOCX only and confirms the saved receipt',async()=>{
  for(const docxEditable of [false,true]){
-  const requests=[],skill=createPdfCreateDocumentSkill({docxEditable,createDocument:async value=>{requests.push(value);return receipt}})
+  const requests=[],skill=createPdfCreateDocumentSkill({docxEditable,createDocument:async value=>{requests.push(value);return {...receipt,name:'Budget report-2.pdf'}}})
   assert.deepEqual(skill.tools[0].inputSchema.properties.type.enum,docxEditable?['pdf','docx']:['pdf'])
   const result=await skill.executeTool(call({title:input.title,content:input.content}))
   assert.equal(result.isError,undefined);assert.equal(result.mutated,true)
   assert.match(result.output,/created-file/);assert.match(result.output,/saved-revision/)
+  assert.ok(result.output.includes('Budget report-2.pdf'))
   assert.deepEqual(requests,[input])
  }
 })
@@ -98,6 +99,30 @@ test('a stale PDF tool cannot bind to an account already changed before generati
   return {docxEditable:false,save:async()=>bound.request('/api/v1/files/uploads','POST',{})}
  },loadFont:async()=>assert.fail('must reject stale source identity before generation')})
  await assert.rejects(creator(input),/登录状态/)
+})
+test('cancelling the font request stops PDF creation and allows a later creation without a signal',async t=>{
+ const controller=new AbortController()
+ let saves=0
+ const started=Promise.withResolvers()
+ t.mock.method(globalThis,'fetch',async(_url,init)=>{
+  if(init.signal){
+   assert.equal(init.signal,controller.signal)
+   started.resolve()
+   await new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(init.signal.reason),{once:true}))
+  }
+  return new Response(new Uint8Array([1]))
+ })
+ const creator=createPdfDocumentCreator({
+  prepare:async()=>({docxEditable:false,save:async()=>{saves++;return receipt}}),
+  renderPdf:async()=>new Uint8Array([37,80,68,70]),
+ })
+ const pending=creator(input,controller.signal)
+ await started.promise
+ controller.abort()
+ await assert.rejects(pending,{name:'AbortError'})
+ assert.equal(saves,0)
+ assert.deepEqual(await creator(input),receipt)
+ assert.equal(saves,1)
 })
 test('the default creator renders a real PDF and waits for its saved revision receipt',async()=>{
  const {JSDOM}=await import('jsdom'),{readFile}=await import('node:fs/promises'),{PDFDocument}=await import('pdf-lib')

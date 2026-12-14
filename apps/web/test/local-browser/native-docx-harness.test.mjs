@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {expectAnchoredAssistantSend} from '../helpers/assistant-dock.mjs'
 import assert from 'node:assert/strict'
 import {Readable} from 'node:stream'
 import {expect} from '@playwright/test'
@@ -84,7 +85,8 @@ test('a new Word tab without stored task IDs resumes the original Harness turn o
   await page.goto(documentUrl)
   await showAssistant()
   await assistant.locator('textarea').fill(instruction)
-  await assistant.locator('textarea').press('Enter')
+  await expectAnchoredAssistantSend(page)
+  await assistant.getByRole('button',{name:'Send',exact:true}).click()
   await expect(assistant.locator('.assistant-task-message:visible').getByText('Computing fixture total',{exact:true})).toBeVisible({timeout:15000})
   assert.equal(submissions.length,1)
   assert.equal(submissions[0].documentId,file.fileId)

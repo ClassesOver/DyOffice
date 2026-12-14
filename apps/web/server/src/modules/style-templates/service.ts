@@ -1,5 +1,7 @@
 import type { PoolClient } from 'pg'
 import type { BusinessPrincipal, PrincipalTransactions } from '../../db/context.ts'
+import { loadFile, scope } from '../files/queries.ts'
+import { assertLiveLease, leaseEpoch } from '../leases/queries.ts'
 import { authorize } from '../policy/authorize.ts'
 import { authError, tokenHash } from '../auth/sessions.ts'
 
@@ -49,6 +51,26 @@ export function createStyleTemplateService(transactions:PrincipalTransactions){
   return {topic:data.topic,styleSkill:data.styleSkill,createdAt:new Date(data.createdAt),layoutJson}
  }
  return {
+  loadSidecar:(token:string,fileId:string)=>access(token,false,async(c,p)=>{
+   authorize(p,'files:read',{deploymentId:p.deploymentId,ownerId:p.userId})
+   const file=await loadFile(c,p,fileId)
+   if(file.format!=='pptx')throw authError(404)
+   const result=await c.query('SELECT presentation_style FROM workspace_file_state WHERE deployment_id=$1 AND owner_id=$2 AND file_id=$3',[...scope(p),fileId])
+   return {style:result.rows[0]?.presentation_style??null}
+  }),
+  saveSidecar:(token:string,fileId:string,editorId:string,epoch:number,raw:unknown)=>access(token,true,async(c,p)=>{
+   authorize(p,'files:write',{deploymentId:p.deploymentId,ownerId:p.userId})
+   const {topic,styleSkill,createdAt}=dataOf(raw)
+   const file=await loadFile(c,p,fileId)
+   if(file.format!=='pptx')throw authError(404)
+   if(file.office_signature_protected)throw authError(403)
+   await assertLiveLease(c,p,fileId,leaseEpoch(epoch),editorId)
+   await c.query(`INSERT INTO workspace_file_state(deployment_id,owner_id,workspace_id,file_id,presentation_style)
+     VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT(deployment_id,owner_id,file_id)
+     DO UPDATE SET presentation_style=EXCLUDED.presentation_style`,
+     [...scope(p),file.workspace_id,fileId,JSON.stringify({topic,styleSkill,createdAt})])
+   return {ok:true}
+  }),
   list:(token:string)=>access<Array<{name:string;topic:string;createdAt:string}>>(token,false,async(c,p)=>{
    const rows=(await c.query('SELECT name,topic,created_at FROM user_style_templates WHERE deployment_id=$1 AND owner_id=$2 ORDER BY name',[p.deploymentId,p.userId])).rows
    return rows.map(row=>({name:row.name,topic:row.topic,createdAt:new Date(row.created_at).toISOString()}))

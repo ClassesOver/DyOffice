@@ -25,6 +25,7 @@ import {
   EQUATION_FONT_FAMILY,
   EQUATION_FONT_PT,
   equationInsertFrame,
+  insertionViewport,
   graphicFrameInsertFrame,
 } from './insert-defaults'
 import { defaultShapeStyle } from './default-shape'
@@ -126,7 +127,7 @@ export async function insertImage(ctx: ActionCtx): Promise<void> {
 export async function insertTable(ctx: ActionCtx, rows: number, cols: number): Promise<void> {
   const { slide, current } = ctx
   if (!slide) return
-  const spec = tableInsertSpec(slide, rows)
+  const spec = tableInsertSpec(insertionViewport(slide), rows)
   const r = await window.slidesApi.addTable({
     slideIndex: current,
     rows,
@@ -162,13 +163,14 @@ export async function insertIcon(ctx: ActionCtx, def: IconDef, color: string): P
     canvas.height = 512
     canvas.getContext('2d')!.drawImage(img, 0, 0, 512, 512)
     const base64 = canvas.toDataURL('image/png').split(',')[1]!
+    const { widthPx, heightPx } = insertionViewport(slide)
     const size = 96
     const r = await window.slidesApi.addImageBytes({
       slideIndex: current,
       base64,
       ext: 'png',
-      xPx: Math.round((slide.widthPx - size) / 2),
-      yPx: Math.round((slide.heightPx - size) / 2),
+      xPx: Math.round((widthPx - size) / 2),
+      yPx: Math.round((heightPx - size) / 2),
       wPx: size,
       hPx: size,
       fitWidthPx: FIT_WIDTH,
@@ -188,7 +190,7 @@ export async function insertChart(ctx: ActionCtx, kind: ChartPresetDef['kind']):
   const { slide, current } = ctx
   if (!slide) return
   const data = chartSampleData(kind)
-  const frame = graphicFrameInsertFrame(slide)
+  const frame = graphicFrameInsertFrame(insertionViewport(slide))
   const r = await window.slidesApi.addChart({
     slideIndex: current,
     kind,
@@ -210,7 +212,7 @@ export async function insertChart(ctx: ActionCtx, kind: ChartPresetDef['kind']):
 export async function insertSmartArt(ctx: ActionCtx, def: SmartArtDef): Promise<void> {
   const { slide, current } = ctx
   if (!slide) return
-  const frame = graphicFrameInsertFrame(slide)
+  const frame = graphicFrameInsertFrame(insertionViewport(slide))
   const r = await window.slidesApi.addSmartArt({
     slideIndex: current,
     layout: def.layout,
@@ -231,7 +233,7 @@ export async function insertSmartArt(ctx: ActionCtx, def: SmartArtDef): Promise<
 export async function insertWordArt(ctx: ActionCtx, preset: WordArtPreset): Promise<void> {
   const { slide, current } = ctx
   if (!slide) return
-  const spec = wordArtInsertSpec(slide)
+  const spec = wordArtInsertSpec(insertionViewport(slide))
   const r = await window.slidesApi.addElement({
     slideIndex: current,
     kind: 'textbox',
@@ -270,13 +272,14 @@ export async function insertField(ctx: ActionCtx, type: 'datetime' | 'slidenum')
   const { slide, current } = ctx
   if (!slide) return
   const isDate = type === 'datetime'
+  const { widthPx, heightPx } = insertionViewport(slide)
   const w = isDate ? 240 : 100
   const h = 44
   const r = await window.slidesApi.addElement({
     slideIndex: current,
     kind: 'textbox',
-    xPx: Math.round((slide.widthPx - w) / 2),
-    yPx: Math.round((slide.heightPx - h) / 2),
+    xPx: Math.round((widthPx - w) / 2),
+    yPx: Math.round((heightPx - h) / 2),
     wPx: w,
     hPx: h,
     fitWidthPx: FIT_WIDTH,
@@ -375,7 +378,7 @@ export async function insertEquation(ctx: ActionCtx, text: string): Promise<void
   ctx.setEqDialogOpen(false)
   const { slide, current } = ctx
   if (!slide) return
-  const frame = equationInsertFrame(slide)
+  const frame = equationInsertFrame(insertionViewport(slide))
   const r = await window.slidesApi.addElement({
     slideIndex: current,
     kind: 'textbox',

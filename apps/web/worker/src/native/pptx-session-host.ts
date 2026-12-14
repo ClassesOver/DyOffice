@@ -4,7 +4,7 @@ export type AnimationItem={sourceId:string;targetName:string}&Omit<SlideAnimatio
 type LinkTargetOp=LinkTarget
 export interface SlidePresentationInfo {
   transition: SlideTransitionKind
-  timing: { advanceMs: number | null; narrationIds: string[] }
+  timing: { advanceMs: number | null; narrationIds: string[]; useTimings?: false; showAnimation?: false; showNarration?: true; loop?: true }
   headerFooter: HeaderFooterState
   shapeKeys: SlideShapeKey[]
 }
@@ -26,22 +26,31 @@ export interface SlidesMasterEditResult {
   slide:SlidesRenderSlideLike; sourceId?:string
 }
 export interface PptxChildBinding { fileId: string; revision: string }
-export interface SlidesStepView { generation: number; stateGeneration: number; canUndo: boolean; canRedo: boolean; size: {cx:number;cy:number}; slides: SlidesRenderSlideLike[]; sections: SectionInfo[] }
+export interface SlidesStepView { defaultFont?: string; generation: number; stateGeneration: number; canUndo: boolean; canRedo: boolean; size: {cx:number;cy:number}; slides: SlidesRenderSlideLike[]; sections: SectionInfo[] }
 /** The child's apply result: the applied transaction records plus the post-transaction deck
  * outline (durable slide ids and part paths) that drives changed/order reporting. Records
  * carry the original op object (`op.op` is the op name) per the executor journal. */
 export interface SlidesCreatedEntryView { slide: number; index: number; id: string }
+export interface SlidesApplyOptions {
+  isolation?: 'atomic' | 'per_op'
+  dryRun?: boolean
+  /** Interactive Web sessions need to render the whole deck after an edit. */
+  requireRenderableDeck?: boolean
+}
 export interface SlidesApplyView {
+  defaultFont?: string
+  themeChanged?: boolean
+  renumbered?: number[]
   generation: number; stateGeneration: number; canUndo: boolean; canRedo: boolean
   records: Array<{ op: { op: string }; slideId?: string; created?: string[]; after?: unknown }>
-  transaction: { applied: boolean; dryRun?: boolean; plan?: string[]; failures?: Array<{ index: number; error: string }>; records?: Array<{ op: { op: string }; slideId?: string; created?: string[]; after?: unknown }> }
+  transaction: { applied: boolean; dryRun?: boolean; plan?: string[]; failures?: Array<{ index: number; error: string }>; records?: Array<{ op: { op: string }; slideId?: string; elementId?: string; note?: string; created?: string[]; after?: unknown }> }
   count: number; size: { cx: number; cy: number }; slideIds: string[]; paths: string[]; sections: SectionInfo[]
   created: SlidesCreatedEntryView[]
 }
 export type SlidesImageTarget = {sourceId:string;groupId?:string}
 export type SlidesImagePayload = {bytes:Uint8Array;ext:string}
 export type SlidesImageCommand =
-  | {mode:'insert';slide:number;bytes:Uint8Array;ext:string} & (
+  | {mode:'insert';slide:number;bytes:Uint8Array;ext:string;name?:string} & (
       {offset:{x:number;y:number;cx:number;cy:number};placement?:never} | {placement:'natural';offset?:never}
     )
   | {mode:'ink';slide:number;bytes:Uint8Array;ext:string;inkPayload:string;offset:{x:number;y:number;cx:number;cy:number}}
@@ -73,7 +82,7 @@ export type SlidesPasteView<Slide=SlidesRenderSlideLike> = Omit<SlidesStepView,'
 export interface SlidesOutlineView { count: number; size: { cx: number; cy: number }; slideIds: string[]; paths: string[]; sections: SectionInfo[]; defaultFont?: string; writeProtected?: true }
 export type SlidesUnlockResult = 'unlocked' | 'incorrect' | 'unsupported' | 'retry'
 export interface PptxChildSession {
-  apply(expectedGeneration: number, ops: unknown, signal?: AbortSignal, options?: { isolation?: 'atomic' | 'per_op'; dryRun?: boolean }): Promise<SlidesApplyView>
+  apply(expectedGeneration: number, ops: unknown, signal?: AbortSignal, options?: SlidesApplyOptions): Promise<SlidesApplyView>
   editChart(expectedGeneration:number,slide:number,sourceId:string,patch:Record<string,unknown>,signal?:AbortSignal):Promise<{generation:number;stateGeneration:number;canUndo:boolean;canRedo:boolean;slide:SlidesRenderSlideLike;sourceId:string}>
   generatePage(expectedGeneration:number,specJson:string,images:Array<{url:string;bytes:Uint8Array;ext:string}>,signal?:AbortSignal):Promise<{marker:string;imageFailures:string[];imageWarnings:string[]}>
   landGeneratedPages(expectedGeneration:number,markers:string[],mode:'replace'|'append'|'replace_at'|'insert_at',atIndex?:number,signal?:AbortSignal):Promise<SlidesApplyView>
@@ -105,13 +114,14 @@ export interface PptxChildSession {
   masterParts(expectedGeneration: number, fitWidthPx?: number, signal?: AbortSignal): Promise<SlidesMasterView[]>
   applyMaster(expectedGeneration: number, partPath: string, operation: unknown, fitWidthPx?: number, signal?: AbortSignal): Promise<SlidesMasterEditResult>
   customShows(expectedGeneration: number, signal?: AbortSignal): Promise<CustomShowInfo[]>
+  renderUpdate(expectedGeneration: number, indexes: number[], signal?: AbortSignal): Promise<{order:string[]; slides:SlidesRenderSlideLike[]}>
   renderAll(expectedGeneration: number, fitWidthPx?: number, signal?: AbortSignal): Promise<SlidesRenderSlideLike[]>
   outline(expectedGeneration: number, signal?: AbortSignal): Promise<SlidesOutlineView>
   unlockEditing(expectedGeneration: number, password: string, signal?: AbortSignal): Promise<SlidesUnlockResult>
   exportBytes(expectedGeneration: number, signal?: AbortSignal): Promise<{ generation: number; bytes: Uint8Array }>
   close(): void
 }
-interface ChildMessage { password?:string;  model?:SlidesModel3dCommand; media?:SlidesMediaInsert; recording?:SlidesRecordingCommand; copy?:SlidesCopyCommand; paste?:SlidesPasteCommand; snapshotId?:number; id: number; m: string; expected?: number; ops?: unknown; image?:SlidesImageCommand; isolation?: 'atomic' | 'per_op'; dryRun?: boolean; slide?: number; width?: number; sourceId?:string;patch?:Record<string,unknown>;specJson?:string;images?:Array<{url:string;bytes:Uint8Array;ext:string}>;markers?:string[];mode?:'replace'|'append'|'replace_at'|'insert_at';atIndex?:number; bytes?: Uint8Array; binding?: PptxChildBinding; partPath?:string; operation?:unknown }
+interface ChildMessage extends SlidesApplyOptions { indexes?:number[]; password?:string;  model?:SlidesModel3dCommand; media?:SlidesMediaInsert; recording?:SlidesRecordingCommand; copy?:SlidesCopyCommand; paste?:SlidesPasteCommand; snapshotId?:number; id: number; m: string; expected?: number; ops?: unknown; image?:SlidesImageCommand; slide?: number; width?: number; sourceId?:string;patch?:Record<string,unknown>;specJson?:string;images?:Array<{url:string;bytes:Uint8Array;ext:string}>;markers?:string[];mode?:'replace'|'append'|'replace_at'|'insert_at';atIndex?:number; bytes?: Uint8Array; binding?: PptxChildBinding; partPath?:string; operation?:unknown }
 export interface IsolatedPptxSessionOptions { unsafeTestOnly?: boolean; experimental?: boolean; timeoutMs?: number; childModule?: URL; tsxModule?: URL; mdHooks?: URL; signal?: AbortSignal }
 /** Mirrors the in-process session gate: no oversized package is ever handed to a child. */
 const MAX_INPUT_BYTES = 32 * 1024 * 1024
@@ -188,7 +198,7 @@ export async function openIsolatedPptxSession(input: {fileId: string; revision: 
       if (signal?.aborted) return Promise.reject(new Error('ABORTED'))
       // Once sent, the atomic transaction lands in the child; later aborts must not
       // desynchronize the caller's generation, so the promise always settles.
-      return call({m:'apply',expected,ops,isolation:options.isolation,dryRun:options.dryRun})
+      return call({m:'apply',expected,ops,isolation:options.isolation,dryRun:options.dryRun,requireRenderableDeck:options.requireRenderableDeck})
     },
     copyClipboard(expected,copy,signal){
       if(signal?.aborted)return Promise.reject(new Error('ABORTED'))
@@ -251,6 +261,7 @@ export async function openIsolatedPptxSession(input: {fileId: string; revision: 
     masterParts(expected,width,signal){ if (signal?.aborted) return Promise.reject(new Error('ABORTED')); return call({m:'masterParts',expected,width}) },
     applyMaster(expected,partPath,operation,width,signal){ if (signal?.aborted) return Promise.reject(new Error('ABORTED')); return call({m:'applyMaster',expected,partPath,operation,width}) },
     customShows(expected,signal){ if (signal?.aborted) return Promise.reject(new Error('ABORTED')); return call({m:'customShows',expected}) },
+    renderUpdate(expected,indexes,signal){ if (signal?.aborted) return Promise.reject(new Error('ABORTED')); return call({m:'renderUpdate',expected,indexes}) },
     renderAll(expected,width,signal){ if (signal?.aborted) return Promise.reject(new Error('ABORTED')); return call({m:'renderAll',expected,width}) },
     outline(expected,signal){ if (signal?.aborted) return Promise.reject(new Error('ABORTED')); return call({m:'outline',expected}) },
     async unlockEditing(expected,password,signal){

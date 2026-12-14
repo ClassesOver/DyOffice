@@ -7,7 +7,7 @@ const sse = text => new Response(text, { headers:{'content-type':'text/event-str
 const record = () => { const calls=[]; return {calls, callbacks:{onDelta:x=>calls.push(['delta',x]),onError:x=>calls.push(['error',x]),onDone:()=>calls.push(['done'])}} }
 const base={getCsrfToken:async()=> 'a'.repeat(43),createTurnId:()=> 'turn-1'}
 test('explicit run sends only fixed scenario, same origin and CSRF', async()=>{
- const requests=[]; const c=createAdminAiProbeController({...base,fetchImpl:async(url,init)=>{requests.push({url,init});return sse(event('delta',{text:'Hi'})+event('done',{}))}})
+ const requests=[]; const c=createAdminAiProbeController({...base,fetchImpl:async(url,init)=>{requests.push({url,init});return sse(event('delta',{text:'Hi'})+event('usage',{inputTokens:3,cacheReadTokens:1})+event('done',{}))}})
  assert.equal(requests.length,0); const r=record(); c.run('model1',r.callbacks); await tick()
  assert.deepEqual(JSON.parse(requests[0].init.body),{modelId:'model1',turnId:'turn-1',scenario:'hello'})
  assert.equal(requests[0].url,'/api/v1/admin/ai-probe/turns'); assert.equal(requests[0].init.headers['x-csrf-token'],'a'.repeat(43)); assert.equal(requests[0].init.mode,'same-origin');assert.equal(requests[0].init.redirect,'error')

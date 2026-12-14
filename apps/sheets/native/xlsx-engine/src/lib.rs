@@ -855,6 +855,7 @@ impl WorkbookSession {
         } else {
             None
         };
+        let preserve_date_auto_filter = indexing_complete && index.preserve_date_auto_filter;
         let auto_filter_columns = if indexing_complete {
             index.auto_filter_columns.clone()
         } else {
@@ -930,6 +931,7 @@ impl WorkbookSession {
             conditional_rules,
             auto_filter,
             auto_filter_columns,
+            preserve_date_auto_filter,
             data_validations,
             sheet_protection,
             row_breaks,
@@ -1032,6 +1034,7 @@ struct SheetIndex {
     conditional_rules: Vec<ConditionalRule>,
     auto_filter: Option<MergedRange>,
     auto_filter_columns: Vec<FilterColumnCriteria>,
+    preserve_date_auto_filter: bool,
     data_validations: Vec<DataValidationRule>,
     sheet_protection: Option<SheetProtectionInfo>,
     row_breaks: Vec<usize>,

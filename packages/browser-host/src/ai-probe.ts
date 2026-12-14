@@ -63,7 +63,7 @@ function strictProbeResponse(response: Response): Response {
     } else if (event === 'stop_reason') {
       if (keys !== 'reason' || typeof value.reason !== 'string') throw new Error('Invalid probe stop')
     } else if (event === 'usage') {
-      if (Object.keys(value).some(k => !['inputTokens', 'outputTokens'].includes(k)) || Object.values(value).some(n => typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0)) throw new Error('Invalid probe usage')
+      if (Object.keys(value).some(k => !['inputTokens', 'outputTokens', 'cacheReadTokens'].includes(k)) || Object.values(value).some(n => typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0)) throw new Error('Invalid probe usage')
     } else if (event === 'error') {
       if (keys !== 'message' || typeof value.message !== 'string') throw new Error('Invalid probe error')
     } else if (event === 'done') {

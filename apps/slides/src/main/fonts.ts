@@ -29,7 +29,13 @@ import { join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import * as opentype from 'opentype.js'
-import type { EmbeddedFontFace } from '@genoffice/pptx-engine'
+import {
+  embeddedFontStyle,
+  fontFamilyKey as norm,
+  matchingEmbeddedFaces,
+  type EmbeddedFontFace,
+  type EmbeddedFontStyle,
+} from '@genoffice/pptx-engine'
 import {
   OpentypeMetrics,
   HeuristicMetrics,
@@ -37,6 +43,7 @@ import {
   type OpentypeFontLike,
   type RunStyle,
 } from '@genoffice/pptx-render'
+import { prepareFaceMetrics, type OpentypeRuntimeFont } from '../shared/opentype-metrics'
 import { classifyCjkScript, classifyCjkScriptByNameScript } from '../shared/cjk-script'
 import { scanFontDirs, type ScanTask } from './font-scan'
 import {
@@ -51,6 +58,8 @@ import carlitoRegular from '@genoffice/ui/fonts/Carlito-Regular.ttf?asset'
 import carlitoBold from '@genoffice/ui/fonts/Carlito-Bold.ttf?asset'
 import carlitoItalic from '@genoffice/ui/fonts/Carlito-Italic.ttf?asset'
 import carlitoBoldItalic from '@genoffice/ui/fonts/Carlito-BoldItalic.ttf?asset'
+
+export { wrapSafeAdvance } from '../shared/opentype-metrics'
 
 /** Fonts shipped with the app (metric substitutes for fonts most decks assume, e.g. Calibri→Carlito). */
 const BUNDLED_FONTS: Record<string, string> = {
@@ -83,8 +92,8 @@ export function getUserFontDir(): string | null {
  * live until the app exits — like PowerPoint keeping embedded fonts while the deck is open.
  */
 const EMBEDDED_FONT_DIR = join(tmpdir(), 'genoffice-embedded-fonts')
-/** norm(typeface) -> styleKey ('<bold><italic>') -> extracted sfnt path */
-const embeddedFaces = new Map<string, Map<string, string>>()
+/** Normalized typeface -> declared style -> extracted sfnt path. */
+const embeddedFaces = new Map<string, Map<EmbeddedFontStyle, string>>()
 
 /** Register a deck's embedded faces; true when anything new was added (metrics must reset). */
 export function registerEmbeddedFonts(faces: EmbeddedFontFace[]): boolean {
@@ -92,15 +101,12 @@ export function registerEmbeddedFonts(faces: EmbeddedFontFace[]): boolean {
   for (const f of faces) {
     const key = norm(f.typeface)
     if (!key) continue
-    const styleKey =
-      (f.style === 'bold' || f.style === 'boldItalic' ? '1' : '0') +
-      (f.style === 'italic' || f.style === 'boldItalic' ? '1' : '0')
     let perStyle = embeddedFaces.get(key)
     if (!perStyle) {
       perStyle = new Map()
       embeddedFaces.set(key, perStyle)
     }
-    if (perStyle.has(styleKey)) continue
+    if (perStyle.has(f.style)) continue
     const path = join(
       EMBEDDED_FONT_DIR,
       `${createHash('sha256').update(f.sfnt).digest('hex').slice(0, 32)}.ttf`,
@@ -111,7 +117,7 @@ export function registerEmbeddedFonts(faces: EmbeddedFontFace[]): boolean {
     } catch {
       continue
     }
-    perStyle.set(styleKey, path)
+    perStyle.set(f.style, path)
     added = true
   }
   return added
@@ -217,14 +223,6 @@ function cloudFontBase(): string | undefined {
 
 /** Directory scan budget; the FontCache readdir has stalled for minutes on some Macs */
 const SCAN_DEADLINE_MS = 3000
-
-/** Normalize: NFKC (full-width MS -> MS), lowercase, strip spaces/hyphens/underscores. */
-function norm(s: string): string {
-  return s
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[\s\-_]/g, '')
-}
 
 // Japanese fonts: Windows families/filenames and macOS Hiragino serve as each other's fallback
 const YU_GOTHIC = ['YuGothM', 'YuGothB', 'YuGothR', 'YuGothic']
@@ -953,10 +951,7 @@ class FontRegistry {
   ): { font: OpentypeFontLike; family: string; path: string; offset: number } | undefined {
     const perStyle = embeddedFaces.get(origKey)
     if (!perStyle) return undefined
-    const want = `${style.bold ? 1 : 0}${style.italic ? 1 : 0}`
-    for (const k of [...new Set([want, `${want[0]}0`, `0${want[1]}`, '00', ...perStyle.keys()])]) {
-      const path = perStyle.get(k)
-      if (!path) continue
+    for (const path of matchingEmbeddedFaces(perStyle, embeddedFontStyle(style.bold, style.italic))) {
       const hit = this.loadBest(path, origKey, style, origKey, weightTargetOf(style.fontFamily))
       // Subset faces may strip name records: fall back to the declared typeface for CSS
       if (hit) return { ...hit, family: hit.family || style.fontFamily }
@@ -1110,138 +1105,6 @@ class FontRegistry {
       if (hit) return { ...hit, substituted: true }
     }
     return undefined
-  }
-}
-
-/** One glyph as returned by opentype.js (only the advance is read here). */
-interface OpentypeGlyph {
-  index?: number
-  advanceWidth?: number
-}
-
-interface KernSubtable {
-  posFormat?: number
-}
-interface KernLookup {
-  subtables: KernSubtable[]
-}
-
-const kernLookupCache = new WeakMap<
-  object,
-  ((a: OpentypeGlyph, b: OpentypeGlyph) => number) | null
->()
-
-/**
- * opentype.js's Font.getKerningValue trusts GPOS whenever the font has a GPOS table at
- * all: with the kern feature absent (Times New Roman) or wrapped in Extension lookups it
- * skips (Constantia, Cambria), the empty lookup list zeroes every pair and the `kern`
- * table it parsed is never consulted. PowerPoint kerns those fonts, so lines measured
- * unkerned ran ~1% long and broke a word early.
- */
-function kernLookup(
-  f: OpentypeRuntimeFont,
-): ((a: OpentypeGlyph, b: OpentypeGlyph) => number) | null {
-  const cached = kernLookupCache.get(f)
-  if (cached !== undefined) return cached
-  let fn: ((a: OpentypeGlyph, b: OpentypeGlyph) => number) | null = null
-  const pos = f.position
-  const script = pos?.getDefaultScriptName?.() ?? 'latn'
-  let lookups: KernLookup[] = []
-  try {
-    lookups = pos?.getKerningTables?.(script) ?? []
-    if (!lookups.length && pos?.getLookupTables) {
-      lookups = pos
-        .getLookupTables(script, undefined, 'kern', 9)
-        .map((l) => ({
-          subtables: l.subtables.flatMap((s) =>
-            s.lookupType === 2 && s.extension ? [s.extension] : [],
-          ),
-        }))
-        .filter((l) => l.subtables.length)
-    }
-  } catch {
-    lookups = []
-  }
-  if (lookups.length && pos?.getKerningValue) {
-    const get = pos.getKerningValue.bind(pos)
-    fn = (a, b) => (a.index != null && b.index != null ? get(lookups, a.index, b.index) || 0 : 0)
-  } else if (f.kerningPairs && Object.keys(f.kerningPairs).length) {
-    const pairs = f.kerningPairs
-    fn = (a, b) => pairs[`${a.index},${b.index}`] ?? 0
-  }
-  kernLookupCache.set(f, fn)
-  return fn
-}
-
-/**
- * Structural view of the opentype.js runtime internals probed below (glyph lookup,
- * kern pairs, variable-font fvar/HVAR tables). Everything is feature-detected at
- * runtime; the cast just names the shape instead of erasing it with `any`.
- */
-interface OpentypeRuntimeFont extends OpentypeFontLike {
-  charToGlyph?(char: string): OpentypeGlyph
-  getKerningValue?(left: unknown, right: unknown): number
-  kerningPairs?: Record<string, number>
-  position?: {
-    getDefaultScriptName?(): string
-    getKerningTables?(script: string): KernLookup[] | undefined
-    getLookupTables?(
-      script: string,
-      language: string | undefined,
-      feature: string,
-      lookupType: number,
-    ): Array<{ subtables: Array<{ lookupType?: number; extension?: KernSubtable }> }>
-    getKerningValue?(lookups: KernLookup[], left: number, right: number): number
-  }
-  tables?: {
-    fvar?: {
-      axes?: Array<{ tag: string; minValue: number; maxValue: number; defaultValue: number }>
-    }
-    hvar?: unknown
-  }
-  variation?: {
-    getTransform?(
-      glyph: OpentypeGlyph,
-      coords: Record<string, number>,
-    ): { advanceWidth?: number } | undefined
-  }
-}
-
-/**
- * Bypass opentype.js's getAdvanceWidth: it runs Bidi/GSUB text shaping and throws on
- * unsupported lookups (e.g. Inter's ccmp lookupType6/substFormat2); the caller catches and the
- * whole run falls back to heuristics — uppercase Latin gets underestimated ~18%, inter-word
- * spaces get swallowed, and runs can even overlap. Here we accumulate advance per glyph (with
- * kern pairs) without triggering the shaping path.
- */
-export function wrapSafeAdvance(font: OpentypeFontLike): OpentypeFontLike {
-  const f = font as OpentypeRuntimeFont
-  if (typeof f.charToGlyph !== 'function') return font
-  return {
-    unitsPerEm: font.unitsPerEm,
-    ascender: font.ascender,
-    descender: font.descender,
-    ...(font.charToGlyphIndex
-      ? { charToGlyphIndex: (ch: string) => font.charToGlyphIndex!(ch) }
-      : {}),
-    getAdvanceWidth(text: string, fontSize: number, options?: { kerning?: boolean }): number {
-      const kern = options?.kerning !== false ? kernLookup(f) : null
-      let units = 0
-      let prev: OpentypeGlyph | null = null
-      for (const ch of text) {
-        const glyph = f.charToGlyph!(ch)
-        units += glyph?.advanceWidth ?? 0
-        if (kern && prev && glyph) {
-          try {
-            units += kern(prev, glyph)
-          } catch {
-            /* Treat a failed kern lookup as 0 */
-          }
-        }
-        prev = glyph
-      }
-      return (units / font.unitsPerEm) * fontSize
-    },
   }
 }
 
@@ -1504,33 +1367,7 @@ export function createSystemFontMetrics(): FontMetricsProvider {
       }
     }
     if (raw) {
-      const inst = instantiateWeight(raw.font, style.bold)
-      // Non-variable fonts (instantiateWeight returned as-is) need the safe-advance wrapper;
-      // the variable-font path already accumulates per glyph and is inherently safe
-      let font = inst === raw.font ? wrapSafeAdvance(raw.font) : inst
-      // hhea lineGap (external leading): lives only in the table, and the wrappers above
-      // rebuild the object — carry it so single spacing includes it (CoreText semantics)
-      const hheaGap = (raw.font as { tables?: { hhea?: { lineGap?: number } } }).tables?.hhea
-        ?.lineGap
-      if (typeof hheaGap === 'number' && hheaGap > 0) font = { ...font, lineGap: hheaGap }
-      // Bundled Carlito ships Linux-style hhea metrics (1.0 em) while PowerPoint spaces
-      // Calibri by the OS/2 win metrics (1.22 em) — take line metrics from OS/2 win so
-      // substituted decks keep PowerPoint's line pitch.
-      if (raw.family.toLowerCase().startsWith('carlito')) {
-        const os2 = (
-          raw.font as { tables?: { os2?: { usWinAscent?: number; usWinDescent?: number } } }
-        ).tables?.os2
-        if (os2?.usWinAscent && os2.usWinDescent != null) {
-          // Win metrics span the full 1.22em pitch (== hhea asc+desc+gap for Carlito):
-          // the external leading is already inside them, adding it again double-counts
-          font = {
-            ...font,
-            ascender: os2.usWinAscent,
-            descender: -Math.abs(os2.usWinDescent),
-            lineGap: 0,
-          }
-        }
-      }
+      const font = prepareFaceMetrics(raw.font, raw.family, instantiateWeight(raw.font, style.bold))
       entry = {
         font,
         family: raw.family,

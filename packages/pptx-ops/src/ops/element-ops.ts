@@ -78,13 +78,18 @@ function emuRect(op: Op, field = 'box'): EmuRect {
 // Top-level: tables optionally redistribute their grid to the new frame
 // (legacy parity: the single-element edit path resizes the grid, the batch
 // path historically did not — resizeTableGrid keeps both behaviors intact).
-// Group children take either a child-space EMU `box` (interactive drags — the
-// shim owns that px translation) or a document-space `absBox` converted here
-// at apply time (edit scripts — see the comment in apply).
+// Group edits can supply raw child coordinates, slide coordinates or the
+// editor's scaled coordinates relative to the group's top-left corner.
 register({
   name: 'setTransform',
   validate(op, ctx) {
-    emuRect(op, op.group && op.absBox !== undefined ? 'absBox' : 'box')
+    if (op.groupLocalBox !== undefined) {
+      if (!op.group || op.absBox !== undefined || op.box !== undefined)
+        throw new GuidedError('groupLocalBox requires a group and exactly one frame.')
+      emuRect(op, 'groupLocalBox')
+    } else {
+      emuRect(op, op.group && op.absBox !== undefined ? 'absBox' : 'box')
+    }
     if (op.group) {
       const { index, slide } = resolveSlide(ctx, op)
       resolveGroup(op, index, slide.elements)
@@ -98,18 +103,15 @@ register({
       const { index, slide } = resolveSlide(ctx, op)
       const groupId = resolveGroup(op, index, slide.elements)
       const id = resolveGroupChildId(slide, groupId, String(op.target?.el ?? ''))
-      // absBox = document-space EMU, converted into the child coordinate system HERE,
-      // against the group's live state — earlier ops in the same transaction may have
-      // moved/resized the group, and a pre-transaction conversion would double-shift
-      // the child. (`box` stays for callers that already speak child space, e.g. the
-      // interactive drag shim.)
+      // Convert against live group geometry, including edits earlier in this transaction.
       let box: EmuRect
-      if (op.absBox !== undefined) {
+      if (op.absBox !== undefined || op.groupLocalBox !== undefined) {
         const found = findGroupChild(slide, groupId, id)
         if (!found) {
           throw new GuidedError(`op "setTransform": no child "${id}" in group "${groupId}".`)
         }
-        const abs = emuRect(op, 'absBox')
+        const absolute = op.absBox !== undefined
+        const frame = emuRect(op, absolute ? 'absBox' : 'groupLocalBox')
         const ch = found.grp.childOffset
         const gExt = found.grp.transform.offset
         const chX = ch?.x ?? gExt.x
@@ -117,10 +119,10 @@ register({
         const gsx = ch?.cx ? gExt.cx / ch.cx : 1
         const gsy = ch?.cy ? gExt.cy / ch.cy : 1
         box = {
-          x: Math.round((abs.x - gExt.x) / gsx) + chX,
-          y: Math.round((abs.y - gExt.y) / gsy) + chY,
-          cx: Math.round(abs.cx / gsx),
-          cy: Math.round(abs.cy / gsy),
+          x: Math.round((frame.x - (absolute ? gExt.x : 0)) / gsx) + chX,
+          y: Math.round((frame.y - (absolute ? gExt.y : 0)) / gsy) + chY,
+          cx: Math.round(frame.cx / gsx),
+          cy: Math.round(frame.cy / gsy),
         }
       } else {
         box = emuRect(op)

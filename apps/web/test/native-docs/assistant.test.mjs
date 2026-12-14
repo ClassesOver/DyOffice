@@ -167,13 +167,15 @@ test('native DOCX assistant delivers selected private Skill through the personal
     await atPhase('cancel-skill-read-reached', () => reached.promise)
     diagnostic.stage('cancel-stop')
     await page.locator('.ai-panel .ai-stop-btn').click()
+    await expect(page.locator('.ai-panel .ai-stop-btn')).toHaveCount(0)
+    await expect(composer).toHaveValue('Cancel while reading the Skill')
   } finally {
     resume.resolve()
   }
   diagnostic.stage('cancel-settled')
   await expect(page.locator('.ai-panel .ai-stop-btn')).toHaveCount(0)
   assert.equal(net.writes, 0)
-  await attachSkill()
+  // The cancelled send restored the Skill chip along with the draft.
   // The transport cancels its reader after the SSE terminal event. Require
   // terminal UI and exact durable settlement, rather than network EOF.
   diagnostic.stage('first-send');diagnostic.arm('first')

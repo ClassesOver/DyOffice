@@ -1,5 +1,6 @@
+import { AcroChoiceFlags } from '../shared/pdf-lib'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import { VISUAL_SIGNATURE_CONTENT_PREFIX } from '../shared/ipc'
+import { VISUAL_SIGNATURE_CONTENT_PREFIX, type FormValueInput } from '../shared/ipc'
 import { dateFormatFromActions } from './date-format'
 
 export type FormWidgetKind = 'text' | 'checkbox' | 'radio' | 'choice' | 'signature'
@@ -12,6 +13,8 @@ export interface FormWidget {
   rect: [number, number, number, number]
   value: string
   checked: boolean
+  editableChoice?: boolean
+  selectedValues?: string[]
   multiLine: boolean
   /** text: AFDate format the field validates against (Acrobat date field) */
   dateFormat: string | null
@@ -34,10 +37,26 @@ export interface FormField {
   kind: FormWidgetKind
   pageIndex: number
   value: string
+  password: boolean
   checked: boolean
+  editableChoice?: boolean
+  selectedValues?: string[]
   required: boolean
   readOnly: boolean
+  maxLen: number | null
   options: string[]
+  choiceOptions?: FormWidget['options']
+}
+
+export function formFieldFilled(field: FormField, edit: FormValueInput | undefined): boolean {
+  if (field.kind === 'checkbox') return edit ? !!edit.checked : field.checked
+  // pdf.js deliberately hides the non-serializable /Sig value, and this app
+  // does not verify certificate signatures. A visual Ink/Stamp signature must
+  // therefore remain distinct from completion of a required digital-signature field.
+  if (field.kind === 'signature') return false
+  if (field.selectedValues) return edit ? !!(edit.values?.length ?? edit.value?.length) : field.selectedValues.length > 0
+  const value = edit && edit.kind !== 'checkbox' ? (edit.value ?? '') : field.value
+  return field.kind === 'radio' ? field.options.includes(value) : value.trim().length > 0
 }
 
 export interface FormCatalog {
@@ -70,6 +89,9 @@ export interface RawFormAnnotation {
   subtype?: string
   fieldType?: string
   fieldName?: string
+  combo?: boolean
+  fieldFlags?: number
+  multiSelect?: boolean
   fieldValue?: unknown
   exportValue?: string
   buttonValue?: string
@@ -163,6 +185,10 @@ export function widgetsFromAnnotations(annots: RawFormAnnotation[], pageIndex = 
       out.push({
         ...base,
         kind: 'choice',
+        editableChoice: !!annotation.combo && !!((annotation.fieldFlags ?? 0) & AcroChoiceFlags.Edit),
+        selectedValues: annotation.multiSelect
+          ? (Array.isArray(annotation.fieldValue) ? annotation.fieldValue.filter((v): v is string => typeof v === 'string') : typeof annotation.fieldValue === 'string' ? [annotation.fieldValue] : [])
+          : undefined,
         value: fieldValueStr(annotation.fieldValue),
         options: (annotation.options ?? [])
           .filter(
@@ -200,10 +226,50 @@ export function widgetsFromAnnotations(annots: RawFormAnnotation[], pageIndex = 
     .map(({ widget }) => widget)
 }
 
+export function fieldsFromWidgets(widgets: readonly FormWidget[]): Map<string, FormField> {
+  const fields = new Map<string, FormField>()
+  for (const widget of widgets) {
+    const existing = fields.get(widget.fieldName)
+    if (existing) {
+      existing.password ||= widget.password
+      existing.required ||= widget.required
+      existing.readOnly &&= widget.readOnly
+      if (
+        widget.kind === 'radio' &&
+        widget.buttonValue &&
+        !existing.options.includes(widget.buttonValue)
+      ) {
+        existing.options.push(widget.buttonValue)
+      }
+      continue
+    }
+    fields.set(widget.fieldName, {
+      name: widget.fieldName,
+      kind: widget.kind,
+      pageIndex: widget.pageIndex,
+      value: widget.value,
+      checked: widget.checked,
+      maxLen: widget.maxLen,
+      password: widget.password,
+      selectedValues: widget.selectedValues,
+      editableChoice: widget.editableChoice,
+      choiceOptions: widget.kind === 'choice' ? widget.options : undefined,
+      required: widget.required,
+      readOnly: widget.readOnly,
+      options:
+        widget.kind === 'radio'
+          ? widget.buttonValue
+            ? [widget.buttonValue]
+            : []
+          : widget.options.map((option) => option.exportValue),
+    })
+  }
+  return fields
+}
+
 /** Build the whole-document catalog once so ribbon, FormLayer, and AI share field semantics. */
 export async function buildFormCatalog(doc: PDFDocumentProxy): Promise<FormCatalog> {
   const widgets: FormWidget[] = []
-  const fields = new Map<string, FormField>()
   const byPage = new Map<number, FormWidget[]>()
 
   for (let pageIndex = 0; pageIndex < doc.numPages; pageIndex++) {
@@ -229,39 +295,9 @@ export async function buildFormCatalog(doc: PDFDocumentProxy): Promise<FormCatal
     }
     byPage.set(pageIndex, pageWidgets)
     widgets.push(...pageWidgets)
-
-    for (const widget of pageWidgets) {
-      const existing = fields.get(widget.fieldName)
-      if (existing) {
-        existing.required ||= widget.required
-        existing.readOnly &&= widget.readOnly
-        if (
-          widget.kind === 'radio' &&
-          widget.buttonValue &&
-          !existing.options.includes(widget.buttonValue)
-        ) {
-          existing.options.push(widget.buttonValue)
-        }
-        continue
-      }
-      fields.set(widget.fieldName, {
-        name: widget.fieldName,
-        kind: widget.kind,
-        pageIndex,
-        value: widget.value,
-        checked: widget.checked,
-        required: widget.required,
-        readOnly: widget.readOnly,
-        options:
-          widget.kind === 'radio'
-            ? widget.buttonValue
-              ? [widget.buttonValue]
-              : []
-            : widget.options.map((option) => option.exportValue),
-      })
-    }
   }
 
+  const fields = fieldsFromWidgets(widgets)
   const allNames = await (
     doc as { getFieldObjects?: () => Promise<Record<string, unknown> | null> }
   )

@@ -54,11 +54,14 @@ export function App({host} = {}) {
 
 const STUB_NOOP = 'export function installCanvasKerning(): void {}\n'
 const STUB_ASSISTANT = `
+import {createElement} from 'react'
 export async function createEditorAssistant(options) {
   window.__slidesContinuationRevision=options?.continuationRevision
+  const workspace = {conversation: children => children}
   return {
     available: true,
-    workspace: {conversation: children => children},
+    workspace,
+    readOnlyWorkspace: {...workspace, composer: createElement('textarea', {'data-read-only-composer': true})},
     documents:{register(target){window.__analysisTarget=target;return ()=>{window.__analysisTarget=null}}},
     mediaCapabilities: {imageGeneration: true, mediaAnalysis: true},
     api: {
@@ -270,6 +273,8 @@ test('slides entry is read only without the lease and takes over editing explici
   const mounted = await mountSlidesEditor(host, container, fileId)
   t.after(() => mounted.unload())
   await until(() => statusText(container).includes('Read only'), 'read-only status')
+  const readOnlyComposer = () => container.querySelector('[data-read-only-composer]')
+  await until(() => readOnlyComposer() !== null, 'read-only assistant composer')
   assert.equal(container.querySelector('[data-slides-app]') === null, true, 'no parser session may open without a server lease')
   const takeover = () => container.querySelector('.dyoffice-slides-takeover')
   await until(() => takeover() !== null && takeover().disabled === false, 'takeover button')
@@ -281,6 +286,7 @@ test('slides entry is read only without the lease and takes over editing explici
   takeover().click()
   await until(() => save()?.disabled === false, 'download enabled after takeover')
   assert.equal(statusText(container).includes('Read only'), false)
+  assert.equal(readOnlyComposer(), null, 'the editable renderer replaces the read-only assistant')
   assert.equal(window.__slidesEntryProbe.openedResults.length, 0, 'first authorized mount boots once rather than reusing an unowned draft')
   assert.equal(container.querySelector('[data-slides-app]')?.textContent, '2 slides')
   assert.equal(window.__slidesEntryProbe.readOnly, false, 'the renderer left read-only mode')
@@ -324,8 +330,10 @@ test('tab close refuses dirty discard and releases its lease before clean dispos
  t.after(()=>{mounted.unload();host.dispose()})
  await until(()=>container.querySelector('[data-slides-app]')?.textContent==='2 slides','mounted')
  window.__slidesEntryProbe.dirty=true
- dom.window.confirm=()=>false
+ let message
+ dom.window.confirm=text=>{message=text;return false}
  assert.equal(await mounted.canClose(),false)
+ assert.equal(message,'Save changes to “deck.pptx” before closing? Cancel to keep this tab open.')
  assert.equal(await mounted.dispose(),false)
  assert.ok(container.querySelector('[data-slides-app]'))
  assert.ok(host.getState(id).lease)

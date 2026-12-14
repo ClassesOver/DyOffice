@@ -30,7 +30,8 @@ export interface BorderEdges {
 
 export interface AlignmentSpec {
   vertical?: 'top' | 'center' | 'bottom'
-  horizontal?: 'left' | 'center' | 'right'
+  horizontal?: 'left' | 'center' | 'right' | 'justify'
+  rtl?: boolean
   wrapText?: boolean
 }
 
@@ -166,6 +167,7 @@ export class StylePool {
     if (align.vertical) {
       alignParts.push(`vertical="${align.vertical === 'center' ? 'center' : align.vertical}"`)
     }
+    if (align.rtl) alignParts.push('readingOrder="2"')
     if (align.wrapText) alignParts.push('wrapText="1"')
     const alignXml = alignParts.length > 0 ? `<alignment ${alignParts.join(' ')}/>` : ''
 

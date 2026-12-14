@@ -1,7 +1,10 @@
+import type {CreatedDocumentReceipt} from '../shell/pdf-create-document-skill'
 import {createWebKnowledge} from './web-knowledge'
 import {browserEditorTheme} from './browser-editor-theme'
+import {browserEditorAuthor} from './browser-editor-author'
 import {browserAutoSaveDefault} from './browser-autosave-default'
 import type {SettingsRequest} from '../../../../packages/browser-host/src/preferences'
+import { CJK_FAMILY_ALIASES } from '../../../../packages/i18n/src/font-names.ts'
 import {isRevisionRef} from '../../../../packages/web-contracts/src/api.ts'
 import {bytesBase64} from '../../../../packages/browser-host/src/analysis-image.ts'
 import {imageSize} from '../../../../packages/cli/src/formats/image-size.ts'
@@ -19,7 +22,7 @@ import { copyDocsImageToClipboard, fetchClipboardImage, readDocsImage, type Clip
 import {subscribeBrowserDocumentCommands} from './browser-document-command'
 import {pickLocalFiles} from './pick-local-files'
 import type {WorkspaceSourceAccess} from './workspace-source-picker'
-import {browserFileName} from './browser-download'
+import {browserExportStemForSuffix,downloadBrowserFile} from './browser-download'
 
 function browserPrintPaperCss(
   doc: Document,
@@ -59,7 +62,26 @@ type ParentTabsWindow = Window & {
   dyofficeOpenEditorSettings?: (target: 'models' | 'skills', caller: Window) => void
   dyofficeCompleteAiDocContent?: (fileId:string,result:AiDocCreationResult) => void
   dyofficeConsumeAiDocContent?: (fileId: string) => Promise<{title:string;html:string}|null>
-  dyofficeCreateAiDoc?: (request:{type:'docx'|'pdf';title:string;content:string;file?:Blob}) => Promise<void>
+  dyofficeCreateAiDoc?: (request:{type:'docx'|'pdf';title:string;content:string;file?:Blob}) => Promise<CreatedDocumentReceipt|void>
+}
+
+// Supply alternate spellings without enumerating local fonts. Word checks
+// each candidate against the browser before changing the CSS family.
+const fontKey = (name: string) => name.normalize('NFKC').trim().toLowerCase()
+const alternateNames = new Map<string, readonly string[]>()
+for (const [localized, aliases] of Object.entries(CJK_FAMILY_ALIASES)) {
+  const group = [...aliases, localized]
+  for (const name of group) alternateNames.set(fontKey(name), group.filter(other => other !== name))
+}
+
+async function fontAliases(names: readonly string[]) {
+  const result: Record<string, readonly string[]> = {}
+  for (const name of names.slice(0, 512)) {
+    if (typeof name !== 'string' || name.length > 256) continue
+    const aliases = alternateNames.get(fontKey(name))
+    if (aliases) result[name] = aliases
+  }
+  return result
 }
 
 /** A narrow compatibility bridge for the existing renderer. Opaque paths are
@@ -135,7 +157,6 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
   }
   let panelPrefs = {side:'left' as 'left'|'right',fontSize:'default' as 'default'|'xlarge'|'large'|'custom',customFontSize:14,spellcheck:true,openInNewDocs:false,showAiSidebar:false,showAiAskTrigger:true}
   const panelListeners = new Set<(value:typeof panelPrefs)=>void>()
-  function download(blob:Blob,name:string){const url=URL.createObjectURL(blob);try{const link=document.createElement('a');link.href=url;link.download=name;link.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),0)}}
   const knowledge=createWebKnowledge(options.knowledgeRequest)
   const createInWorkspace = () => {
     try { return typeof window === 'undefined' ? undefined : (window.parent as ParentTabsWindow)?.dyofficeCreateAiDoc }
@@ -147,12 +168,12 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
     getLanguage: async () => locale,
     getSystemLocale: async () => navigator.language,
     ...browserEditorTheme(prefs),
-    getAuthorName: async () => prefs.authorName ?? '',
+    ...browserEditorAuthor(prefs),
     ...browserAutoSaveDefault(prefs,true),
     getAiPanelPrefs: async () => ({...panelPrefs}),
     setAiPanelPrefs: async (patch: Partial<typeof panelPrefs>) => {panelPrefs={...panelPrefs,...patch};for(const listener of panelListeners)listener({...panelPrefs});return {...panelPrefs}},
     onAiPanelPrefsChanged: (listener:(value:typeof panelPrefs)=>void) => {panelListeners.add(listener);return()=>{panelListeners.delete(listener)}},
-    onLanguageChanged: noEvent,onAuthorNameChanged: noEvent,
+    onLanguageChanged: noEvent,
     onOpenDocx: noEvent,onRenamedDocx: noEvent,onTeardown: noEvent,onViewImage: noEvent,onContextMenuRequest: noEvent,onCloseCheck: noEvent,onCloseSaveRequest: noEvent,
     onMenuCommand(listener:Parameters<DesktopApi['onMenuCommand']>[0]){
       return subscribeBrowserDocumentCommands({print:()=>listener('print'),save:()=>listener('save'),'save-as':()=>listener('save-as'),
@@ -170,8 +191,9 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
       if (!tabs || !(await tabs.list()).some(tab => tab.id === id && tab.kind === 'docs')) throw new Error(text.unavailable)
       await tabs.activate(id)
     },
-    fontMetrics: async () => null,
-    fontAliases: async () => ({}),
+    // Omit fontMetrics so Word uses its system snapshot. Returning null would
+    // report every face as missing and change line heights after prefetch.
+    fontAliases,
     consumeNewBlankDoc: async () => false,
     consumeAiDocContent: async () => {
       if(consumedAiDocContent)return null
@@ -187,14 +209,16 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
       try {
         const create=createInWorkspace()
         if(typeof create!=='function')throw new Error(text.unavailable)
+        let file:Blob|undefined
         if(type==='pdf'){
           const response=await fetch(new URL('../../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2',import.meta.url))
           if(!response.ok)throw new Error(text.unavailable)
           const bytes=await createAiPdf(request.title,request.content,new Uint8Array(await response.arrayBuffer()))
           const data=new Uint8Array(bytes).buffer as ArrayBuffer
-          await create({type,title:request.title,content:request.content,file:new Blob([data],{type:'application/pdf'})})
-        }else await create({type,title:request.title,content:request.content})
-        return {ok:true,destination:'workspace'}
+          file=new Blob([data],{type:'application/pdf'})
+        }
+        const receipt=await create({type,title:request.title,content:request.content,...(file?{file}:{})})
+        return {ok:true,destination:'workspace',...(receipt?.name?{name:receipt.name}:{})}
       }
       catch(error){return {ok:false,error:error&&typeof error==='object'&&'message' in error&&typeof error.message==='string'?error.message:text.unavailable}}
     },
@@ -260,7 +284,7 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
     },
     async saveDocxAs(_currentPath: string | null, data: ArrayBuffer) {
       const name = host.getState(fileId).name
-      download(new Blob([data],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}),name)
+      downloadBrowserFile(new Blob([data],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}),name)
       return {ok:true as const,path:alias,name}
     },
     saveDocxNew: unavailable,saveDocxTo: unavailable,
@@ -287,20 +311,26 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
     },
     async saveImageAs(src: string) {
       try {
-        const { blob, extension } = await readDocsImage(src)
-        download(blob, `image.${extension}`)
+        if (disposed || host.getState(fileId).status === 'unauthorized') return {ok:false,error:text.unavailable}
+        const { blob, extension } = await readDocsImage(src, options.fetchClipboardRemoteImage, lifetime.signal)
+        if (disposed || host.getState(fileId).status === 'unauthorized') return {ok:false,error:text.unavailable}
+        downloadBrowserFile(blob, `image.${extension}`)
         return { ok: true }
       } catch {
         return { ok: false, error: text.unavailable }
       }
     },
-    async copyImageToClipboard(src:string){try{await copyDocsImageToClipboard(src);return true}catch{throw Error('浏览器未允许图片剪贴板访问，请使用系统复制快捷键。')}},
+    async copyImageToClipboard(src: string, meta?: string) {
+      if (disposed || host.getState(fileId).status === 'unauthorized') return false
+      try { await copyDocsImageToClipboard(src, meta); return true }
+      catch { return false }
+    },
     listPrinters: async () => [],
     async print(_scale?: Parameters<DesktopApi['print']>[0], _job?: Parameters<DesktopApi['print']>[1], paper?: Parameters<DesktopApi['print']>[2], pdfName?:string) {
       const geometry = validPrintPaper(paper)
       const pageStyle = geometry ? window.document.createElement('style') : undefined
       const previousTitle = window.document.title
-      const printTitle = pdfName ? browserFileName(pdfName.replace(/\.(docx|pdf)$/i,''),'Document') : undefined
+      const printTitle = pdfName ? browserExportStemForSuffix(pdfName.replace(/\.(docx|pdf)$/i,''),'Document','.pdf') : undefined
       let started = false
       const beforePrint = () => { started = true }
       let afterPrint!: () => void
@@ -330,8 +360,8 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
     async exportHtml(name:string,html:string,outputName?:string){
       if(disposed)return {ok:false,error:text.unavailable}
       const base=outputName?.replace(/\.html?$/i,'')??name.replace(/\.docx$/i,'')
-      const filename=browserFileName(base,'Document')+'.html'
-      download(new Blob([html],{type:'text/html;charset=utf-8'}),filename)
+      const filename=browserExportStemForSuffix(base,'Document','.html')+'.html'
+      downloadBrowserFile(new Blob([html],{type:'text/html;charset=utf-8'}),filename)
       return {ok:true,path:filename}
     },
     exportPdf: unavailable,
@@ -341,7 +371,7 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
         const base=outputName?.replace(/\.md$/i,'')??name.replace(/\.docx$/i,'')
         const file=await prepareMarkdownDownload(base,md,images ?? [],window.location.origin)
         if(disposed)return {ok:false,error:text.unavailable}
-        download(file.blob,file.name)
+        downloadBrowserFile(file.blob,file.name)
         return images === undefined ? {ok:true} : {ok:true,path:file.name,imagesDropped:file.imagesDropped}
       }catch(error){return {ok:false,error:error instanceof RangeError?error.message:text.unavailable}}
     },

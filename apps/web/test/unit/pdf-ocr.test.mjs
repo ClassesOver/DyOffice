@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises'
 import {test} from 'node:test'
 import {randomUUID} from 'node:crypto'
 import Fastify from 'fastify'
-import {createPdfOcr} from '../../server/src/pdf/ocr.ts'
+import {createPdfOcr,parseOcrLines} from '../../server/src/pdf/ocr.ts'
 import {createPdfService} from '../../server/src/modules/pdf/service.ts'
 import {registerPdfRoutes} from '../../server/src/modules/pdf/routes.ts'
 
@@ -19,6 +19,24 @@ test('recognizes raster text with PDF-oriented boxes using the installed engine'
   const [left, bottom, right, top] = title.box
   assert.ok(left > 0.10 && left < 0.13 && right > 0.40 && right < 0.43)
   assert.ok(bottom > 0.69 && bottom < 0.73 && top > 0.76 && top < 0.79)
+})
+
+test('joins Chinese OCR tokens while keeping Latin and Korean word spaces', () => {
+  const words = ['扫描','文件','PDF','报告','한글','문서']
+  const tsv = words.map((word,i) => [5,1,1,1,1,i+1,i*20,0,18,10,95,word].join('\t')).join('\n')
+  const [line] = parseOcrLines(tsv,120,10)
+  assert.equal(line.text,'扫描文件 PDF 报告 한글 문서')
+  assert.equal(line.chars.map(word=>word.text).join(''),line.text)
+  assert.equal(line.chars.filter(word=>word.text!==' ').length,words.length)
+})
+
+test('line confidence averages retained word scores independently of word order', () => {
+  for (const scores of [[96,30,30],[30,30,96]]) {
+    const rows = [...scores,12].map((score,i) => [5,1,1,1,1,i+1,i*20,0,18,10,score,'word'].join('\t'))
+    const [line] = parseOcrLines(rows.join('\n'),80,10)
+    assert.equal(line.text,'word word word')
+    assert.equal(line.confidence,0.52)
+  }
 })
 
 test('rejects non-PNG data and images exceeding the OCR pixel budget', async () => {

@@ -1,12 +1,11 @@
-import { createHash } from 'node:crypto';
-import { brotliCompress } from 'node:zlib';
-import { promisify } from 'node:util';
+import { createBrotliCompress } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
+import { buffer } from 'node:stream/consumers';
 import { acceptsBrotli, fastBrotli, minCompressionBytes } from './response-encoding.mjs';
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { open, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, join, relative, sep, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const compress = promisify(brotliCompress);
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const contentTypes = {
   '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.mjs':'text/javascript; charset=utf-8',
@@ -94,26 +93,34 @@ export async function createStaticAssets({ assetMode = 'source', assetDirectory,
       response.writeHead(405, { Allow:'GET, HEAD' }); response.end(); return true;
     }
     // Recheck realpath on each request: replacing an asset with an escaping symlink is not allowed.
-    const data = await readFile(await resolvedFile(name));
-    let body = data;
-    const headers = { 'Content-Type':contentTypes[extname(name)], 'Cache-Control':cacheControl };
-    if (assetInventory && /\.(?:js|css)$/.test(name) && data.length >= minCompressionBytes) {
-      headers.Vary = 'Accept-Encoding';
-      if (acceptsBrotli(request.headers)) {
-        const hash = createHash('sha256').update(data).digest('hex');
-        let entry = compressed.get(name);
-        if (entry?.hash !== hash) {
-          entry = {hash, bytes:compress(data, fastBrotli)};
-          compressed.set(name, entry);
+    const path = await resolvedFile(name);
+    const file = await open(path, 'r');
+    try {
+      const info = await file.stat({bigint:true});
+      const headers = { 'Content-Type':contentTypes[extname(name)], 'Cache-Control':cacheControl };
+      let body;
+      if (assetInventory && /\.(?:js|css)$/.test(name) && info.size >= minCompressionBytes) {
+        headers.Vary = 'Accept-Encoding';
+        if (acceptsBrotli(request.headers)) {
+          const stamp = `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+          let entry = compressed.get(name);
+          if (entry?.stamp !== stamp) {
+            // Larger input chunks preserve Brotli quality on multi-megabyte editor bundles.
+            const highWaterMark = Math.min(Number(info.size), 1024 * 1024);
+            const source = file.createReadStream({autoClose:false, highWaterMark});
+            entry = {stamp, bytes:pipeline(source, createBrotliCompress(fastBrotli), buffer)};
+            compressed.set(name, entry);
+          }
+          try { body = await entry.bytes; }
+          catch (error) { if (compressed.get(name) === entry) compressed.delete(name); throw error; }
+          headers['Content-Encoding'] = 'br';
         }
-        try { body = await entry.bytes; }
-        catch (error) { if (compressed.get(name) === entry) compressed.delete(name); throw error; }
-        headers['Content-Encoding'] = 'br';
       }
-    }
-    headers['Content-Length'] = body.length;
-    response.writeHead(200, headers);
-    response.end(request.method === 'HEAD' ? undefined : body);
+      if (!body && request.method !== 'HEAD') body = await file.readFile();
+      headers['Content-Length'] = body?.length ?? Number(info.size);
+      response.writeHead(200, headers);
+      response.end(request.method === 'HEAD' ? undefined : body);
+    } finally { await file.close(); }
     return true;
   };
 }

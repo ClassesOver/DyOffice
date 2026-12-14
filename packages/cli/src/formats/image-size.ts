@@ -31,15 +31,19 @@ export function imageSize(
     let i = 2
     while (i + 9 < b.length) {
       if (b[i] !== 0xff) return null
+      // Fill bytes may precede any marker. Keep i on its final 0xff prefix.
+      while (b[i + 1] === 0xff) i++
+      if (i + 3 >= b.length) return null
       const marker = b[i + 1]!
-      // Standalone markers carry no length word (RSTn, SOI, EOI, TEM):
+      if (marker === 0xd9 || marker === 0xda) return null
+      // Standalone markers carry no length word (RSTn, SOI, TEM):
       // skipping blindly would land mid-frame and misparse the dims.
       if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) {
         i += 2
         continue
       }
       const size = (b[i + 2]! << 8) | b[i + 3]!
-      if (size < 2) return null
+      if (size < 2 || i + 2 + size > b.length) return null
       // SOF0..SOF15 except DHT (C4), JPG (C8), DAC (CC) carry the frame size
       if (
         marker >= 0xc0 &&
@@ -48,6 +52,7 @@ export function imageSize(
         marker !== 0xc8 &&
         marker !== 0xcc
       ) {
+        if (size < 7) return null
         const height = (b[i + 5]! << 8) | b[i + 6]!
         const width = (b[i + 7]! << 8) | b[i + 8]!
         return validDims(width, height) ? { width, height, mime: 'image/jpeg' } : null

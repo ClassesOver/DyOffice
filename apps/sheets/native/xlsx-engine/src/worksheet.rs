@@ -52,6 +52,24 @@ fn hyperlink_relationship_id<R: std::io::BufRead>(
     Ok(id.or(unbound))
 }
 
+// Filter attributes are unqualified. An extension may also use the same local name.
+fn filter_attribute<R: std::io::BufRead>(
+    reader: &NsReader<R>,
+    element: &BytesStart<'_>,
+    name: &[u8],
+) -> Result<Option<String>, SidecarError> {
+    let attribute = element
+        .try_get_attribute(name)
+        .map_err(quick_xml::Error::from)?;
+    match attribute {
+        Some(attr) => Ok(Some(
+            attr.decode_and_unescape_value(reader.decoder())?
+                .into_owned(),
+        )),
+        None => Ok(None),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn index_worksheet(
     workbook_path: &Path,
@@ -112,6 +130,10 @@ pub(crate) fn index_worksheet(
     // (customSheetViews copies) must not overwrite or extend it.
     let mut auto_filter_captured = false;
     let mut in_auto_filter = false;
+    let mut preserve_date_auto_filter = false;
+    let mut in_value_filters = false;
+    let mut depth = 0usize;
+    let mut worksheet_namespace = None;
     let mut filter_column: Option<FilterColumnCriteria> = None;
     let mut sheet_protection: Option<SheetProtectionInfo> = None;
     let mut row_breaks: Vec<usize> = Vec::new();
@@ -146,7 +168,36 @@ pub(crate) fn index_worksheet(
         if cancelled.load(Ordering::Acquire) {
             return Ok(());
         }
-        match reader.read_event_into(&mut buffer)? {
+        let event = reader.read_event_into(&mut buffer)?;
+        if matches!(event, Event::End(_)) {
+            depth = depth.saturating_sub(1);
+        }
+        let level = depth;
+        if matches!(event, Event::Start(_)) {
+            depth += 1;
+        }
+        if in_auto_filter && level <= 3 {
+            in_value_filters = false;
+        }
+        // Level zero is the worksheet. Filter metadata comes only from its own
+        // SpreadsheetML subtree, never a custom view or an extension's lookalike.
+        let sheet_tag = |name: quick_xml::name::QName<'_>, at, local: &[u8]| {
+            level == at
+                && name.local_name().as_ref() == local
+                && match reader.resolve_element(name).0 {
+                    ResolveResult::Bound(ns) => worksheet_namespace.as_deref() == Some(ns.as_ref()),
+                    ResolveResult::Unbound => worksheet_namespace.is_none(),
+                    ResolveResult::Unknown(_) => false,
+                }
+        };
+        match event {
+            Event::Start(element)
+                if level == 0 && element.local_name().as_ref() == b"worksheet" =>
+            {
+                if let ResolveResult::Bound(ns) = reader.resolve_element(element.name()).0 {
+                    worksheet_namespace = Some(ns.as_ref().to_vec());
+                }
+            }
             Event::Start(element) | Event::Empty(element)
                 if element.local_name().as_ref() == b"row" =>
             {
@@ -442,35 +493,35 @@ pub(crate) fn index_worksheet(
                 }
             }
             Event::Start(element)
-                if element.local_name().as_ref() == b"autoFilter"
-                    && !in_custom_sheet_views
-                    && !auto_filter_captured =>
+                if sheet_tag(element.name(), 1, b"autoFilter") && !auto_filter_captured =>
             {
                 auto_filter_captured = true;
-                auto_filter = attribute_value(&reader, &element, b"ref")?
+                auto_filter = filter_attribute(&reader, &element, b"ref")?
                     .and_then(|reference| parse_area_reference(&reference));
                 in_auto_filter = true;
             }
             Event::Empty(element)
-                if element.local_name().as_ref() == b"autoFilter"
-                    && !in_custom_sheet_views
-                    && !auto_filter_captured =>
+                if sheet_tag(element.name(), 1, b"autoFilter") && !auto_filter_captured =>
             {
                 auto_filter_captured = true;
-                auto_filter = attribute_value(&reader, &element, b"ref")?
+                auto_filter = filter_attribute(&reader, &element, b"ref")?
                     .and_then(|reference| parse_area_reference(&reference));
             }
             Event::End(element)
-                if element.local_name().as_ref() == b"autoFilter" && in_auto_filter =>
+                if in_auto_filter && sheet_tag(element.name(), 1, b"autoFilter") =>
             {
                 in_auto_filter = false;
                 filter_column = None;
             }
-            Event::Start(element) | Event::Empty(element)
-                if in_auto_filter && element.local_name().as_ref() == b"filterColumn" =>
+            Event::Start(element)
+                if in_auto_filter && sheet_tag(element.name(), 2, b"filterColumn") =>
             {
-                filter_column = attribute_value(&reader, &element, b"colId")?
+                filter_column = filter_attribute(&reader, &element, b"colId")?
                     .and_then(|value| value.parse::<usize>().ok())
+                    .filter(|col_id| {
+                        auto_filter
+                            .is_some_and(|range| *col_id <= range.end_column - range.start_column)
+                    })
                     .map(|col_id| FilterColumnCriteria {
                         col_id,
                         values: None,
@@ -479,7 +530,7 @@ pub(crate) fn index_worksheet(
                     });
             }
             Event::End(element)
-                if in_auto_filter && element.local_name().as_ref() == b"filterColumn" =>
+                if in_auto_filter && sheet_tag(element.name(), 2, b"filterColumn") =>
             {
                 if let Some(column) = filter_column.take() {
                     // Color/icon/dynamic/top10-only columns stay criteria-less.
@@ -489,48 +540,58 @@ pub(crate) fn index_worksheet(
                 }
             }
             Event::Start(element) | Event::Empty(element)
-                if in_auto_filter && element.local_name().as_ref() == b"filters" =>
+                if in_auto_filter && sheet_tag(element.name(), 3, b"filters") =>
             {
+                in_value_filters = true;
                 if let Some(column) = filter_column.as_mut() {
-                    column.blank = attribute_value(&reader, &element, b"blank")?
+                    column.blank = filter_attribute(&reader, &element, b"blank")?
                         .is_some_and(|value| value == "1" || value == "true");
                     column.values.get_or_insert_with(Vec::new);
                 }
             }
             Event::Start(element) | Event::Empty(element)
-                if in_auto_filter && element.local_name().as_ref() == b"filter" =>
+                if in_value_filters && sheet_tag(element.name(), 4, b"dateGroupItem") =>
+            {
+                // Dates, literals and blanks in one column are alternatives. Publishing
+                // only the literals would replace the worksheet's saved row visibility.
+                if filter_column.take().is_some() {
+                    preserve_date_auto_filter = true;
+                }
+            }
+            Event::Start(element) | Event::Empty(element)
+                if in_value_filters && sheet_tag(element.name(), 4, b"filter") =>
             {
                 if let Some(values) = filter_column
                     .as_mut()
                     .and_then(|column| column.values.as_mut())
                 {
-                    if let Some(value) = attribute_value(&reader, &element, b"val")? {
+                    if let Some(value) = filter_attribute(&reader, &element, b"val")? {
                         values.push(value);
                     }
                 }
             }
             Event::Start(element) | Event::Empty(element)
-                if in_auto_filter && element.local_name().as_ref() == b"customFilters" =>
+                if in_auto_filter && sheet_tag(element.name(), 3, b"customFilters") =>
             {
                 if let Some(column) = filter_column.as_mut() {
                     column.customs = Some(CustomFilterCriteria {
-                        and: attribute_value(&reader, &element, b"and")?
+                        and: filter_attribute(&reader, &element, b"and")?
                             .is_some_and(|value| value == "1" || value == "true"),
                         filters: Vec::new(),
                     });
                 }
             }
             Event::Start(element) | Event::Empty(element)
-                if in_auto_filter && element.local_name().as_ref() == b"customFilter" =>
+                if in_auto_filter && sheet_tag(element.name(), 4, b"customFilter") =>
             {
                 if let Some(customs) = filter_column
                     .as_mut()
                     .and_then(|column| column.customs.as_mut())
                 {
-                    if let Some(val) = attribute_value(&reader, &element, b"val")? {
+                    if let Some(val) = filter_attribute(&reader, &element, b"val")? {
                         customs.filters.push(CustomFilterItem {
                             val,
-                            operator: attribute_value(&reader, &element, b"operator")?
+                            operator: filter_attribute(&reader, &element, b"operator")?
                                 .filter(|operator| operator != "equal"),
                         });
                     }
@@ -1079,6 +1140,7 @@ pub(crate) fn index_worksheet(
     auto_filter_columns
         .retain(|column| column.values.is_some() || column.blank || column.customs.is_some());
     index.auto_filter_columns = auto_filter_columns;
+    index.preserve_date_auto_filter = preserve_date_auto_filter;
     index.sheet_protection = sheet_protection;
     // Wire caps (schema and preload reject larger sets; the save side caps
     // at the same sizes) — a pathological file loses tail entries, not the

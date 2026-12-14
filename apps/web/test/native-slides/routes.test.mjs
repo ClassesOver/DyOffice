@@ -1,3 +1,4 @@
+import {createRequire} from 'node:module'
 import {createApiShell} from '../../server/src/framework.ts'
 import {registerSlidesRoutes} from '../../server/src/modules/slides/routes.ts'
 import {createSlidesService} from '../../server/src/modules/slides/service.ts'
@@ -21,7 +22,306 @@ import {openIsolatedPptxSession} from '../../worker/src/native/pptx-session-host
 import {createSlidesBridge} from '../../src/editors/slides-bridge.ts'
 import {auditSlideLayout} from '@genoffice/pipelines/slides/layout-audit'
 const bytes=()=>readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url))
+const mockSessionHeaders={cookie:'__Host-dyoffice-session='+'s'.repeat(43)}
 const slidesHost={openSession(input,_signal){return openIsolatedPptxSession({fileId:input.fileId,revision:input.revision,bytes:input.bytes},{timeoutMs:60000,unsafeTestOnly:true})}}
+
+async function nativeSlidesBridge(t,onChange,loadDeck=bytes,getPreferences=async()=>({language:'en'}),guest=false){
+ const app=await createApiShell(),fileId=randomUUID(),revision=randomUUID(),editorId=randomUUID(),deck=await loadDeck()
+ const slides=createSlidesService({files:{openFile:async()=>({format:'pptx',file:{revision}}),download:async()=>({format:'pptx',bytes:deck})},leases:{renewLease:async()=>{}},revisions:{},host:slidesHost})
+ t.after(async()=>{slides.closeAll();await app.close()})
+ registerSlidesRoutes(app,slides,{authenticate:async()=>{}},{originCheck(){},requireSession(){}})
+ const bridge=createSlidesBridge({getPreferences,getAccountName:async()=>'Reviewer Account',getState:()=>({revision:{revision},name:'deck.pptx',lease:{editorId,leaseEpoch:1}})},fileId,{language:'en'},{guest,onChange,fetchImpl:async(url,init)=>{
+  if(url==='/api/v1/auth/csrf')return Response.json({csrfToken:'a'.repeat(43)})
+  const res=await app.inject({method:init.method,url,headers:mockSessionHeaders,payload:JSON.parse(init.body)})
+  return new Response(res.body,{status:res.statusCode,headers:{'content-type':'application/json'}})
+ }})
+ t.after(()=>bridge.dispose())
+ return {bridge,app,fileId,revision,editorId}
+}
+
+test('Web applies one background to 101 slides in one undo step',async t=>{
+ const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+ const deck=new PptxGenJS()
+ for(let i=0;i<101;i++)deck.addSlide()
+ const {bridge,app,fileId,revision,editorId}=await nativeSlidesBridge(t,undefined,()=>deck.write({outputType:'nodebuffer'}))
+ const reads=[]
+ app.addHook('preHandler',async req=>{
+  if(req.url.endsWith('/slides/slides'))reads.push(req.body.indexes)
+ })
+ const {api}=bridge
+ const opened=await api.openPptx(960)
+ const order=opened.slides.map(slide=>slide.partPath)
+ const background={kind:'solid',color:'#119955',fitWidthPx:960}
+ const one=await api.editBackground({...background,color:'#AA3300',slideIndex:90})
+ assert.deepEqual(one.slides.map(slide=>slide.partPath),[order[90]])
+ const all=await api.editBackground({...background,slideIndex:-1})
+ assert.deepEqual(all.order,order)
+ assert.deepEqual(all.slides.map(slide=>slide.background.color.toUpperCase()),Array(101).fill(background.color))
+ assert.deepEqual(reads,[[90],[],Array.from({length:101},(_,i)=>i)])
+ const saved=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/export`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:2}})
+ assert.equal(saved.statusCode,200)
+ const zip=await JSZip.loadAsync(saved.rawPayload)
+ for(const path of order)assert.match(await zip.file(path).async('string'),/<p:bg>[\s\S]*?val="119955"/)
+ const undone=await api.undo()
+ assert.equal(undone[90].background.color.toUpperCase(),'#AA3300')
+ assert.deepEqual(undone[100].background,opened.slides[100].background)
+})
+
+test('Web replacement renders only matching pages and retains deck order after undo',async t=>{
+ const {bridge,app,fileId,revision,editorId}=await nativeSlidesBridge(t)
+ const reads=[]
+ app.addHook('preHandler',async req=>{
+  if(req.url.endsWith('/slides/slides'))reads.push(req.body.indexes)
+ })
+ const {api}=bridge
+ const {slides}=await api.openPptx(960)
+ const order=slides.map(slide=>slide.partPath)
+ const added=await api.addElement({slideIndex:1,kind:'textbox',fitWidthPx:960,xPx:20,yPx:20,wPx:240,hPx:50,text:'Unique token · Unique token'})
+ const result=await api.findReplace({find:'Unique token',replace:'已替换',matchCase:true})
+ assert.deepEqual(reads,[[1]])
+ assert.equal(result.count,2)
+ assert.deepEqual(result.update.order,order)
+ assert.deepEqual(result.update.slides.map(slide=>slide.partPath),[order[1]])
+ const request=(indexes,generation)=>app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/slides`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation,indexes}})
+ const read=await request([1],2)
+ assert.equal(read.statusCode,200)
+ assert.deepEqual(read.json().slides,result.update.slides)
+ assert.deepEqual(read.json().order,order)
+ await api.undo()
+ assert.equal((await request([1],2)).statusCode,409)
+ const restored=await request([1],3)
+ const textOf=slide=>slide.nodes.find(n=>n.sourceId===added.sourceId).text.lines.flatMap(line=>line.runs.map(run=>run.text)).join('')
+ assert.equal(textOf(restored.json().slides[0]),'Unique token · Unique token')
+ assert.equal(textOf(result.update.slides[0]),'已替换 · 已替换')
+ assert.equal((await request([slides.length],3)).statusCode,409)
+ const hidden=await api.setSlidesHidden({slideIndexes:[0],hidden:true})
+ assert.deepEqual(reads.at(-1),[0])
+ assert.deepEqual(hidden.order,order)
+ assert.deepEqual(hidden.slides.map(slide=>[slide.partPath,slide.hidden]),[[order[0],true]])
+
+})
+
+test('Web comments use the current workspace author without reopening the presentation',async t=>{
+ let authorName='Alice',pendingRead
+ const {bridge}=await nativeSlidesBridge(t,undefined,bytes,async()=>{
+  if(pendingRead)await pendingRead.promise
+  return {authorName}
+ })
+ const {api}=bridge
+ await api.openPptx(960)
+ const first=(await api.addComment({slideIndex:0,text:'Initial review'})).at(-1)
+ assert.equal(first.author,'Alice')
+ authorName='  张三  '
+ const second=(await api.addComment({slideIndex:0,text:'第二次审阅'})).at(-1)
+ assert.equal(second.author,'张三')
+ assert.notEqual(second.authorId,first.authorId)
+ const remaining=await api.deleteComment({slideIndex:0,authorId:first.authorId,idx:first.idx})
+ assert.deepEqual(remaining.at(-1),second)
+ await api.undo()
+ assert.deepEqual((await api.getComments(0)).slice(-2),[first,second])
+ authorName=' '
+ assert.equal((await api.addComment({slideIndex:0,text:'Review'})).at(-1).author,'Reviewer Account')
+ pendingRead=Promise.withResolvers()
+ const stale=api.addComment({slideIndex:0,text:'Delayed review'})
+ await api.moveSlide({fromIndex:0,toIndex:1})
+ pendingRead.resolve()
+ assert.equal(await stale,null)
+ assert.ok(!(await api.getComments(0)).some(comment=>comment.text==='Delayed review'))
+})
+
+test('delegated slide comments use the DSH identity',async t=>{
+ const {bridge}=await nativeSlidesBridge(t,undefined,bytes,async()=>{throw Error('Unexpected account preference read')},true)
+ await bridge.api.openPptx(960)
+ const comments=await bridge.api.addComment({slideIndex:0,text:'Delegated review'})
+ assert.equal(comments.at(-1).author,'DSH')
+})
+
+test('Web preserves literal XML references in imported speaker notes across edit, export and undo',async t=>{
+ const loadDeck=async()=>{
+  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+  const deck=new PptxGenJS()
+  deck.addSlide().addNotes('ENTITY_SAMPLE')
+  const zip=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer'}))
+  const path='ppt/notesSlides/notesSlide1.xml'
+  const xml=await zip.file(path).async('string')
+  zip.file(path,xml.replace('ENTITY_SAMPLE','&#38;lt; &#x26;amp; &amp;#60; &#x1F642;'))
+  return zip.generateAsync({type:'nodebuffer'})
+ }
+ const {bridge,app,fileId,revision,editorId}=await nativeSlidesBridge(t,undefined,loadDeck)
+ const {api}=bridge
+ await api.openPptx(960)
+ const original='&lt; &amp; &#60; 🙂'
+ assert.equal(await api.getNotes(0),original)
+ const edited=original+' 讲解'
+ assert.equal(await api.setNotes({slideIndex:0,text:edited}),true)
+ assert.equal(await api.getNotes(0),edited)
+ const saved=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/export`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:1}})
+ assert.equal(saved.statusCode,200)
+ const reopened=await nativeSlidesBridge(t,undefined,()=>saved.rawPayload)
+ await reopened.bridge.api.openPptx(960)
+ assert.equal(await reopened.bridge.api.getNotes(0),edited)
+ await api.undo()
+ assert.equal(await api.getNotes(0),original)
+})
+
+test('Web theme changes refresh scheme colors, survive export and undo in one step',async t=>{
+ const loadDeck=async()=>{
+  const PptxGenJS=createRequire(import.meta.url)('pptxgenjs')
+  const deck=new PptxGenJS()
+  for(let i=0;i<2;i++)deck.addSlide().addShape('rect',{x:1,y:1,w:2,h:1,fill:{color:'ABCDEF'}})
+  const zip=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer'}))
+  for(const path of ['ppt/slides/slide1.xml','ppt/slides/slide2.xml']){
+   const xml=await zip.file(path).async('string')
+   zip.file(path,xml.replace('<a:srgbClr val="ABCDEF"/>','<a:schemeClr val="accent1"/>'))
+  }
+  return zip.generateAsync({type:'nodebuffer'})
+ }
+ const {bridge,app,fileId,revision,editorId}=await nativeSlidesBridge(t,undefined,loadDeck)
+ const {api}=bridge
+ const colors=slides=>slides.map(slide=>slide.nodes.find(n=>n.type==='shape'&&!n.decoration).fill.color.toUpperCase())
+ const original=await api.openPptx(960)
+ const before=colors(original.slides)
+ const theme={name:'Ocean',colors:{accent1:'#0066CC'},minorFont:'Georgia',fitWidthPx:960}
+ const updated=await api.applyTheme(theme)
+ assert.ok(Array.isArray(updated))
+ assert.deepEqual(colors(updated),['#0066CC','#0066CC'])
+ const saved=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/export`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:1}})
+ assert.equal(saved.statusCode,200)
+ const reopened=await nativeSlidesBridge(t,undefined,()=>saved.rawPayload)
+ assert.deepEqual(colors((await reopened.bridge.api.openPptx(960)).slides),colors(updated))
+ assert.equal((await api.openPptx(960)).defaultFont,'Georgia')
+ assert.equal(await api.applyTheme(theme),null)
+ assert.deepEqual(colors(await api.undo()),before)
+ assert.equal((await api.openPptx(960)).defaultFont,original.defaultFont)
+ assert.equal(await api.isDirty(),false)
+ const invalid=await api.applyTheme({...theme,colors:{accent1:'invalid'}})
+ assert.match(invalid.error,/accent1/)
+ assert.deepEqual(colors(await api.redo()),colors(updated))
+})
+
+test('Web applies transitions and rehearsal timings without rendering the deck',async t=>{
+ const {bridge,app}=await nativeSlidesBridge(t)
+ const reads=[]
+ app.addHook('preHandler',async req=>{
+  if(req.url.endsWith('/slides/slides'))reads.push(req.body.indexes)
+ })
+ const {api}=bridge
+ const {slides}=await api.openPptx(960)
+ const before=await Promise.all(slides.map((_,i)=>api.getTransition(i)))
+ assert.equal(await api.setTransition({slideIndex:-1,kind:'fade'}),true)
+ assert.deepEqual(await Promise.all(slides.map((_,i)=>api.getTransition(i))),slides.map(()=>'fade'))
+ assert.equal(await api.setAdvanceTimes({times:[{slideIndex:1,ms:2450},{slideIndex:slides.length,ms:400}]}),true)
+ assert.equal((await api.getShowTiming(1)).advanceMs,2450)
+ assert.deepEqual(reads,[[],[]])
+ await api.undo()
+ assert.notEqual((await api.getShowTiming(1)).advanceMs,2450)
+ assert.equal(await api.getTransition(1),'fade')
+ await api.undo()
+ assert.deepEqual(await Promise.all(slides.map((_,i)=>api.getTransition(i))),before)
+})
+
+test('Web reports rejected presentation edits and preserves the last applied settings',async t=>{
+ let changes=0
+ const {bridge}=await nativeSlidesBridge(t,()=>{changes++})
+ const {api}=bridge
+ const {slides}=await api.openPptx(960)
+ const sourceId=slides[0].nodes.find(node=>node.type==='text'&&!node.decoration).sourceId
+ const item={sourceId,effect:'appear',trigger:'onClick',durationMs:0,delayMs:0}
+ assert.equal(await api.setAnimations({slideIndex:0,items:[item]}),true)
+ const animations=await api.getAnimations(0)
+ assert.equal(animations.length,1)
+ assert.equal(await api.setAdvanceTimes({times:[{slideIndex:0,ms:1250}]}),true)
+ const previousChanges=changes
+ assert.equal(await api.setAnimations({slideIndex:0,items:[item,{...item,sourceId:'e_missing'}]}),false)
+ assert.equal(await api.setAdvanceTimes({times:[{slideIndex:0,ms:500},{slideIndex:1,ms:-1}]}),false)
+ assert.equal(await api.setSlideSize({cx:0,cy:0}),null)
+ assert.equal(changes,previousChanges)
+ assert.deepEqual(await api.getAnimations(0),animations)
+ assert.equal((await api.getShowTiming(0)).advanceMs,1250)
+ await api.undo()
+ assert.notEqual((await api.getShowTiming(0)).advanceMs,1250)
+ assert.deepEqual(await api.getAnimations(0),animations)
+})
+
+test('Web deletes surviving members of a stale selection in one undo step',async t=>{
+ const {bridge}=await nativeSlidesBridge(t)
+ const {api}=bridge
+ const {slides}=await api.openPptx(960)
+ const ids=slide=>slide.nodes.filter(node=>!node.decoration).map(node=>node.sourceId)
+ const original=ids(slides[0])
+ const frame={slideIndex:0,kind:'rect',fitWidthPx:960,xPx:10,yPx:10,wPx:100,hPx:50}
+ const first=await api.addElement(frame)
+ const second=await api.addElement({...frame,xPx:160})
+ const removed=await api.addElement({...frame,xPx:300})
+ const missing=removed.sourceId
+ await api.deleteElement({slideIndex:0,sourceId:missing})
+ const deleted=await api.deleteElements({slideIndex:0,sourceIds:[first.sourceId,missing,second.sourceId]})
+ assert.ok(deleted)
+ assert.deepEqual(ids(deleted),original)
+ assert.equal(await api.deleteElements({slideIndex:0,sourceIds:[missing]}),null)
+ assert.equal(await api.deleteElements({slideIndex:0,sourceIds:[]}),null)
+ assert.deepEqual(ids((await api.undo())[0]),ids(second.slide))
+ assert.deepEqual(ids((await api.redo())[0]),original)
+})
+
+test('Web inserts tables with physical row heights independent of viewport width',async t=>{
+ const {bridge,app,fileId,revision,editorId}=await nativeSlidesBridge(t)
+ const opened=await bridge.api.openPptx(960)
+ const frame={slideIndex:0,rows:3,cols:2,xPx:20,yPx:30,wPx:240,hPx:90}
+ const cases=[{fitWidthPx:640,rowHeightEmu:370840},{fitWidthPx:1280,rowHeightEmu:370839.75},{fitWidthPx:960,rowHeightEmu:-1}]
+ for(const options of cases)assert.ok((await bridge.api.addTable({...frame,...options}))?.sourceId)
+ const exported=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/export`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:cases.length}})
+ assert.equal(exported.statusCode,200)
+ const xml=await (await JSZip.loadAsync(exported.rawPayload)).file(opened.slides[0].partPath).async('string')
+ const frames=xml.match(/<p:graphicFrame(?:\s[^>]*)?>[\s\S]*?<\/p:graphicFrame>/g).filter(frame=>frame.includes('<a:tbl>')).slice(-cases.length)
+ assert.equal(frames.length,cases.length)
+ for(const [index,frameXml] of frames.entries()){
+  const height=index<2?370840:Math.floor(Math.round(frame.hPx*opened.size.cx/960)/frame.rows)
+  assert.deepEqual([...frameXml.matchAll(/<a:tr h="(\d+)"/g)].map(match=>Number(match[1])),Array(frame.rows).fill(height))
+  if(index<2)assert.match(frameXml,new RegExp('<a:ext cx="\\d+" cy="'+height*frame.rows+'"'))
+ }
+})
+
+test('Web keeps the edited table selected through row insertion, merge, split and cell typing',async t=>{
+ const {bridge,app,fileId,revision,editorId}=await nativeSlidesBridge(t)
+ await bridge.api.openPptx(960)
+ const frame={slideIndex:0,fitWidthPx:960,xPx:42,yPx:75,wPx:350,hPx:90,rows:2,cols:2}
+ await bridge.api.addTable(frame)
+ const added=await bridge.api.addTable({...frame,xPx:402})
+ const selected=result=>{
+  const node=result.slide.nodes.find(n=>n.sourceId===result.sourceId&&n.type==='table')
+  assert.ok(node,'selection must identify a rendered table')
+  assert.ok(node.box.x>350,'the second table must stay selected')
+  return result.sourceId
+ }
+ const original=selected(added)
+ const cell=(slide,id)=>slide.nodes.find(node=>node.sourceId===id).cells.find(c=>c.row===0&&c.col===1)
+ const before=cell(added.slide,original).fill
+ const styled=await bridge.api.editTableStyle({slideIndex:0,sourceId:original,firstRow:false,bandRow:false,shadingColor:'#A91D42',cells:[{row:0,col:1}]})
+ assert.equal(selected(styled),original)
+ const flags=styled.slide.nodes.find(node=>node.sourceId===original).styleFlags
+ assert.equal(flags.firstRow,false)
+ assert.equal(flags.bandRow,false)
+ const fill=cell(styled.slide,original).fill
+ assert.equal(fill.kind,'solid')
+ assert.equal(fill.color.toUpperCase(),'#A91D42')
+ assert.deepEqual(cell((await bridge.api.undo())[0],original).fill,before)
+ assert.deepEqual(cell((await bridge.api.redo())[0],original).fill,fill)
+ const inserted=await bridge.api.tableStructure({slideIndex:0,sourceId:original,kind:'insert-row',index:1})
+ const merged=await bridge.api.tableMerge({slideIndex:0,sourceId:selected(inserted),kind:'merge-right',row:0,col:0})
+ const split=await bridge.api.tableMerge({slideIndex:0,sourceId:selected(merged),kind:'split',row:0,col:0})
+ await bridge.api.editTableCell({slideIndex:0,sourceId:selected(split),row:2,col:1,paragraphs:[{runs:[{text:'单元格文字',bold:true}]}]})
+ const exported=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/export`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:9}})
+ assert.equal(exported.statusCode,200)
+ const xml=await (await JSZip.loadAsync(exported.rawPayload)).file(added.slide.partPath).async('string')
+ const tables=xml.match(/<a:tbl>[\s\S]*?<\/a:tbl>/g)
+ assert.equal(tables.at(-2).includes('单元格文字'),false)
+ const rows=tables.at(-1).match(/<a:tr [^>]*>[\s\S]*?<\/a:tr>/g)
+ assert.equal(rows.length,3)
+ assert.match(rows[0],/<a:srgbClr val="A91D42"/)
+ const cells=rows[2].match(/<a:tc(?:\s[^>]*)?>[\s\S]*?<\/a:tc>/g)
+ assert.match(cells[1],/<a:rPr[^>]* b="1"[^>]*>[\s\S]*?单元格文字/)
+})
 
 test('AI layout audit gets the edited page number after a same-batch slide move',async t=>{
  const app=await createApiShell(),fileId=randomUUID(),revision=randomUUID(),editorId=randomUUID(),deck=await bytes()
@@ -30,25 +330,41 @@ test('AI layout audit gets the edited page number after a same-batch slide move'
  registerSlidesRoutes(app,slides,{authenticate:async()=>{}},{originCheck(){},requireSession(){}})
  const bridge=createSlidesBridge({getState:()=>({revision:{revision},name:'deck.pptx',lease:{editorId,leaseEpoch:1}})},fileId,{language:'en'},{fetchImpl:async(url,init)=>{
   if(url==='/api/v1/auth/csrf')return Response.json({csrfToken:'a'.repeat(43)})
-  const res=await app.inject({method:init.method,url,payload:JSON.parse(init.body)})
+  const res=await app.inject({method:init.method,url,headers:mockSessionHeaders,payload:JSON.parse(init.body)})
   return new Response(res.body,{status:res.statusCode,headers:{'content-type':'application/json'}})
  }})
  t.after(()=>bridge.dispose())
  const initial=await bridge.api.openPptx(960)
  const result=await bridge.api.applyTxn({ops:[
   {op:'duplicateSlide',target:{slide:0}},
+  {op:'setText',target:{slide:0,el:'e_904989a1'},paragraphs:[{runs:[{text:'First size',fontSize:18}]}]},
+  {op:'setText',target:{slide:0,el:'e_904989a1'},paragraphs:[{runs:[{text:'Changed size',fontSize:12}]}]},
   {op:'setTransform',target:{slide:0,el:'e_904989a1'},box:{x:14000000,y:500000,cx:4000000,cy:1000000}},
   {op:'moveSlide',target:{slide:0},to:1},
  ]})
  assert.equal(result.applied,true,JSON.stringify(result.failures))
  assert.equal(result.slides[1].partPath,initial.slides[0].partPath)
- const editedPage=Number(result.records.find(record=>record.op==='setTransform').target)
+ const [firstText,resized]=result.records.filter(record=>record.op==='setText')
+ assert.equal(firstText.note,undefined)
+ assert.match(resized.note,/font size changed 18pt → 12pt/)
+ assert.equal(resized.target,'1/e_904989a1')
+ assert.equal(result.records.find(record=>record.op==='moveSlide').target,'1')
+ const editedTarget=result.records.find(record=>record.op==='setTransform').target
+ assert.equal(editedTarget,'1/e_904989a1')
+ const editedPage=Number(editedTarget.split('/')[0])
  assert.equal(editedPage,1)
  assert.match(auditSlideLayout(result.slides[editedPage]).join('\n'),/Off slide:/)
- const invalid=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/apply`,payload:{revision,editorId,leaseEpoch:1,generation:1,ops:[
+ const invalid=await app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/apply`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:1,ops:[
   {op:'addTable',target:{slide:1},offset:{x:0,y:0,cx:1000000,cy:1000000},rows:1,cols:1,colWidthsEmu:[0]},
  ]}})
  assert.equal(invalid.statusCode,400)
+ const editTitle=runs=>bridge.api.applyEditScript({slideIndex:1,fitWidthPx:960,boxes:[],edits:[
+  {kind:'text',id:'e_904989a1',paragraphs:[{runs}]},
+ ]})
+ const restored=await editTitle([{text:'Restored size',fontSize:18}])
+ assert.equal(restored.notes.length,1)
+ assert.match(restored.notes[0],/^e_904989a1: font size changed 12pt → 18pt/)
+ assert.equal((await editTitle([{text:'Keep this size'}])).notes,undefined)
 })
 
 test('AI rollback routes restore multiple native edits and fence lease, revision and generation',async t=>{
@@ -57,7 +373,7 @@ test('AI rollback routes restore multiple native edits and fence lease, revision
  const slides=createSlidesService({files:{openFile:async()=>({format:'pptx',file:{revision}}),download:async()=>({format:'pptx',bytes:deck})},leases:{renewLease:async(_token,_id,input)=>{if(!leaseActive||input.editorId!==editorId||input.leaseEpoch!==1)throw Object.assign(new Error('lease'),{statusCode:409})}},revisions:{},host:slidesHost})
  t.after(async()=>{slides.closeAll();await app.close()})
  registerSlidesRoutes(app,slides,{authenticate:async()=>{}},{originCheck(){},requireSession(){}})
- const post=(method,payload={})=>app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/${method}`,payload:{revision,editorId,leaseEpoch:1,generation:0,...payload}})
+ const post=(method,payload={})=>app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/${method}`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:0,...payload}})
  const original=(await post('open')).json().slides
  const begin=await post('history-batch-begin');assert.equal(begin.statusCode,200,begin.body);assert.deepEqual(begin.json(),{opened:true})
  assert.equal((await post('apply',{ops:[{op:'setText',target:{slide:0,el:'e_904989a1'},paragraphs:[{runs:[{text:'AI text'}]}]}]})).statusCode,200)
@@ -120,7 +436,7 @@ test('generated pages round trip through the HTTP routes and isolated PPTX worke
  t.after(async()=>{slides.closeAll();await app.close()})
  registerSlidesRoutes(app,slides,{authenticate:async()=>{}},{originCheck(){},requireSession(){}})
  const url='/api/v1/files/'+fileId+'/slides/'
- const post=(method,payload={})=>app.inject({method:'POST',url:url+method,payload:{revision,editorId,leaseEpoch:1,generation:0,...payload}})
+ const post=(method,payload={})=>app.inject({method:'POST',url:url+method,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:0,...payload}})
  const opened=await post('open')
  assert.equal(opened.statusCode,200,opened.body)
  assert.deepEqual(opened.json().size,{cx:9144000,cy:6858000})
@@ -285,7 +601,7 @@ test('static native slides entry authorizes owners, serves build assets and gate
  assert.equal((await f.app.inject({url:'/native-pptx/assets/main.js'})).statusCode,401)
  assert.equal((await f.app.inject({url:'/native-pptx/assets/main.js',headers:{cookie:'__Host-dyoffice-session='+f.alice.token}})).statusCode,200)
  assert.equal((await f.app.inject({url:'/native-pptx/src/editors/slides-entry.tsx',headers:{cookie:'__Host-dyoffice-session='+f.alice.token}})).statusCode,404)
- assert.deepEqual((await f.app.inject({url:'/api/v1/capabilities',headers:{cookie:'__Host-dyoffice-session='+f.alice.token}})).json(),{docx:'unsupported',xlsx:'unsupported',pptx:'editable',pdf:'unsupported'})
+ assert.deepEqual((await f.app.inject({url:'/api/v1/capabilities',headers:{cookie:'__Host-dyoffice-session='+f.alice.token}})).json(),{docx:'unsupported',xlsx:'unsupported',pptx:'editable',pdf:'unsupported',pptImport:'editable',odpImport:'editable',otpImport:'editable'})
  assert.equal((await f.app.inject({url:'/api/v1/files/'+f.file.file.fileId,headers:{cookie:'__Host-dyoffice-session='+f.alice.token}})).json().capabilities.pptx,'editable')
  const doc=await importFile(f,f.alice.token,Buffer.from('not a docx'),'broken.docx').catch(()=>null)
  void doc
@@ -372,7 +688,7 @@ test('master edits are lease and generation fenced and exported from the origina
  })
  t.after(async()=>{slides.closeAll();await app.close()})
  registerSlidesRoutes(app, slides, {authenticate:async()=>{}}, {originCheck(){},requireSession(){}})
- const post = (method,payload={}) => app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/${method}`,payload:{revision,editorId,leaseEpoch:1,generation:0,...payload}})
+ const post = (method,payload={}) => app.inject({method:'POST',url:`/api/v1/files/${fileId}/slides/${method}`,headers:mockSessionHeaders,payload:{revision,editorId,leaseEpoch:1,generation:0,...payload}})
  assert.equal((await post('open')).statusCode,200)
  const listed = await post('master-parts',{fitWidthPx:960})
  assert.equal(listed.statusCode,200,listed.body)
@@ -394,7 +710,7 @@ test('master edits are lease and generation fenced and exported from the origina
  slides.closeAll()
  const bridge=createSlidesBridge({getState:()=>({revision:{revision},name:'deck.pptx',lease:{editorId,leaseEpoch:1}})},fileId,{language:'en'},{fetchImpl:async(url,init)=>{
   if(url==='/api/v1/auth/csrf')return Response.json({csrfToken:'a'.repeat(43)})
-  const response=await app.inject({method:init.method,url,payload:JSON.parse(init.body)})
+  const response=await app.inject({method:init.method,url,headers:mockSessionHeaders,payload:JSON.parse(init.body)})
   return new Response(response.body,{status:response.statusCode,headers:{'content-type':'application/json'}})
  }})
  t.after(()=>bridge.dispose())
@@ -406,19 +722,97 @@ test('master edits are lease and generation fenced and exported from the origina
  const inserted = await bridge.api.masterAddElement({kind:'textbox',xPx:20,yPx:40,wPx:375,hPx:60,fitWidthPx:960,paragraphs:[{runs:[{text:'BridgeMasterLayout'}]}]})
  assert.ok(inserted.slide.nodes.some(node=>node.sourceId===inserted.sourceId))
  await bridge.api.masterEditText({sourceId:inserted.sourceId,paragraphs:[{runs:[{text:'StableLayoutElement'}]}]})
+ await bridge.api.masterEditFill({sourceId:inserted.sourceId,fill:{gradient:{
+  from:'#FFCC00',to:'#112233',path:'rect',center:{x:0.25,y:0.75},
+ }}})
  assert.ok((await bridge.api.masterClose()).length)
  assert.equal(await bridge.api.isDirty(),true)
- const savedLayout = await post('export',{generation:2})
+ const savedLayout = await post('export',{generation:3})
  assert.equal(savedLayout.statusCode,200)
- assert.match(await (await JSZip.loadAsync(savedLayout.rawPayload)).file(layout.partPath).async('string'),/StableLayoutElement/)
+ const layoutXml=await (await JSZip.loadAsync(savedLayout.rawPayload)).file(layout.partPath).async('string')
+ assert.match(layoutXml,/StableLayoutElement/)
+ assert.match(layoutXml,/<a:path path="rect"><a:fillToRect l="25000" t="75000" r="75000" b="25000"/)
+ const added=await bridge.api.addElement({
+  slideIndex:0,kind:'roundRect',xPx:30,yPx:40,wPx:200,hPx:100,fitWidthPx:960,
+  text:'New shape label',paragraphs:[],fillColor:'#A1B2C380',stroke:{color:'#456789',widthPt:2.25},
+ })
+ assert.ok(added?.sourceId)
+ const slide=added.slide
+ const afterInsert=await post('export',{generation:4})
+ assert.equal(afterInsert.statusCode,200)
+ const insertXml=await (await JSZip.loadAsync(afterInsert.rawPayload)).file(slide.partPath).async('string')
+ const shapeXml=insertXml.match(/<p:sp(?:\s[^>]*)?>[\s\S]*?<\/p:sp>/g).find(xml=>xml.includes('New shape label'))
+ assert.ok(shapeXml)
+ for(const pattern of [/prst="roundRect"/,/val="A1B2C3"><a:alpha val="50196"/,/<a:ln w="28575"/,/val="456789"/])assert.match(shapeXml,pattern)
+ const target={slideIndex:0,sourceId:added.sourceId}
+ const stops=[{pos:0,color:'#AA1133'},{pos:1,color:'#3399FF'}]
+ await bridge.api.editFill({...target,fill:{gradient:{from:'#AA1133',to:'#3399FF',angleDeg:22.5}}})
+ await bridge.api.editStroke({...target,stroke:{color:'#225588',widthPt:2,dash:'dash',cap:'rnd',join:'bevel',compound:'dbl',gradient:{angleDeg:75,stops}}})
+ const formatted=await post('export',{generation:6})
+ assert.equal(formatted.statusCode,200,formatted.body.slice(0,100))
+ const slideXml=await (await JSZip.loadAsync(formatted.rawPayload)).file(slide.partPath).async('string')
+ for(const pattern of [/<a:lin ang="1350000"/,/<a:lin ang="4500000"/,/<a:prstDash val="dash"/,/cap="rnd"/,/<a:bevel\s*\//,/cmpd="dbl"/])assert.match(slideXml,pattern)
+ assert.ok(await bridge.api.beginHistoryBatch())
+ const line=await bridge.api.addElement({slideIndex:0,kind:'lineArrow',xPx:30,yPx:40,wPx:160,hPx:60,
+  fitWidthPx:960,stroke:{color:'#000000',widthPt:1}})
+ assert.ok(line?.sourceId)
+ await bridge.api.flipElements({slideIndex:0,sourceIds:[line.sourceId],axis:'h'})
+ await bridge.api.endHistoryBatch()
+ const arrows=await post('export',{generation:8})
+ assert.equal(arrows.statusCode,200)
+ const arrowXml=await (await JSZip.loadAsync(arrows.rawPayload)).file(slide.partPath).async('string')
+ const arrow=arrowXml.match(/<p:cxnSp>[\s\S]*?<\/p:cxnSp>/g)?.find(xml=>xml.includes('type="triangle"')&&xml.includes('flipH="1"'))
+ assert.ok(arrow)
+ assert.match(arrow,/<a:ln w="12700"/)
+ const undone=await bridge.api.undo()
+ assert.ok(undone[0].nodes.some(node=>node.sourceId===added.sourceId))
+ assert.ok(!undone[0].nodes.some(node=>node.sourceId===line.sourceId))
+
+})
+
+async function numberedDeck(){
+ const zip=await JSZip.loadAsync(await bytes()),numberedPart='ppt/slides/slide2.xml'
+ const slideXml=await zip.file(numberedPart).async('string')
+ zip.file(numberedPart,slideXml.replace(/<a:r>[\s\S]*?<\/a:r>/,'<a:fld id="{D9047A8C-12C1-445A-8D35-2B52209B9889}" type="slidenum"><a:rPr lang="en-US"/><a:t>2</a:t></a:fld>'))
+ return zip.generateAsync({type:'nodebuffer'})
+}
+
+test('Web structural edits refresh inserted pages and shifted automatic page numbers',async t=>{
+ const {bridge,app}=await nativeSlidesBridge(t,undefined,numberedDeck)
+ const reads=[]
+ app.addHook('preHandler',async req=>{
+  if(req.url.endsWith('/slides/slides'))reads.push(req.body.indexes)
+ })
+ const {api}=bridge
+ const opened=await api.openPptx(960)
+ const original=opened.slides.map(slide=>slide.partPath)
+ const inserted=await api.addBlankSlide({sourceIndex:0,fitWidthPx:960})
+ const blank=inserted.order[inserted.index]
+ assert.deepEqual(inserted.order,[original[0],blank,original[1]])
+ const verify=(update,number,expectedPaths)=>{
+  assert.deepEqual(update.slides.map(slide=>slide.partPath),expectedPaths)
+  const numbered=update.slides.find(slide=>slide.partPath===original[1])
+  assert.ok(numbered.nodes.some(n=>n.text?.lines.some(line=>line.runs.some(run=>run.text===String(number)))))
+ }
+ verify(inserted,3,[blank,original[1]])
+ const moved=await api.moveSlide({fromIndex:2,toIndex:0})
+ verify(moved,1,[original[1]])
+ const deleted=await api.deleteSlide(2)
+ assert.deepEqual(deleted.order,[original[1],original[0]])
+ assert.deepEqual(deleted.slides,[])
+ assert.deepEqual(reads,[[1,2],[0]])
+ assert.deepEqual((await api.undo()).map(slide=>slide.partPath),moved.order)
+ const copies=await api.duplicateSlides({slideIndexes:[0,2],fitWidthPx:960})
+ assert.equal(copies.index,3)
+ assert.deepEqual(copies.order.slice(0,3),moved.order)
+ assert.deepEqual(copies.slides.map(slide=>slide.partPath),copies.order.slice(3))
+ assert.ok(copies.slides[0].nodes.some(n=>n.text?.lines.some(line=>line.runs.some(run=>run.text==='4'))))
+ assert.deepEqual(reads.at(-1),[3,4])
 })
 
 test('Web PPTX clipboard pastes editable pages and objects across decks and preserves native undo',async t=>{
  const app=await createApiShell(),revision=randomUUID(),editorId=randomUUID()
- const zip=await JSZip.loadAsync(await bytes()),numberedPart='ppt/slides/slide2.xml'
- const slideXml=await zip.file(numberedPart).async('string')
- zip.file(numberedPart,slideXml.replace(/<a:r>[\s\S]*?<\/a:r>/,'<a:fld id="{D9047A8C-12C1-445A-8D35-2B52209B9889}" type="slidenum"><a:rPr lang="en-US"/><a:t>2</a:t></a:fld>'))
- const deck=await zip.generateAsync({type:'nodebuffer'})
+ const numberedPart='ppt/slides/slide2.xml',deck=await numberedDeck()
  const slides=createSlidesService({files:{openFile:async()=>({format:'pptx',file:{revision}}),download:async()=>({format:'pptx',bytes:deck})},leases:{renewLease:async()=>{}},revisions:{},host:slidesHost})
  t.after(async()=>{slides.dispose();await app.close()})
  registerSlidesRoutes(app,slides,{authenticate:async()=>{}},{originCheck(){},requireSession(){}})

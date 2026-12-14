@@ -195,10 +195,15 @@ export function patchParagraphPPrXml(paraXml: string, p: Paragraph, which: PPrDi
   if (which.rtl) setPPrAttr('rtl', p.rtl != null ? (p.rtl ? '1' : '0') : undefined)
   if (which.level) setPPrAttr('lvl', p.level ? String(p.level) : undefined)
   if (which.indents) {
-    setPPrAttr('marL', p.marL != null ? String(clampInt(p.marL, 0, 51206400)) : undefined)
+    // Inherited margins must continue to resolve against the new list level.
+    const explicit = p.pPrExplicit
+    setPPrAttr(
+      'marL',
+      (!explicit || explicit.marL) && p.marL != null ? String(clampInt(p.marL, 0, 51206400)) : undefined,
+    )
     setPPrAttr(
       'indent',
-      p.indent != null ? String(clampInt(p.indent, -51206400, 51206400)) : undefined,
+      (!explicit || explicit.indent) && p.indent != null ? String(clampInt(p.indent, -51206400, 51206400)) : undefined,
     )
   }
 
@@ -1057,13 +1062,15 @@ export function topLevelChildren(
   to: number,
 ): Array<{ name: string; start: number; end: number }> {
   const out: Array<{ name: string; start: number; end: number }> = []
-  const re = /<(\/?)([a-zA-Z][\w:]*)((?:"[^"]*"|'[^']*'|[^"'>])*?)(\/?)>/g
+  // Skip non-element tokens as a whole so embedded tags cannot affect depth or offsets.
+  const re = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(\/?)([a-zA-Z][\w:]*)((?:"[^"]*"|'[^']*'|[^"'>])*?)(\/?)>/g
   re.lastIndex = from
   let depth = 0
   let curStart = -1
   let curName = ''
   let m: RegExpExecArray | null
   while ((m = re.exec(xml)) !== null && m.index < to) {
+    if (!m[2]) continue
     const closing = m[1] === '/'
     const selfClose = m[4] === '/'
     if (!closing && !selfClose) {
@@ -1646,22 +1653,7 @@ export function readSlideAdvanceTimeXml(bodySuffix: string): number | null {
 
 // ── Hidden slide patch (<p:sld show="0">, skipped during slideshow) ─────
 
-const SLD_OPEN_RE = /<p:sld\b[^>]*>/
-
-/** In-place patch of the show attribute on the bodyPrefix root element; hidden=false removes it. Returns the new bodyPrefix. */
-export function patchSlideHiddenXml(bodyPrefix: string, hidden: boolean): string {
-  const m = SLD_OPEN_RE.exec(bodyPrefix)
-  if (!m) return bodyPrefix
-  let tag = m[0].replace(/\s+show="[^"]*"/, '')
-  if (hidden) tag = `${tag.slice(0, -1)} show="0">`
-  return bodyPrefix.slice(0, m.index) + tag + bodyPrefix.slice(m.index + m[0].length)
-}
-
-/** Read whether the bodyPrefix marks the slide as hidden. */
-export function readSlideHiddenXml(bodyPrefix: string): boolean {
-  const m = SLD_OPEN_RE.exec(bodyPrefix)
-  return !!m && /\sshow="0"/.test(m[0])
-}
+export { patchSlideHiddenXml, readSlideHiddenXml } from './slide-visibility'
 
 // ── Geometry patch (dirtyTransform) ─────────────────────────────────────
 

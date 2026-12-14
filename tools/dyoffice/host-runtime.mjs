@@ -1,4 +1,4 @@
-export const lock={node:{version:'22.23.5',sha256:'2f822d544601dfff107f57d945b649d15c5bf6302595735a6bd9cdc7ee9669bd'},packages:{'postgresql-17':'17.12-1.pgdg24.04+1','postgresql-client-17':'17.12-1.pgdg24.04+1','redis-server':'5:7.0.15-1ubuntu0.24.04.5','redis-tools':'5:7.0.15-1ubuntu0.24.04.5'}}
+export const lock={node:{version:'22.23.5',sha256:'2f822d544601dfff107f57d945b649d15c5bf6302595735a6bd9cdc7ee9669bd'},packages:{'postgresql-17':'17.12-1.pgdg24.04+1','postgresql-client-17':'17.12-1.pgdg24.04+1','redis-server':'5:7.0.15-1ubuntu0.24.04.6','redis-tools':'5:7.0.15-1ubuntu0.24.04.6'}}
 export function validateNode(value){
  if(value?.version!==lock.node.version||value?.sha256!==lock.node.sha256)throw new Error("Host runtime mismatch: Node")
 }

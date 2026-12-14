@@ -90,8 +90,12 @@ export async function onTableRowResize(
   if (updated) ctx.applySlide(ctx.current, updated)
 }
 
-export async function commitCellEdit(ctx: ActionCtx, paragraphs: EditParagraph[]): Promise<void> {
-  if (!ctx.editingCell) return
+export async function commitCellEdit(
+  ctx: Pick<ActionCtx, 'current' | 'editingCell' | 'applySlide' | 'setEditingCell'>,
+  paragraphs: EditParagraph[],
+  acceptSnapshot: () => boolean = () => true,
+): Promise<boolean> {
+  if (!ctx.editingCell) return false
   const updated = await window.slidesApi.editTableCell({
     slideIndex: ctx.current,
     sourceId: ctx.editingCell.sourceId,
@@ -99,18 +103,21 @@ export async function commitCellEdit(ctx: ActionCtx, paragraphs: EditParagraph[]
     col: ctx.editingCell.col,
     paragraphs,
   })
-  if (!updated) return
+  if (!updated) return false
   ctx.applySlide(ctx.current, updated)
-  ctx.setEditingCell(null)
+  if (acceptSnapshot()) ctx.setEditingCell(active => active === ctx.editingCell ? null : active)
+  return true
 }
 
 /** Cell Tab/Shift+Tab: commit the current cell (if content changed) and jump to the next/previous cell;
  * Tab on the last cell auto-adds a row and enters its first cell. */
 export async function navigateCell(
-  ctx: ActionCtx,
+  getCtx: () => ActionCtx,
   paragraphs: EditParagraph[] | null,
   dir: 1 | -1,
+  acceptSnapshot: () => boolean = () => true,
 ): Promise<void> {
+  const ctx = getCtx()
   const { editingCell, slide, current } = ctx
   if (!editingCell || !slide) return
   const tbl = slide.nodes.find((n) => n.sourceId === editingCell.sourceId)
@@ -125,6 +132,7 @@ export async function navigateCell(
     })
     if (!updated) return
     ctx.applySlide(current, updated)
+    if (getCtx().editingCell !== editingCell || !acceptSnapshot()) return
   }
   const cells = [...tbl.cells].sort((a, b) => a.row - b.row || a.col - b.col)
   const idx = cells.findIndex((c) => c.row === editingCell.row && c.col === editingCell.col)
@@ -144,6 +152,7 @@ export async function navigateCell(
     })
     if (r) {
       ctx.applySlide(current, r.slide)
+      if (getCtx().editingCell !== editingCell || !acceptSnapshot()) return
       ctx.setSelectedIds([r.sourceId])
       const firstCol = Math.min(...cells.filter((c) => c.row === lastRow).map((c) => c.col))
       ctx.setEditingCell({ sourceId: r.sourceId, row: lastRow + 1, col: firstCol })

@@ -3,6 +3,16 @@
  * Extracted from SlideShowView for unit testing (no React/DOM dependency).
  */
 
+import type { ShowScreen } from './show-keys'
+
+/** Playback state carried from presenter view into the full-screen show. */
+export interface PresenterPlayback {
+  screen: ShowScreen
+  ended: boolean
+  mode: 'fresh' | 'all'
+  cursor?: { played: number; elapsedMs: number | null }
+}
+
 /** A custom show resolved to the editor’s current slide order. */
 export interface CustomShow {
   id: string

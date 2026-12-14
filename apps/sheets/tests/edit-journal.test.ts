@@ -987,6 +987,19 @@ describe('sheet lifecycle journal', () => {
 })
 
 describe('sheet duplicate journal', () => {
+  it('copies the pending view and print settings as they stand at duplication', () => {
+    const journal = createEditJournal()
+    const settings = { frozenRows: 2, showGridlines: false, printArea: 'A1:F12', rowBreaks: [5] }
+    recordPageSetup(journal, 'source', settings)
+    recordSheetDuplicate(journal, 'copy', 'Copy', 'source')
+    recordSheetRename(journal, 'copy', 'Archive', undefined)
+    recordPageSetup(journal, 'source', { frozenRows: 0, showGridlines: true, rowBreaks: [9] })
+    expect(toSavePageSetupStates(journal)).toEqual([
+      { sheetId: 'source', ...settings, frozenRows: 0, showGridlines: true, rowBreaks: [9] },
+      { sheetId: 'copy', ...settings },
+    ])
+  })
+
   it('copies pending edits and structural ops into the duplicate at copy time', () => {
     const journal = createEditJournal()
     recordSetRangeValues(journal, 'sheet-1', { 0: { 0: { v: 1 } } })
@@ -1094,13 +1107,34 @@ describe('sheet visibility and order journal', () => {
     expect(journalSize(journal)).toBe(1)
     recordSheetHidden(journal, 'sheet-1', false, false)
     expect(journalSize(journal)).toBe(0)
-    recordSheetOrderChange(journal)
+    recordSheetOrderChange(journal, ['sheet-1', 'sheet-2'], ['sheet-2', 'sheet-1'])
     expect(journalSize(journal)).toBe(1)
     recordSheetHidden(journal, 'sheet-2', true, false)
     expect(toSaveSheetOps(journal)).toEqual([
       { kind: 'set-sheet-hidden', sheetId: 'sheet-2', hidden: true },
       { kind: 'reorder-sheets' },
     ])
+  })
+
+  it('drops an order change when the original tabs return to their saved order', () => {
+    const journal = createEditJournal()
+    const original = ['a', 'b', 'c']
+    recordSheetOrderChange(journal, original, ['c', 'a', 'b'])
+    expect(toSaveSheetOps(journal)).toEqual([{ kind: 'reorder-sheets' }])
+    recordSheetOrderChange(journal, original, original)
+    expect(journalSize(journal)).toBe(0)
+    recordSheetInsert(journal, 'new', 'New')
+    recordSheetOrderChange(journal, original, ['a', 'new', 'b', 'c'])
+    recordSheetRemove(journal, 'new')
+    expect(journalSize(journal)).toBe(0)
+
+    recordSheetRemove(journal, 'b')
+    recordSheetOrderChange(journal, original, ['c', 'a'])
+    expect(toSaveSheetOps(journal)).toEqual([
+      { kind: 'remove-sheet', sheetId: 'b' }, { kind: 'reorder-sheets' },
+    ])
+    recordSheetOrderChange(journal, original, ['a', 'c'])
+    expect(toSaveSheetOps(journal)).toEqual([{ kind: 'remove-sheet', sheetId: 'b' }])
   })
 
   it('journals tab colors normalized to #RRGGBB and drops a revert', () => {

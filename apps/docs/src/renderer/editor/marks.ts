@@ -6,6 +6,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { cssRunFontFamily, wordSlotFaces } from '../text-layout/font-rules'
 import { t } from '../i18n/locale'
+import { cssLengthToTwips } from '../units'
 import { dkBackground } from './dark-page'
 import { runBorderDecls } from './run-border'
 import { fillInk } from './shading-ink'
@@ -591,12 +592,8 @@ function textStyleAttrsFromDom(el: HTMLElement): Record<string, unknown> | false
     }
   }
   Object.assign(attrs, fontAttrsFromFamilyChain(st.fontFamily))
-  const spacing = parseFloat(st.letterSpacing)
-  if (Number.isFinite(spacing) && spacing !== 0) {
-    attrs.charSpacingTwips = Math.round(
-      st.letterSpacing.endsWith('px') ? spacing * 15 : spacing * 20,
-    )
-  }
+  const spacing = st.letterSpacing === 'normal' ? 0 : cssLengthToTwips(st.letterSpacing)
+  if (spacing !== null) attrs.charSpacingTwips = spacing
   if (st.verticalAlign === 'super') attrs.vertAlign = 'superscript'
   else if (st.verticalAlign === 'sub') attrs.vertAlign = 'subscript'
   const styleId = el.getAttribute('data-style')

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { copyImageDisplaySize } from '../src/shared/copy-image-html'
 import {
-  copyImageDisplaySize,
   MAX_COPY_IMAGE_DATA_URL,
   validCopyImageDataUrl,
 } from '../src/main/copy-image-guard'

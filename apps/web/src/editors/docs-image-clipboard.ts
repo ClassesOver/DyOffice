@@ -1,3 +1,5 @@
+import { copyImageHtml } from '../../../docs/src/shared/copy-image-html.ts'
+import { bytesBase64 } from '../../../../packages/browser-host/src/analysis-image.ts'
 import { imageSize } from '../../../../packages/cli/src/formats/image-size.ts'
 import { decodeBrowserBase64 } from './browser-download.ts'
 
@@ -112,13 +114,6 @@ async function pngBlob(blob: Blob): Promise<Blob> {
   }
 }
 
-export async function readDocsImage(src: string): Promise<{ blob: Blob; extension: string }> {
-  const blob = await readImage(src)
-  const extension = IMAGE_EXTENSIONS.get(blob.type)
-  if (!extension) throw Error('Unsupported image.')
-  return { blob, extension }
-}
-
 async function readThroughImageService(src: string, fetchRemote: ClipboardImageFetcher, signal: AbortSignal) {
   const url = new URL(src, window.location.href)
   if (url.protocol !== 'https:' || url.origin === window.location.origin || url.username || url.password) return
@@ -133,11 +128,11 @@ async function readThroughImageService(src: string, fetchRemote: ClipboardImageF
   return new Blob([bytes], { type: picture.mime })
 }
 
-export async function fetchClipboardImage(
+export async function readDocsImage(
   src: string,
   fetchRemote: ClipboardImageFetcher | undefined,
   signal: AbortSignal,
-): Promise<{ base64: string; mime: string }> {
+): Promise<{ blob: Blob; extension: string }> {
   signal.throwIfAborted()
   const downloaded = fetchRemote
     ? await readThroughImageService(src, fetchRemote, signal).catch(() => undefined)
@@ -145,20 +140,37 @@ export async function fetchClipboardImage(
   signal.throwIfAborted()
   const blob = downloaded ?? await readImage(src)
   signal.throwIfAborted()
+  const extension = IMAGE_EXTENSIONS.get(blob.type)
+  if (!extension) throw Error('Unsupported image.')
+  return { blob, extension }
+}
+
+export async function fetchClipboardImage(
+  src: string,
+  fetchRemote: ClipboardImageFetcher | undefined,
+  signal: AbortSignal,
+): Promise<{ base64: string; mime: string }> {
+  const { blob } = await readDocsImage(src, fetchRemote, signal)
   const image = CLIPBOARD_TYPES.has(blob.type) ? blob : await pngBlob(blob)
   const bytes = new Uint8Array(await image.arrayBuffer())
   signal.throwIfAborted()
-  let binary = ''
-  for (let offset = 0; offset < bytes.length; offset += 32768) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768))
-  }
-  return { base64: btoa(binary), mime: image.type }
+  return { base64: bytesBase64(bytes), mime: image.type }
 }
 
-export async function copyDocsImageToClipboard(src: string): Promise<void> {
+export async function copyDocsImageToClipboard(src: string, meta?: string): Promise<void> {
   if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
     throw Error('Browser clipboard access is unavailable.')
   }
-  const png = await pngBlob(await readImage(src))
-  await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+  const source = readImage(src)
+  const png = source.then(pngBlob)
+  const html = Promise.all([source, png]).then(async ([original, bitmap]) => {
+    const blob = CLIPBOARD_TYPES.has(original.type) ? original : bitmap
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    const image = imageSize(bytes)
+    if (!image || image.width * image.height > MAX_IMAGE_PIXELS) throw Error('Unsupported image dimensions.')
+    const url = `data:${image.mime};base64,${bytesBase64(bytes)}`
+    return new Blob([copyImageHtml(url, image.width, image.height, meta)], {type: 'text/html'})
+  })
+  // Submit while the copy gesture is active, including when the bitmap needs decoding.
+  await Promise.all([png, html, navigator.clipboard.write([new ClipboardItem({'image/png': png, 'text/html': html})])])
 }

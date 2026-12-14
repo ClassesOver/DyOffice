@@ -27,7 +27,7 @@ DYOFFICE_NATIVE_BINARY=/absolute/path/to/xlsx-sidecar
 DYOFFICE_NATIVE_SHA256=<该二进制的实际 SHA-256>
 ```
 
-原生构建将二进制路径和 SHA-256 写入 `.dyoffice-native-build/host-manifest.json`。需要保留 Node 工作簿读写时，在同一组配置里增加 `DYOFFICE_XLSX_NODE_ENGINE=/absolute/path/to/apps/web/dist-sheets-server/xlsx-node-engine.mjs`。混合模式继续用 Node 读取和保存工作簿，Rust 子进程只接受已授权外链的刷新计算。仅构建编辑器与 gateway 的 Node 部署仍可查看和断开外链。
+原生构建将二进制路径和 SHA-256 写入 `.dyoffice-native-build/host-manifest.json`。需要保留 Node 工作簿读写时，在同一组配置里增加 `DYOFFICE_XLSX_NODE_ENGINE=/absolute/path/to/apps/web/dist-sheets-server/xlsx-node-engine.mjs`。混合模式继续用 Node 读取和保存工作簿，Rust 子进程只接受已授权外链的刷新计算。仅构建编辑器与 gateway 的 Node 部署支持查看外链、选择工作区文件更改来源和断开外链。更新缓存值需要配置刷新引擎。
 
 该本地运行时仅在 `DYOFFICE_AUTH_MODE=local` 且 `NODE_ENV` 为非 production 时可用。在 Linux 上，服务以 UID 0 运行、存在 `/usr/bin/systemd-run` 且未选择 `DYOFFICE_SANDBOX_MODE=subprocess` 时，原生二进制由 T08 的 systemd 主机沙箱运行。该路径需要相应的 systemd 权限与 cgroup 支持，文档执行无 Docker 依赖。
 

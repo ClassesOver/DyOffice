@@ -111,13 +111,13 @@ test('PDF original text edits require a session, CSRF and a revision-bound opera
  const insertQueryResponse=await app.inject({method:'POST',url:insertQueryUrl,headers,payload:insertPreview});assert.equal(insertQueryResponse.statusCode,200,insertQueryResponse.body);assert.deepEqual(calls.at(-1).slice(0,3),[token,fileId,insertPreview]);assert.ok(calls.at(-1)[3] instanceof AbortSignal)
  for(const patch of [{operations:[]},{operations:[{page:0,text:'x'}]},{operations:[{page:1,text:'x',font_size:0}]},{operations:[{page:1,text:'x',rect:[0,0,1,1]}]},{editorId:fileId}])assert.equal((await app.inject({method:'POST',url:insertQueryUrl,headers,payload:{...insertPreview,...patch}})).statusCode,400)
 
- const redactQueryUrl=`/api/v1/files/${fileId}/pdf/redactions/query`,copyUrl=`/api/v1/files/${fileId}/pdf/redacted-copy/uploads`,queryRedactions={revision,patterns:['email']},copyRedactions={baseRevision:revision,editorId:fileId,leaseEpoch:1,patterns:['email'],ids:['a'.repeat(64)],name:'涂黑副本.pdf'}
+ const redactQueryUrl=`/api/v1/files/${fileId}/pdf/redactions/query`,copyUrl=`/api/v1/files/${fileId}/pdf/redacted-copy/uploads`,queryRedactions={revision,patterns:['email']},copyRedactions={baseRevision:revision,editorId:fileId,leaseEpoch:1,patterns:['email'],ids:['a'.repeat(64)],name:'涂黑副本.pdf',folderId:revision}
  for(const [endpoint,body]of [[redactQueryUrl,queryRedactions],[copyUrl,copyRedactions]]){
   assert.equal((await app.inject({method:'POST',url:endpoint,payload:body})).statusCode,403)
   const response=await app.inject({method:'POST',url:endpoint,headers,payload:body});assert.equal(response.statusCode,200,response.body)
   assert.deepEqual(calls.at(-1).slice(0,3),[token,fileId,body]);assert.ok(calls.at(-1)[3] instanceof AbortSignal)
  }
- for(const patch of [{ids:[]},{ids:['bad']},{ids:['a'.repeat(64),'a'.repeat(64)]},{patterns:['unknown']},{name:'bad.docx'},{rect:[0,0,1,1]}])assert.equal((await app.inject({method:'POST',url:copyUrl,headers,payload:{...copyRedactions,...patch}})).statusCode,400)
+ for(const patch of [{ids:[]},{ids:['bad']},{ids:['a'.repeat(64),'a'.repeat(64)]},{patterns:['unknown']},{name:'bad.docx'},{folderId:'bad'},{rect:[0,0,1,1]}])assert.equal((await app.inject({method:'POST',url:copyUrl,headers,payload:{...copyRedactions,...patch}})).statusCode,400)
  assert.equal((await app.inject({method:'POST',url:redactQueryUrl,headers,payload:{...queryRedactions,patterns:[]}})).statusCode,400)
 
  const replaceQuery=new URLSearchParams({baseRevision:revision,editorId:fileId,leaseEpoch:'1',idempotencyKey:'replace-001',pages:'[3,1,1]'}),replaceUrl=`/api/v1/files/${fileId}/pdf/replace-pages/uploads?${replaceQuery}`,binary=Buffer.from('%PDF-source'),binaryHeaders={...headers,'content-type':'application/octet-stream'}

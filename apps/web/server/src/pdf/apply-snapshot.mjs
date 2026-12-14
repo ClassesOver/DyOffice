@@ -225,7 +225,16 @@ export function validatePdfApplySnapshot(input){
  const savedImages=s.savedImageEdits??[]
  if([...s.imageEdits.map(e=>e.input.image),...savedImages.map(e=>e.image?.base64),...(s.drawings??[]).map(drawing=>drawing.image)].reduce((sum,image)=>sum+(image?Buffer.byteLength(image,'base64'):0),0)>20*1024*1024)fail()
  obj(s.formEdits,Object.keys(s.formEdits));if(Object.keys(s.formEdits).length>100)fail()
- for(const [name,v]of Object.entries(s.formEdits)){obj(v,['name','kind','value','checked'],['name','kind']);if(name!==v.name||!text(name,1024)||!name||!['text','checkbox','radio','choice'].includes(v.kind))fail();if(v.kind==='checkbox'){if(typeof v.checked!=='boolean'||'value'in v)fail()}else if(!text(v.value)||'checked'in v)fail()}
+ for(const [name,v]of Object.entries(s.formEdits)){
+  obj(v,['name','kind','value','values','checked'],['name','kind'])
+  if(name!==v.name||!text(name,1024)||!name||!['text','checkbox','radio','choice'].includes(v.kind))fail()
+  if('values'in v){
+   if(v.kind!=='choice'||'value'in v||'checked'in v)fail()
+   array(v.values,10000)
+   if(v.values.some(value=>!text(value))||new Set(v.values).size!==v.values.length)fail()
+  }else if(v.kind==='checkbox'){if(typeof v.checked!=='boolean'||'value'in v)fail()}
+  else if(!text(v.value)||'checked'in v)fail()
+ }
  s.formFields=entries(s.formFields,'F',o=>{
   obj(o,['name','kind','pageIndex','rect','required','multiLine','maxLen','fontSize','textAlignment','value','checked','exportValue','options','dateFormat'],['name','kind','pageIndex','rect']);if(!page(o.pageIndex))fail();rect(o.rect)
  },50)

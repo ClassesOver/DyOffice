@@ -1,3 +1,7 @@
+import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { fileFixture, importFile } from '../helpers/files.mjs'
+import { createLeaseService } from '../../server/src/modules/leases/service.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {restrictedFixture} from '../helpers/restricted.mjs'
@@ -45,6 +49,45 @@ test('PPTX style templates with the same name stay private to each user under RL
   assert.equal((await c.query('SELECT style_skill FROM user_style_templates')).rowCount,0)
  })
  assert.equal((await f.businessPool.query('SELECT * FROM user_style_templates')).rowCount,0)
+})
+
+test('generated slide styles follow the owning file and only the current editor can replace them', async t => {
+ const f=await fileFixture(t)
+ const bytes=await readFile(new URL('../fixtures/slides/acceptance.pptx',import.meta.url))
+ const {file}=await importFile(f,f.alice.token,bytes,'Report.pptx')
+ const {file:other}=await importFile(f,f.alice.token,bytes,'Other.pptx')
+ const leases=createLeaseService({transactions:f.transactions})
+ const editorId=randomUUID(),nextEditor=randomUUID()
+ const lease=await leases.acquireLease(f.alice.token,file.fileId,{editorId})
+ const headers=async token=>{
+  const session={cookie:'__Host-dyoffice-session='+token,origin:'https://office.example'}
+  const csrf=await f.app.inject({url:'/api/v1/auth/csrf',headers:session})
+  return {...session,'x-csrf-token':csrf.json().csrfToken}
+ }
+ const alice=await headers(f.alice.token),bob=await headers(f.bob.token)
+ const path=id=>'/api/v1/files/'+id+'/slides/style-sidecar'
+ const get=(id,headers)=>f.app.inject({url:path(id),headers})
+ const put=(headers,payload)=>f.app.inject({method:'PUT',url:path(file.fileId),headers,payload})
+ const style={topic:'Handover',styleSkill:'Cream background with dark titles',createdAt:'2026-11-19T12:30:00.000Z'}
+ const payload={...style,editorId,leaseEpoch:lease.leaseEpoch}
+ assert.deepEqual((await get(file.fileId,alice)).json(),{style:null})
+ assert.equal((await put({...alice,'x-csrf-token':''},payload)).statusCode,403)
+ assert.equal((await put(alice,payload)).statusCode,200)
+ assert.deepEqual((await get(file.fileId,alice)).json(),{style})
+ assert.equal((await get(file.fileId,bob)).statusCode,404)
+ assert.equal((await put(bob,payload)).statusCode,404)
+ assert.deepEqual((await get(other.fileId,alice)).json(),{style:null})
+ const next=await leases.takeoverLease(f.alice.token,file.fileId,{editorId:nextEditor,expectedEpoch:lease.leaseEpoch})
+ assert.equal((await put(alice,{...payload,styleSkill:'Stale'})).statusCode,409)
+ const replacement={...style,styleSkill:'Use blue headings'}
+ assert.equal((await put(alice,{...replacement,editorId:nextEditor,leaseEpoch:next.leaseEpoch})).statusCode,200)
+ await f.files.renameFile(f.alice.token,file.fileId,'Renamed.pptx')
+ assert.deepEqual((await get(file.fileId,alice)).json(),{style:replacement})
+ assert.equal((await f.files.openFile(f.alice.token,file.fileId)).file.revision,file.revision)
+ await f.files.trashFile(f.alice.token,file.fileId)
+ assert.equal((await get(file.fileId,alice)).statusCode,404)
+ await f.files.restoreFile(f.alice.token,file.fileId)
+ assert.deepEqual((await get(file.fileId,alice)).json(),{style:replacement})
 })
 
 test('Skills API derives ownership from cookie, rejects injected principals, and requires CSRF on writes', async t => {

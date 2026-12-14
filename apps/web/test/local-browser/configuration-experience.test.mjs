@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdir} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
-import {fileURLToPath} from 'node:url'
+import {officeBrowserAsset} from '../helpers/office-browser-assets.mjs'
 import {expect} from '@playwright/test'
 import {launchTestBrowser} from '../helpers/browser.mjs'
 import {fileFixture} from '../helpers/files.mjs'
@@ -14,7 +14,7 @@ test('configuration pages retain drafts, validate inputs and support desktop/mob
  // Disposable fixture accounts supply enough rows to exercise both pagers.
  for(let index=0;index<5;index++)await f.sessions.login('owner',password)
  for(let index=0;index<8;index++)await f.ownerPool.query('INSERT INTO auth_security_events(id,deployment_id,actor_id,event,request_id,created_at) VALUES($1,$2,$3,$4,$5,$6)',[randomUUID(),f.deploymentId,f.initial.id,'login_succeeded',randomUUID(),new Date(Date.now()-60000-index*1000).toISOString()])
- const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,globalConfigKeyring:{activeKeyId:'native-ui',keys:{'native-ui':new Uint8Array(32).fill(61)}},assistantChannels:true,localShellDirectory:fileURLToPath(new URL('../../dist-local-shell',import.meta.url))})
+ const app=await buildLocalApp({db:f.db,businessPool:f.businessPool,passwords:f.passwords,deploymentId:f.deploymentId,origin,csrfKey:f.csrfKey,objectStore:f.objects,globalConfigKeyring:{activeKeyId:'native-ui',keys:{'native-ui':new Uint8Array(32).fill(61)}},assistantChannels:true,localShellDirectory:officeBrowserAsset('local-shell')})
  f.cleanup.push(()=>app.close());await app.listen({port:4223,host:'127.0.0.1'})
  const browser=await launchTestBrowser();t.after(()=>browser.close())
  const context=await browser.newContext({viewport:{width:1440,height:1000},permissions:['clipboard-read','clipboard-write']})
@@ -30,6 +30,20 @@ test('configuration pages retain drafts, validate inputs and support desktop/mob
  const open=async name=>{await page.locator('.account-btn').click();await page.getByRole('menuitem',{name,exact:true}).click();await expect(page.getByRole('dialog',{name,exact:true})).toBeVisible()}
  const close=async()=>{const native=page.locator('dialog.workspace-native-dialog[open]');if(await native.count())await native.first().locator('.native-dialog-close').click();else await page.locator('.workspace-config-modal .ant-modal-close').click();await expect(page.locator('dialog.workspace-native-dialog[open], .workspace-config-modal').filter({visible:true})).toHaveCount(0)}
  await page.goto(origin);await page.getByLabel('用户名',{exact:true}).fill('owner');await page.getByLabel('密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();await expect(page.locator('.home')).toBeVisible()
+ const preferencesPath='**/api/v1/preferences'
+ const reading=Promise.withResolvers(),releaseRead=Promise.withResolvers()
+ const delayRead=async route=>{
+  if(route.request().method()==='GET'){reading.resolve();await releaseRead.promise}
+  await route.continue()
+ }
+ await page.route(preferencesPath,delayRead,{times:1})
+ try{
+  await open('个人设置')
+  await reading.promise
+  await close()
+ }finally{
+  releaseRead.resolve()
+ }
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:1000})
   await page.locator('.account-btn').click()

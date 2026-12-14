@@ -91,6 +91,12 @@ export const BUILTIN_LAYOUTS: BuiltinLayoutDef[] = [
   { key: 'blank', name: 'Blank', type: 'blank', placeholders: [] },
 ]
 
+export function builtinLayoutKey(path: unknown): string | undefined {
+  if (typeof path !== 'string' || !path.startsWith(BUILTIN_LAYOUT_PREFIX)) return undefined
+  const key = path.slice(BUILTIN_LAYOUT_PREFIX.length)
+  return BUILTIN_LAYOUTS.find((def) => def.key === key)?.key
+}
+
 function scalePh(ph: BuiltinPh, size: SlideSize): LayoutPlaceholder {
   const sx = (v: number) => Math.round((v / BASE_CX) * size.cx)
   const sy = (v: number) => Math.round((v / BASE_CY) * size.cy)

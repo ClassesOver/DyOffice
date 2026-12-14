@@ -17,6 +17,7 @@
 import {
   ensureCreationId,
   materializeSlide,
+  refreshSlideStyles,
   patchSlideXml,
   type OpenedPptx,
   type Slide,
@@ -142,19 +143,28 @@ function withUsage(op: Op, msg: string): string {
   return usage ? `${msg}\n${usage}` : msg
 }
 
-/** Serialize part-addressed (master/layout) edits back to entries — once per
-    transaction — then re-materialize every deck slide: slides resolve
-    inherited styles against the chrome, so their models are stale after it
-    changes. Rolled-back transactions never reach this (mutations lived only
-    in the discarded parse cache). */
-function flushTouchedParts(opened: OpenedPptx, ctx: OpContext): void {
-  if (ctx.touchedParts.size === 0) return
+// Resolve inherited styles against the final slide order, once per affected page.
+function refreshEditedSlides(opened: OpenedPptx, ctx: OpContext, records: OpRecord[]): void {
+  const changedStyles = new Set<string>()
+  for (const { op, slideId } of records) {
+    if (
+      slideId && (op.op === 'setTableStyle' ||
+        (op.op === 'setParagraphFormat' && (op.format as { indentDelta?: number }).indentDelta))
+    ) {
+      changedStyles.add(slideId)
+    }
+  }
+  if (!changedStyles.size && !ctx.touchedParts.size) return
+  // Flush master/layout edits before reparsing any slide that inherits from them.
   const entries = opened.archive.entries as Map<string, unknown>
   for (const part of ctx.touchedParts) {
     const slide = ctx.parts.get(part)
     if (slide) entries.set(part, Buffer.from(patchSlideXml(slide), 'utf8'))
   }
-  for (let i = 0; i < opened.deck.slides.length; i++) materializeSlide(opened, i)
+  for (const [i, slide] of opened.deck.slides.entries()) {
+    if (changedStyles.has(slideDurableId(slide))) refreshSlideStyles(opened, i)
+    else if (ctx.touchedParts.size) materializeSlide(opened, i)
+  }
 }
 
 export function runTxn(opened: OpenedPptx, req: TxnRequest): TxnResult {
@@ -230,7 +240,12 @@ export function runTxn(opened: OpenedPptx, req: TxnRequest): TxnResult {
         }
       }
     }
-    flushTouchedParts(opened, ctx)
+    try {
+      refreshEditedSlides(opened, ctx, records)
+    } catch (error) {
+      restoreSnapshot(opened, snap)
+      throw error
+    }
     return { applied: true, records }
   }
 
@@ -246,7 +261,7 @@ export function runTxn(opened: OpenedPptx, req: TxnRequest): TxnResult {
       failures.push({ index: i, op, error: withUsage(op, message(e)) })
     }
   }
-  if (records.length > 0) flushTouchedParts(opened, ctx)
+  if (records.length > 0) refreshEditedSlides(opened, ctx, records)
   failures.sort((a, b) => a.index - b.index)
   return {
     applied: records.length > 0,

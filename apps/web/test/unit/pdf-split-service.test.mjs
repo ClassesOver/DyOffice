@@ -13,7 +13,7 @@ async function fixture(){
   async openFile(){return {format:'pdf',file:{revision:state.revision,sha256:hash(bytes)}}},
   async download(){return {format:'pdf',name:'Source.pdf',bytes}},
   async stageUpload(token,input){assert.equal(token,'session');stages++;calls.push(['stage',input]);if(stages===state.stageErrorAt)throw Object.assign(new Error('quota'),{statusCode:413});return {uploadId:'upload-'+stages,fileId:randomUUID(),expiresAt:'later'}},
-  async receiveUpload(_token,id,output){receives++;calls.push(['receive',id,Buffer.from(output)]);if(receives===state.receiveErrorAt)throw new Error('private io');state.afterReceive?.(receives)},
+  async receiveUpload(_token,id,output){receives++;calls.push(['receive',id,Buffer.from(output)]);if(receives===state.receiveErrorAt)throw new Error('private io');state.afterReceive?.(receives);return {uploadId:id,sha256:receives===state.wrongReceiptAt?'0'.repeat(64):hash(output),size:output.length}},
   async cancelUpload(_token,id){calls.push(['cancel',id])},
  }
  const leases={async getLease(){return {active:state.lease,heldByCurrentSession:true,editorId,leaseEpoch:1}}}
@@ -23,7 +23,7 @@ async function fixture(){
 test('PDF split stages ordered import receipts without publishing or revising its source',async()=>{
  const f=await fixture(),result=await f.service.stageSplit('session',f.fileId,f.input)
  assert.equal(result.files.length,3);assert.deepEqual(f.calls.map(call=>call[0]),['stage','receive','stage','receive','stage','receive'])
- assert.deepEqual(f.calls.filter(call=>call[0]==='stage').map(call=>call[1].name),['Source-part-1.pdf','Source-part-2.pdf','Source-part-3.pdf'])
+ assert.deepEqual(f.calls.filter(call=>call[0]==='stage').map(call=>call[1].name),['Source-1.pdf','Source-2.pdf','Source-3.pdf'])
  for(let i=0;i<3;i++){
   const output=f.calls.filter(call=>call[0]==='receive')[i][2]
   assert.equal(result.files[i].uploadId,'upload-'+(i+1));assert.notEqual(result.files[i].fileId,f.fileId);assert.equal(result.files[i].sha256,hash(output));assert.equal(result.files[i].size,output.length)
@@ -39,6 +39,12 @@ test('PDF split rolls back every prepared import on later quota, IO or cancellat
   await assert.rejects(f.service.stageSplit('session',f.fileId,f.input,controller.signal),error=>mode==='abort'?error.name==='AbortError':error.statusCode===(mode==='quota'?413:500))
   assert.deepEqual(f.calls.filter(call=>call[0]==='cancel').map(call=>call[1]),mode==='quota'?['upload-1']:mode==='io'?['upload-1','upload-2','upload-3']:['upload-1','upload-2'])
  }
+})
+test('PDF split cancels both uploads when the second receipt has a different digest',async()=>{
+ const f=await fixture()
+ f.state.wrongReceiptAt=2
+ await assert.rejects(f.service.stageSplit('session',f.fileId,f.input),{statusCode:503})
+ assert.deepEqual(f.calls.filter(([action])=>action==='cancel'),[['cancel','upload-1'],['cancel','upload-2']])
 })
 test('PDF split rejects stale source and invalid sizes before stage and rechecks authority before returning receipts',async()=>{
  for(const mode of ['revision','lease','size','late-revision','late-lease']){

@@ -7,8 +7,10 @@
  * Asian-character figure.
  */
 
+import type { Editor } from '@tiptap/core'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import type { Selection } from '@tiptap/pm/state'
+import { isPhasedContentPending, waitForCurrentContent } from './phased-content'
 
 // Han (incl. radicals/compat/ext-B+), kana, hangul, bopomofo, CJK symbols
 // and punctuation (U+3001 up: the ideographic space stays whitespace),
@@ -71,4 +73,55 @@ export function leafTextForWordCount(leaf: ProseMirrorNode): string {
   if (leaf.type.name === 'docInlineMath') return String(leaf.attrs.text ?? '')
   if (leaf.type.name === 'docRuby') return String(leaf.attrs.base ?? '')
   return leaf.type.spec.leafText?.(leaf) ?? ''
+}
+
+/** fields of Word's Word Count dialog */
+export interface DocStats {
+  pages: number
+  words: number
+  asianChars: number
+  nonAsianWords: number
+  charsNoSpace: number
+  charsWithSpace: number
+  paragraphs: number
+  lines: number
+}
+
+export async function readWordCountStats(
+  editor: Editor,
+  readLayout: (fresh: boolean) => { pages: number; zoom: number },
+): Promise<DocStats | null> {
+  const streaming = isPhasedContentPending()
+  if (streaming && !(await waitForCurrentContent())) return null
+  if (editor.isDestroyed) return null
+
+  // Flush pagination before measuring lines. The last append can still be
+  // waiting for its layout pass even though every paragraph is in the model.
+  const { pages, zoom } = readLayout(streaming)
+  const text = documentTextForWordCount(editor.state.doc)
+  const zoomFactor = zoom / 100
+  let lines = 0
+  for (const el of Array.from(editor.view.dom.children)) {
+    const cs = getComputedStyle(el)
+    let lh = parseFloat(cs.lineHeight)
+    if (!Number.isFinite(lh) || lh <= 0) lh = (parseFloat(cs.fontSize) || 15) * 1.2
+    lines += Math.max(1, Math.round(el.getBoundingClientRect().height / zoomFactor / lh))
+  }
+  // Word's paragraph figure counts non-empty paragraphs, including those
+  // inside table cells (descendants, not just top-level children)
+  let paragraphs = 0
+  editor.state.doc.descendants((node) => {
+    if (node.isTextblock && documentTextForWordCount(node).trim() !== '') paragraphs++
+    return true
+  })
+  return {
+    pages,
+    words: countWords(text),
+    asianChars: asianCharCount(text),
+    nonAsianWords: nonAsianWordCount(text),
+    charsNoSpace: text.replace(/\s/g, '').length,
+    charsWithSpace: text.replace(/\n/g, '').length,
+    paragraphs,
+    lines,
+  }
 }

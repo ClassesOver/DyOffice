@@ -21,7 +21,7 @@ import { rangeSelection } from '../shared/slide-selection'
 import { nextPreset, prevPreset } from './zoom-steps'
 
 /** Whether focus is in a text input (input/textarea/contentEditable) — these cases use native undo/delete */
-function inTextField(): boolean {
+export function inTextField(): boolean {
   const el = document.activeElement as HTMLElement | null
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
 }
@@ -164,9 +164,10 @@ export function handleGlobalKeydown(
   }
   // ⌘P print
   if (mod && !e.altKey && !e.shiftKey && (e.key === 'p' || e.key === 'P')) {
-    if (editing || inField) return
+    const canvasText = (editing || ctx.editingCell) && inEditorOverlay()
+    if (e.defaultPrevented || (inField && !canvasText && !document.activeElement?.matches('.notes-pane textarea'))) return
     e.preventDefault()
-    ctx.setPrintDlgOpen(true)
+    void ctx.openPrint()
     return
   }
   // PowerPoint text formatting: ⌘L/E/R/J align, ⌘]/⌘[ ±1 pt, ⇧⌘>/⇧⌘< grow/shrink

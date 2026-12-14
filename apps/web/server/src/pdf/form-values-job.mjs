@@ -1,3 +1,4 @@
+import {resolveChoiceValue,updateChoiceAppearance} from '../../../../pdf/src/main/multi-choice.ts'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 import {dirname,join} from 'node:path'
@@ -53,10 +54,21 @@ export function preparePdfFormValues(doc,operations){
   if(!field||field.isReadOnly()||(field instanceof PDFSignature||field instanceof PDFButton))fail('INVALID_PDF_FORM_VALUES')
   if(field.acroField.getWidgets().length<1||field.acroField.getWidgets().some(widget=>{const rect=widget.dict.lookup(PDFName.of('Rect'));return !(rect instanceof PDFArray)||rect.size()!==4||!rect.asArray().every(n=>typeof n?.asNumber==='function'&&Number.isFinite(n.asNumber()))}))fail('PDF_EDIT_UNSUPPORTED_STRUCTURE')
   if(field instanceof PDFCheckBox){if(typeof value.checked!=='boolean'||'value'in value)fail('INVALID_PDF_FORM_VALUES');return {...value,kind:'checkbox'}}
+  if('values'in value){
+   if(!(field instanceof PDFOptionList||field instanceof PDFDropdown)||!field.isMultiselect())fail('INVALID_PDF_FORM_VALUES')
+   const options=new Set(field.acroField.getOptions().map(option=>option.value.decodeText()))
+   if(!Array.isArray(value.values)||value.values.some(option=>!options.has(option)))fail('INVALID_PDF_FORM_VALUES')
+   return {...value,kind:'choice'}
+  }
   if(typeof value.value!=='string'||'checked'in value)fail('INVALID_PDF_FORM_VALUES')
   if(field instanceof PDFTextField){const max=field.getMaxLength();if(max!==undefined&&value.value.length>max)fail('INVALID_PDF_FORM_VALUES');return {...value,kind:'text'}}
+  if(field instanceof PDFOptionList||field instanceof PDFDropdown){
+   const selected=value.value?resolveChoiceValue(field,value.value):''
+   if(selected===undefined&&!(field instanceof PDFDropdown&&field.isEditable()))fail('INVALID_PDF_FORM_VALUES')
+   return {...value,kind:'choice',value:selected??value.value}
+  }
   if(value.value&&!field.getOptions().includes(value.value))fail('INVALID_PDF_FORM_VALUES')
-  return {...value,kind:field instanceof PDFRadioGroup?'radio':'choice'}
+  return {...value,kind:'radio'}
  })
 }
 function current(field){return field instanceof PDFTextField?field.getText()??'':field instanceof PDFCheckBox?field.isChecked():field instanceof PDFRadioGroup?field.getSelected()??'':field.getSelected()}
@@ -83,8 +95,10 @@ export async function updatePdfFormValueAppearances(doc,names,signal){
  const appearanceFields=names.map(name=>{const field=map.get(name);if(!field||field instanceof PDFSignature)fail('INVALID_PDF_FORM_VALUES');return field})
  for(const field of appearanceFields){
   if(field instanceof PDFCheckBox||field instanceof PDFRadioGroup){field.defaultUpdateAppearances();continue}
-  const text=field instanceof PDFTextField?field.getText()??'':field instanceof PDFButton?field.acroField.getWidgets().flatMap(widget=>Object.values(widget.getAppearanceCharacteristics()?.getCaptions()??{})).filter(Boolean).join(''):field.getOptions().join('')
-  field.defaultUpdateAppearances(await selectFont(text))
+  const text=field instanceof PDFTextField?field.getText()??'':field instanceof PDFButton?field.acroField.getWidgets().flatMap(widget=>Object.values(widget.getAppearanceCharacteristics()?.getCaptions()??{})).filter(Boolean).join(''):field.getOptions().join('')+(field instanceof PDFDropdown&&field.isEditable()?field.getSelected().join(''):'')
+  const font=await selectFont(text)
+  if(field instanceof PDFOptionList||field instanceof PDFDropdown)updateChoiceAppearance(field,font)
+  else field.defaultUpdateAppearances(font)
  }
  check(signal)
 }

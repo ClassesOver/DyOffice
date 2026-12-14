@@ -6,94 +6,16 @@
  * setup (paper, margins, orientation, scale) against current row heights and
  * column widths — the same pt math the PDF export uses.
  */
-import type { PageSetupJournalState } from './edit-journal'
+import { resolveDuplicateSource } from './edit-journal'
+import { pagesForArea, planPrintBands, type PrintArea } from './print-paginate'
+import { printDimensions, resolvePrintAreas, sheetPagination } from './print-layout'
+import type { EffectivePageSetup } from './print-settings'
 import { t } from './i18n/locale'
 import type { LazyWorkbookState, UniverRuntime, UniverWorksheet } from './univer-state'
 import { fileToScreen } from './view-transform'
 
 interface Disposable {
   dispose(): void
-}
-
-/// A page boundary: the break sits before this row/column index.
-export interface PageBoundary {
-  readonly index: number
-  readonly manual: boolean
-}
-
-/// Printable page size in points for the session's page setup, mirroring the
-/// export pipeline's paper/margin tables.
-const PAPER_INCHES: Record<number, { width: number; height: number }> = {
-  1: { width: 8.5, height: 11 },
-  3: { width: 11, height: 17 },
-  5: { width: 8.5, height: 14 },
-  7: { width: 7.25, height: 10.5 },
-  8: { width: 11.69, height: 16.54 },
-  9: { width: 8.27, height: 11.69 },
-  11: { width: 5.83, height: 8.27 },
-}
-
-const MARGIN_PRESETS = {
-  normal: { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75 },
-  wide: { left: 1, right: 1, top: 1, bottom: 1 },
-  narrow: { left: 0.25, right: 0.25, top: 0.75, bottom: 0.75 },
-} as const
-
-export function printablePagePt(pageSetup: PageSetupJournalState): {
-  width: number
-  height: number
-} {
-  const paper = PAPER_INCHES[pageSetup.paperSize ?? 9] ?? PAPER_INCHES[9]!
-  const margins = MARGIN_PRESETS[pageSetup.margins ?? 'normal']
-  const landscape = pageSetup.orientation === 'landscape'
-  const width = (landscape ? paper.height : paper.width) - margins.left - margins.right
-  const height = (landscape ? paper.width : paper.height) - margins.top - margins.bottom
-  return { width: Math.max(width, 1) * 72, height: Math.max(height, 1) * 72 }
-}
-
-/// Walks one axis accumulating scaled pt sizes; a boundary lands where the
-/// next row/column would overflow the printable size, or at a manual break.
-export function computePageBoundaries(
-  sizeOf: (index: number) => number,
-  count: number,
-  printableSizePt: number,
-  scale: number,
-  manual: readonly number[],
-): PageBoundary[] {
-  const manualSet = new Set(manual.filter((index) => index > 0 && index < count))
-  const boundaries: PageBoundary[] = []
-  let used = 0
-  for (let index = 0; index < count; index += 1) {
-    if (manualSet.has(index)) {
-      boundaries.push({ index, manual: true })
-      used = 0
-    }
-    const size = sizeOf(index) * 0.75 * scale
-    if (used > 0 && used + size > printableSizePt) {
-      if (!manualSet.has(index)) boundaries.push({ index, manual: false })
-      used = 0
-    }
-    used += size
-  }
-  return boundaries
-}
-
-/// Effective print scale: explicit scale, or fit-to-width against the
-/// content's total width (fit-to-height is approximated the same way the
-/// export pipeline does — width only).
-function effectiveScale(
-  pageSetup: PageSetupJournalState,
-  contentWidthPt: number,
-  printableWidthPt: number,
-): number {
-  const fitPages = pageSetup.fitToPage === true ? (pageSetup.fitToWidth ?? 0) : 0
-  if (fitPages > 0 && contentWidthPt > 0) {
-    return Math.min(Math.max((printableWidthPt * fitPages) / contentWidthPt, 0.1), 1)
-  }
-  if (pageSetup.fitToPage !== true && pageSetup.scale !== undefined) {
-    return Math.min(Math.max(pageSetup.scale / 100, 0.1), 2)
-  }
-  return 1
 }
 
 /// The sheet's manual break set in screen coordinates: the journal's
@@ -105,9 +27,9 @@ export function effectivePageBreaks(
   sheetId: string,
 ): { rowBreaks: number[]; colBreaks: number[] } | null {
   const journal = state.editJournal.pageSetup.get(sheetId)
-  const file = state.sheetPageBreaks.get(sheetId)
-  const isAdded = state.editJournal.sheets.added.has(sheetId)
-  if (journal?.rowBreaks === undefined && journal?.colBreaks === undefined && !file && !isAdded) {
+  const sourceId = resolveDuplicateSource(state.editJournal, sheetId)
+  const file = state.sheetPageBreaks.get(sheetId) ?? (sourceId ? state.sheetPageBreaks.get(sourceId) : undefined)
+  if (sourceId && !file && (journal?.rowBreaks === undefined || journal.colBreaks === undefined)) {
     return null
   }
   const ops = state.editJournal.structuralOps.get(sheetId) ?? []
@@ -127,42 +49,42 @@ const MAX_EXTENT_ROWS = 20_000
 const MAX_EXTENT_COLUMNS = 2_000
 const MAX_BOUNDARY_LINES = 200
 
+/// Bound total work across all areas, counting from the start of each
+/// area so a small range far down the worksheet can still be shown.
+function previewAreas(areas: readonly PrintArea[]): PrintArea[] {
+  const result: PrintArea[] = []
+  let rows = MAX_EXTENT_ROWS
+  let columns = MAX_EXTENT_COLUMNS
+  for (const area of areas) {
+    if (!rows || !columns || result.length === MAX_BOUNDARY_LINES) break
+    const endRow = Math.min(area.endRow, area.startRow + rows - 1)
+    const endColumn = Math.min(area.endColumn, area.startColumn + columns - 1)
+    result.push({ ...area, endRow, endColumn })
+    rows -= endRow - area.startRow + 1
+    columns -= endColumn - area.startColumn + 1
+  }
+  return result
+}
+
 export function installPageBreakPreview(
   runtime: UniverRuntime,
   worksheet: UniverWorksheet,
-  pageSetup: PageSetupJournalState,
+  pageSetup: EffectivePageSetup,
   breaks: { rowBreaks: readonly number[]; colBreaks: readonly number[] },
   /// File-declared sheet extent in screen space: under lazy streaming
   /// getLastRow/getLastColumn only see the rows already loaded into Univer.
   extent: { rows: number; columns: number },
   idPrefix: string,
 ): Disposable[] {
-  const rows = Math.min(Math.max(worksheet.getLastRow() + 1, extent.rows, 1), MAX_EXTENT_ROWS)
-  const columns = Math.min(
-    Math.max(worksheet.getLastColumn() + 1, extent.columns, 1),
-    MAX_EXTENT_COLUMNS,
-  )
-  const page = printablePagePt(pageSetup)
-  let contentWidthPt = 0
-  for (let column = 0; column < columns; column += 1) {
-    contentWidthPt += worksheet.getColumnWidth(column) * 0.75
-  }
-  const scale = effectiveScale(pageSetup, contentWidthPt, page.width)
-  const rowBoundaries = computePageBoundaries(
-    (index) => worksheet.getRowHeight(index),
-    rows,
-    page.height,
-    scale,
-    breaks.rowBreaks,
-  ).slice(0, MAX_BOUNDARY_LINES)
-  const colBoundaries = computePageBoundaries(
-    (index) => worksheet.getColumnWidth(index),
-    columns,
-    page.width,
-    scale,
-    breaks.colBreaks,
-  ).slice(0, MAX_BOUNDARY_LINES)
-
+  const areas = previewAreas(resolvePrintAreas(pageSetup.printAreas, () => ({
+    startRow: 0,
+    startColumn: 0,
+    endRow: Math.max(worksheet.getLastRow(), extent.rows - 1, 0),
+    endColumn: Math.max(worksheet.getLastColumn(), extent.columns - 1, 0),
+  })))
+  const { plan } = sheetPagination(pageSetup, areas, printDimensions(worksheet), breaks)
+  const manualRows = new Set(plan.rowBreaks)
+  const manualColumns = new Set(plan.colBreaks)
   const disposables: Disposable[] = []
   const layer = (
     key: string,
@@ -182,42 +104,38 @@ export function installPageBreakPreview(
     if (floating) disposables.push(floating)
   }
 
-  layer(`${idPrefix}-outline`, 0, 0, rows, columns, () => (
-    <div className="page-break-line page-break-outline" />
-  ))
-  rowBoundaries.forEach((boundary, index) => {
-    layer(`${idPrefix}-row-${index}`, boundary.index, 0, 1, columns, () => (
-      <div className={`page-break-line page-break-row${boundary.manual ? ' manual' : ''}`} />
+  let rowLines = 0
+  let colLines = 0
+  let labels = 0
+  for (const bands of planPrintBands(plan)) {
+    const area = areas[bands.area]!
+    const { startRow, startColumn } = area
+    const rows = area.endRow - startRow + 1
+    const columns = area.endColumn - startColumn + 1
+    layer(`${idPrefix}-outline-${bands.area}`, startRow, startColumn, rows, columns, () => (
+      <div className="page-break-line page-break-outline" />
     ))
-  })
-  colBoundaries.forEach((boundary, index) => {
-    layer(`${idPrefix}-col-${index}`, 0, boundary.index, rows, 1, () => (
-      <div className={`page-break-line page-break-col${boundary.manual ? ' manual' : ''}`} />
-    ))
-  })
-
-  // Page watermarks, numbered down-then-over like Excel's default page order.
-  const rowEdges = [0, ...rowBoundaries.map((boundary) => boundary.index), rows]
-  const colEdges = [0, ...colBoundaries.map((boundary) => boundary.index), columns]
-  let pageNumber = 0
-  for (
-    let colPage = 0;
-    colPage < colEdges.length - 1 && pageNumber < MAX_PAGE_LABELS;
-    colPage += 1
-  ) {
-    for (
-      let rowPage = 0;
-      rowPage < rowEdges.length - 1 && pageNumber < MAX_PAGE_LABELS;
-      rowPage += 1
-    ) {
-      pageNumber += 1
-      const label = t('appPageWatermark', { page: pageNumber })
+    for (let i = 1; i < bands.rowBands.length && rowLines < MAX_BOUNDARY_LINES; i++) {
+      const row = bands.rowBands[i]!.start
+      layer(`${idPrefix}-row-${rowLines++}`, row, startColumn, 1, columns, () => (
+        <div className={`page-break-line page-break-row${manualRows.has(row) ? ' manual' : ''}`} />
+      ))
+    }
+    for (let i = 1; i < bands.columnBands.length && colLines < MAX_BOUNDARY_LINES; i++) {
+      const column = bands.columnBands[i]!.start
+      layer(`${idPrefix}-col-${colLines++}`, startRow, column, rows, 1, () => (
+        <div className={`page-break-line page-break-col${manualColumns.has(column) ? ' manual' : ''}`} />
+      ))
+    }
+    for (const page of pagesForArea(bands, plan.order)) {
+      if (labels === MAX_PAGE_LABELS) break
+      const label = t('appPageWatermark', { page: (pageSetup.firstPageNumber ?? 1) + labels })
       layer(
-        `${idPrefix}-page-${pageNumber}`,
-        rowEdges[rowPage] ?? 0,
-        colEdges[colPage] ?? 0,
-        (rowEdges[rowPage + 1] ?? rows) - (rowEdges[rowPage] ?? 0),
-        (colEdges[colPage + 1] ?? columns) - (colEdges[colPage] ?? 0),
+        `${idPrefix}-page-${++labels}`,
+        page.rowStart,
+        page.colStart,
+        page.rowEnd - page.rowStart + 1,
+        page.colEnd - page.colStart + 1,
         () => <div className="page-break-watermark">{label}</div>,
       )
     }

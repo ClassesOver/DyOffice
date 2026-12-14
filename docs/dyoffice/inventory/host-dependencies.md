@@ -59,9 +59,8 @@ Snapshot (2026-11-15): Docs 117, Sheets 114, Slides 221, PDF 86 members (538).
 
 [host-ipc.md](host-ipc.md) is generated from the rules in
 [host-ipc-classification.json](host-ipc-classification.json) and assigns every
-member exactly one class with the plan task that must verify it:
-204 `browser-native`, 169 `server-api`, 58 `isolated-worker`, 53 `unsupported`,
-54 `desktop-only`. `node tools/dyoffice/host-ipc-classification.mjs --check`
+member exactly one class with the plan task that must verify it. The generated
+totals table tracks changes since the snapshot. `node tools/dyoffice/host-ipc-classification.mjs --check`
 fails CI on a new unclassified member, a stale rule or an outdated table.
 
 Notable findings that change downstream estimates:
@@ -71,8 +70,9 @@ Notable findings that change downstream estimates:
   a browser-worker deck session (T10); `@genoffice/pptx-engine` still has three
   Node-importing files to isolate first.
 - PDF document operations run on Node (pdf-lib, PDFium WASM, `node:crypto`,
-  `node:zlib`) and are proposed as worker jobs; signing (OS certificate stores),
-  OCR (OS engine) and printer enumeration are proposed as unsupported.
+  `node:zlib`) and are proposed as worker jobs. Signing (OS certificate stores)
+  and printer enumeration are proposed as unsupported. The Web PDF editor sends
+  page images to its authenticated OCR endpoint for local Tesseract recognition.
 - Sheets data access is the Rust sidecar (22 members); workbook connections,
   external links and cross-window range picking are proposed as unsupported
   until T15 provides governed data sources.

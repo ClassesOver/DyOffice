@@ -73,6 +73,8 @@ export interface AgentLoopOptions<TSnapshot = unknown> {
   transport: AgentTransport
   skill: AgentSkill
   events?: AgentLoopEvents<TSnapshot>
+  /** Visible completion notice appended to the stored file transcript. */
+  fileChatNotice?(result: AgentRunResult): string
   /** hard cap on model round-trips per run (default DEFAULT_MAX_TURNS) */
   maxTurns?: number
   /** Allow explicitly delegated runs to stop after their tool results are recorded. Defaults to false. */
@@ -591,7 +593,15 @@ export class AgentLoop<TSnapshot = unknown> {
     const events=options.events
     this.options={...options,events:{...events,
       onText:text=>{this.fileTurn?.text(text);events?.onText?.(text)},
-      onDone:result=>{this.fileTurn?.finish(result.text,result.cancelled||result.turnLimit||!!result.truncated);this.fileTurn=undefined;events?.onDone?.(result)},
+      onTurnEnd:()=>{this.fileTurn?.endSegment?.();events?.onTurnEnd?.()},
+      onDone:result=>{
+        if(this.fileTurn){
+          if(result.cancelled&&this.fileTurn.stop)this.fileTurn.stop(result.text)
+          else this.fileTurn.finish(result.text,result.cancelled||result.turnLimit||!!result.truncated,options.fileChatNotice?.(result))
+          this.fileTurn=undefined
+        }
+        events?.onDone?.(result)
+      },
       onError:error=>{this.fileTurn?.finish('',true);this.fileTurn=undefined;events?.onError?.(error)},
     }}
   }
@@ -617,6 +627,7 @@ export class AgentLoop<TSnapshot = unknown> {
     const history = structuredClone([...messages])
     this.prepareRun()
     this.fileTurn = options?.chat
+    this.fileTurn?.endSegment?.()
     if(checkpoint.consumedChatTurnIds)this.fileTurn?.restoreConsumedTurns?.(checkpoint.consumedChatTurnIds)
     this.resumedHarness = true
     this.resumeGuard = options?.canContinue
@@ -752,7 +763,7 @@ export class AgentLoop<TSnapshot = unknown> {
     const normalized = messages
       .filter((m) => !(m.role === 'user' && m.text === TURN_LIMIT_NOTE))
       .map((m) =>
-        m.role === 'assistant' && !m.text ? { ...m, text: COMPLETED_VIA_TOOLS_TEXT } : m,
+        m.role === 'assistant' && !m.text?.trim() ? { ...m, text: COMPLETED_VIA_TOOLS_TEXT } : m,
       )
     // Unanswered user messages (a failed or interrupted run persisted them without a
     // reply) must not re-enter the model context: trailing ones would pair with the
@@ -801,6 +812,7 @@ export class AgentLoop<TSnapshot = unknown> {
   }
 
   private prepareRun(): void {
+    this.handle = null
     this.resumeGuard = undefined
     this.running = true
     this.cancelled = false
@@ -920,7 +932,7 @@ export class AgentLoop<TSnapshot = unknown> {
         if(generation!==this.generation)return
         this.history.push(...older)
       }
-      await this.maybeCompact()
+      if (!this.cancelled) await this.maybeCompact()
     } catch {
       // Proceed with the run even if compaction fails (an over-budget history only costs more, it's still correct)
     }
@@ -1022,6 +1034,7 @@ export class AgentLoop<TSnapshot = unknown> {
       this.mergeRunUsage()
       this.options.events?.onUsage?.(summaryUsage)
     }
+    if (this.cancelled) return
     if (!summary) summary = mechanicalDigest(dropped)
     this.history = [
       { role: 'user', text: `${COMPACT_SUMMARY_HEADER}\n${summary}` },
@@ -1049,6 +1062,8 @@ export class AgentLoop<TSnapshot = unknown> {
       return m
     })
     return new Promise((resolve) => {
+      const signal = this.abortController?.signal
+      const onAbort = () => finish(null)
       let text = ''
       let usage: AgentTokenUsage | null = null
       let settled = false
@@ -1057,12 +1072,14 @@ export class AgentLoop<TSnapshot = unknown> {
         if (settled) return
         settled = true
         clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
         resolve({ text: v, usage })
       }
       const timer = setTimeout(() => {
         finish(null)
         handle?.cancel()
       }, SUMMARIZE_TIMEOUT_MS)
+      signal?.addEventListener('abort', onAbort, { once: true })
       try {
         // Attach to this.handle so cancel() can abort the summary request when the user clicks stop
         handle = this.options.transport.stream(
@@ -1136,7 +1153,7 @@ export class AgentLoop<TSnapshot = unknown> {
       this.running = false
       if (this.history.at(-1) !== this.runUserMsg || this.turnText) {
         this.dropTurnLimitNote()
-        this.history.push({ role: 'assistant', text: this.turnText || COMPLETED_VIA_TOOLS_TEXT })
+        this.history.push({ role: 'assistant', text: this.turnText.trim() ? this.turnText : COMPLETED_VIA_TOOLS_TEXT })
         this.runUserMsg = null
       } else {
         this.rollbackFailedRun()
@@ -1423,7 +1440,7 @@ export class AgentLoop<TSnapshot = unknown> {
       // read-only empty turns poison follow-ups just the same. onDone still
       // reports the raw turn text so app UIs keep their localized fallbacks
       // instead of surfacing this English placeholder.
-      this.history.push({ role: 'assistant', text: this.turnText || COMPLETED_VIA_TOOLS_TEXT })
+      this.history.push({ role: 'assistant', text: this.turnText.trim() ? this.turnText : COMPLETED_VIA_TOOLS_TEXT })
       this.running = false
       this.runUserMsg = null
       this.mergeRunUsage()
@@ -1632,7 +1649,7 @@ export class AgentLoop<TSnapshot = unknown> {
       const taskIds = this.pendingYield
       this.pendingYield = null
       if (!results.some(result => result.isError)) {
-        this.history.push({ role: 'assistant', text: this.turnText || COMPLETED_VIA_TOOLS_TEXT })
+        this.history.push({ role: 'assistant', text: this.turnText.trim() ? this.turnText : COMPLETED_VIA_TOOLS_TEXT })
         this.running = false
         this.runUserMsg = null
         this.mergeRunUsage()

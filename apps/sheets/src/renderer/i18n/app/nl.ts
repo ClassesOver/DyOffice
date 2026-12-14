@@ -359,6 +359,7 @@ export const nl = {
     'Dit werkblad bevat een draaitabel — bereiken verplaatsen wordt nog niet ondersteund.',
   appMergeOverTable:
     'De selectie overlapt een Excel-tabel — cellen samenvoegen in een tabel wordt nog niet ondersteund.',
+  appDateFilterPreserved: 'Het datumfilter van Excel blijft behouden. Open het bestand in Excel om het filter te wijzigen.',
   appFilterToggleFailed:
     'Het filter is niet toegepast — selecteer eerst het bereik met uw gegevens.',
   appAutofillStreaming:

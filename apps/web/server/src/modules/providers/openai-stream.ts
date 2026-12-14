@@ -1,3 +1,4 @@
+import {cachedInputTokens} from './cached-input.ts'
 import type { TurnEvent } from './turns.ts'
 
 const invalid = () => new Error('Invalid provider stream')
@@ -19,7 +20,7 @@ export async function* parseOpenAiChatStream(source: AsyncIterable<Uint8Array>, 
   const encoder=new TextEncoder(), decoder=new TextDecoder('utf-8',{fatal:true})
   const tools=new Map<number,PendingTool>()
   let total=0,pending='',frameBytes=0,data:string[]=[],completed=false,finish:string|undefined
-  const usage: {inputTokens?:number;outputTokens?:number}={}
+  const usage: Omit<Extract<TurnEvent,{type:'usage'}>,'type'>={}
   let rejectAbort!:()=>void
   const aborted=new Promise<never>((_,reject)=>{rejectAbort=()=>reject(invalid())})
   void aborted.catch(()=>{})
@@ -31,6 +32,8 @@ export async function* parseOpenAiChatStream(source: AsyncIterable<Uint8Array>, 
     if(!record(value)||value.error)throw invalid()
     if(value.usage!==undefined && value.usage!==null){
       if(!record(value.usage))throw invalid()
+      const cached=cachedInputTokens(value.usage.prompt_tokens_details,invalid)
+      if(cached!==undefined)usage.cacheReadTokens=cached
       for(const [wire,field] of [['prompt_tokens','inputTokens'],['completion_tokens','outputTokens']] as const){
         const number=value.usage[wire]
         if(number!==undefined && number!==null){if(typeof number!=='number'||!Number.isSafeInteger(number)||number<0)throw invalid();usage[field]=number}

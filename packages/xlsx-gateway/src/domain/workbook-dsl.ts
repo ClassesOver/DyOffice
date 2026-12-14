@@ -17,6 +17,7 @@ import {
   formatAddress,
   parseAddress,
   parseRange,
+  parseWholeAxisRange,
   rangeCellCount,
 } from './cell-address.ts'
 import { computeSortChanges } from './sort-range.ts'
@@ -866,13 +867,13 @@ const setPageSetupSchema = z.object({
   margins: z.enum(['normal', 'wide', 'narrow']).optional(),
   printGridlines: z.boolean().optional(),
   printHeadings: z.boolean().optional(),
-  /** Comma-separated A1 ranges to print; null clears the print area */
+  /** Comma-separated cell ranges, whole rows or whole columns to print; null clears the print area */
   printArea: z
     .string()
     .max(255)
     .refine(
-      (areas) => areas.split(',').every((area) => cellRangeSchema.safeParse(area).success),
-      'Print area must contain comma-separated cell ranges inside the worksheet grid',
+      (areas) => areas.split(',').every((area) => parseWholeAxisRange(area) !== null || cellRangeSchema.safeParse(area).success),
+      'Print area must contain comma-separated ranges inside the worksheet grid',
     )
     .nullable()
     .optional(),

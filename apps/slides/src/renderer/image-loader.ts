@@ -4,6 +4,7 @@
  * until the last one settled). Loaded/in-flight urls are tracked across calls
  * so re-collecting urls after an edit never reloads or discards progress.
  */
+import type { RenderFill, RenderSlide } from '@genoffice/pptx-render'
 import { metafileToDataUrl } from '@genoffice/docx-engine/metafile'
 
 /** Slide media is cross-origin: without CORS a canvas that draws it is tainted (cutout, export). */
@@ -74,23 +75,93 @@ async function rasterizeMetafile(url: string): Promise<string | null> {
   return metafileToDataUrl(bytes, mime, { maxSidePx: MAX_METAFILE_RASTER_PX })
 }
 
+export function slideImageUrls(slides: readonly { nodes: RenderSlide['nodes']; background?: RenderFill }[]): Set<string> {
+  const urls = new Set<string>()
+  const fill = (f?: RenderFill) => {
+    if (f?.kind === 'image' && f.dataUrl) urls.add(f.dataUrl)
+  }
+  const text = (t?: { lines: Array<{ runs: Array<{ image?: string }> }> }) => {
+    for (const line of t?.lines ?? [])
+      for (const run of line.runs) if (run.image) urls.add(run.image)
+  }
+  const walk = (items: RenderSlide['nodes']) => {
+    for (const n of items) {
+      if (n.type === 'picture' && n.dataUrl) urls.add(n.dataUrl)
+      if (n.type === 'picture' || n.type === 'shape' || n.type === 'text') fill(n.fill)
+      if (n.type === 'shape' || n.type === 'text') {
+        fill(n.fillOverlay)
+        text(n.text)
+      }
+      if (n.type === 'chart') {
+        fill(n.bgFill)
+        fill(n.plotRect?.fill)
+        for (const b of n.bars) fill(b.fill)
+      }
+      if (n.type === 'table') fill(n.bgFill)
+      if (n.type === 'group') walk(n.children)
+      if (n.type === 'table')
+        for (const c of n.cells) {
+          fill(c.fill)
+          text(c.text)
+        }
+    }
+  }
+  for (const slide of slides) {
+    fill(slide.background)
+    walk(slide.nodes)
+  }
+  return urls
+}
+
 export function createImageLoader(apply: ApplyImages, batchSize = 16, delayMs = 100) {
   const loaded = new Map<string, HTMLImageElement>()
   const loading = new Set<string>()
   const failed = new Set<string>()
   const buf = new Map<string, HTMLImageElement>()
   let timer: ReturnType<typeof setTimeout> | null = null
-  let disposed = false
+  const disposed = new AbortController()
+  type DecodeListener = (url: string, image?: HTMLImageElement) => void
+  const listeners = new Set<DecodeListener>()
 
   const flush = () => {
     if (timer) {
       clearTimeout(timer)
       timer = null
     }
-    if (disposed || buf.size === 0) return
+    if (disposed.signal.aborted || buf.size === 0) return
     const entries = [...buf]
     buf.clear()
     apply(entries)
+  }
+
+  function load(urls: Iterable<string>) {
+    for (const u of urls) {
+      if (loaded.has(u) || loading.has(u) || failed.has(u)) continue
+      loading.add(u)
+      const img = new Image()
+      const done = (ok: boolean) => {
+        loading.delete(u)
+        if (ok) {
+          loaded.set(u, img)
+          if (!disposed.signal.aborted) buf.set(u, img)
+        } else failed.add(u)
+        for (const listener of listeners) listener(u, ok ? img : undefined)
+        if (buf.size >= batchSize || loading.size === 0) flush()
+        else if (!timer && buf.size > 0) timer = setTimeout(flush, delayMs)
+      }
+      img.onload = () => done(true)
+      img.onerror = () => done(false)
+      if (METAFILE_RE.test(u) || LAZY_METAFILE_RE.test(u)) {
+        void rasterizeMetafile(u)
+          .then((png) => {
+            if (png) img.src = png
+            else done(false)
+          })
+          .catch(() => done(false))
+      } else {
+        setImageSource(img, u)
+      }
+    }
   }
 
   return {
@@ -98,37 +169,53 @@ export function createImageLoader(apply: ApplyImages, batchSize = 16, delayMs = 
     pending(): number {
       return loading.size
     },
-    load(urls: Iterable<string>) {
-      for (const u of urls) {
-        if (loaded.has(u) || loading.has(u) || failed.has(u)) continue
-        loading.add(u)
-        const img = new Image()
-        const done = (ok: boolean) => {
-          loading.delete(u)
-          if (ok) {
-            loaded.set(u, img)
-            if (!disposed) buf.set(u, img)
-          } else failed.add(u)
-          if (buf.size >= batchSize || loading.size === 0) flush()
-          else if (!timer && buf.size > 0) timer = setTimeout(flush, delayMs)
-        }
-        img.onload = () => done(true)
-        img.onerror = () => done(false)
-        if (METAFILE_RE.test(u) || LAZY_METAFILE_RE.test(u)) {
-          void rasterizeMetafile(u)
-            .then((png) => {
-              if (png) img.src = png
-              else done(false)
-            })
-            .catch(() => done(false))
-        } else {
-          setImageSource(img, u)
-        }
+    load,
+    /** Wait only for the exported pages. Screen updates can still be buffered when this resolves. */
+    async forExport(urls: Set<string>, signal?: AbortSignal): Promise<Map<string, HTMLImageElement>> {
+      const lifetime = signal ? AbortSignal.any([disposed.signal, signal]) : disposed.signal
+      lifetime.throwIfAborted()
+      for (const url of urls) failed.delete(url)
+      load(urls)
+      const images = new Map<string, HTMLImageElement>()
+      const missing = new Set<string>()
+      for (const url of urls) {
+        const image = loaded.get(url)
+        if (image) images.set(url, image)
+        else if (failed.has(url)) throw new Error('Slide image could not be loaded')
+        else missing.add(url)
       }
+      if (!missing.size) return images
+      await new Promise<void>((resolve, reject) => {
+        const cleanup = () => {
+          listeners.delete(settled)
+          clearTimeout(timer)
+          lifetime.removeEventListener('abort', abort)
+        }
+        const abort = () => {
+          cleanup()
+          reject(lifetime.reason)
+        }
+        const settled: DecodeListener = (url, image) => {
+          if (!missing.delete(url)) return
+          if (image) images.set(url, image)
+          if (!image || !missing.size) {
+            cleanup()
+            if (image) resolve()
+            else reject(new Error('Slide image could not be loaded'))
+          }
+        }
+        const timer = setTimeout(() => {
+          cleanup()
+          reject(new Error('Timed out loading slide images'))
+        }, 180_000)
+        listeners.add(settled)
+        lifetime.addEventListener('abort', abort, { once: true })
+      })
+      return images
     },
     // Only guards setState after unmount; in-flight loads keep filling `loaded`
     dispose() {
-      disposed = true
+      disposed.abort()
       if (timer) clearTimeout(timer)
     },
   }

@@ -1,11 +1,12 @@
+import {TEXT_ATTACHMENT_EXTENSIONS} from '../../../../packages/file-parse/src/text-extensions'
 import {bindFileChat,type AgentMessage,type AgentTransport,type FileChatTurn,type VisibleChatAttachment,type VisibleChatMessage} from '@genoffice/agent-core'
 
-type Message={turnId:string;role:'user'|'assistant';text:string;seq:number;state:'streaming'|'done'|'failed';sender?:'dsh';attachments?:VisibleChatAttachment[]}
+type Message={turnId:string;role:'user'|'assistant';text:string;seq:number;state:'streaming'|'done'|'failed'|'stopped';sender?:'dsh';scope?:VisibleChatMessage['scope'];attachments?:VisibleChatAttachment[]}
 type Stored=Message&{order:number}
 type Batch={thread:number;cursor:number;messages:Stored[];hasMore:boolean}
 type Request=<T>(path:string,method:string,body:unknown,signal:AbortSignal)=>Promise<T>
 const key=(m:Message)=>m.turnId+':'+m.role
-const bounded=(text:string)=>text.replace(/\0/g,'').slice(0,24000).replace(/[\uD800-\uDBFF]$/u,'')
+const bounded=(text:string,limit=24000)=>text.replace(/\0/g,'').slice(0,limit).replace(/[\uD800-\uDBFF]$/u,'')
 
 function temporaryVerificationFailure(cause: unknown): boolean {
   if (cause instanceof TypeError || (cause instanceof DOMException && ['NetworkError','TimeoutError'].includes(cause.name))) return true
@@ -117,7 +118,19 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     const consumed=view.consumed
     const seen=consumed.get(loop)??new Set<string>()
     consumed.set(loop,seen);seen.add(turnId)
-    const update=(text:string,state:Message['state'])=>put(view,{turnId,role:'assistant',text:bounded(text),state,seq:++seq})
+    let earlier=''
+    function transcript(text:string,limit:number){
+      if(!earlier||!text)return bounded(text||earlier,limit)
+      // Prioritize the current answer when the file transcript reaches its storage limit.
+      const current=bounded(text,limit)
+      const prefix=bounded(earlier,Math.max(0,limit-current.length-2))
+      return prefix?prefix+'\n\n'+current:current
+    }
+    function update(text:string,state:Message['state'],notice=''){
+      const suffix=bounded(notice)
+      const answer=transcript(text,suffix?Math.max(0,24000-suffix.length-2):24000)
+      put(view,{turnId,role:'assistant',text:[answer,suffix].filter(Boolean).join('\n\n'),state,seq:++seq})
+    }
     return {
       turnId,
       consumedTurns:()=>[...seen],
@@ -128,7 +141,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
         const additions:AgentMessage[]=[]
         for(const user of [...records.values()].filter(m=>m.role==='user').sort((a,b)=>a.order-b.order)){
           const answer=records.get(user.turnId+':assistant')
-          if(!seen.has(user.turnId)&&answer?.state==='done'&&answer.text){
+          if(!seen.has(user.turnId)&&answer?.state==='done'&&answer.text.trim()){
             seen.add(user.turnId)
             additions.push({role:'user',text:user.text},{role:'assistant',text:answer.text})
           }
@@ -136,7 +149,9 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
         return additions
       },
       text(text){if(text!==last){last=text;update(text,'streaming')}},
-      finish(text,failed){update(text||last,failed?'failed':'done');void refresh()},
+      endSegment(){earlier=transcript(last,24000);last=''},
+      stop(text){update(text||last,'stopped');void refresh()},
+      finish(text,failed,notice){update(text||last,failed?'failed':'done',notice);void refresh()},
     }
   }
   function start(message:VisibleChatMessage,loop:object):FileChatTurn {
@@ -145,8 +160,13 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     if(!message.renderFromTranscript)view.local.add(turnId)
     const attachments=message.attachments?.slice(0,20).map(({name,ext,sizeBytes})=>({
       name:name.replace(/\0/g,'').slice(0,255).replace(/[\uD800-\uDBFF]$/u,''),ext,sizeBytes,
-    })).filter(a=>a.name&&/^[a-z0-9]{1,12}$/.test(a.ext)&&Number.isSafeInteger(a.sizeBytes)&&a.sizeBytes>0&&a.sizeBytes<=50*1024*1024)
-    put(view,{turnId,role:'user',state:'done',seq:0,text:bounded(message.text),...(message.sender&&{sender:message.sender}),...(attachments?.length&&{attachments})})
+    })).filter(a=>a.name&&/^[a-z0-9]{1,12}$/.test(a.ext)&&Number.isSafeInteger(a.sizeBytes)&&(a.sizeBytes>0||(a.sizeBytes===0&&TEXT_ATTACHMENT_EXTENSIONS.has(a.ext)))&&a.sizeBytes<=50*1024*1024)
+    // Only the visible quote is part of the transcript; the model's selection context can be much larger.
+    const quote=message.scope
+    const cleanQuote=(value:string,limit:number)=>value.replace(/\0/g,'').slice(0,limit).replace(/[\uD800-\uDFFF]/gu,'�')
+    const excerpt=quote?.text&&cleanQuote(quote.text,201)
+    const scope=quote&&{label:cleanQuote(quote.label,255),...(excerpt&&{text:excerpt})}
+    put(view,{turnId,role:'user',state:'done',seq:0,text:bounded(message.text),...(scope?.label&&{scope}),...(message.sender&&{sender:message.sender}),...(attachments?.length&&{attachments})})
     put(view,{turnId,role:'assistant',state:'streaming',seq:1,text:''})
     return attach(view,turnId,loop,1)
   }

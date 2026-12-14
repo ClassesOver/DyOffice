@@ -109,7 +109,7 @@ export function decodeCsvBuffer(bytes: Uint8Array, preferred?: string): string {
 /// Excel's own hint line: a first line of exactly `sep=<char>` names the
 /// delimiter and is not data. Excel writes it for CSV exports in locales
 /// that use ";" and honours it on open.
-const SEP_DECLARATION = /^\uFEFF?sep=(.)\r?\n/i
+const SEP_DECLARATION = /^\uFEFF?sep=(.)(?:\r\n|[\r\n])/i
 
 export function splitSepDeclaration(text: string): { text: string; delimiter?: string } {
   const match = SEP_DECLARATION.exec(text)
@@ -122,10 +122,7 @@ export function splitSepDeclaration(text: string): { text: string; delimiter?: s
 export function sniffDelimiter(input: string): string {
   const { text, delimiter } = splitSepDeclaration(input)
   if (delimiter !== undefined) return delimiter
-  const sample = text
-    .slice(0, 64 * 1024)
-    .split(/\r?\n/)
-    .slice(0, 20)
+  const sample = text.slice(0, 64 * 1024).split(/\r\n|[\r\n]/, 20)
   const counts = new Map<string, number>(DELIMITERS.map((d) => [d, 0]))
   // Quote state carries across lines: a quoted field may span line breaks,
   // and delimiters inside it must never be counted.

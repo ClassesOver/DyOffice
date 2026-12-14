@@ -23,6 +23,7 @@ import {
   Path,
 } from 'react-konva'
 import type Konva from 'konva'
+import { FIT_WIDTH } from './app-constants'
 import type {
   RenderSlide,
   RenderNode,
@@ -33,6 +34,7 @@ import type {
   PictureRenderNode,
   GroupRenderNode,
 } from '@genoffice/pptx-render'
+import { previewShapeGeometry } from '@genoffice/pptx-render'
 import { boxPivotProps, fillToKonva, isConnectorNode, isEditableText } from './konva-adapter'
 import { tableCellAtPoint, tableCellOverlayBox, tableLocalPointFromStage } from './table-hit'
 import { EDGE_GRIP_PX, isPromptPlaceholder, textHitAtPoint } from './text-hit-area'
@@ -471,15 +473,16 @@ interface Props {
   onDrawCommit?: (rect: DrawRect) => void
   /** Draw mode cancelled from inside the canvas (Escape) */
   onDrawCancel?: () => void
+  localShapePreview?: boolean
   /** Yellow adjust-handle drag: full avLst map; preview=true during the drag, false on release */
-  onAdjust?: (sourceId: string, adjust: Record<string, number>, preview: boolean) => void
+  onAdjust?: (sourceId: string, adjust: Record<string, number>, preview: boolean) => void | Promise<void>
   /** Edit Points mode: the shape shows draggable vertices instead of the transform frame */
   editPoints?: EditPointsState | null
   onEditPoints?: (
     sourceId: string,
     path: { w: number; h: number; cmds: PathCmd[] },
     preview: boolean,
-  ) => void
+  ) => void | Promise<void>
   onEditPointsVertex?: (vertex: number | null) => void
   onEditPointsDragging?: (dragging: boolean) => void
 }
@@ -637,6 +640,7 @@ function EditPointsHandles({
   onSelectVertex,
   onChange,
   onDragging,
+  cancelDrag,
 }: {
   node: ShapeRenderNode
   zoom: number
@@ -646,6 +650,7 @@ function EditPointsHandles({
   onSelectVertex: (vertex: number | null) => void
   onChange: (path: { w: number; h: number; cmds: PathCmd[] }, preview: boolean) => void
   onDragging: (dragging: boolean) => void
+  cancelDrag?: () => boolean
 }) {
   const b = node.box
   const base = useMemo(() => shapeToEditablePath(node), [node])
@@ -690,7 +695,12 @@ function EditPointsHandles({
       if (!d) return
       const { dx, dy } = localDelta(e.target)
       dragRef.current = null
-      commit(apply(d.cmds, dx, dy), false)
+      if (cancelDrag?.()) {
+        e.target.position({ x: d.sx, y: d.sy })
+        setLive(null)
+      } else {
+        commit(apply(d.cmds, dx, dy), false)
+      }
       onDragging(false)
     },
   })
@@ -780,12 +790,15 @@ function AdjustHandles({
   zoom,
   chromeScale,
   onAdjust,
+  cancelDrag,
 }: {
   node: ShapeRenderNode
   zoom: number
   chromeScale: number
+  cancelDrag?: () => boolean
   onAdjust: (adjust: Record<string, number>, preview: boolean) => void
 }) {
+  const startPosition = useRef<{ x: number; y: number } | null>(null)
   const specs = adjustHandleSpecs(node)
   if (!specs.length) return null
   const b = node.box
@@ -817,6 +830,7 @@ function AdjustHandles({
             stroke={ADJUST_HANDLE_STROKE}
             strokeWidth={1 / z}
             draggable
+            onDragStart={() => { startPosition.current = s }}
             onDragMove={(e) => {
               const merged = { ...fullAdjust(), ...valuesAt(e.target) }
               // pin the handle onto its constraint path
@@ -826,7 +840,12 @@ function AdjustHandles({
               onAdjust(merged, true)
             }}
             onDragEnd={(e) => {
-              onAdjust({ ...fullAdjust(), ...valuesAt(e.target) }, false)
+              if (cancelDrag?.()) {
+                if (startPosition.current) e.target.position(startPosition.current)
+              } else {
+                onAdjust({ ...fullAdjust(), ...valuesAt(e.target) }, false)
+              }
+              startPosition.current = null
             }}
           />
         )
@@ -861,12 +880,30 @@ export function SlideCanvas({
   onDrawCommit,
   onDrawCancel,
   onAdjust,
+  localShapePreview,
   editPoints,
   onEditPoints,
   onEditPointsVertex,
   onEditPointsDragging,
   ref,
 }: Props) {
+  const [shapePreview, setShapePreview] = useState<{ base: ShapeRenderNode; shape: ShapeRenderNode } | null>(null)
+  useEffect(() => { setShapePreview(null) }, [slide, selectedIds, editingText, onAdjust, editPoints?.sourceId])
+  const displayNode = (node: RenderNode) =>
+    !editingText && shapePreview?.base === node && selectedIds.length === 1 && selectedIds[0] === node.sourceId
+      ? shapePreview.shape : node
+  const showShapePreview = (
+    base: ShapeRenderNode,
+    geometry: Parameters<typeof previewShapeGeometry>[1],
+    commit?: () => void | Promise<void>,
+  ) => {
+    const frame = { base, shape: previewShapeGeometry(base, geometry, slide.scale) }
+    setShapePreview(frame)
+    if (commit) {
+      const clear = () => setShapePreview(current => current === frame ? null : current)
+      void Promise.resolve(commit()).then(clear, clear)
+    }
+  }
   const trRef = useRef<Konva.Transformer>(null)
   const layerRef = useRef<Konva.Layer>(null)
   const stageRef = useRef<Konva.Stage>(null)
@@ -1135,6 +1172,11 @@ export function SlideCanvas({
   // box and nothing is committed. The flag is shared because Konva ends all proxied drags
   // at once, so per-node flags would miss the siblings whose dragend fires first.
   const gestureCancelRef = useRef(false)
+  const cancelShapeDrag = localShapePreview ? () => {
+    if (!gestureCancelRef.current) return false
+    setShapePreview(null)
+    return true
+  } : undefined
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
@@ -1389,10 +1431,13 @@ export function SlideCanvas({
           setDrawPreview(null)
           if (!d || !onDrawCommit) return
           // Click (no real drag) = insert at the predefined default size, PowerPoint-style
+          const factor = FIT_WIDTH / slide.widthPx
+          const x = d.x1 * factor
+          const y = d.y1 * factor
           const rect =
             Math.hypot(d.x2 - d.x1, d.y2 - d.y1) * zoom <= 3
-              ? { x: d.x1, y: d.y1, ...defaultDrawSize(drawMode.kind), click: true }
-              : resolveDrawRect(drawMode.kind, d.x1, d.y1, d.x2, d.y2, d.shift)
+              ? { x, y, ...defaultDrawSize(drawMode.kind), click: true }
+              : resolveDrawRect(drawMode.kind, x, y, d.x2 * factor, d.y2 * factor, d.shift)
           onDrawCommit(rect)
           return
         }
@@ -1458,7 +1503,7 @@ export function SlideCanvas({
         {slide.nodes.map((n) => (
           <NodeView
             key={n.id}
-            node={n}
+            node={displayNode(n)}
             onSelect={onSelect}
             onEditText={onEditText}
             onTransform={commitGesture}
@@ -1829,13 +1874,20 @@ export function SlideCanvas({
             const id = n.sourceId
             return (
               <EditPointsHandles
-                node={n as ShapeRenderNode}
+                node={displayNode(n) as ShapeRenderNode}
+                cancelDrag={cancelShapeDrag}
                 zoom={zoom}
                 chromeScale={chromeScale}
                 chrome={selStroke}
                 selected={editPoints.vertex}
                 onSelectVertex={(v) => onEditPointsVertex?.(v)}
-                onChange={(path, preview) => onEditPoints(id, path, preview)}
+                onChange={(path, preview) => {
+                  if (localShapePreview) {
+                    showShapePreview(n, { pathData: toSvgPath(path.cmds) }, preview ? undefined : () => onEditPoints(id, path, false))
+                  } else {
+                    void onEditPoints(id, path, preview)
+                  }
+                }}
                 onDragging={(dragging) => onEditPointsDragging?.(dragging)}
               />
             )
@@ -1852,10 +1904,17 @@ export function SlideCanvas({
             const id = n.sourceId
             return (
               <AdjustHandles
-                node={n as ShapeRenderNode}
+                node={displayNode(n) as ShapeRenderNode}
                 zoom={zoom}
                 chromeScale={chromeScale}
-                onAdjust={(adjust, preview) => onAdjust(id, adjust, preview)}
+                cancelDrag={cancelShapeDrag}
+                onAdjust={(adjust, preview) => {
+                  if (localShapePreview) {
+                    showShapePreview(n, { adjust }, preview ? undefined : () => onAdjust(id, adjust, false))
+                  } else {
+                    void onAdjust(id, adjust, preview)
+                  }
+                }}
               />
             )
           })()}

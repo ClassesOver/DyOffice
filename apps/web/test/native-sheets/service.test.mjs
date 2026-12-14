@@ -126,7 +126,11 @@ test('sheets admission bounds concurrent captured work and releases slots after 
  assert.equal(calls,2)
 })
 
-test('external-link preview binds a readable saved source and rechecks it before returning values',{timeout:30000},async t=>{
+for(const protectedTarget of [false,true]){
+ test(`external-link preview in a ${protectedTarget?'password-protected':'plain'} workbook reads and rechecks its saved source`,
+  {timeout:60000},t=>checkExternalLinkPreview(t,protectedTarget))
+}
+async function checkExternalLinkPreview(t,protectedTarget){
  const input=await bytes()
  let work=0,entered,finish
  const started=new Promise(resolve=>{entered=resolve}), gate=new Promise(resolve=>{finish=resolve})
@@ -139,33 +143,62 @@ test('external-link preview binds a readable saved source and rechecks it before
   return report
  }}
  const f=await fileFixture(t,{sheetsNative:native})
- const target=(await importFile(f,f.alice.token,input,'dependent.xlsx')).file
+ const token=f.alice.token,password='Linked workbook fixture'
+ const stored=protectedTarget?Buffer.from(officeCrypto.encrypt(input,{password})):input
+ const upload=await f.files.stageUpload(token,{name:'dependent.xlsx',size:stored.length})
+ await f.files.receiveUpload(token,upload.uploadId,stored,protectedTarget?{password}:undefined)
+ const {file:target}=await f.files.finishUpload(token,upload.uploadId)
  const source=(await importFile(f,f.alice.token,input,'source.xlsx')).file
  const foreign=(await importFile(f,f.bob.token,input,'private.xlsx')).file
  const binding={index:1,fileId:source.fileId,revision:source.revision}
  const csrf=createCsrfService({db:f.db,deploymentId:f.deploymentId,origin:restrictedOrigin,key:f.csrfKey})
- const refresh=(sources,token=f.alice.token)=>f.app.inject({
-  method:'POST',url:`/api/v1/files/${target.fileId}/sheets/external-links/preview`,
-  headers:{origin:restrictedOrigin,cookie:SESSION_COOKIE+'='+token,'x-csrf-token':csrf.sessionToken(token)},
-  payload:{revision:target.revision,sources},
+ const post=(path,payload,login=token,unlockId)=>f.app.inject({
+  method:'POST',url:`/api/v1/files/${target.fileId}/sheets/${path}`,
+  headers:{origin:restrictedOrigin,cookie:SESSION_COOKIE+'='+login,'x-csrf-token':csrf.sessionToken(login),
+   ...(unlockId?{'x-dyoffice-workbook-unlock':unlockId}:{})},payload,
  })
+ let grant
+ const refresh=(sources,login=token)=>post('external-links/preview',{revision:target.revision,sources},login,grant)
+ if(protectedTarget){
+  assert.equal((await refresh([binding])).statusCode,423)
+  const unlocked=await post('unlock',{revision:target.revision,password})
+  assert.equal(unlocked.statusCode,200,unlocked.body)
+  grant=unlocked.json().unlockId
+ }
  assert.equal((await refresh([binding],f.bob.token)).statusCode,404)
  assert.equal((await refresh([{...binding,fileId:foreign.fileId,revision:foreign.revision}])).statusCode,404)
  assert.equal((await refresh([{...binding,revision:target.revision}])).statusCode,404)
  assert.equal((await refresh([binding,binding])).statusCode,400)
  assert.equal((await refresh([{...binding,path:'/tmp/untrusted.xlsx'}])).statusCode,400)
  assert.equal(work,0)
- const result=await refresh([binding])
+ const encrypted=Buffer.from(officeCrypto.encrypt(input,{password}))
+ const lockedUpload=await f.files.stageUpload(token,{name:'locked-source.xlsx',size:encrypted.length})
+ await f.files.receiveUpload(token,lockedUpload.uploadId,encrypted,{password})
+ const {file:locked}=await f.files.finishUpload(token,lockedUpload.uploadId)
+ const lockedBinding={index:2,fileId:locked.fileId,revision:locked.revision}
+ const readVerified=f.objects.readVerified.bind(f.objects)
+ const reads=t.mock.method(f.objects,'readVerified',async(reference,...args)=>{
+  assert.notEqual(reference.sha256,locked.sha256,'A locked source stays out of the calculation')
+  return readVerified(reference,...args)
+ })
+ const result=await refresh([lockedBinding,binding])
+ reads.mock.restore()
  assert.equal(result.statusCode,200,result.body)
  assert.equal(result.headers['cache-control'],'private, no-store')
  assert.deepEqual(result.json(),report)
  const pending=refresh([binding])
  await started
- await f.files.trashFile(f.alice.token,source.fileId)
- finish()
- assert.equal((await pending).statusCode,404)
+ try {
+  if(protectedTarget){
+   assert.equal((await post('lock',{revision:target.revision,unlockId:grant})).statusCode,200)
+  }else{
+   await f.files.trashFile(token,source.fileId)
+  }
+ } finally {finish()}
+ assert.equal((await pending).statusCode,protectedTarget?423:404)
  assert.equal((await f.files.openFile(f.alice.token,target.fileId)).file.revision,target.revision)
-})
+ assert.deepEqual(await f.files.readFile(token,target.fileId,target.revision),stored)
+}
 
 test('temporary merge workbook sessions bind source bytes to the current authorized workbook',async t=>{
  const input=await bytes(),revision='revision-1',fileId='file-1'

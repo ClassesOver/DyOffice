@@ -17,7 +17,8 @@ export function ExternalLinksPanel({
   links,
   busy,
   sourceActions = true,
-  workspaceActions = false,
+  canRefreshWorkspaceLinks = false,
+  canChangeWorkspaceSource = false,
   canRevealWorkspaceSource = false,
   canBreak = true,
   notice,
@@ -30,7 +31,8 @@ export function ExternalLinksPanel({
   readonly links: readonly ExternalLinkRow[]
   readonly busy: boolean
   readonly sourceActions?: boolean
-  readonly workspaceActions?: boolean
+  readonly canRefreshWorkspaceLinks?: boolean
+  readonly canChangeWorkspaceSource?: boolean
   readonly canRevealWorkspaceSource?: boolean
   readonly canBreak?: boolean
   /** why the listing is empty when it is not simply "no links" */
@@ -44,8 +46,8 @@ export function ExternalLinksPanel({
 }): ReactElement {
   const { t } = useI18n()
   const [confirming, setConfirming] = useState<number | null>(null)
-  const canUpdate = sourceActions || workspaceActions
-  const hasActions = canUpdate || canBreak || canRevealWorkspaceSource
+  const canUpdate = sourceActions || canRefreshWorkspaceLinks
+  const hasActions = canUpdate || canBreak || canRevealWorkspaceSource || canChangeWorkspaceSource
   return (
     <section className="watch-window" role="dialog" aria-label={t('appLinksPanel')}>
       <header>
@@ -108,7 +110,7 @@ export function ExternalLinksPanel({
                         📂
                       </button>
                     ) : null}
-                    {workspaceActions || (sourceActions && link.source !== null) ? (
+                    {canChangeWorkspaceSource || (sourceActions && link.source !== null) ? (
                       <button
                         className="watch-remove"
                         data-tip={t('appLinksChangeSource')}

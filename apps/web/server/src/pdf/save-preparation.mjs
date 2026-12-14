@@ -4,6 +4,10 @@ import {fail,hash} from './job-common.mjs'
 
 const check=signal=>{if(signal?.aborted)fail('ABORTED')}
 
+export function verifyPdfUploadReceipt(receipt,uploadId,sha256,size){
+  if(!receipt||receipt.uploadId!==uploadId||receipt.sha256!==sha256||receipt.size!==size)throw authError(503)
+}
+
 /** Trusted session-side preparation only, not registered as an HTTP route.
  * Processor receives bytes/request/signal, never credentials. It must eventually
  * be supplied by an isolated worker adapter; this seam adds no OS isolation.
@@ -47,7 +51,8 @@ export function createPdfSavePreparation({files,leases,revisions,processor}){
     try{
       // Authoritative fresh revision/lease/auth checks occur again inside T06.
       upload=await revisions.stageUpload(token,fileId,{size:output.length,baseRevision,leaseEpoch,editorId},autoPdfName);check(signal)
-      await files.receiveUpload(token,upload.uploadId,output);check(signal)
+      const received=await files.receiveUpload(token,upload.uploadId,output);check(signal)
+      verifyPdfUploadReceipt(received,upload.uploadId,sha256,output.length)
       return Object.freeze({commitInput:Object.freeze({fileId,uploadId:upload.uploadId,baseRevision,leaseEpoch,idempotencyKey}),sha256,size:output.length})
     }catch(error){
       if(upload)await files.cancelUpload(token,upload.uploadId).catch(()=>{})

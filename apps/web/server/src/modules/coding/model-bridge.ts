@@ -100,7 +100,7 @@ export async function createCodingModelBridge(options:{turns:CodingModelTurns;to
       const base={id:responseId,object:'response',created_at:Math.floor(Date.now()/1000),model:options.modelId,output:[]}
       event('response.created',{response:{...base,status:'in_progress'}})
       const calls:Extract<TurnEvent,{type:'tool_call'}>[]=[]
-      let inputTokens:number|undefined,outputTokens:number|undefined
+      let inputTokens:number|undefined,outputTokens:number|undefined,cacheReadTokens:number|undefined
       let outputText='',bytes=0
       options.onProgress?.({kind:'status',text:'Generating response'})
       await options.turns.run({token:options.token,modelId:options.modelId,turnId:randomUUID(),request,signal:control.signal},value=>{
@@ -110,6 +110,7 @@ export async function createCodingModelBridge(options:{turns:CodingModelTurns;to
         else if(value.type==='usage') {
           inputTokens=value.inputTokens??inputTokens
           outputTokens=value.outputTokens??outputTokens
+          cacheReadTokens=value.cacheReadTokens??cacheReadTokens
         } else if(value.type==='stop_reason')throw Error('Coding model output truncated')
       })
       if(outputText)options.onProgress?.({kind:'output',text:'\n\n'})
@@ -140,7 +141,7 @@ export async function createCodingModelBridge(options:{turns:CodingModelTurns;to
         event('response.output_item.done',{output_index:index,item})
       }
       const usage=inputTokens!==undefined&&outputTokens!==undefined
-        ?{input_tokens:inputTokens,output_tokens:outputTokens,total_tokens:inputTokens+outputTokens}
+        ?{input_tokens:inputTokens,output_tokens:outputTokens,total_tokens:inputTokens+outputTokens,...(cacheReadTokens!==undefined&&{input_tokens_details:{cached_tokens:cacheReadTokens}})}
         :undefined
       event('response.completed',{response:{...base,status:'completed',output,...(usage?{usage}:{})}})
       res.end()

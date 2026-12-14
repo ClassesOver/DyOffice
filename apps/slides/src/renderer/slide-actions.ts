@@ -131,6 +131,7 @@ export async function cutSlides(ctx: ActionCtx, indexes: number[]): Promise<void
     ctx.setStatus(t('appStatusSlideCopyFailed'))
     return
   }
+  ctx.setHasClipboard(true)
   ctx.setCanPasteSlide(true)
   await deleteSlides(ctx, sel)
   ctx.setStatus(t('appStatusSlideCut'))

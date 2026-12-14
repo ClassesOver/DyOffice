@@ -6,6 +6,7 @@
  * every function receives its runtime and state explicitly.
  */
 import { isDefaultFormat, numfmt } from '@univerjs/core'
+import { keepActiveSheet } from './sheet-focus'
 import { DATE_1904_OFFSET, isCalendarDatePattern } from './numfmt-fix'
 import type {
   AddPivotOperation,
@@ -170,6 +171,28 @@ export function applyAiTableRowAdd(
   })
 }
 
+/** Univer's remove-by-range interceptors resolve formula and name changes against the active sheet. */
+export function deleteWorksheetSpan(
+  worksheet: UniverWorksheet,
+  axis: 'row' | 'column',
+  index: number,
+  count: number,
+): void {
+  const remove = () => {
+    if (axis === 'row') worksheet.deleteRows(index, count)
+    else worksheet.deleteColumns(index, count)
+  }
+  const workbook = worksheet.getWorkbook()
+  if (workbook.getActiveSheet()?.getSheetId() === worksheet.getSheetId()) {
+    remove()
+    return
+  }
+  keepActiveSheet(worksheet, () => {
+    workbook.setActiveSheet(worksheet.getSheet())
+    remove()
+  })
+}
+
 /// AI delete_table_row: removes one or more rows from a session-added table.
 export function applyAiTableRowDelete(
   runtime: UniverRuntime,
@@ -184,7 +207,7 @@ export function applyAiTableRowDelete(
   if (!worksheet) throw new Error(`Unknown sheet: ${op.sheetId}`)
   const count = op.count ?? 1
   const sheetRow = tableEntry.area.startRow + op.row // 1-based data row → absolute
-  worksheet.deleteRows(sheetRow, count)
+  deleteWorksheetSpan(worksheet, 'row', sheetRow, count)
   updateTableAdd(state.editJournal, op.sheetId, op.tableName, {
     area: { ...tableEntry.area, endRow: tableEntry.area.endRow - count },
   })
@@ -204,7 +227,7 @@ export function applyAiTableColumnDelete(
   if (!worksheet) throw new Error(`Unknown sheet: ${op.sheetId}`)
   const count = op.count ?? 1
   const sheetCol = tableEntry.area.startColumn + op.column - 1
-  worksheet.deleteColumns(sheetCol, count)
+  deleteWorksheetSpan(worksheet, 'column', sheetCol, count)
   const newCols = [...tableEntry.columnNames]
   newCols.splice(op.column - 1, count)
   updateTableAdd(state.editJournal, op.sheetId, op.tableName, {

@@ -27,7 +27,7 @@ import type { TextBlock } from '../text-block'
 import { joinBlockLines, measurePt, wrapText } from '../text-wrap'
 import { isScannedText } from '../ocr-layer'
 import { t } from '../i18n/locale'
-import { buildFormCatalog, type FormWidget } from '../form-catalog'
+import { fieldsFromWidgets, formFieldFilled, type FormWidget } from '../form-catalog'
 import { flattenThread, type NoteThreadItem } from '../note-threads'
 import type { StampConfig } from '../edit-state'
 import { boldToken } from '../text-edit-preview'
@@ -125,6 +125,8 @@ export interface PdfAiDeps {
     kind: 'check' | 'cross',
     rect: [number, number, number, number],
   ): void
+  /** A new checked button may replace a saved selection. Only one pending button can be checked. */
+  radioGroupDraft(name: string): { options: string[]; hasPendingDefault: boolean; readOnly: boolean }
   /** Interactive widgets on a page (PDF user space rects) */
   formWidgets(origIdx: number): readonly FormWidget[]
   /** Drawn-path boxes on a page (PDF user space), for fitting marks to printed check boxes */
@@ -945,7 +947,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: 'list_form_fields',
     description:
-      'List all form fields in the document (name/type/current value/options/page). Must be called before filling forms to learn the fields.',
+      'List editable form fields with their names, types, current values, options, page numbers and required-field status. Password values are hidden. Call before filling forms. Match choice options by displayValue when present and pass their exportValue to setFormValue. Editable dropdowns also accept custom text.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -3270,37 +3272,34 @@ export async function deleteImageTool(
 }
 
 /** Whole-document form field inventory (radios aggregate exportValue lists by field name) */
-async function collectFields(
-  doc: PDFDocumentProxy,
-): Promise<Map<string, { kind: string; page: number; value: string; options: string[] }>> {
-  const catalog = await buildFormCatalog(doc)
-  const fields = new Map<string, { kind: string; page: number; value: string; options: string[] }>()
-  for (const field of catalog.fields.values()) {
-    if (field.readOnly || field.kind === 'signature') continue
-    fields.set(field.name, {
-      kind: field.kind,
-      page: field.pageIndex + 1,
-      value: field.kind === 'checkbox' ? String(field.checked) : field.value,
-      options: field.options,
-    })
-  }
-  return fields
+function editableFields(deps: Pick<PdfAiDeps, 'formWidgets'>, order: number[]) {
+  const widgets = order.flatMap(page => deps.formWidgets(page))
+  return fieldsFromWidgets(widgets.filter(widget => !widget.readOnly && widget.kind !== 'signature'))
 }
 
-export async function listFormFields(deps: Pick<PdfAiDeps, 'doc' | 'formEdits'>): Promise<ToolExecution> {
+export async function listFormFields(deps: Pick<PdfAiDeps, 'doc' | 'formEdits' | 'formWidgets' | 'pageOrder'>): Promise<ToolExecution> {
   const doc = deps.doc()
   if (!doc) return err('Document not ready', t('aiToolFields', { count: 0 }))
-  const fields = await collectFields(doc)
+  const fields = editableFields(deps, deps.pageOrder())
   const edits = deps.formEdits()
   const lines = [...fields].map(([name, f]) => {
+    if (f.password) return `${f.required ? '[required] ' : ''}${name} (password, page ${f.pageIndex + 1}) current value: (hidden)`
     const edit = edits.get(name)
-    const value = edit
-      ? edit.kind === 'checkbox'
-        ? String(!!edit.checked)
-        : (edit.value ?? '')
-      : f.value
+    const status = f.required ? `[required, ${formFieldFilled(f, edit) ? 'filled' : 'missing'}] ` : ''
+    if (f.choiceOptions) {
+      const options = f.choiceOptions.some(option => option.displayValue !== option.exportValue)
+        ? f.choiceOptions
+        : f.options
+      const kind = f.selectedValues ? 'multi-select choice' : f.editableChoice ? 'editable choice' : 'choice'
+      const current = f.selectedValues
+        ? 'current values: ' + JSON.stringify(edit ? edit.values ?? (edit.value ? [edit.value] : []) : f.selectedValues)
+        : 'current value: ' + JSON.stringify(edit?.value ?? f.value)
+      return `${status}${name} (${kind}, page ${f.pageIndex + 1}) options: ${JSON.stringify(options)} ${current}`
+    }
+    const value = f.kind === 'checkbox' ? String(edit ? !!edit.checked : f.checked) : edit?.value ?? f.value
     const opts = f.options.length > 0 ? ` options[${f.options.join(', ')}]` : ''
-    return `${name} (${f.kind}, page ${f.page})${opts} current value: ${value || '(empty)'}`
+    const limit = f.kind === 'text' && f.maxLen !== null ? ` maxLength: ${f.maxLen} UTF-16 code units` : ''
+    return `${status}${name} (${f.kind}, page ${f.pageIndex + 1})${opts}${limit} current value: ${value || '(empty)'}`
   })
   return {
     output: lines.join('\n') || 'The document has no form fields',
@@ -3329,7 +3328,7 @@ const pendingId = (
  * prefix, form values get their kind from the field catalog.
  */
 export async function applyOpsTool(
-  deps: Pick<PdfAiDeps, 'readOnly' | 'pageCount' | 'isDeleted' | 'doc' | 'pageOrder' | 'metadata' | 'pageGeom' | 'applyOps' | 'gotoPage'>,
+  deps: Pick<PdfAiDeps, 'readOnly' | 'pageCount' | 'isDeleted' | 'doc' | 'formWidgets' | 'radioGroupDraft' | 'pageOrder' | 'metadata' | 'pageGeom' | 'applyOps' | 'gotoPage'>,
   input: Record<string, unknown>,
 ): Promise<ToolExecution> {
   const raw = Array.isArray(input.ops) ? (input.ops as unknown[]) : null
@@ -3342,7 +3341,8 @@ export async function applyOpsTool(
     return err(`At most ${MAX_APPLY_OPS} ops per call (got ${raw.length})`, summary)
   if (deps.readOnly()) return err(READONLY_OUTPUT, summary)
 
-  let fields: Awaited<ReturnType<typeof collectFields>> | null = null
+  let fields: ReturnType<typeof editableFields> | null = null
+  const radioGroups = new Map<string, ReturnType<PdfAiDeps['radioGroupDraft']>>()
   const problems: string[] = []
   const ops: Op[] = []
   /** 1-based page to scroll to afterwards: the one page an op addressed */
@@ -3408,13 +3408,25 @@ export async function applyOpsTool(
           bad('value.name must be a field name from list_form_fields')
           continue
         }
-        fields ??= await collectFields(doc)
+        fields ??= editableFields(deps, order)
         const field = fields.get(name)
         if (!field) {
           bad(`No field named "${name}"; use list_form_fields to see the fields`)
           continue
         }
-        focusPage ??= field.page
+        focusPage ??= field.pageIndex + 1
+        if ('values' in v) {
+          const values = v.values
+          const options = new Set(field.options)
+          if (!field.selectedValues || 'value' in v || 'checked' in v || !Array.isArray(values) ||
+              !values.every((item): item is string => typeof item === 'string' && options.has(item)) ||
+              new Set(values).size !== values.length) {
+            bad(`"${name}" requires distinct multi-select option export values in value.values`)
+            continue
+          }
+          ops.push({ op: o.op, value: { name, kind: 'choice', values } })
+          break
+        }
         if (field.kind === 'checkbox') {
           if (typeof v.checked !== 'boolean') {
             bad(`"${name}" is a checkbox; pass value.checked`)
@@ -3423,8 +3435,16 @@ export async function applyOpsTool(
           ops.push({ op: o.op, value: { name, kind: 'checkbox', checked: v.checked } })
           break
         }
+        if (Array.isArray(v.value)) {
+          bad(`"${name}" requires value.values for an array of selections`)
+          continue
+        }
         const value = String(v.value ?? '')
-        if (field.kind !== 'text' && value && !field.options.includes(value)) {
+        if (field.kind === 'text' && field.maxLen !== null && value.length > field.maxLen) {
+          bad(`"${name}" accepts at most ${field.maxLen} UTF-16 code units; the supplied value has ${value.length}`)
+          continue
+        }
+        if (field.kind !== 'text' && !field.editableChoice && value && !field.options.includes(value)) {
           bad(
             `Value "${value}" is not among the options of "${name}": [${field.options.join(', ')}]`,
           )
@@ -3459,11 +3479,13 @@ export async function applyOpsTool(
           bad(r.bad)
           continue
         }
+        fields = null
         order = order.filter((idx) => idx !== r.origIdx)
         ops.push({ op: o.op, pageIndex: r.origIdx })
         break
       }
       case 'setPageOrder': {
+        fields = null
         if (o.order === null) {
           order = Array.from({ length: deps.pageCount() }, (_, idx) => idx).filter((idx) =>
             order.includes(idx),
@@ -3510,6 +3532,33 @@ export async function applyOpsTool(
         const r = resolvePage(deps, f.page)
         if ('bad' in r) {
           bad(r.bad)
+          continue
+        }
+        if (f.kind === 'radio' && typeof f.name === 'string' && typeof f.exportValue === 'string') {
+          const name = f.name.trim()
+          const group = radioGroups.get(name) ?? deps.radioGroupDraft(name)
+          if (group.readOnly) {
+            bad(`Field "${name}" is read-only and cannot accept another radio option`)
+            continue
+          }
+          if (group.options.includes(f.exportValue)) {
+            bad(`Radio group "${name}" already has option "${f.exportValue}"; choose a distinct exportValue`)
+            continue
+          }
+          if (f.checked === true && group.hasPendingDefault) {
+            bad(`Radio group "${name}" already has a pending checked default; only one option may be checked`)
+            continue
+          }
+          radioGroups.set(name, { ...group, options: [...group.options, f.exportValue], hasPendingDefault: group.hasPendingDefault || f.checked === true })
+        }
+        if (f.kind === 'text' && typeof f.maxLen === 'number' && f.maxLen > 0 &&
+            typeof f.value === 'string' && f.value.length > f.maxLen) {
+          bad(`field.value exceeds field.maxLen of ${f.maxLen} UTF-16 code units`)
+          continue
+        }
+        if (f.kind === 'choice' && f.value !== undefined && f.value !== '' &&
+            (!Array.isArray(f.options) || !f.options.some(option => typeof option === 'string' && option.trim() === f.value))) {
+          bad('field.value must be one of field.options to preselect a dropdown option')
           continue
         }
         const geom = deps.pageGeom(r.origIdx)

@@ -81,6 +81,7 @@ import {
 } from './cell-font-fallback'
 import { isNumericIdentifierText } from './cell-warning'
 import { consumePendingUndoCarry, undoStackDepth } from './undo-carry'
+import { reportWorkbookOpened } from './workbook-ready'
 import { createSaveGate, shouldRunSaveTick } from './save-scheduler'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
@@ -210,7 +211,7 @@ import {
   type FrozenSelection,
   type SheetsSkillDeps,
 } from './ai/tools'
-import { scopeLabel, type AiChatMessage } from './ai/AiChatPanel'
+import { scopeLabel, type AiChatMessage, type QueuedSheetDraft } from './ai/AiChatPanel'
 import { pruneFailedExchange } from './ai/retry-prune'
 import { parseSheetNavHref } from './ai/sheet-nav'
 import {
@@ -487,6 +488,8 @@ import {
   handleExportPdf as handleExportPdfImpl,
   handlePageLayoutCommand as handlePageLayoutCommandImpl,
   openPrintPreviewHost,
+  printSettingsSheetId,
+  sheetPageSetup,
   type PrintPreviewHost,
   type PageLayoutContext,
 } from './page-layout-actions'
@@ -662,6 +665,7 @@ export interface SheetsEditorHandle {
 export interface SheetsEditorHost {
   /** Stable browser storage identity for this workspace workbook. */
   documentStorageScope?: string
+  getDocumentName?: () => string
   getSupportedCreateDocumentTypes?: () => readonly import('../shared/desktop-api').WorkbookCreateDocumentRequest['type'][]
   setImageAttachments?: (files: readonly { name: string; image: AgentImage }[]) => string
   supportedMergeExtensions?: readonly string[]
@@ -693,7 +697,7 @@ export interface SheetsEditorHost {
   inPlaceSave?: boolean
   saveCsvContent?: SaveContext['saveCsvContent']
   workspaceLinks?: {
-    pickSource(signal: AbortSignal): Promise<{id:string;revision:string}|null>
+    pickSource?(signal: AbortSignal): Promise<{id:string;revision:string}|null>
     sourceTarget(id: string, revision: string): string
     revealSource?(sessionId: string, index: number): Promise<void>
     refresh(sessionId: string): Promise<{links:ExternalLinkRow[];cells:import('../shared/desktop-api').ExternalLinksUpdateResult['cells']}>
@@ -1145,7 +1149,7 @@ export function App({
   const [linkStatuses, setLinkStatuses] = useState<ExternalLinkRow[]>([])
   const [linksBusy, setLinksBusy] = useState(false)
   const [linksNotice, setLinksNotice] = useState<'unsaved' | 'unavailable' | null>(null)
-  const [workspaceLinksAvailable,setWorkspaceLinksAvailable]=useState(false)
+  const [workspaceRefreshAvailable,setWorkspaceRefreshAvailable]=useState(false)
   const workspacePickerRequest=useRef<AbortController|null>(null)
   useEffect(()=>()=>workspacePickerRequest.current?.abort(),[])
   // Load the workbook's links when the panel opens: the listing carries
@@ -1167,13 +1171,13 @@ export function App({
         const result = await window.desktopApi.listExternalLinks({ sessionId: file.sessionId })
         if (!cancelled) {
           setLinkStatuses(result.links)
-          setWorkspaceLinksAvailable(result.workspaceSources===true)
+          setWorkspaceRefreshAvailable(result.workspaceSources===true)
         }
       } catch {
         if (!cancelled) {
           setLinkStatuses([])
           setLinksNotice('unavailable')
-          setWorkspaceLinksAvailable(false)
+          setWorkspaceRefreshAvailable(false)
         }
       }
     })()
@@ -1197,13 +1201,13 @@ export function App({
       if (isCurrent()) {
         setLinksNotice(null)
         setLinkStatuses(fresh.links)
-        setWorkspaceLinksAvailable(fresh.workspaceSources===true)
+        setWorkspaceRefreshAvailable(fresh.workspaceSources===true)
       }
     } catch {
       if (isCurrent()) {
         setLinkStatuses([])
         setLinksNotice('unavailable')
-        setWorkspaceLinksAvailable(false)
+        setWorkspaceRefreshAvailable(false)
       }
     }
   }
@@ -1453,9 +1457,6 @@ export function App({
   async function prepareCsvExport(): Promise<boolean> {
     const runtime = univerRef.current
     const state = lazyWorkbookRef.current
-    if (!(await commitActiveEditor()) || lazyWorkbookRef.current !== state || univerRef.current !== runtime) {
-      return false
-    }
     if (!runtime || !state || state.flags.preloadComplete) return true
     if (!fitsFullLoad(workbookCellCounts(state.file.sheets))) {
       setMessage(t('appCsvExportTooLarge'))
@@ -1475,8 +1476,9 @@ export function App({
     return {
       univerRef,
       lazyWorkbookRef,
+      ...(hostRef.current?.getDocumentName && { getDocumentName: hostRef.current.getDocumentName }),
       setMessage,
-      prepare: hostRef.current?.inPlaceSave ? prepareCsvExport : commitActiveEditor,
+      ...(hostRef.current?.inPlaceSave ? { prepare: prepareCsvExport } : {}),
       requestSaveAs: () => {
         if (hostRef.current?.inPlaceSave) void saveWorkspaceCopy(false, true)
         else void handleSaveRef.current('save-as')
@@ -2107,13 +2109,7 @@ export function App({
         },
         onError: (error) => {
           hostRef.current?.setImageAttachments?.([])
-          const draft = recoverableDraftRef.current
-          recoverableDraftRef.current = undefined
-          if (draft && !composerTextRef.current && !attachmentsRef.current.length && !attachedSkillsRef.current.length) {
-            setPrompt(draft.text)
-            setAttachments(draft.attachments)
-            setAttachedSkills(draft.skills)
-          }
+          restoreRecoverableDraft()
           const runToken = assistantRunTokenRef.current
           assistantRunTokenRef.current = undefined
           if (runToken) host?.assistant?.control?.endRun?.(runToken, {text: error, cancelled: false, failed: true})
@@ -2315,6 +2311,16 @@ export function App({
     )
   }
 
+  function restoreRecoverableDraft(): void {
+    const draft = recoverableDraftRef.current
+    recoverableDraftRef.current = undefined
+    if (draft && !composerTextRef.current && !attachmentsRef.current.length && !attachedSkillsRef.current.length) {
+      setPrompt(draft.text)
+      setAttachments(draft.attachments)
+      setAttachedSkills(draft.skills)
+    }
+  }
+
   function runAgent(
     instruction: string,
     sentAttachments: readonly AttachmentMeta[],
@@ -2322,15 +2328,19 @@ export function App({
     continuationToken?: string,
     handoff?: import('@genoffice/agent-core').DocumentHandoffOptions,
     composerDraft?: string,
+    target?: Pick<AiChatMessage, 'scope' | 'selection'>,
   ) {
     const loop = agentLoopRef.current
     if (!instruction.trim() || !loop || loop.busy || runStartingRef.current || harnessResumeRef.current) return
     const pending = {}
     runStartingRef.current = pending
+    recoverableDraftRef.current = host?.assistant && composerDraft !== undefined
+      ? { text: composerDraft, attachments: sentAttachments, skills: sentSkills }
+      : undefined
     // Freeze the selection scope for the whole run: users go on clicking around
     // while the AI works, so a live read would retarget "this column" mid-run.
     // Released in onDone/onError, which own the rest of the run teardown.
-    setAiRunScope(aiScopeDismissed ? null : aiScope)
+    setAiRunScope(target ? target.selection ?? null : aiScopeDismissed ? null : aiScope)
     aiApplyPromisesRef.current = []
     runLastTextRef.current = ''
     runMutatedRef.current = false
@@ -2346,20 +2356,17 @@ export function App({
         runStartingRef.current = null
         const runToken = assistantControl?.beginRun?.(instruction, continuationToken)
         if (assistantControl?.beginRun && !runToken) {
+          restoreRecoverableDraft()
           setAiBusy(false)
           setAiRunScope(undefined)
           patchLastAssistant(entry => ({...entry, streaming: false}))
           return
         }
         assistantRunTokenRef.current = runToken
-        const draft = composerDraft
-        recoverableDraftRef.current = host?.assistant && draft !== undefined
-          ? { text: draft, attachments: sentAttachments, skills: sentSkills }
-          : undefined
         if(handoff)return loop.runDocumentHandoff(withSkills,handoff)
         const imageContext = hostRef.current?.setImageAttachments?.(attachments)
         const modelInstruction = imageContext ? withSkills + '\n\n' + imageContext : withSkills
-        loop.run(modelInstruction, attachments.map(({image}) => image), modelInstruction !== instruction && host?.assistant ? instruction : undefined,continuationToken?undefined:{text:instruction,attachments:sentAttachments})
+        loop.run(modelInstruction, attachments.map(({image}) => image), modelInstruction !== instruction && host?.assistant ? instruction : undefined,continuationToken?undefined:{text:instruction,attachments:sentAttachments,...(target?.scope&&{scope:target.scope})})
       })
   }
 
@@ -2407,6 +2414,7 @@ export function App({
     }
     if (runStartingRef.current) {
       runStartingRef.current = null
+      restoreRecoverableDraft()
       setAiRunScope(undefined)
       setAiBusy(false)
       setMessage(t('appAiStopped'))
@@ -2433,6 +2441,7 @@ export function App({
     assistantRunTokenRef.current = undefined
     pendingContinuationsRef.current = []
     runStartingRef.current = null
+    recoverableDraftRef.current = undefined
     hostRef.current?.setImageAttachments?.([])
     agentLoopRef.current?.reset()
     setAiRunScope(undefined)
@@ -3386,8 +3395,6 @@ export function App({
               recordSheetRemove(state.editJournal, params.subUnitId)
               threadStore.removeSheet(params.subUnitId)
             }
-          } else if (event.id === 'sheet.mutation.set-worksheet-order') {
-            recordSheetOrderChange(state.editJournal)
           } else if (event.id === 'sheet.mutation.set-worksheet-hidden') {
             const hidden = (params as { hidden?: number | boolean }).hidden
             if (typeof params.subUnitId === 'string' && hidden !== undefined) {
@@ -3423,6 +3430,13 @@ export function App({
             recordSheetRename(state.editJournal, params.subUnitId, params.name, originalName)
             if (previousName !== undefined && previousName !== params.name) {
               renameChartRefsForSheet(state, previousName, params.name)
+            }
+          }
+          if (event.id === 'sheet.mutation.set-worksheet-order' ||
+              event.id === 'sheet.mutation.insert-sheet' || event.id === 'sheet.mutation.remove-sheet') {
+            const current = runtime.univerAPI.getActiveWorkbook()
+            if (current && current.getId() === state.unitId) {
+              recordSheetOrderChange(state.editJournal, state.file.sheets.map(sheet => sheet.id), current.getWorkbook().getSheetOrders())
             }
           }
           setPendingEdits(journalSize(state.editJournal))
@@ -4027,10 +4041,7 @@ export function App({
             FILTER_COMMAND_PATTERN.test(event.id) || event.id === OPEN_FILTER_PANEL_OPERATION
           if (isFilter && subUnitId && state.filterOrigins.get(subUnitId)?.preserveOnly) {
             event.cancel = true
-            const lang = getLang()
-            setMessage(lang === 'zh' ? '已保留 Excel 的日期筛选。要修改筛选条件，请在 Excel 中打开。'
-              : lang === 'zh-TW' ? '已保留 Excel 的日期篩選。若要變更篩選條件，請在 Excel 中開啟。'
-                : 'The Excel date filter is preserved. To change it, open the file in Excel.')
+            setMessage(t('appDateFilterPreserved'))
             return
           }
           // Filtering only hides rows, so it is safe on the complete data
@@ -4525,10 +4536,11 @@ export function App({
     overrideInstruction?: string,
     overrideAttachments?: readonly AttachmentMeta[],
     retryIndex?: number,
-  ): void {
-    if (hostRef.current?.readOnly || hostRef.current?.assistantAvailable === false) return
+    queued?: QueuedSheetDraft,
+  ): boolean {
+    if (hostRef.current?.readOnly || hostRef.current?.assistantAvailable === false) return false
     const instruction = (overrideInstruction ?? prompt).trim()
-    if (!instruction || aiBusy || harnessResumeRef.current) return
+    if (!instruction || aiBusy || runStartingRef.current || agentLoopRef.current?.busy || harnessResumeRef.current) return false
     runToolsRef.current = []
     runUsageRef.current = undefined
     // The message consumes the composer attachments: they ride along (echoed on the
@@ -4536,12 +4548,13 @@ export function App({
     // Retry passes the failed message's original set instead.
     const sentAtts = overrideAttachments ?? attachmentsRef.current
     // skills ride with this one message only: the chips clear like attachments do
-    const sentSkills = overrideInstruction ? [] : attachedSkillsRef.current
-    if (sentSkills.length > 0) setAttachedSkills([])
+    const retried = retryIndex === undefined ? undefined : chat[retryIndex]
+    const sentSkills = queued?.skills ?? retried?.skills ?? (overrideInstruction ? [] : attachedSkillsRef.current)
+    if (!overrideInstruction && sentSkills.length > 0) setAttachedSkills([])
     const agentConfigured = isAgentConfigured()
     // Retry re-sends in place: drop the failed bubble and its error reply instead
     // of stacking a "Not sent" duplicate above the resent copy.
-    const alreadyPersisted = retryIndex !== undefined && chat[retryIndex]?.persisted === true
+    const alreadyPersisted = retried?.persisted === true
     if (retryIndex !== undefined) {
       setChat((previous) => pruneFailedExchange(previous, retryIndex))
     }
@@ -4549,12 +4562,9 @@ export function App({
     // write is skipped while the chat refs are still resolving, so re-issue it
     // then instead of dropping the question from the stored transcript.
     // a retry quotes what the failed message quoted; a fresh send the live scope runAgent freezes for the run
-    const scope =
-      retryIndex !== undefined
-        ? chat[retryIndex]?.scope
-        : aiScope && !aiScopeDismissed
-          ? { label: scopeLabel(aiScope.a1, aiScope.columns ?? null, t) }
-          : undefined
+    const selection = queued ? queued.selection : retryIndex !== undefined ? retried?.selection ?? null : aiScopeDismissed ? null : aiScope
+    const scope = retryIndex !== undefined ? retried?.scope :
+      selection ? { label: scopeLabel(selection.a1, selection.columns ?? null, t) } : undefined
     const persisted =
       alreadyPersisted || persistChatMessage('user', instruction, undefined, sentAtts, scope)
     appendChat({
@@ -4562,31 +4572,33 @@ export function App({
       text: instruction,
       tools: [],
       persisted,
+      selection,
       ...(sentAtts.length > 0 ? { attachments: sentAtts } : {}),
       ...(sentSkills.length > 0 ? { skills: sentSkills } : {}),
       ...(scope ? { scope } : {}),
     })
     if (!overrideInstruction) setPrompt('')
     // the deterministic path consumes the composer too — the bubble already echoes the set
-    if (!overrideAttachments && sentAtts.length > 0) {
+    if (sentAtts.length > 0) {
       const seen = new Set(sentAttachmentsRef.current.map((a) => a.path))
       sentAttachmentsRef.current = [
         ...sentAttachmentsRef.current,
         ...sentAtts.filter((a) => !seen.has(a.path)),
       ]
-      setAttachments([])
+      if (!overrideAttachments) setAttachments([])
     }
     // real LLM configured → let the agent read context and propose operations;
     // otherwise fall back to the local, deterministic regex planner
     // (kept for offline use and for the fixed micro-DSL it still supports).
     if (agentConfigured) {
-      runAgent(instruction, sentAtts, sentSkills, undefined, undefined, overrideInstruction === undefined ? prompt : undefined)
-      return
+      runAgent(instruction, sentAtts, sentSkills, undefined, undefined, overrideInstruction === undefined ? prompt : undefined, {selection,scope})
+      return true
     }
     const outcome = runDeterministicPlan(instruction)
     setMessage(outcome.text)
     appendChat({ role: 'assistant', text: outcome.text, tools: [], isError: outcome.isError })
     persistChatMessage('assistant', outcome.text)
+    return true
   }
 
   /// AI edits on imported workbooks preview against the live sheet, then
@@ -5064,7 +5076,7 @@ export function App({
       installPageBreakPreview(
         runtime,
         worksheet,
-        state.editJournal.pageSetup.get(sheetId) ?? {},
+        sheetPageSetup(state, sheetId),
         breaks,
         {
           rows: (fileSheet?.rowCount ?? 0) + netAxisDelta(ops, 'row'),
@@ -5196,7 +5208,12 @@ export function App({
     if (!userMutationAllowed()) return MUTATION_SAVE_MESSAGE
     const runtime = univerRef.current
     if (!runtime) return t('dlgPasteSpecialNothing')
-    const result = await runUserMutation(() => applyPasteSpecial(runtime, source, options))
+    let result: Awaited<ReturnType<typeof applyPasteSpecial>>
+    try {
+      result = await runUserMutation(() => applyPasteSpecial(runtime, source, options))
+    } catch (error) {
+      return t('appApplyFailed', { reason: error instanceof Error ? error.message : String(error) })
+    }
     if (result.ok) return null
     return t(
       result.reason === 'out-of-bounds'
@@ -5851,12 +5868,16 @@ export function App({
     threadStore.load(selected)
     threadPane.close()
     applyDefinedNames(univerRef.current, selected, state, hostRef.current !== undefined)
+    const runtime = univerRef.current
     const finishInitialRange = (): void => {
       if (lazyWorkbookRef.current !== state) return
       opts?.onInitialRangeLoaded?.()
-      hostRef.current?.onWorkbookOpened?.()
+      if (!hostRef.current?.onWorkbookOpened) return
+      if (!runtime) return hostRef.current.onOpenFailed?.()
+      void reportWorkbookOpened(runtime.univer, () =>
+        lazyWorkbookRef.current === state && univerRef.current === runtime ? hostRef.current : null,
+      )
     }
-    const runtime = univerRef.current
     if (runtime) {
       requestAnimationFrame(() => {
         const workbook = runtime.univerAPI.getActiveWorkbook()
@@ -6217,7 +6238,7 @@ export function App({
     const extension = /\.(xlsx|xlsm|csv)$/i
     const stem = namedByAi
       ? await modelSaveAsName(readContext(), copy.suggest)
-      : state.file.name.replace(extension, '')
+      : (web.getDocumentName?.() ?? state.file.name).replace(extension, '')
     if (!stem || hostRef.current?.readOnly || lazyWorkbookRef.current !== state) return
     await copy.save(stem, async (exportCopy) => {
       if (hostRef.current?.readOnly || lazyWorkbookRef.current !== state || !(await commitActiveEditor())) return { ok: false }
@@ -6521,7 +6542,7 @@ export function App({
     const sheetId = worksheet?.getSheetId()
     const state = lazyWorkbookRef.current
     const journalState = sheetId ? state?.editJournal.pageSetup.get(sheetId) ?? {} : {}
-    const fileSetup = sheetId ? state?.sheetFilePageSetups.get(sheetId) ?? null : null
+    const fileSetup = sheetId && state ? state.sheetFilePageSetups.get(printSettingsSheetId(state, sheetId)) ?? null : null
     const fit = resolveEffectivePrintFit(journalState, fileSetup)
     return {
       ...journalState,
@@ -6769,6 +6790,12 @@ export function App({
         onRemoveAttachment={handleRemoveAttachment}
         onPromptChange={setPrompt}
         onSend={handleSend}
+        takeQueuedDraft={() => {
+          const draft = {attachments, skills: attachedSkills, selection: aiScopeDismissed ? null : aiScope}
+          setAttachments([])
+          setAttachedSkills([])
+          return draft
+        }}
         onStop={handleStopAgent}
         onNewChat={handleNewChat}
         onUndo={handleUndo}
@@ -7060,7 +7087,8 @@ export function App({
           links={linkStatuses}
           busy={linksBusy}
           sourceActions={!host?.inPlaceSave}
-          workspaceActions={Boolean(host?.workspaceLinks&&workspaceLinksAvailable&&!host.readOnly)}
+          canRefreshWorkspaceLinks={Boolean(host?.workspaceLinks && workspaceRefreshAvailable && !host.readOnly)}
+          canChangeWorkspaceSource={Boolean(host?.workspaceLinks?.pickSource && !host.readOnly)}
           canRevealWorkspaceSource={!!host?.workspaceLinks?.revealSource}
           canBreak={!host?.readOnly}
           notice={linksNotice}
@@ -7172,7 +7200,7 @@ export function App({
               if (sessionId === null || linksBusy) return
               const workspace=hostRef.current?.workspaceLinks
               if(workspace){
-                if(!workspaceLinksAvailable||hostRef.current?.readOnly||workspacePickerRequest.current)return
+                if(!workspace.pickSource||hostRef.current?.readOnly||workspacePickerRequest.current)return
                 const attempt=new AbortController()
                 workspacePickerRequest.current=attempt
                 setLinksBusy(true)

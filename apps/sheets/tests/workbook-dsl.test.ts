@@ -452,9 +452,9 @@ describe('extended operations', () => {
   })
 
   it('validates every range in a print area union', () => {
-    const op = { op: 'set_page_setup', sheetId: 's', printArea: 'A1:C3,F8' }
+    const op = { op: 'set_page_setup', sheetId: 's', printArea: 'A1:C3,F8,F:F,2:4' }
     expect(workbookOperationSchema.parse(op)).toEqual(op)
-    for (const printArea of ['A1:C3,', 'A1:C3,XFE1', 'A1:C3,F:F']) {
+    for (const printArea of ['A1:C3,', 'A1:C3,XFE1', 'A1:C3,F:Z1', 'XFD:XFE', '1:1048577', '0:1']) {
       expect(workbookOperationSchema.safeParse({ ...op, printArea }).success).toBe(false)
     }
   })

@@ -19,7 +19,7 @@ import {
   findGroupChild,
   groupChildSlices,
   isConnectorXml,
-  materializeSlide,
+  refreshSlideParagraphStyles,
   patchGroupChildText,
   patchSlideXml,
   setElementFont,
@@ -197,6 +197,7 @@ register({
       const previousXml = patchSlideXml(slide)
       const before = plainText(childBody.paragraphs)
       const oldParas = childBody.paragraphs
+      const levelDirty = levelsChanged(oldParas, paragraphs)
       childBody.paragraphs = applyEditParagraphs(oldParas, paragraphs)
       if (textMovedInPlace(paragraphs)) textChild.textMoved = true
       const note = freshBody
@@ -204,7 +205,8 @@ register({
         : fontSizeDriftNote(oldParas, paragraphs, childBody.paragraphs)
       if (autoShape) centerParagraphs(childBody.paragraphs)
       ensureRunLinkRels(ctx.opened, index, childBody.paragraphs)
-      if (!patchGroupChildText(slide, groupId, textChild)) {
+      const dirtyPPr = levelDirty ? { level: true, indents: true } : undefined
+      if (!patchGroupChildText(slide, groupId, textChild, dirtyPPr)) {
         // Executor snapshot rollback restores the already-mutated model
         throw new GuidedError(
           `op "setText": the child slice for "${id}" could not be located inside group "${groupId}".`,
@@ -216,7 +218,8 @@ register({
         setGroupChildParagraphFormat(slide, groupId, id, fmt, [pi])
       }
       cleanupSupersededSlideResources(ctx.opened, slide, previousXml, patchSlideXml(slide))
-      return { op, before, after: { levelDirty: false, note } }
+      if (levelDirty) refreshSlideParagraphStyles(ctx.opened, index)
+      return { op, before, after: { levelDirty, note } }
     }
     const { el } = resolveElement(ctx, op, { types: ['text', 'shape'], allowPart: true })
     const te = el as TextElement
@@ -249,7 +252,7 @@ register({
     if (levelDirty && index >= 0) {
       // Level changes affect inheritance (font size/bullet/indent take master defaults by lvl); bake into bytes then reparse
       te.dirtyPPr = { ...te.dirtyPPr, level: true, indents: true }
-      materializeSlide(ctx.opened, index)
+      refreshSlideParagraphStyles(ctx.opened, index)
     }
     return { op, before, after: { levelDirty, note } }
   },

@@ -1,0 +1,81 @@
+export const pdfWorkspaceCopyStrings = {
+  en: {
+    review: 'Review redaction candidates',
+    selection: (count: number, total: number) =>
+      `Redaction candidates · ${count} of ${total} selected`,
+    searchScope: 'Only extractable text was searched. OCR was not run.',
+    unlocated: (pages: number[]) =>
+      `Matches on ${pages.length === 1 ? 'page' : 'pages'} ${pages.join(', ')} could not be located.`,
+    truncated: 'There are too many matches. Narrow the search and try again.',
+    empty: 'No matches could be located.',
+    page: (page: number) => `Page ${page}: `,
+    showLocation: 'Show location',
+    permanent: (count: number) =>
+      count === 1
+        ? 'The selected match will be permanently removed from the copy. The original will be kept.'
+        : `The ${count} selected matches will be permanently removed from the copy. The original will be kept.`,
+    create: 'Create redacted copy',
+    confirm: 'Apply redactions and save copy',
+    clear: 'Clear marks',
+    marks: 'Pending redaction marks',
+    saveFirst: 'Save or undo your PDF edits and confirm any pending copy before searching.',
+    searchAgain: 'The PDF changed. Search again.',
+    invalidReview: 'Could not verify the redaction candidates. Reload and try again.',
+    changed:
+      'The PDF has unsaved changes or its revision changed. Save or undo your edits and search again.',
+    clearFirst: 'Clear the search marks or confirm the pending copy first.',
+    failed: 'Could not create the redacted copy.',
+    pending: 'The save response could not be read. Confirm the save outcome to continue.',
+    copyReview: 'PDF copy save status',
+    confirmCopy: 'Confirm save outcome',
+    copyUnavailable: 'Could not create the PDF copy.',
+    finishFirst: 'Confirm the pending copy or clear the redaction candidates first.',
+    nothingPending: 'There is no PDF copy awaiting confirmation.',
+    confirmationFailed: 'Could not confirm the PDF copy.',
+    receipt: 'Could not verify the save receipt. Keep this page open and confirm the save outcome.',
+    openFailed:
+      'The copy was saved. Open it from your file list or confirm the save outcome to open it again.',
+    refreshFailed: 'The copy was saved. Confirm the save outcome to refresh the file list.',
+    revealFailed: 'The PDF parts were saved. Confirm the save outcome to locate the folder.',
+    expired: (count: number, total: number) =>
+      `Saved ${count} of ${total} PDFs. The remaining uploads expired.`,
+    stageUnknown:
+      'Copy preparation could not be confirmed. Reload the workspace and check the file list before trying again.',
+  },
+  zh: {
+    review: '涂黑候选审查',
+    selection: (count: number, total: number) => `涂黑候选 · 已选 ${count} / ${total}`,
+    searchScope: '仅检查可提取文字，未运行 OCR。',
+    unlocated: (pages: number[]) => `第 ${pages.join('、')} 页有无法定位的文字。`,
+    truncated: '候选超出上限，请缩小查找范围后重试。',
+    empty: '没有可定位的候选。',
+    page: (page: number) => `第 ${page} 页：`,
+    showLocation: '查看位置',
+    permanent: (count: number) => `将从副本永久删除所选 ${count} 处内容，原文件保留。`,
+    create: '生成涂黑副本',
+    confirm: '确认永久涂黑并另存',
+    clear: '清除标记',
+    marks: '待确认的涂黑标记',
+    saveFirst: '请先保存或撤销 PDF 修改，并确认待处理的副本，再查找敏感信息。',
+    searchAgain: 'PDF 状态已变化，请重新查找。',
+    invalidReview: '无法核对涂黑候选，请重新加载后重试。',
+    changed: 'PDF 有未保存修改或版本已变更。请保存或撤销修改后重新查找。',
+    clearFirst: '请先清除查找候选或确认待保存的副本。',
+    failed: '当前不能生成涂黑副本。',
+    pending: '未收到保存响应，请确认保存结果后继续。',
+    copyReview: '页面副本保存',
+    confirmCopy: '确认副本保存结果',
+    copyUnavailable: '当前不能生成 PDF 副本。',
+    finishFirst: '请先确认待保存的副本，或清除涂黑候选。',
+    nothingPending: '没有待确认的 PDF 副本。',
+    confirmationFailed: '无法确认 PDF 副本。',
+    receipt: '无法核对副本的保存回执，请保留页面确认结果，不要重复生成。',
+    openFailed: '副本已创建，但打开失败。请从文件列表打开，或确认结果重试打开，不要重复生成。',
+    refreshFailed: '副本已保存，但文件列表刷新失败。请确认结果以重试刷新。',
+    revealFailed: 'PDF 拆分文件已保存，但无法定位文件夹。请确认结果以重试定位。',
+    expired: (count: number, total: number) =>
+      `仅生成 ${count}/${total} 份 PDF，其余上传已过期，未全部完成。`,
+    stageUnknown:
+      '上次 PDF 副本准备结果未确认，尚未发布新文件。请重新加载工作区后核对，不要自动重复生成。',
+  },
+}

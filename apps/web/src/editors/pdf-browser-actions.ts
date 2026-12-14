@@ -2,7 +2,8 @@ import JSZip from 'jszip'
 import wasmUrl from '@embedpdf/pdfium/pdfium.wasm?url'
 import type {PdfComparisonReply,PdfComparisonTask} from './pdf-comparison.worker'
 import type {ExportImagesRequest} from '../../../pdf/src/shared/ipc'
-import {browserFileName, downloadBrowserFile} from './browser-download'
+import {exportImageArchiveName, exportPdfPageImageName, pdfImageExportStem} from '../../../../packages/ui/src/export-image-names'
+import {downloadBrowserFile} from './browser-download'
 
 // Retain the engine asset for this viewer. Each file still gets its own worker
 // so the PDFium heap can be released as soon as the extraction finishes.
@@ -48,17 +49,17 @@ export async function downloadPdfImages({images,pageNumbers,format,baseName}:Exp
       pageNumbers.some(page=>!Number.isSafeInteger(page)||page<1) ||
       images.reduce((total,image)=>total+image.length,0)>64*1024*1024) throw new Error('PDF image export exceeds its limits.')
   const header = format === 'jpg' ? '/9j/' : 'iVBORw0KGgo'
-  const name = browserFileName(baseName, 'document')
+  const name = pdfImageExportStem(baseName)
   const zip = new JSZip()
   for (const [index, page] of pageNumbers.entries()) {
     signal.throwIfAborted()
     const image = images[index]!
     if (!image.startsWith(header)) throw new Error('PDF image could not be rendered.')
-    zip.file(`${name}-${String(page).padStart(2,'0')}.${format}`,image,{base64:true})
+    zip.file(exportPdfPageImageName(name,page,format),image,{base64:true})
   }
   const archive = await zip.generateAsync({type:'blob',compression:'STORE'})
   signal.throwIfAborted()
-  const filename = `${name}-${format}.zip`
+  const filename = exportImageArchiveName(name,format)
   downloadBrowserFile(archive,filename)
   return filename
 }

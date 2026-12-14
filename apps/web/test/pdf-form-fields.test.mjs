@@ -94,6 +94,25 @@ test('existing radio groups accept new options and requested state while preserv
  const result=await createPdfFormFieldsJob().execute(original,request([field('existingRadio','radio')])),after=await PDFDocument.load(result.bytes);assert.deepEqual(after.getForm().getRadioGroup('existingRadio').getOptions(),['old','option_2'])
 })
 
+test('authoring rejects an append to a read-only radio group before applying the batch',async()=>{
+ const doc=await PDFDocument.load(await fixture()),group=doc.getForm().createRadioGroup('locked')
+ group.addOptionToPage('Original',doc.getPage(0),{x:100,y:500,width:20,height:20})
+ group.select('Original')
+ group.enableReadOnly()
+ const original=Buffer.from(await doc.save()),job=createPdfFormFieldsJob()
+ const unrelated=field('comment','text',{value:'Editable'})
+ for(const checked of [false,true]){
+  const append=field('locked','radio',{exportValue:'Extra',checked,width:20,height:20})
+  await assert.rejects(job.execute(original,request([unrelated,append])),{code:'PDF_FORM_FIELD_CONFLICT'})
+ }
+ const result=await job.execute(original,request([unrelated]))
+ const form=(await PDFDocument.load(result.bytes)).getForm(),locked=form.getRadioGroup('locked')
+ assert.deepEqual(locked.getOptions(),['Original'])
+ assert.equal(locked.getSelected(),'Original')
+ assert.equal(locked.isReadOnly(),true)
+ assert.equal(form.getTextField('comment').getText(),'Editable')
+})
+
 test('adding a sibling within an existing field group preserves its parent and existing child',async()=>{
  const d=await PDFDocument.load(await fixture()),old=d.getForm().createTextField('group.old');old.addToPage(d.getPage(0),{x:30,y:500,width:160,height:30});old.setText('Original');d.getForm().updateFieldAppearances(await d.embedFont(StandardFonts.Helvetica));const original=Buffer.from(await d.save({updateFieldAppearances:false})),result=await createPdfFormFieldsJob().execute(original,request([field('group.new','text',{value:'New'})])),after=await PDFDocument.load(result.bytes)
  assert.equal(after.getForm().getTextField('group.old').getText(),'Original');assert.equal(after.getForm().getTextField('group.new').getText(),'New')

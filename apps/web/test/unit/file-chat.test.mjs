@@ -29,6 +29,81 @@ function transcript({gate,pageSize=32}={}){
 }
 const texts=messages=>messages.map(message=>message.text)
 
+test('reopening file chat restores empty text attachments alongside nonempty files',async t=>{
+  const server=transcript(),transport={}
+  const local=createFileChat('file',transport,server.request)
+  t.after(()=>local.dispose())
+  const attachments=[{name:'空白.md',ext:'md',sizeBytes:0},{name:'notes.txt',ext:'txt',sizeBytes:4}]
+  const turn=startFileChat(transport,{text:'Read the notes',attachments:[...attachments,{name:'invalid.pdf',ext:'pdf',sizeBytes:0}]},{})
+  await turn.history()
+  const reopened=createFileChat('file',{},server.request)
+  t.after(()=>reopened.dispose())
+  await reopened.resume(turn.turnId,{})
+  assert.deepEqual(reopened.read().find(message=>message.role==='user').attachments,attachments)
+})
+
+test('bounded file history keeps the final answer after a long tool preamble',async t=>{
+  const server=transcript(),transport={}
+  const chat=createFileChat('file',transport,server.request)
+  t.after(()=>chat.dispose())
+  const turn=startFileChat(transport,{text:'Review'},{})
+  turn.text('a'.repeat(23990)+'😀'.repeat(10))
+  turn.endSegment()
+  turn.text('Final')
+  turn.finish('Final answer',false)
+  const next=startFileChat(transport,{text:'Continue'},{})
+  const answer=(await next.history()).at(-1).text
+  assert.ok(answer.length<=24000)
+  assert.ok(answer.isWellFormed())
+  assert.ok(answer.endsWith('\n\nFinal answer'))
+})
+
+test('an incomplete reply retains its completion notice at the transcript limit',async t=>{
+  const server=transcript(),transport={}
+  const chat=createFileChat('file',transport,server.request)
+  t.after(()=>chat.dispose())
+  const turn=startFileChat(transport,{text:'Review'},{})
+  turn.finish('😀'.repeat(13000),true,'Step limit reached.')
+  await turn.history()
+  const reopened=createFileChat('file',{},server.request)
+  t.after(()=>reopened.dispose())
+  await reopened.resume(turn.turnId,{})
+  const answer=reopened.read().find(message=>message.role==='assistant')
+  assert.equal(answer.state,'failed')
+  assert.ok(answer.text.length<=24000&&answer.text.isWellFormed())
+  assert.ok(answer.text.endsWith('\n\nStep limit reached.'))
+})
+
+test('stopped turns retain partial text without entering shared model history',async t=>{
+  const server=transcript(),transport={}
+  const chat=createFileChat('file',transport,server.request)
+  t.after(()=>chat.dispose())
+  const turn=startFileChat(transport,{text:'Review'}, {})
+  turn.text('Opening notes')
+  turn.endSegment()
+  turn.text('Partial reply')
+  turn.stop('')
+  await turn.history()
+  const otherTransport={},other=createFileChat('file',otherTransport,server.request)
+  t.after(()=>other.dispose())
+  assert.equal(await other.resume(turn.turnId,{}),undefined)
+  const reply=other.read().find(message=>message.role==='assistant')
+  assert.equal(reply.state,'stopped')
+  assert.equal(reply.text,'Opening notes\n\nPartial reply')
+  assert.deepEqual(await startFileChat(otherTransport,{text:'New question'},{}).history(),[])
+})
+
+test('a completed blank reply remains visible in file history and is skipped in model history',async t=>{
+  const server=transcript(),transport={}
+  server.add('Empty answer','  \n')
+  server.add('Answered','A real answer')
+  const chat=createFileChat('file',transport,server.request)
+  t.after(()=>chat.dispose())
+  const turn=startFileChat(transport,{text:'Follow up'},{})
+  assert.deepEqual(texts(await turn.history()),['Answered','A real answer'])
+  assert.equal(chat.read().find(m=>m.turnId==='Empty answer'&&m.role==='assistant').state,'done')
+})
+
 test('reset hides earlier turns from the open page and model while preserving file history',async t=>{
   const server=transcript(),transport={}
   server.add('archived','partial','streaming')

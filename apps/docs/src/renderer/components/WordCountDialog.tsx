@@ -1,21 +1,7 @@
-/**
- * Word's Word Count dialog (Review ▸ Word Count, ⇧⌘G). Read-only counts; the
- * numbers are computed in App.tsx where the paginated DOM lives.
- */
+/** Word's Word Count dialog (Review ▸ Word Count, ⇧⌘G). */
+import type { DocStats } from '../word-count'
 import { useI18n } from '../i18n/locale'
 import { useModalKeys } from './modal-keys'
-
-/** fields of Word's Word Count dialog */
-export interface DocStats {
-  pages: number
-  words: number
-  asianChars: number
-  nonAsianWords: number
-  charsNoSpace: number
-  charsWithSpace: number
-  paragraphs: number
-  lines: number
-}
 
 const ROWS = [
   ['appStatPages', 'pages'],

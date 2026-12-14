@@ -233,8 +233,8 @@ describe('transformSheetForLinkBreak', () => {
     const xml =
       '<worksheet><sheetData><row r="1">' +
       '<c r="A1" s="2"><f si="0" ref="A1:E1" t="shared">[1]Sheet1!A1</f><v>1</v></c>' +
-      '<c r="B1" t="str"><f t="shared" si="0"/><v>A&amp;B</v></c>' +
-      '<c r="C1" t="b"><f si="0" t="shared"></f><v>1</v></c>' +
+      '<c r="B1" t="str"><f t="shared" si="00"/><v>A&amp;B</v></c>' +
+      '<c r="C1" t="b"><f si="+&#48;" t="shared"></f><v>1</v></c>' +
       '<c r="D1" t="e"><f t="shared" si="0"/><v>#N/A</v></c>' +
       '<c r="E1"><f t="shared" si="0"/></c>' +
       '<c r="F1"><f t="shared" ref="F1:G1" si="1">[2]Source!A1</f><v>7</v></c>' +

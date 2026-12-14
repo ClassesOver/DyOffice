@@ -197,7 +197,8 @@ import {
   snapshotDocPassword,
 } from './docx-encryption'
 import { isExternallyModified, type DiskFileState } from './external-change'
-import { copyImageDisplaySize, validCopyImageDataUrl } from './copy-image-guard'
+import { copyImageHtml } from '../shared/copy-image-html'
+import { validCopyImageDataUrl } from './copy-image-guard'
 import {
   printJobOptions,
   printPaperOption,
@@ -5813,24 +5814,8 @@ export function registerDocsIpc(): void {
       if (image.isEmpty()) return false
       // the html flavor carries the DISPLAY size + layout meta so an in-app
       // paste keeps size/align/wrap instead of falling back to bitmap pixels
-      let width = image.getSize().width
-      let height = image.getSize().height
-      let metaAttr = ''
-      if (typeof meta === 'string' && meta.length <= 2048) {
-        try {
-          const parsed = copyImageDisplaySize(meta)
-          if (parsed.width !== undefined) width = parsed.width
-          if (parsed.height !== undefined) height = parsed.height
-          const escaped = meta.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
-          metaAttr = ` data-image-meta="${escaped}"`
-        } catch {
-          /* malformed payload: plain img */
-        }
-      }
-      clipboard.write({
-        image,
-        html: `<img src="${htmlSrc}" width="${width}" height="${height}"${metaAttr}>`,
-      })
+      const { width, height } = image.getSize()
+      clipboard.write({ image, html: copyImageHtml(htmlSrc, width, height, meta) })
       return true
     },
   )

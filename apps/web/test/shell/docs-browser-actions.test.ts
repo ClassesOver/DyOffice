@@ -9,8 +9,11 @@ test('HTML export initiates an actual download and revokes its temporary URL',as
  const create=vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:download'),revoke=vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{}),click=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{})
  try{expect((await fixture().api.exportHtml('report.html','<p>hello</p>')).ok).toBe(true);expect(create).toHaveBeenCalledOnce();expect(click).toHaveBeenCalledOnce();await new Promise(resolve=>setTimeout(resolve,5));expect(revoke).toHaveBeenCalledWith('blob:download')}finally{vi.restoreAllMocks()}
 })
-test('clipboard image copy rejects unavailable permission and never returns success without browser write',async()=>{
- const bridge=fixture();await expect(bridge.api.copyImageToClipboard('data:image/png;base64,AA==')).rejects.toThrow()
+test('clipboard image copy reports false when the browser clipboard is unavailable',async()=>{
+ vi.stubGlobal('ClipboardItem',undefined)
+ try {
+  await expect(fixture().api.copyImageToClipboard('data:image/png;base64,AA==')).resolves.toBe(false)
+ } finally { vi.unstubAllGlobals() }
 })
 test('AI panel preferences are updated and emitted in the current mounted editor',async()=>{
  const api=fixture().api,changed=vi.fn(),stop=api.onAiPanelPrefsChanged(changed)

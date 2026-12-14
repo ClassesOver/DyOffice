@@ -11,6 +11,7 @@ import { FIT_WIDTH } from './app-constants'
 import { t } from './i18n/locale'
 import {
   graphicFrameInsertFrame,
+  insertionViewport,
   summaryZoomLayout,
   zoomCascadeFrames,
   type InsertFrame,
@@ -81,7 +82,7 @@ async function placeTiles(
 async function insertCascade(ctx: ActionCtx, targets: number[], label: string): Promise<void> {
   const { slide, current } = ctx
   if (!slide || !targets.length) return
-  const frames = zoomCascadeFrames(slide, targets.length)
+  const frames = zoomCascadeFrames(insertionViewport(slide), targets.length)
   const tiles = targets.map((target, i) => ({
     target,
     frame: frames[i]!,
@@ -233,12 +234,15 @@ export async function insertSummaryZoom(ctx: ActionCtx, slideIndices: number[]):
     // Every chosen slide sits one position later now
     const targets = chosen.map((i) => i + 1)
     const page = slides[index]!
-    let box: InsertFrame = graphicFrameInsertFrame(page)
+    const viewport = insertionViewport(page)
+    let box: InsertFrame = graphicFrameInsertFrame(viewport)
     const body = page.nodes.find(
       (n) => (n.type === 'shape' || n.type === 'text') && n.placeholder && isBodyPh(n.placeholder),
     )
     if (body) {
-      box = { x: body.box.x, y: body.box.y, w: body.box.w, h: body.box.h }
+      const factor = viewport.widthPx / page.widthPx
+      const { x, y, w, h } = body.box
+      box = { x: x * factor, y: y * factor, w: w * factor, h: h * factor }
       const cleared = await window.slidesApi.deleteElement({
         slideIndex: index,
         sourceId: body.sourceId,

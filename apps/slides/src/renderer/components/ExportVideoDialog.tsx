@@ -3,6 +3,7 @@
  * the show; then the encoding progress with a cancel button, in the same sheet.
  */
 import React, { useEffect, useRef, useState } from 'react'
+import type { RenderSlide } from '@genoffice/pptx-render'
 import { useEscOverlay } from '../esc-overlay'
 import { loadShowData } from '../load-show-data'
 import { useI18n } from '../i18n/locale'
@@ -11,16 +12,19 @@ import type { VideoExportOptions, VideoExportResult } from '../video-export/expo
 const DEFAULT_SECONDS = 5
 
 export function ExportVideoDialog({
-  slideCount,
+  slides,
+  canSaveToFile,
   run,
   onClose,
 }: {
-  slideCount: number
+  canSaveToFile: boolean
+  slides: readonly RenderSlide[]
   /** Starts the export once the user confirms; resolves when it ends however it ends */
   run: (
     opts: VideoExportOptions,
     onProgress: (fraction: number) => void,
     signal: AbortSignal,
+    saveToFile: boolean,
   ) => Promise<VideoExportResult>
   onClose: () => void
 }) {
@@ -29,33 +33,40 @@ export function ExportVideoDialog({
   const [height, setHeight] = useState<1080 | 720>(1080)
   const [seconds, setSeconds] = useState(String(DEFAULT_SECONDS))
   const [useTimings, setUseTimings] = useState(true)
-  const [hasTimings, setHasTimings] = useState<boolean|null>(null)
+  const [allowTimings, setAllowTimings] = useState<boolean | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     let cancelled = false
-    void loadShowData(slideCount,i=>window.slidesApi.getShowTiming(i),()=>!cancelled).then((list) => {
-      if (!cancelled)
-        setHasTimings(list.some((x) => x.advanceMs != null || x.narrationIds.length > 0))
-    }).catch(()=>{if(!cancelled)setHasTimings(false)})
+    setAllowTimings(null)
+    const visible = slides.flatMap((slide, index) => slide.hidden ? [] : [index])
+    void loadShowData(visible.length, i => window.slidesApi.getShowTiming(visible[i]!), () => !cancelled)
+      .then(list => {
+        if (!cancelled) setAllowTimings(list.some(x => x.advanceMs != null || x.narrationIds.length > 0))
+      })
+      .catch(() => {
+        // The encoder reads the timings again. Keep the user's choice on a failed preview.
+        if (!cancelled) setAllowTimings(true)
+      })
     return () => {
       cancelled = true
     }
-  }, [slideCount])
+  }, [slides])
   useEffect(()=>()=>abortRef.current?.abort(),[])
 
   const secs = Math.min(600, Math.max(1, Number(seconds) || DEFAULT_SECONDS))
 
-  const start = async () => {
+  const start = async (saveToFile = false) => {
     const ac = new AbortController()
     abortRef.current = ac
     setProgress(0)
     try {
       await run(
-        { height, defaultSlideMs: secs * 1000, useTimings: hasTimings === true && useTimings },
+        { height, defaultSlideMs: secs * 1000, useTimings: allowTimings === true && useTimings },
         setProgress,
         ac.signal,
+        saveToFile,
       )
     } finally {
       onClose()
@@ -97,8 +108,8 @@ export function ExportVideoDialog({
             <label className="export-video-check">
               <input
                 type="checkbox"
-                disabled={!hasTimings}
-                checked={hasTimings === true && useTimings}
+                disabled={!allowTimings}
+                checked={allowTimings === true && useTimings}
                 onChange={(e) => setUseTimings(e.target.checked)}
               />
               {t('appExportVideoUseTimings')}
@@ -112,8 +123,13 @@ export function ExportVideoDialog({
         )}
         <div className="modal-actions">
           <button onClick={cancel}>{t('appExportVideoCancel')}</button>
+          {progress == null && canSaveToFile && (
+            <button disabled={allowTimings === null} onClick={() => void start(true)}>
+              {t('ribbonFileSaveAs')}
+            </button>
+          )}
           {progress == null && (
-            <button className="primary" disabled={hasTimings===null} onClick={() => void start()}>
+            <button className="primary" disabled={allowTimings === null} onClick={() => void start()}>
               {t('appExportVideoCreate')}
             </button>
           )}

@@ -6,6 +6,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useEscOverlay } from '../esc-overlay'
+import type { ActionCtx } from '../action-context'
 import type { RenderSlide } from '@genoffice/pptx-render'
 import { useI18n } from '../i18n/locale'
 import {
@@ -17,8 +18,11 @@ import {
   type PrintOrder,
   type PrintOrientation,
 } from '../../shared/print-html'
-import { renderSlidesToPngBase64 } from '../export-render'
+import { renderSlidesToImageBase64 } from '../export-render'
 import type { PrintDuplex, PrinterInfo, PrinterOption } from '../../shared/ipc'
+
+type PrintImage = { png: string; previewUrl: string }
+type PreviewError = { range: number[]; error: string }
 
 type RangeMode = 'all' | 'current' | 'custom'
 
@@ -30,6 +34,8 @@ const PRINT_DUPLEX_MODES: PrintDuplex[] = ['simplex', 'longEdge', 'shortEdge']
 export function PrintDialog({
   slides,
   images,
+  loadExportImages,
+  readNotes,
   current,
   documentName,
   onClose,
@@ -38,6 +44,8 @@ export function PrintDialog({
   /** The whole deck, hidden pages included (the hidden toggle filters at print time) */
   slides: RenderSlide[]
   images: Map<string, HTMLImageElement>
+  loadExportImages?: ActionCtx['loadExportImages']
+  readNotes: (index: number, slide: RenderSlide) => Promise<string>
   /** Current page index, for the "current slide" range */
   current: number
   documentName: string
@@ -46,12 +54,15 @@ export function PrintDialog({
 }) {
   useEscOverlay(true)
   const { lang, t } = useI18n()
-  const [pngs, setPngs] = useState<string[] | null>(null)
-  const [notes, setNotes] = useState<string[]>([])
+  const [pageCache, setPageCache] = useState(() => new Map<RenderSlide, PrintImage>())
+  const [screenImages] = useState(images)
+  const [notesCache, setNotesCache] = useState(() => new Map<RenderSlide, string>())
+  const [imageError, setImageError] = useState<PreviewError | null>(null)
+  const [notesError, setNotesError] = useState<PreviewError | null>(null)
   const [layout, setLayout] = useState<PrintLayout>('full')
   const [rangeMode, setRangeMode] = useState<RangeMode>('all')
   const [customRange, setCustomRange] = useState('')
-  const [pdfName, setPdfName] = useState(documentName)
+  const [pdfName, setPdfName] = useState(documentName + '.pdf')
   const [orientation, setOrientation] = useState<PrintOrientation>('portrait')
   const [order, setOrder] = useState<PrintOrder>('horizontal')
   const [frame, setFrame] = useState(false)
@@ -87,32 +98,9 @@ export function PrintDialog({
     }
   }, [])
 
-  // One offscreen render of the whole deck on open (print quality, 2x); the same
-  // bitmaps feed the preview (as blob URLs) and the print job (as base64).
-  useEffect(() => {
-    let alive = true
-    void (async () => {
-      try {
-        const rendered = await renderSlidesToPngBase64(slides, images)
-        const noteTexts = await Promise.all(slides.map((_s, i) => window.slidesApi.getNotes(i)))
-        if (!alive) return
-        blobUrlsRef.current = rendered.map((b64) =>
-          URL.createObjectURL(
-            new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'image/png' }),
-          ),
-        )
-        setNotes(noteTexts)
-        setPngs(rendered)
-      } catch (err) {
-        if (alive) setStatus(t('appPrintFailed', { error: String(err) }))
-      }
-    })()
-    return () => {
-      alive = false
-      for (const url of blobUrlsRef.current) URL.revokeObjectURL(url)
-      blobUrlsRef.current = []
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => () => {
+    for (const url of blobUrlsRef.current) URL.revokeObjectURL(url)
+    blobUrlsRef.current = []
   }, [])
 
   useEffect(() => {
@@ -154,20 +142,83 @@ export function PrintDialog({
   const rangeInvalid = rangeMode === 'custom' && rangeIndices === null
   const pageCount = printPageCount(selected.length, layout)
 
+  // Reuse finished pages across range and layout changes. A pending hidden page
+  // must neither block another range nor replace its preview when it finishes.
+  useEffect(() => {
+    const missing = selected.filter(index => !pageCache.has(slides[index]))
+    if (!missing.length) return
+    const cancel = new AbortController()
+    void (async () => {
+      try {
+        const pages = missing.map(index => slides[index])
+        const decoded = loadExportImages ? await loadExportImages(pages, cancel.signal) : screenImages
+        const rendered = await renderSlidesToImageBase64(pages, decoded, { signal: cancel.signal })
+        cancel.signal.throwIfAborted()
+        const entries = pages.map((page, i) => {
+          const png = rendered[i]
+          const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0))
+          const previewUrl = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }))
+          blobUrlsRef.current.push(previewUrl)
+          return [page, { png, previewUrl }] as const
+        })
+        setPageCache(prev => new Map([...prev, ...entries]))
+      } catch (err) {
+        if (!cancel.signal.aborted) setImageError({ range: selected, error: String(err) })
+      }
+    })()
+    return () => cancel.abort()
+  }, [selected, slides, pageCache, screenImages, loadExportImages])
+
+  const needsNotes = layout === 'notes'
+  useEffect(() => {
+    if (!needsNotes) return
+    const missing = selected.filter(index => !notesCache.has(slides[index]))
+    if (!missing.length) return
+    const cancel = new AbortController()
+    setNotesError(null)
+    void (async () => {
+      try {
+        const entries: Array<[RenderSlide, string]> = []
+        for (let start = 0; start < missing.length; start += 16) {
+          const batch = missing.slice(start, start + 16)
+          const notes = await Promise.all(batch.map(i => readNotes(i, slides[i])))
+          cancel.signal.throwIfAborted()
+          batch.forEach((index, i) => entries.push([slides[index], notes[i]]))
+        }
+        setNotesCache(prev => new Map([...prev, ...entries]))
+      } catch (err) {
+        if (!cancel.signal.aborted) setNotesError({range: selected, error: String(err)})
+      }
+    })()
+    return () => cancel.abort()
+  }, [needsNotes, selected, slides, notesCache, readNotes])
+  const previewError = imageError?.range === selected ? imageError : needsNotes ? notesError : null
+
+  const prepared = useMemo(() => {
+    const pages: Array<PrintImage & { notes: string }> = []
+    for (const i of selected) {
+      const page = pageCache.get(slides[i])
+      const note = needsNotes ? notesCache.get(slides[i]) : ''
+      if (!page || note === undefined) return null
+      pages.push({ ...page, notes: note })
+    }
+    return pages
+  }, [selected, slides, pageCache, needsNotes, notesCache])
+
   const previewHtml = useMemo(() => {
-    if (!pngs || selected.length === 0) return null
+    if (!prepared?.length) return null
     const first = slides[selected[0]]
     return buildPrintDocumentHtml({
-      srcs: selected.map((i) => blobUrlsRef.current[i]),
+      srcs: prepared.map(page => page.previewUrl),
       ratio: first.widthPx / first.heightPx,
       layout,
-      notes: selected.map((i) => notes[i] ?? ''),
+      notes: prepared.map(page => page.notes),
       orientation,
       order,
       frame,
       preview: true,
     })
-  }, [pngs, selected, slides, layout, notes, orientation, order, frame])
+  }, [prepared, selected, slides, layout, orientation, order, frame])
 
   /** Scale the preview document so one page fits the pane width (iframe body zoom) */
   const applyZoom = useCallback(() => {
@@ -188,9 +239,9 @@ export function PrintDialog({
     return () => ro.disconnect()
   }, [applyZoom])
 
-  const printDisabled = !pngs || selected.length === 0 || printing
+  const printDisabled = !prepared?.length || printing
   const doPrint = async (outputName?: string) => {
-    if (!pngs || selected.length === 0 || printing) return
+    if (!prepared?.length || printing) return
     setPrinting(true)
     try {
       const first = slides[selected[0]]
@@ -210,11 +261,11 @@ export function PrintDialog({
                 .map((g) => ({ name: g.name, value: driverChoices[g.name]! })),
             }
       const r = await window.slidesApi.printSlides({
-        pngsBase64: selected.map((i) => pngs[i]),
+        pngsBase64: prepared.map(page => page.png),
         widthPx: first.widthPx,
         heightPx: first.heightPx,
         layout,
-        ...(layout === 'notes' ? { notes: selected.map((i) => notes[i] ?? '') } : {}),
+        ...(layout === 'notes' ? { notes: prepared.map(page => page.notes) } : {}),
         ...(layout !== 'full' ? { orientation } : {}),
         ...(layout !== 'full' && layout !== 'notes' ? { order } : {}),
         ...(frame && layout === 'full' ? { frame: true } : {}),
@@ -264,7 +315,9 @@ export function PrintDialog({
               />
             ) : (
               <div className="print-preview-empty">
-                {pngs ? t('appPrintNoPages') : t('appPrintRendering')}
+                {previewError?.range === selected
+                  ? t('appPrintFailed', { error: previewError.error })
+                  : selected.length ? t('appPrintRendering') : t('appPrintNoPages')}
               </div>
             )}
           </div>

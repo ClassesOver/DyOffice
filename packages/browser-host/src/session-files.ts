@@ -398,6 +398,12 @@ export function createSessionFileHost({ fetchImpl = fetch, editorId = crypto.ran
   })
   return {
     ...host,
+    async getAccountName(): Promise<string> {
+      const {user} = await get('/api/v1/auth/me')
+      const name = user?.displayName?.trim() || user?.username
+      if (typeof name !== 'string' || !name.trim()) throw hostError('INVALID_RESPONSE','account name')
+      return name
+    },
     isDocxPasswordProtected:(fileId:string)=>context(fileId).docxPasswordProtected===true,
     hasDocxPasswordChange:(fileId:string)=>!!context(fileId).docxPasswordChange,
     setDocxPassword(fileId:string,password:string|null,proof:string){
@@ -425,7 +431,7 @@ export function createSessionFileHost({ fetchImpl = fetch, editorId = crypto.ran
       const unlockId=ctx.docxUnlockId
       try{
         const draft=await uploadDocxDraft(id,ctx,lease,'copy/uploads',bytes.slice(),name,ctx.docxPasswordChange,folderId)
-        return {uploadId:uuid(draft?.uploadId)}
+        return {uploadId:uuid(draft?.uploadId),fileId:uuid(draft?.fileId),content:{sha256:draft.sha256,size:draft.size}}
       }catch(error){
         if((error as {status?:number}).status===423&&ctx.docxUnlockId===unlockId){
           delete ctx.docxUnlockId

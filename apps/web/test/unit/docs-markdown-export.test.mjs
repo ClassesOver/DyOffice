@@ -8,16 +8,24 @@ import { createDocsBridge } from '../../src/editors/docs-bridge.ts'
 const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
 const imageReference = (name, alt = '') => `![${alt}](${MARKDOWN_MEDIA_DIR_TOKEN}/${name})`
 
-function fixture(t) {
+function fixture(t, { onClick, onAppend } = {}) {
   const downloads = []
+  const attached = new Set()
   t.mock.method(globalThis, 'fetch')
   const document = Object.getOwnPropertyDescriptor(globalThis, 'document')
   const window = Object.getOwnPropertyDescriptor(globalThis, 'window')
   Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { origin: 'null' } } })
   Object.defineProperty(globalThis, 'document', { configurable: true, value: {
+    body: { append(link) { onAppend?.(link); attached.add(link) } },
     createElement(name) {
       assert.equal(name, 'a')
-      return { click() { downloads.push({ name: this.download, blob: resolveObjectURL(this.href) }) } }
+      return {
+        click() {
+          downloads.push({ name: this.download, blob: resolveObjectURL(this.href), attached: attached.has(this), hidden: this.hidden })
+          onClick?.(this)
+        },
+        remove() { attached.delete(this) },
+      }
     },
   } })
   const bridge = createDocsBridge({ getState: () => ({ name: 'Report.docx' }) }, 'file', { language: 'en' }, () => {})
@@ -28,18 +36,69 @@ function fixture(t) {
       else delete globalThis[key]
     }
   })
-  return { api: bridge.api, downloads }
+  return { api: bridge.api, downloads, attached }
 }
 
 test('Word Web exports plain Markdown directly', async t => {
-  const { api, downloads } = fixture(t)
+  const { api, downloads, attached } = fixture(t)
   const markdown = '# Plain\n\n中文\n'
   const result = await api.exportMarkdown('Plain.docx', markdown, [])
   assert.equal(result.ok, true)
   assert.equal(downloads.length, 1)
   assert.equal(downloads[0].name, 'Plain.md')
+  assert.equal(downloads[0].attached, true)
+  assert.equal(downloads[0].hidden, true)
+  assert.equal(attached.size, 0)
   assert.equal(await downloads[0].blob.text(), markdown)
   assert.equal(globalThis.fetch.mock.callCount(), 0)
+})
+
+for (const stage of ['append', 'click']) {
+  test(`Word Web removes the download link and releases the Markdown blob after a failed ${stage}`, async t => {
+    let url
+    const fail = link => {
+      url = link.href
+      throw new Error('Download unavailable')
+    }
+    const { api, downloads, attached } = fixture(t, stage === 'click' ? { onClick: fail } : { onAppend: fail })
+    const result = await api.exportMarkdown('Report.docx', '# Content', [])
+    assert.equal(result.ok, false)
+    assert.ok(url)
+    assert.equal(downloads.length, stage === 'click' ? 1 : 0)
+    assert.equal(attached.size, 0)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    assert.equal(resolveObjectURL(url), undefined)
+  })
+}
+
+test('Word Web keeps Arabic names and image links while removing direction overrides from ZIP paths', async t => {
+  const { api, downloads } = fixture(t)
+  const result = await api.exportMarkdown('تقرير\u202e123\u2069.docx', imageReference('image1.png'), [
+    { name: 'image1.png', src: 'data:image/png;base64,' + pixel.toString('base64') },
+  ])
+  assert.equal(result.ok, true)
+  assert.equal(downloads[0].name, 'تقرير_123_.zip')
+  const zip = await JSZip.loadAsync(await downloads[0].blob.arrayBuffer())
+  const path = 'تقرير_123__files/image1.png'
+  assert.deepEqual(await zip.file(path).async('nodebuffer'), pixel)
+  assert.equal(await zip.file('تقرير_123_.md').async('string'), `![](${encodeURI(path)})`)
+})
+
+test('a long Markdown export keeps each ZIP component within its own UTF-8 filename budget', async t => {
+  const { api, downloads } = fixture(t)
+  const stem = '季'.repeat(81) + ' (A)📈期'
+  assert.equal(Buffer.byteLength(stem),254)
+  const result = await api.exportMarkdown('Report.docx', imageReference('image1.png'), [
+    {name:'image1.png',src:'data:image/png;base64,'+pixel.toString('base64')},
+  ], stem + '.md')
+  assert.equal(result.ok,true)
+  assert.equal(downloads[0].name,stem.slice(0,-1)+'.zip')
+  const zip=await JSZip.loadAsync(await downloads[0].blob.arrayBuffer())
+  const name=stem.slice(0,-1)+'.md', folder='季'.repeat(81)+' (A)_files'
+  assert.equal(await zip.file(name).async('string'),`![](${encodeURIComponent(folder).replace('(', '%28').replace(')', '%29')}/image1.png)`)
+  assert.deepEqual(await zip.file(folder+'/image1.png').async('nodebuffer'),pixel)
+  for(const entry of Object.keys(zip.files))
+    for(const part of entry.split('/'))assert.ok(Buffer.byteLength(part)<=255)
 })
 
 test('Word Web bundles data and same-origin blob pictures with matching relative Markdown paths', async t => {

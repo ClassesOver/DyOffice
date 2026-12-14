@@ -5,6 +5,7 @@
  * exposes each extracted action as a stable `useCallback(() => impl(ctxRef.current, ...))`
  * wrapper, so module functions always see the latest state without stale closures.
  */
+import type { PresenterPlayback } from './slideshow-utils'
 import type { NarrationTake } from './narration/use-recording'
 import type { PathCmd } from './edit-points'
 import type React from 'react'
@@ -52,6 +53,7 @@ export interface EditingCellState {
 }
 
 export interface SlideShowState {
+  playback?: PresenterPlayback
   startAt: number
   customOrder?: number[]
   rehearse?: boolean
@@ -150,10 +152,12 @@ export interface ActionCtx {
   /** slides[current] */
   slide: RenderSlide | undefined
   path: string | null
+  getDocumentName?: () => string
   setPath: Set<string | null>
   setDirty: Set<boolean>
   setStatus: Set<string>
   images: Map<string, HTMLImageElement>
+  loadExportImages: (slides: RenderSlide[], signal?: AbortSignal) => Promise<Map<string, HTMLImageElement>>
 
   // Selection / editing
   selectedIds: string[]
@@ -240,7 +244,7 @@ export interface ActionCtx {
   setChartDataDialogInit: Set<ChartDataDialogInit | null>
   setChartDataDialogOpen: Set<boolean>
   setFindOpen: Set<boolean>
-  setPrintDlgOpen: Set<boolean>
+  openPrint: () => Promise<void>
   /** Open the AI annotation popover on the current selection (no-op when nothing is selected) */
   openAskPopover: () => void
   zoom: number
@@ -261,6 +265,7 @@ export interface ActionCtx {
 
   // Text-edit flush support
   editingActiveRef: { current: boolean }
+  prepareEditedShow: () => Promise<ActionCtx | null>
 
   // App-retained helpers (stable or latest-bound in App)
   applySlide: (slideIndex: number, updated: RenderSlide) => void

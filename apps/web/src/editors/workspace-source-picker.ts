@@ -65,7 +65,8 @@ function selectSource(request: SettingsRequest, { title: heading, formats, langu
   const back = button(en ? 'Previous page' : '上一页', () => { page--; load() })
   const next = button(en ? 'Next page' : '下一页', () => { page++; load() })
   const use = button(en ? (multiple ? 'Use selected files' : 'Use selected file') : '使用所选文件')
-  const selected = new Map<string | File, SelectedFile>()
+  type Entry = {file: SelectedFile; item: HTMLLIElement; up: HTMLButtonElement; down: HTMLButtonElement}
+  const selected: Entry[] = []
   const order = document.createElement('ol')
   const orderLabel = en ? 'Merge order' : '合并顺序'
   order.className = 'workspace-source-order'
@@ -75,15 +76,33 @@ function selectSource(request: SettingsRequest, { title: heading, formats, langu
   const localLabel = en ? (multiple ? 'Choose local files…' : 'Choose local file…') : '选择本机文件…'
   let chooseLocal: HTMLButtonElement | undefined
   let pickingLocal = false
+  function move(entry: Entry, step: -1 | 1) {
+    const index = selected.indexOf(entry)
+    const neighbor = selected[index + step]
+    if (!neighbor) return
+    selected[index] = neighbor
+    selected[index + step] = entry
+    if (step < 0) neighbor.item.before(entry.item)
+    else neighbor.item.after(entry.item)
+    updateButtons()
+    const control = step < 0 ? entry.up : entry.down
+    const opposite = step < 0 ? entry.down : entry.up
+    const focusTarget = control.disabled ? opposite : control
+    focusTarget.focus()
+  }
   function appendFile(file: SelectedFile, label: string) {
-    const key = file instanceof File ? file : file.id
-    selected.set(key, file)
     selectionStatus.textContent = ''
     const item = document.createElement('li')
     const name = document.createElement('span')
     name.textContent = label
+    const up = button(en ? 'Move up' : '上移', () => move(entry, -1))
+    const down = button(en ? 'Move down' : '下移', () => move(entry, 1))
+    up.setAttribute('aria-label', en ? 'Move ' + label + ' up' : '上移 ' + label)
+    down.setAttribute('aria-label', en ? 'Move ' + label + ' down' : '下移 ' + label)
+    const entry: Entry = {file, item, up, down}
+    selected.push(entry)
     const remove = button(en ? 'Remove' : '移除', () => {
-      selected.delete(key)
+      selected.splice(selected.indexOf(entry), 1)
       item.remove()
       selectionStatus.textContent = ''
       updateButtons()
@@ -91,7 +110,7 @@ function selectSource(request: SettingsRequest, { title: heading, formats, langu
       focusTarget.focus()
     })
     remove.setAttribute('aria-label', en ? 'Remove ' + name.textContent : '移除 ' + name.textContent)
-    item.append(name, remove)
+    item.append(name, up, down, remove)
     order.append(item)
   }
   const add = button(en ? 'Add selected file' : '添加所选文件', () => {
@@ -102,9 +121,14 @@ function selectSource(request: SettingsRequest, { title: heading, formats, langu
     files.focus()
   })
   function updateButtons() {
-    add.disabled = pickingLocal || !files.value || selected.has(files.value) || selected.size >= maxFiles
-    use.disabled = multiple ? pickingLocal || !selected.size : !files.value
-    if (chooseLocal) chooseLocal.disabled = pickingLocal || selected.size >= maxFiles
+    selected.forEach((entry, index) => {
+      entry.up.disabled = index === 0
+      entry.down.disabled = index === selected.length - 1
+    })
+    const alreadySelected = selected.some(({file}) => !(file instanceof File) && file.id === files.value)
+    add.disabled = pickingLocal || !files.value || alreadySelected || selected.length >= maxFiles
+    use.disabled = multiple ? pickingLocal || !selected.length : !files.value
+    if (chooseLocal) chooseLocal.disabled = pickingLocal || selected.length >= maxFiles
   }
   async function addLocalFiles() {
     pickingLocal = true
@@ -113,7 +137,7 @@ function selectSource(request: SettingsRequest, { title: heading, formats, langu
       const accept = localAccept ?? formats.map(value => '.' + value).join(',')
       const added = await pickLocalFiles(accept, lifetime.signal, true, dialog)
       if (lifetime.signal.aborted) return
-      if (added.length + selected.size > maxFiles) {
+      if (added.length + selected.length > maxFiles) {
         selectionStatus.textContent = en ? `Choose up to ${maxFiles} files.` : `最多选择 ${maxFiles} 个文件。`
         return
       }
@@ -206,7 +230,7 @@ function selectSource(request: SettingsRequest, { title: heading, formats, langu
     form.onsubmit = event => {
       event.preventDefault()
       if (use.disabled) return
-      finish(multiple ? [...selected.values()] : [{id: files.value, format: format.value as WorkspaceFileFormat}])
+      finish(multiple ? selected.map(entry => entry.file) : [{id: files.value, format: format.value as WorkspaceFileFormat}])
     }
     dialog.addEventListener('keydown', event => event.stopPropagation())
     dialog.oncancel = event => { event.preventDefault(); cancel() }

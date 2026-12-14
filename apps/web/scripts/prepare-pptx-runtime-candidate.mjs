@@ -86,7 +86,7 @@ export async function preparePptxCandidate({sourceRoot,outputParent}){
    const record={id,mode,size:bytes.length,sha256:sha(bytes),package:info.name,packageVersion:info.version,packageManifestSha256:info.manifestSha256}
    if(inputs.has(id)&&canonical(inputs.get(id))!==canonical(record))fail()
    inputs.set(id,record)
-   const loader={'.ts':'ts','.tsx':'tsx','.js':'js','.mjs':'js','.cjs':'js','.json':'json','.md':'text'}[extname(actual)]
+   const loader={'.ts':'ts','.tsx':'tsx','.js':'js','.mjs':'js','.cjs':'js','.json':'json','.md':'text','.ttf':'binary'}[extname(actual)]
    if(!loader)fail()
    return {contents:bytes,loader,resolveDir:dirname(actual)}
   })}}]

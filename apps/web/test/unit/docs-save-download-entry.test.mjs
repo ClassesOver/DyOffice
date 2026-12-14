@@ -16,13 +16,13 @@ before(async()=>{
   App:`import React,{useEffect,useState} from 'react';export function App({host}){const [open,setOpen]=useState(false);useEffect(()=>{globalThis.__docsDownloadTest.lifecycle=host.lifecycle;if(globalThis.__docsDownloadTest.deferReady)globalThis.__docsDownloadTest.ready=(handle=globalThis.__docsDownloadTest.editor)=>host.onEditorReady(handle);else host.onEditorReady(globalThis.__docsDownloadTest.editor);host.lifecycle.documentOpened();return()=>host.onEditorReady(null)},[]);return React.createElement(React.Fragment,null,host.saveStatus,React.createElement('button',{'data-test-file-menu':true,onClick:()=>setOpen(!open)},'File'),open?React.createElement('div',{'data-test-file-actions':true},host.fileActions):null)}`,
   locale:'export const LocaleProvider=({children})=>children;export const setModuleLang=()=>{};export const useI18n=()=>({t:key=>key})',
   'author-name':'export const setAuthorName=()=>{}',
-  ui:'export {createImeEnterGuard,useImeEnterGuard} from "./packages/ui/src/ime-enter";export const applyAiPanelPrefs=()=>{};export const setAiPanelOpenStorage=()=>{};export const installScreenTips=()=>{};export const AssistantAvatar=()=>null',
+  ui:'export {createImeEnterGuard,useImeEnterGuard} from "./packages/ui/src/ime-enter";export const applyAiPanelPrefs=()=>{};export const setAiPanelStorage=()=>{};export const installScreenTips=()=>{};export const AssistantAvatar=()=>null',
   assistant:'export const createEditorAssistant=async(...args)=>{globalThis.__docsDownloadTest.assistantArgs=args;return globalThis.__docsDownloadTest.assistant}',
   'docs-ai-tools':'export const AGENT_TOOLS=[]',
   realtime:'export const mountEditorRealtime=()=>({notice:()=>null,dispose(){}})',
   analysis:'export const createAnalysisDocumentTarget=()=>({dispose(){}})',
  }
- await build({stdin:{contents:`export {mountDocsEditor} from ${JSON.stringify(entry)};export {act} from 'react'`,resolveDir:fileURLToPath(new URL('../../../../',import.meta.url)),loader:'tsx'},bundle:true,external:['react','react-dom/client','react/jsx-runtime'],platform:'node',format:'esm',outfile:join(directory,'entry.mjs'),jsx:'automatic',logLevel:'silent',plugins:[{name:'native-renderer-test-double',setup(b){
+ await build({stdin:{contents:`export {mountDocsEditor} from ${JSON.stringify(entry)};export {act} from 'react'`,resolveDir:fileURLToPath(new URL('../../../../',import.meta.url)),loader:'tsx'},bundle:true,loader:{'.woff2':'dataurl'},external:['react','react-dom/client','react/jsx-runtime'],platform:'node',format:'esm',outfile:join(directory,'entry.mjs'),jsx:'automatic',logLevel:'silent',plugins:[{name:'native-renderer-test-double',setup(b){
   b.onResolve({filter:/\.css$/},()=>({path:'css',namespace:'stub'}))
   b.onResolve({filter:/\/App$/},()=>({path:'App',namespace:'stub'}))
   b.onResolve({filter:/\/renderer\/ai\/tools$/},()=>({path:'docs-ai-tools',namespace:'stub'}))

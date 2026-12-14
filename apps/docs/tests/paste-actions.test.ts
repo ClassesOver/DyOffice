@@ -84,7 +84,7 @@ describe('pastePayload', () => {
   it('default paste of foreign HTML arms the default mode and stashes the chip payload', () => {
     setDefaultPasteMode('merge')
     const { editor, pasteHTML, pasteText } = makeEditor()
-    expect(pastePayload(editor, { html: FOREIGN, text: 'web text', image: null })).toBe(true)
+    expect(pastePayload(editor, { html: FOREIGN, text: 'web text', images: [] })).toBe(true)
     expect(pasteHTML).toHaveBeenCalledTimes(1)
     expect(pasteText).not.toHaveBeenCalled()
     const event = pasteHTML.mock.calls[0]![1] as unknown as FakeClipboardEvent
@@ -96,25 +96,25 @@ describe('pastePayload', () => {
 
   it('an explicit mode overrides the default for that paste only', () => {
     const { editor, pasteHTML } = makeEditor()
-    expect(pastePayload(editor, { html: FOREIGN, text: 'web text', image: null }, 'text')).toBe(
+    expect(pastePayload(editor, { html: FOREIGN, text: 'web text', images: [] }, 'text')).toBe(
       true,
     )
     expect(pasteHTML).toHaveBeenCalledTimes(1)
     expect(consumeForeignPaste()).toBe('text')
     expect(takePastePayload()?.mode).toBe('text')
     // the override is spent
-    pastePayload(editor, { html: FOREIGN, text: 'web text', image: null })
+    pastePayload(editor, { html: FOREIGN, text: 'web text', images: [] })
     expect(consumeForeignPaste()).toBe('source')
     editor.destroy()
   })
 
   it('our own HTML keeps its runs, except Keep Text Only which pastes the text', () => {
     const { editor, pasteHTML, pasteText } = makeEditor()
-    expect(pastePayload(editor, { html: INTERNAL, text: 'ours', image: null }, 'merge')).toBe(true)
+    expect(pastePayload(editor, { html: INTERNAL, text: 'ours', images: [] }, 'merge')).toBe(true)
     expect(pasteHTML).toHaveBeenCalledTimes(1)
     expect(consumeForeignPaste()).toBeNull()
     expect(takePastePayload()).toBeNull()
-    expect(pastePayload(editor, { html: INTERNAL, text: '', image: null }, 'text')).toBe(true)
+    expect(pastePayload(editor, { html: INTERNAL, text: '', images: [] }, 'text')).toBe(true)
     expect(pasteText).toHaveBeenCalledWith('ours', expect.anything())
     editor.destroy()
   })
@@ -122,19 +122,19 @@ describe('pastePayload', () => {
   it('sub-editors without the paste lanes never arm the handshake', () => {
     setDefaultPasteMode('text')
     const { editor, pasteHTML, pasteText } = makeEditor(false)
-    expect(pastePayload(editor, { html: FOREIGN, text: 'web text', image: null })).toBe(true)
+    expect(pastePayload(editor, { html: FOREIGN, text: 'web text', images: [] })).toBe(true)
     expect(pasteText).toHaveBeenCalledWith('web text', expect.anything())
-    expect(pastePayload(editor, { html: FOREIGN, text: 'web text', image: null }, 'merge')).toBe(
+    expect(pastePayload(editor, { html: FOREIGN, text: 'web text', images: [] }, 'merge')).toBe(
       true,
     )
     expect(pasteHTML).toHaveBeenCalledTimes(1)
     // the default mode is for other programs: an in-document copy keeps its runs
-    expect(pastePayload(editor, { html: INTERNAL, text: 'ours', image: null })).toBe(true)
+    expect(pastePayload(editor, { html: INTERNAL, text: 'ours', images: [] })).toBe(true)
     expect(pasteHTML).toHaveBeenCalledTimes(2)
     expect(consumeForeignPaste()).toBeNull()
     expect(takePastePayload()).toBeNull()
     const main = makeEditor()
-    pastePayload(main.editor, { html: FOREIGN, text: 'web text', image: null })
+    pastePayload(main.editor, { html: FOREIGN, text: 'web text', images: [] })
     expect(consumeForeignPaste()).toBe('text')
     main.editor.destroy()
     editor.destroy()
@@ -142,10 +142,10 @@ describe('pastePayload', () => {
 
   it('plain text goes down the text lane; a lone bitmap becomes a picture', async () => {
     const { editor, pasteHTML, pasteText } = makeEditor()
-    expect(pastePayload(editor, { html: '', text: 'plain', image: null })).toBe(true)
+    expect(pastePayload(editor, { html: '', text: 'plain', images: [] })).toBe(true)
     expect(pasteText).toHaveBeenCalledWith('plain', expect.anything())
     const image = new Blob(['x'], { type: 'image/png' })
-    expect(pastePayload(editor, { html: '', text: ' ', image })).toBe(true)
+    expect(pastePayload(editor, { html: '', text: ' ', images: [image] })).toBe(true)
     await vi.waitFor(() => expect(insertImageFromDataUrl).toHaveBeenCalledTimes(1))
     expect(pasteHTML).not.toHaveBeenCalled()
     editor.destroy()
@@ -153,10 +153,10 @@ describe('pastePayload', () => {
 
   it('Paste Special choices: picture needs a bitmap, text needs text', () => {
     const { editor, pasteText } = makeEditor()
-    expect(pastePayload(editor, { html: '', text: 'plain', image: null }, 'picture')).toBe(false)
-    expect(pastePayload(editor, { html: '', text: '', image: null }, 'text')).toBe(false)
+    expect(pastePayload(editor, { html: '', text: 'plain', images: [] }, 'picture')).toBe(false)
+    expect(pastePayload(editor, { html: '', text: '', images: [] }, 'text')).toBe(false)
     const image = new Blob(['x'], { type: 'image/png' })
-    expect(pastePayload(editor, { html: '', text: 'alt', image }, 'text')).toBe(true)
+    expect(pastePayload(editor, { html: '', text: 'alt', images: [image] }, 'text')).toBe(true)
     expect(pasteText).toHaveBeenCalledWith('alt', expect.anything())
     expect(insertImageFromDataUrl).not.toHaveBeenCalled()
     editor.destroy()
@@ -164,15 +164,59 @@ describe('pastePayload', () => {
 })
 
 describe('readClipboardPayload', () => {
-  it('collects html, text and the first bitmap across items', async () => {
+  it('collects html, text and one supported encoding of each picture in order', async () => {
     const image = new Blob(['x'], { type: 'image/png' })
+    const jpeg = new Blob(['y'], { type: 'image/jpeg' })
     mockClipboard({
       read: async () => [
         clipboardItem({ 'text/plain': new Blob(['t']), 'text/html': new Blob([FOREIGN]) }),
-        clipboardItem({ 'image/png': image }),
+        clipboardItem({ 'image/webp': new Blob(), 'image/png': image, 'image/jpeg': jpeg }),
+        clipboardItem({ 'image/jpeg': jpeg }),
       ],
     })
-    expect(await readClipboardPayload()).toEqual({ html: FOREIGN, text: 't', image })
+    expect(await readClipboardPayload()).toEqual({ html: FOREIGN, text: 't', images: [image, jpeg] })
+  })
+
+  it('retains readable formats from the same and later clipboard items', async () => {
+    const image = new Blob(['one'], { type: 'image/png' })
+    const readText = vi.fn(async () => 'unrelated fallback')
+    mockClipboard({
+      read: async () => [
+        {
+          types: ['text/plain', 'text/html', 'image/png'],
+          getType: async (type: string) => {
+            if (type === 'image/png') return image
+            throw new Error('advertised format unavailable')
+          },
+        },
+        clipboardItem({ 'text/plain': new Blob(['later text']), 'text/html': new Blob([FOREIGN]) }),
+      ],
+      readText,
+    })
+    expect(await readClipboardPayload()).toEqual({ text: 'later text', html: FOREIGN, images: [image] })
+    expect(readText).not.toHaveBeenCalled()
+  })
+
+  it('recovers unavailable plain text while preserving readable HTML and pictures', async () => {
+    const image = new Blob(['one'], { type: 'image/png' })
+    mockClipboard({
+      read: async () => [
+        { types: ['text/plain'], getType: async () => { throw new Error('format unavailable') } },
+        clipboardItem({ 'text/html': new Blob([FOREIGN]), 'image/png': image }),
+      ],
+      readText: async () => 'fallback',
+    })
+    expect(await readClipboardPayload()).toEqual({ text: 'fallback', html: FOREIGN, images: [image] })
+  })
+
+  it('uses the plain-text fallback when the only advertised format cannot be read', async () => {
+    mockClipboard({
+      read: async () => [
+        { types: ['text/html'], getType: async () => { throw new Error('format unavailable') } },
+      ],
+      readText: async () => 'fallback',
+    })
+    expect(await readClipboardPayload()).toEqual({ text: 'fallback', html: '', images: [] })
   })
 
   it('falls back to readText when read() is unavailable', async () => {
@@ -182,7 +226,7 @@ describe('readClipboardPayload', () => {
       },
       readText: async () => 'fallback',
     })
-    expect(await readClipboardPayload()).toEqual({ html: '', text: 'fallback', image: null })
+    expect(await readClipboardPayload()).toEqual({ html: '', text: 'fallback', images: [] })
     const { editor, pasteText } = makeEditor()
     expect(await pasteFromClipboard(editor, 'text')).toBe(true)
     expect(pasteText).toHaveBeenCalledWith('fallback', expect.anything())

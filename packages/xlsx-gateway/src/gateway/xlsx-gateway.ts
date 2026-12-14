@@ -195,6 +195,7 @@ import {
   inferWorksheetAddresses,
   isShiftingOp,
   materializeSharedFormulaGroups,
+  sharedFormulaIndex,
   omitWorksheetTagAttributes,
   parseGridCellAddress,
   renameStructuredTableReferences,
@@ -3643,8 +3644,8 @@ function parseWorksheetCells(
 ) {
   const cells: Record<string, ImportedWorkbookCell> = {}
   let storedCellCount = 0
-  const sharedMasters = new Map<string, SharedFormulaCell & { formula: string }>()
-  const sharedFollowers: { address: string; id: string }[] = []
+  const sharedMasters = new Map<number, SharedFormulaCell & { formula: string }>()
+  const sharedFollowers: { address: string; si: number }[] = []
   const sheetData = worksheetData(worksheetXml)
   if (!sheetData) return { cells, storedCellCount }
   for (const { row, column, cell } of worksheetCellPositions(sheetData)) {
@@ -3663,14 +3664,13 @@ function parseWorksheetCells(
     let formula = rawFormula === undefined ? undefined : decodeCellMarkup(rawFormula)
     let sharedFormulaMaster: ImportedWorkbookCell['sharedFormulaMaster']
     if (isShared) {
-      const id = formulaElement?.attributes.get('si')
+      const si = sharedFormulaIndex(formulaElement?.attributes.get('si'))
       if (formula === undefined || formula.trim() === '') {
         formula = undefined
-        if (id !== undefined) sharedFollowers.push({ address, id })
-      } else if (id !== undefined && formulaRef !== undefined) {
-        sharedMasters.set(id, { row, column, formula })
-        const si = readRunStyle ? sharedFormulaIndex(id) : undefined
-        if (si !== undefined) {
+        if (si !== undefined) sharedFollowers.push({ address, si })
+      } else if (si !== undefined && formulaRef !== undefined) {
+        sharedMasters.set(si, { row, column, formula })
+        if (readRunStyle) {
           const ref = validatedArrayRef(formulaRef)
           sharedFormulaMaster = { si, ...(ref === undefined ? {} : { range: parseRef(ref) }) }
         }
@@ -3725,8 +3725,8 @@ function parseWorksheetCells(
     }
   }
   // Resolve followers once the entire worksheet has supplied its masters.
-  for (const { address, id } of sharedFollowers) {
-    const master = sharedMasters.get(id)
+  for (const { address, si } of sharedFollowers) {
+    const master = sharedMasters.get(si)
     if (master === undefined) continue
     const { startRow, startColumn } = parseRef(address)
     const translated = translateSharedFormula(
@@ -3735,20 +3735,14 @@ function parseWorksheetCells(
       startColumn - master.column,
     )
     if (translated === null) continue
-    const si = readRunStyle ? sharedFormulaIndex(id) : undefined
     cells[address] = {
       ...cells[address]!,
       value: includeFormulaCache ? cells[address]!.value : null,
       formula: `=${translated}`,
-      ...(si === undefined ? {} : { sharedFormulaFollower: si }),
+      ...(readRunStyle ? { sharedFormulaFollower: si } : {}),
     }
   }
   return { cells, storedCellCount }
-}
-
-function sharedFormulaIndex(id: string): number | undefined {
-  const si = Number(id)
-  return /^\d+$/.test(id) && si <= 0xffff_ffff ? si : undefined
 }
 
 /** Cell addresses outside the Excel grid cannot exist in a valid file; skip them. Exported for tests. */

@@ -1,4 +1,4 @@
-import {applyAiPanelPrefs,setAiPanelOpenStorage} from '@genoffice/ui'
+import {applyAiPanelPrefs,setAiPanelStorage} from '@genoffice/ui'
 import {DEFAULT_AI_PANEL_PREFS, isAiFontSize, type AiPanelPrefs, type AiPanelSide} from '@genoffice/ui/ai-panel-prefs'
 import type {AssistantPreferences} from '../../../../packages/web-contracts/src/preferences'
 import type {PublicSettings} from '../../../../packages/web-contracts/src/api'
@@ -6,6 +6,8 @@ import {createLocalShellClient} from '../shell/local-client'
 import {createLocalPreferencesSession} from '../shell/local-preferences-session'
 import type {WorkspaceOpenFrame} from './browser-document-command'
 import {createAssistantPreferenceSync} from './assistant-preference-sync'
+import {applyBrowserEditorTheme} from './browser-editor-theme'
+import {publishBrowserAuthor} from './browser-editor-author'
 import {publishBrowserAutoSaveDefault} from './browser-autosave-default'
 
 type BrowserAssistantPreferences = AssistantPreferences & Pick<PublicSettings,'showAssistant'>
@@ -26,7 +28,9 @@ export function publishBrowserAssistantPreferences(root: HTMLElement, prefs: Bro
 /** Apply account appearance on top of the editor's own dock state. */
 export async function installBrowserAssistantPreferences(prefs: BrowserAssistantPreferences = {}, initial: AiPanelPrefs = DEFAULT_AI_PANEL_PREFS) {
   const root = document.documentElement
-  const accountWindow = window.parent === window && new URLSearchParams(window.location.search).get('guest') !== '1'
+  const guest = new URLSearchParams(window.location.search).get('guest') === '1'
+  if (guest) root.dataset.webAccountName = 'DSH'
+  const accountWindow = window.parent === window && !guest
   const client = createLocalShellClient()
   let panelPrefs = initial
   let standalone: ReturnType<typeof createLocalPreferencesSession> | undefined
@@ -36,28 +40,30 @@ export async function installBrowserAssistantPreferences(prefs: BrowserAssistant
   const loadScope = () => pendingScope ??= (async () => {
     const signal = AbortSignal.timeout(4000)
     const binding = accountWindow ? await client.bindSession(undefined,signal) : undefined
-    const {deploymentId,user} = await (binding ?? client).request<{deploymentId:string;user:{id:string}}>('/api/v1/auth/me','GET',undefined,signal)
+    const {deploymentId,user} = await (binding ?? client).request<{deploymentId:string;user:{id:string;username:string;displayName?:string}}>('/api/v1/auth/me','GET',undefined,signal)
     const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
     if (typeof deploymentId !== 'string' || typeof user?.id !== 'string' || !uuid.test(deploymentId) || !uuid.test(user.id)) return
+    const accountName = user.displayName?.trim() || user.username
+    if (accountName) root.dataset.webAccountName = accountName
     scope = `dyoffice:assistant:${deploymentId}:${user.id}:`
     if (binding) {
       standalone = createLocalPreferencesSession(client)
       standalone.bind(binding)
       sync = createAssistantPreferenceSync([deploymentId,user.id],standalone.preferences.getPreferences,saved => {
+        applyBrowserEditorTheme(root,saved)
         publishBrowserAssistantPreferences(root,saved)
         publishBrowserAutoSaveDefault(root,saved)
+        publishBrowserAuthor(root,saved)
         apply()
       })
       client.onSessionEnded(() => sync?.close())
       void sync?.refresh()
     }
   })().catch(() => { pendingScope = undefined })
-  setAiPanelOpenStorage({
+  setAiPanelStorage({
     getItem: key => { try { return scope ? localStorage.getItem(scope+key) : null } catch { return null } },
     setItem: (key, value) => {
-      const remember = () => { try { if (scope) localStorage.setItem(scope+key,value) } catch { /* Storage is optional. */ } }
-      if (scope) remember()
-      else void loadScope().then(remember)
+      try { if (scope) localStorage.setItem(scope+key,value) } catch { /* Storage is optional. */ }
     },
   })
   const withAppearance = (base = panelPrefs): AiPanelPrefs => {
@@ -73,13 +79,9 @@ export async function installBrowserAssistantPreferences(prefs: BrowserAssistant
       showAiAskTrigger: webAiShowAskTrigger === undefined ? prefs.aiShowAskTrigger ?? base.showAiAskTrigger : webAiShowAskTrigger === 'true',
     }
   }
-  const apply = () => {
-    const next = withAppearance()
-    if (next.openInNewDocs) void loadScope()
-    applyAiPanelPrefs(next)
-  }
-  if (withAppearance().openInNewDocs) await loadScope()
-  else if (accountWindow && typeof BroadcastChannel === 'function') void loadScope()
+  const apply = () => applyAiPanelPrefs(withAppearance())
+  // Width is restored on first render even when new documents start collapsed.
+  if (!guest) await loadScope()
   if (typeof MutationObserver !== 'undefined') {
     new MutationObserver(apply).observe(root, {attributeFilter: attributes})
   }

@@ -140,9 +140,12 @@ export {
   type SlideAnimation,
   type SlideShapeKey,
 } from './animation'
+export { fontFamilyKey, indexFontFamilies } from './font-family'
 export { PackageArchive, PPTX_ZIP_LIMITS, assertZipWithinLimits } from './zip'
 export {
   listEmbeddedFonts,
+  embeddedFontStyle,
+  matchingEmbeddedFaces,
   eotToSfnt,
   type EmbeddedFontFace,
   type EmbeddedFontStyle,
@@ -259,6 +262,7 @@ export {
   BUILTIN_LAYOUTS,
   BUILTIN_LAYOUT_PREFIX,
   builtinLayoutInfos,
+  builtinLayoutKey,
   ensureBuiltinLayout,
   shouldOfferBuiltinLayouts,
   type BuiltinLayoutDef,
@@ -346,6 +350,8 @@ export {
   clearNarration,
   narrationSpids,
   setShowNarration,
+  getSlideShowSettings,
+  areSlideTimingsEnabled,
   NARRATION_NAME,
   type NarrationAudio,
 } from './narration'
@@ -2488,6 +2494,28 @@ export function materializeSlide(opened: OpenedPptx, slideIndex: number): Slide 
   deck.slides[slideIndex] = fresh
   return fresh
 }
+
+// Re-read edited XML and inherited styles while keeping selection and edit targets live.
+export function refreshSlideStyles(opened: OpenedPptx, slideIndex: number): void {
+  const previous = opened.deck.slides[slideIndex]
+  if (!previous) return
+  const fresh = materializeSlide(opened, slideIndex)
+  if (!fresh) return
+  function keepIds(before: SlideElement[], after: SlideElement[]) {
+    for (const [i, next] of after.entries()) {
+      const old = before[i]
+      if (!old || old.type !== next.type) continue
+      const id = old.nvId ?? elementSpid(old)
+      if (id == null || id !== (next.nvId ?? elementSpid(next))) continue
+      next.id = old.id
+      if (old.type === 'group' && next.type === 'group') keepIds(old.children, next.children)
+    }
+  }
+  keepIds(previous.elements, fresh.elements)
+  if (previous.decorations && fresh.decorations) keepIds(previous.decorations, fresh.decorations)
+}
+
+export { refreshSlideStyles as refreshSlideParagraphStyles }
 
 // ── Connector move-following ────────────────────────────────────────────
 
@@ -4748,11 +4776,17 @@ export function editGroupChildTransform(
 }
 
 /** Group-child text editing: called after model paragraphs are updated; regenerates the slice's txBody. */
-export function patchGroupChildText(slide: Slide, groupId: string, child: TextElement): boolean {
+export function patchGroupChildText(
+  slide: Slide, groupId: string, child: TextElement, dirtyPPr?: PPrDirty,
+): boolean {
   const grp = slide.elements.find((e) => e.id === groupId && e.type === 'group') as
     GroupElement | undefined
   if (!grp) return false
-  if (!patchGroupChildXml(grp, child, (xml) => patchTextElementXml(child, xml))) return false
+  const patched = patchGroupChildXml(grp, child, (xml) => {
+    const text = patchTextElementXml(child, xml)
+    return dirtyPPr ? patchElementPPr(child, text, dirtyPPr) ?? rebuildTxBody(child, text) : text
+  })
+  if (!patched) return false
   slide.structureDirty = true
   return true
 }

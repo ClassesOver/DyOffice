@@ -242,9 +242,11 @@ function zipTextPrefix(zip: JSZip, path: string, maxBytes: number): Promise<ZipP
     ).internalStream('uint8array')
     stream.on('data', (chunk: Uint8Array) => {
       if (settled) return
-      chunks.push(chunk)
-      size += chunk.length
-      if (size >= maxBytes) {
+      const remaining = maxBytes - size
+      const prefix = chunk.subarray(0, remaining)
+      chunks.push(prefix)
+      size += prefix.length
+      if (chunk.length > remaining) {
         stream.pause()
         finish(true)
       }
@@ -320,8 +322,16 @@ export function clipSheetXml(xml: string, budgetChars: number, truncated = false
 
 /** extract sheet text from an xlsx: one "# SheetName" section per sheet, cells joined with " | " */
 export async function xlsxToText(bytes: Uint8Array, opts: XlsxTextOptions = {}): Promise<string> {
+  return (await extractXlsxText(bytes, opts)).text
+}
+
+export async function extractXlsxText(
+  bytes: Uint8Array,
+  opts: XlsxTextOptions = {},
+): Promise<{ text: string; truncated: boolean }> {
   const maxChars = opts.maxChars ?? Infinity
-  if (maxChars <= 0) return ''
+  if (maxChars <= 0) return { text: '', truncated: true }
+  let truncated = false
   let used = 0
   // The declared-size pass below is advisory; this metered gate is the one that
   // holds when a part lies about its size (GH #759).
@@ -409,12 +419,16 @@ export async function xlsxToText(bytes: Uint8Array, opts: XlsxTextOptions = {}):
   let sheetsWithData = 0
   let imageOnlySheets = 0
   for (const sheet of sheets) {
-    if (used >= maxChars) break
     if (visibleOnly && sheet['@_state'] !== undefined && sheet['@_state'] !== 'visible') continue
+    if (used >= maxChars) {
+      truncated = true
+      break
+    }
     const path = relTargets.get(relationshipId(sheet))
     const budget = maxChars - used
     const raw = path ? await zipTextPrefix(zip, path, sheetXmlByteLimit(budget)) : undefined
     if (!raw?.text) continue
+    if (raw.truncated) truncated = true
     const sheetXml =
       maxChars === Infinity ? raw.text : clipSheetXml(raw.text, budget, raw.truncated)
     const worksheet = parser.parse(sheetXml) as Record<string, any>
@@ -487,7 +501,10 @@ export async function xlsxToText(bytes: Uint8Array, opts: XlsxTextOptions = {}):
       const line = joinRowCells(cells)
       lines.push(line)
       sheetChars += line.length + 1
-      if (used + sheetChars >= maxChars) break
+      if (used + sheetChars >= maxChars) {
+        if (row !== rows[rows.length - 1]) truncated = true
+        break
+      }
     }
     used += sheetChars
     if (hasData) sheetsWithData += 1
@@ -512,9 +529,10 @@ export async function xlsxToText(bytes: Uint8Array, opts: XlsxTextOptions = {}):
     )
   }
   const body = sections.join('\n\n')
-  if (sheetsWithData > 0 || imageOnlySheets === 0) return body
+  if (sheetsWithData > 0 || imageOnlySheets === 0) return { text: body, truncated }
   const n = sections.length
-  return `[No extractable text: none of the ${n} sheet${n === 1 ? '' : 's'} holds cell data; the content is in embedded images, which this extraction does not read.]\n\n${body}`
+  const text = `[No extractable text: none of the ${n} sheet${n === 1 ? '' : 's'} holds cell data; the content is in embedded images, which this extraction does not read.]\n\n${body}`
+  return { text, truncated }
 }
 
 function countElements(value: unknown, name: string): number {

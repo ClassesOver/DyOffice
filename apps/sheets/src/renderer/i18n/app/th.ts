@@ -326,6 +326,7 @@ export const th = {
   appDialogCancel: 'ยกเลิก',
   appPivotSheetNoMove: 'แผ่นงานนี้มี PivotTable — ยังไม่รองรับการย้ายช่วง',
   appMergeOverTable: 'ส่วนที่เลือกซ้อนทับตาราง Excel — ยังไม่รองรับการผสานเซลล์ภายในตาราง',
+  appDateFilterPreserved: 'ระบบคงตัวกรองวันที่ของ Excel ไว้ หากต้องการเปลี่ยนตัวกรอง ให้เปิดไฟล์ใน Excel',
   appFilterToggleFailed: 'ไม่ได้ใช้ตัวกรอง — เลือกช่วงที่มีข้อมูลก่อน',
   appAutofillStreaming: 'ยังไม่อนุญาตให้เติมอัตโนมัติลงในพื้นที่ที่กำลังโหลดแบบสตรีม',
   appDvNeedsIndexed:

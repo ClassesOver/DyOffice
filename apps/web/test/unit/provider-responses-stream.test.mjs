@@ -16,8 +16,8 @@ const collect = async (source, decode = responses.parseResponsesStream) => {
 const reasoning = {type: 'reasoning', id: 'rs_1', encrypted_content: 'sealed', summary: []}
 const tool = {type: 'function_call', id: 'fc_1', call_id: 'lookup', name: 'read_pages', arguments: '{"page":1}'}
 const call = {type: 'tool_call', id: 'lookup', name: 'read_pages', input: {page: 1}}
-const usage = {input_tokens: 7, output_tokens: 4}
-const billed = {type: 'usage', inputTokens: 7, outputTokens: 4}
+const usage = {input_tokens: 7, output_tokens: 4, input_tokens_details:{cached_tokens:2}}
+const billed = {type: 'usage', inputTokens: 7, outputTokens: 4, cacheReadTokens:2}
 
 test('completed item events supply ordered tool calls and reasoning when the terminal omits or repeats output', async () => {
   const secondTool = {...tool, id: 'fc_2', call_id: 'next'}

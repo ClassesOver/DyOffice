@@ -68,6 +68,23 @@ describe('export fonts', () => {
     )
   })
 
+  it('retries a failed bundled font and shares the next successful download', async () => {
+    installSheet([{ 'font-family': 'RetryFace', src: "url('/assets/retry.ttf')" }])
+    const fetchFont = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(BYTES))
+    vi.stubGlobal('fetch', fetchFont)
+    const collect = () => collectExportFontCss(['RetryFace'])
+
+    expect(await collect()).toBe('')
+    const [first, second] = await Promise.all([collect(), collect()])
+    expect(first).toContain(B64)
+    expect(second).toBe(first)
+    expect(await collect()).toBe(first)
+    expect(fetchFont).toHaveBeenCalledTimes(2)
+  })
+
   it('inlines Office-private faces by family with their weight and style', async () => {
     ;(window as { slidesApi?: unknown }).slidesApi = {
       privateFontFaces: async () => [

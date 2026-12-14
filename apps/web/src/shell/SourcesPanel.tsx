@@ -1,10 +1,28 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { CheckCircleFilled, CloseCircleFilled, CloseOutlined, DatabaseOutlined, FolderOpenOutlined, FolderOutlined, LoadingOutlined, ReloadOutlined, SearchOutlined, TableOutlined } from '@ant-design/icons'
 import './database-connections.css'
 import type { SourceDetail, SourceDescriptor, SourceDiscovery, SourceConfig, SourceKind } from '../../../../packages/web-contracts/src/sources.ts'
 import type { SourcesClient } from './sources-client'
 import { useI18n } from '../../../shell/src/renderer/src/locale'
 import { translateSources, type SourcesStringKey } from './i18n/strings-sources'
+
+const connectionIcons = {
+  database: <><ellipse cx="10" cy="5" rx="7" ry="3"/><path d="M3 5v10a7 3 0 0 0 14 0V5M3 10a7 3 0 0 0 14 0"/></>,
+  folder: <path d="M2 4h6l2 2h8v11H2Z"/>,
+  openFolder: <path d="M2 16V4h6l2 2h7v3M2 16l3-7h14l-3 7Z"/>,
+  table: <><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M2 8h16M2 12h16M8 8v9"/></>,
+  search: <><circle cx="8" cy="8" r="5.5"/><path d="m12 12 5 5"/></>,
+  close: <path d="m5 5 10 10M15 5 5 15"/>,
+  refresh: <path d="M17 3v5h-5m5 0a7 7 0 1 0 0 4"/>,
+  loading: <path d="M10 2a8 8 0 1 1-8 8"/>,
+  success: <><circle cx="10" cy="10" r="8"/><path d="m6 10 3 3 5-6"/></>,
+  error: <><circle cx="10" cy="10" r="8"/><path d="m7 7 6 6m0-6-6 6"/></>,
+}
+
+function ConnectionIcon({ name }: { name: keyof typeof connectionIcons }) {
+  return <svg className={name === 'loading' ? 'dc-icon dc-spinner' : 'dc-icon'} aria-hidden="true"
+    width="1em" height="1em" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+    strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">{connectionIcons[name]}</svg>
+}
 
 function Notice({type,title,description,role}: {type:'error'|'success'|'warning'|'info';title:ReactNode;description?:ReactNode;showIcon?:boolean;role?:'status'}) {
   return <div className={`dc-notice dc-notice--${type}`} role={role??(type==='error'||type==='warning'?'alert':'status')}><strong>{title}</strong>{description&&<div>{description}</div>}</div>
@@ -52,7 +70,7 @@ function ScopeSelectionReview({schemas,values,blockedTables,s,remove,focusMode}:
   const searchLabel=s(schemas?'srcSearchSchemas':'srcSearchTables')
   return <details className="dc-selection" open={!schemas && blockedTables.size>0}>
     <summary>
-      <span className="dc-review-icon" aria-hidden="true">{schemas?<FolderOutlined />:<TableOutlined />}</span>
+      <span className="dc-review-icon" aria-hidden="true">{schemas?<ConnectionIcon name="folder" />:<ConnectionIcon name="table" />}</span>
       <span className="dc-review-heading">
         <span className="dc-review-title">{listLabel} <span className="dc-review-count">{values.length}</span></span>
         <span className="dc-review-preview" aria-hidden="true"><bdi>{values[0]}</bdi>{values.length>1&&<span>+{values.length-1}</span>}</span>
@@ -60,7 +78,7 @@ function ScopeSelectionReview({schemas,values,blockedTables,s,remove,focusMode}:
     </summary>
     <div className="dc-review-filter">
       <div className="dc-search-field">
-        <SearchOutlined aria-hidden="true" />
+        <ConnectionIcon name="search" />
         <input ref={input} type="search" aria-label={listLabel+' · '+searchLabel} placeholder={searchLabel}
           value={filter} onChange={event=>setFilter(event.target.value)}/>
       </div>
@@ -77,7 +95,7 @@ function ScopeSelectionReview({schemas,values,blockedTables,s,remove,focusMode}:
         else if (values.length>1 && input.current) input.current.focus()
         else focusMode()
         remove(value)
-      }}><CloseOutlined aria-hidden="true" /></button>
+      }}><ConnectionIcon name="close" /></button>
     </li>)}</ul>
   </details>
 }
@@ -499,8 +517,8 @@ export function SourcesPanel({ client, onClose, presentation = 'dialog', onClose
         {visibleItems.map(item=>{
           const result=listTest?.sourceId===item.sourceId&&listTest.version===item.version?listTest:undefined
           return <div className="database-connection-row" role="row" key={item.sourceId}>
-            <div role="cell" className="dc-row-identity"><span className={`dc-engine-mark dc-engine-mark--${item.kind}`} aria-hidden="true"><DatabaseOutlined /></span><div><button className="database-connection-name" disabled={busy} onClick={()=>void operation(()=>select(item.sourceId))}>{item.name}</button><small>{item.sourceId}</small>
-              {result&&<span role="status" className={`dc-row-test dc-row-test--${result.status}`}>{result.status==='pending'?<LoadingOutlined aria-hidden="true" />:result.status==='success'?<CheckCircleFilled aria-hidden="true" />:<CloseCircleFilled aria-hidden="true" />}<span>{result.message}</span></span>}
+            <div role="cell" className="dc-row-identity"><span className={`dc-engine-mark dc-engine-mark--${item.kind}`} aria-hidden="true"><ConnectionIcon name="database" /></span><div><button className="database-connection-name" disabled={busy} onClick={()=>void operation(()=>select(item.sourceId))}>{item.name}</button><small>{item.sourceId}</small>
+              {result&&<span role="status" className={`dc-row-test dc-row-test--${result.status}`}>{result.status==='pending'?<ConnectionIcon name="loading" />:result.status==='success'?<ConnectionIcon name="success" />:<ConnectionIcon name="error" />}<span>{result.message}</span></span>}
             </div></div>
             <span role="cell">{item.kind==='postgres'?'PostgreSQL':item.kind==='mysql'?'MySQL':item.kind==='starrocks'?'StarRocks':s('srcHttpReadOnly')}</span>
             <span role="cell"><span className={item.enabled?"dc-badge dc-badge--enabled":"dc-badge"}>{item.enabled?s('srcStatusEnabled'):s('srcStatusDisabled')}</span></span>
@@ -558,12 +576,12 @@ export function SourcesPanel({ client, onClose, presentation = 'dialog', onClose
         {!legacyHttp&&!!selectedDirectories?.length&&blockedTables.size>0&&
           <p className="dc-scope-empty" role="status">{s('srcBlockedTables',{count:blockedTables.size})}</p>}
         {!legacyHttp&&<section className="dc-discovery" aria-label={s('srcDiscoverSchemasAndTables')}>
-          <div className="dc-discovery-heading"><span className="dc-discovery-icon" aria-hidden="true"><DatabaseOutlined /></span><div>
+          <div className="dc-discovery-heading"><span className="dc-discovery-icon" aria-hidden="true"><ConnectionIcon name="database" /></span><div>
             <h3>{s('srcDiscoverSchemasAndTables')}</h3>
             <p>{s('srcLoadSavedScopeHelp')}</p>
           </div>
-          <button className={discovered?"dc-discovery-action":"dc-discovery-action dc-primary"} type="button" disabled={!canDiscover||!!catalogLoading} onClick={()=>void operation(()=>discover())}><ReloadOutlined aria-hidden="true" />{discovered?s('srcReloadSchemasAndTables'):s('srcLoadSchemasAndTables')}</button></div>
-          {catalogLoading&&<p className="dc-discovery-status" role="status"><LoadingOutlined aria-hidden="true" />{catalogLoading}</p>}
+          <button className={discovered?"dc-discovery-action":"dc-discovery-action dc-primary"} type="button" disabled={!canDiscover||!!catalogLoading} onClick={()=>void operation(()=>discover())}><ConnectionIcon name="refresh" />{discovered?s('srcReloadSchemasAndTables'):s('srcLoadSchemasAndTables')}</button></div>
+          {catalogLoading&&<p className="dc-discovery-status" role="status"><ConnectionIcon name="loading" />{catalogLoading}</p>}
           {catalogError&&<Notice type="error" title={catalogError.message} description={canDiscover&&<div className="dc-inline">
             <button type="button" onClick={()=>void operation(()=>discover(catalogError.directory,catalogError.page))}>{catalogError.directory===undefined?s('srcRetryLoadingSchemas'):s('srcRetryLoadingTables')}</button>
             <button type="button" onClick={()=>void operation(()=>{
@@ -584,21 +602,21 @@ export function SourcesPanel({ client, onClose, presentation = 'dialog', onClose
             {!discovered.directories.items.length&&!discovered.directories.truncated&&(discovered.directories.page??1)===1&&<p>{s('srcNoSchemasAvailable')}</p>}
             <div className="dc-catalog-columns">
             {(discovered.directories.items.length>0||discovered.directories.truncated||(discovered.directories.page??1)>1)&&<details className="dc-picker dc-picker--schemas" open>
-              <summary><FolderOutlined aria-hidden="true" />{s('srcAvailableSchemas')}</summary>
-              {(discovered.directories.items.length>1 || discovered.directories.truncated || (discovered.directories.page??1)>1 || directoryFilter) && <div className="dc-search-row"><div className="dc-search-field"><SearchOutlined aria-hidden="true" /><input aria-label={s('srcSearchSchemas')} type="search" placeholder={discovered.directories.truncated||(discovered.directories.page??1)>1?s('srcSearchThisPage'):s('srcSearchSchemas')} value={directoryFilter} onChange={event=>setDirectoryFilter(event.target.value)}/>
+              <summary><ConnectionIcon name="folder" />{s('srcAvailableSchemas')}</summary>
+              {(discovered.directories.items.length>1 || discovered.directories.truncated || (discovered.directories.page??1)>1 || directoryFilter) && <div className="dc-search-row"><div className="dc-search-field"><ConnectionIcon name="search" /><input aria-label={s('srcSearchSchemas')} type="search" placeholder={discovered.directories.truncated||(discovered.directories.page??1)>1?s('srcSearchThisPage'):s('srcSearchSchemas')} value={directoryFilter} onChange={event=>setDirectoryFilter(event.target.value)}/>
               {directoryFilter&&<button type="button" aria-label={s('srcClearSchemaSearch')} title={s('srcClearSchemaSearch')} onClick={event=>{
                 setDirectoryFilter('')
                 event.currentTarget.closest('details')?.querySelector<HTMLInputElement>('input[type="search"]')?.focus()
-              }}><CloseOutlined aria-hidden="true" /></button>}</div></div>}
+              }}><ConnectionIcon name="close" /></button>}</div></div>}
               {!matchingDirectories?.length&&<p className="dc-filter-empty" role="status">{s('srcNoMatchingSchemas')}</p>}
               {catalogPager(discovered.directories)}
               <ul key={discovered.directories.page??1} aria-label={s('srcAvailableSchemas')}>{matchingDirectories?.map(directory=><li key={directory}>
               {selectedDirectories && <label className="dc-check"><input type="checkbox" aria-label={s('srcAllowSchemaNamed',{name:directory})} checked={selectedDirectories.includes(directory)} disabled={directoryLimit&&!selectedDirectories.includes(directory)} onChange={event=>toggleScope('allowedSchemas',directory,event.target.checked)}/>{directory}</label>}
-              <button type="button" className="dc-directory-link" aria-label={s('srcBrowseTablesOf',{name:directory})} title={s('srcBrowseTablesOf',{name:directory})} aria-current={discovered.tables?.directory===directory?true:undefined} disabled={!canDiscover} onClick={()=>void operation(()=>discover(directory))}>{!selectedDirectories&&<span className="dc-catalog-name">{discovered.tables?.directory===directory?<FolderOpenOutlined aria-hidden="true" />:<FolderOutlined aria-hidden="true" />}<span>{directory}</span></span>}<span aria-hidden="true" className="dc-directory-chevron"/></button>
+              <button type="button" className="dc-directory-link" aria-label={s('srcBrowseTablesOf',{name:directory})} title={s('srcBrowseTablesOf',{name:directory})} aria-current={discovered.tables?.directory===directory?true:undefined} disabled={!canDiscover} onClick={()=>void operation(()=>discover(directory))}>{!selectedDirectories&&<span className="dc-catalog-name">{discovered.tables?.directory===directory?<ConnectionIcon name="openFolder" />:<ConnectionIcon name="folder" />}<span>{directory}</span></span>}<span aria-hidden="true" className="dc-directory-chevron"/></button>
             </li>)}</ul>
             </details>}
             {discovered.tables&&<details key={discovered.tables.directory} className="dc-picker dc-picker--tables" aria-label={s('srcTablesInSchemaAria',{name:discovered.tables.directory})} open>
-              <summary><TableOutlined aria-hidden="true" /><span>{s('srcTablesOf',{name:discovered.tables.directory})}</span>{selectedTables&&<span className="dc-catalog-count">{s('srcSelectedCountSuffix',{count:availableTables.filter(table=>table.checked).length})}</span>}</summary>
+              <summary><ConnectionIcon name="table" /><span>{s('srcTablesOf',{name:discovered.tables.directory})}</span>{selectedTables&&<span className="dc-catalog-count">{s('srcSelectedCountSuffix',{count:availableTables.filter(table=>table.checked).length})}</span>}</summary>
               {publicConfig&&!selectedDirectories&&<button type="button" disabled={!canDiscover} onClick={event=>{
                 patch({config:JSON.stringify({...publicConfig,allowedSchemas:[tableDirectory]},null,2)})
                 event.currentTarget.closest('details')?.querySelector('summary')?.focus()
@@ -616,11 +634,11 @@ export function SourcesPanel({ client, onClose, presentation = 'dialog', onClose
                   </>}
               </div>}
               {!discovered.tables.result.items.length&&<p>{s((discovered.tables.result.page??1)>1||discovered.tables.result.truncated?'srcNoMatchingTables':'srcNoTablesInSchema')}</p>}
-              {discovered.tables.result.items.length>0&&<div className="dc-search-row"><div className="dc-search-field"><SearchOutlined aria-hidden="true" /><input aria-label={s('srcSearchTables')} type="search" placeholder={discovered.tables.result.truncated||(discovered.tables.result.page??1)>1?s('srcSearchThisPage'):s('srcSearchTables')} value={catalogFilter} onChange={event=>setCatalogFilter(event.target.value)}/>
+              {discovered.tables.result.items.length>0&&<div className="dc-search-row"><div className="dc-search-field"><ConnectionIcon name="search" /><input aria-label={s('srcSearchTables')} type="search" placeholder={discovered.tables.result.truncated||(discovered.tables.result.page??1)>1?s('srcSearchThisPage'):s('srcSearchTables')} value={catalogFilter} onChange={event=>setCatalogFilter(event.target.value)}/>
               {catalogFilter&&<button type="button" aria-label={s('srcClearTableSearch')} title={s('srcClearTableSearch')} onClick={event=>{
                 setCatalogFilter('')
                 event.currentTarget.closest('details')?.querySelector<HTMLInputElement>('input[type="search"]')?.focus()
-              }}><CloseOutlined aria-hidden="true" /></button>}</div>
+              }}><ConnectionIcon name="close" /></button>}</div>
               {selectedTables&&<label className="dc-check"><input type="checkbox" aria-label={s('srcShowSelectedTablesOnly')} checked={selectedOnly} onChange={event=>setSelectedOnly(event.target.checked)}/>{s('srcShowSelectedTablesOnly')}</label>}
               </div>}
 
@@ -645,9 +663,9 @@ export function SourcesPanel({ client, onClose, presentation = 'dialog', onClose
               </div>
               <ul key={discovered.tables.result.page??1} aria-label={s('srcAvailableTables')}>{matchingTables.map(({name,id,alias,checked})=><li key={id}>{selectedTables
                 ? <label className="dc-check"><input type="checkbox" aria-label={s('srcAllowTableNamed',{name:id})} checked={checked} disabled={tableLimit&&!checked} onChange={event=>toggleScope('allowedTables',id,event.target.checked,alias)}/>{name}</label>
-                : <span className="dc-catalog-name"><TableOutlined aria-hidden="true" /><span>{name}</span></span>}</li>)}</ul>
+                : <span className="dc-catalog-name"><ConnectionIcon name="table" /><span>{name}</span></span>}</li>)}</ul>
             </details>}
-            {!discovered.tables&&!catalogLoading&&!catalogError&&!!discovered.directories.items.length&&<p className="dc-catalog-placeholder"><TableOutlined aria-hidden="true" />{s('srcSearchOrSelectSchema')}</p>}
+            {!discovered.tables&&!catalogLoading&&!catalogError&&!!discovered.directories.items.length&&<p className="dc-catalog-placeholder"><ConnectionIcon name="table" />{s('srcSearchOrSelectSchema')}</p>}
             </div>
           </>}
         </section>}

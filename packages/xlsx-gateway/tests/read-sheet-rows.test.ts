@@ -48,7 +48,7 @@ async function datedWorkbook(): Promise<Buffer> {
     'xl/styles.xml',
     '<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
       '<numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy&quot;\u5e74&quot;m&quot;\u6708&quot;d&quot;\u65e5&quot;"/><numFmt numFmtId="165" formatCode="#,##0.00"/></numFmts>' +
-      '<cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="20"/></cellXfs></styleSheet>',
+      '<cellXfs count="5"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="20"/></cellXfs></styleSheet>',
   )
   zip.file(
     'xl/worksheets/sheet1.xml',
@@ -68,6 +68,67 @@ describe('readSheetRows', () => {
     expect(rows[2]).toEqual(['0x10', '', '1e999', '12:00:00'])
   })
 
+  it.each([
+    [false, [59, 60, 60.5, 61], ['1900-02-28', '1900-02-29', '1900-02-29 12:00:00', '1900-03-01']],
+    [true, [0, 0.5, 1, 60], ['1904-01-01', '1904-01-01 12:00:00', '1904-01-02', '1904-03-01']],
+  ] as const)('reads calendar dates around the Excel epoch (1904: %s)', async (date1904, values, expected) => {
+    const zip = await JSZip.loadAsync(await datedWorkbook())
+    const workbook = 'xl/workbook.xml', sheet = 'xl/worksheets/sheet1.xml'
+    zip.file(workbook, (await zip.file(workbook)!.async('string')).replace('<sheets>', `<workbookPr date1904="${Number(date1904)}"/><sheets>`))
+    const cells = values.map(value => `<c s="1"><v>${value}</v></c>`).join('')
+    zip.file(sheet, (await zip.file(sheet)!.async('string')).replace('</sheetData>', `<row r="4">${cells}</row></sheetData>`))
+    expect((await readSheetRows(await zip.generateAsync({ type: 'nodebuffer' })))[3]).toEqual(expected)
+  })
+
+  it('classifies regional built-in calendars and minute-second clocks by their format patterns', async () => {
+    const zip = await JSZip.loadAsync(await datedWorkbook())
+    const styles = 'xl/styles.xml', sheet = 'xl/worksheets/sheet1.xml'
+    const ids = [71, 72, 73, 74, 77, 81, 45, 47, 78, 80, 67]
+    const formats = ids.map(id => `<xf numFmtId="${id}"/>`).join('')
+    zip.file(styles, (await zip.file(styles)!.async('string')).replace('<cellXfs count="5">', `<cellXfs count="${5 + ids.length}">`).replace('</cellXfs>', formats + '</cellXfs>'))
+    const cells = ids.map((_, index) => `<c s="${index + 5}"><v>45930.75</v></c>`).join('')
+    zip.file(sheet, (await zip.file(sheet)!.async('string')).replace('</sheetData>', `<row r="4">${cells}</row></sheetData>`))
+    expect((await readSheetRows(await zip.generateAsync({ type: 'nodebuffer' })))[3]).toEqual([
+      ...Array(6).fill('2025-09-30 18:00:00'), ...Array(4).fill('18:00:00'), '45930.75',
+    ])
+  })
+
+  it('keeps calendar days out of clock fields even for whole-day and custom time formats', async () => {
+    const zip = await JSZip.loadAsync(await datedWorkbook())
+    const styles = 'xl/styles.xml', sheet = 'xl/worksheets/sheet1.xml'
+    zip.file(styles, (await zip.file(styles)!.async('string')).replace('formatCode="#,##0.00"', 'formatCode="hh:mm:ss AM/PM"'))
+    zip.file(sheet, (await zip.file(sheet)!.async('string')).replace('</sheetData>',
+      '<row r="4"><c s="3"><v>45930.75</v></c><c s="4"><v>45930</v></c></row></sheetData>'))
+    expect((await readSheetRows(await zip.generateAsync({ type: 'nodebuffer' })))[3]).toEqual(['18:00:00', '00:00:00'])
+  })
+
+  it.each([false, true])('keeps elapsed hours and minutes independent of the workbook epoch (1904: %s)', async date1904 => {
+    const zip = await JSZip.loadAsync(await datedWorkbook())
+    const replace = async (path: string, before: string, after: string) => {
+      zip.file(path, (await zip.file(path)!.async('string')).replace(before, after))
+    }
+    await replace('xl/workbook.xml', '<sheets>', `<workbookPr date1904="${Number(date1904)}"/><sheets>`)
+    await replace('xl/styles.xml', '<numFmts count="2">', '<numFmts count="3">')
+    await replace('xl/styles.xml', '<cellXfs count="5">', '<cellXfs count="7">')
+    await replace('xl/styles.xml', '</numFmts>', '<numFmt numFmtId="166" formatCode="[m]"/></numFmts>')
+    await replace('xl/styles.xml', '</cellXfs>', '<xf numFmtId="46"/><xf numFmtId="166"/></cellXfs>')
+    await replace('xl/worksheets/sheet1.xml', '</sheetData>', '<row r="4"><c s="5"><v>1.5</v></c><c s="6"><f>1+0.5</f><v>1.5</v></c></row></sheetData>')
+    expect((await readSheetRows(await zip.generateAsync({ type: 'nodebuffer' })))[3]).toEqual(['36:00:00', '2160'])
+  })
+
+  it.each([
+    ["<s:workbookPr xmlns:s='http://schemas.openxmlformats.org/spreadsheetml/2006/main' date1904='true'/>", '2029-10-01'],
+    ['<!-- <workbookPr date1904="1"/> --><workbookPr date1904="0"/>', '2025-09-30'],
+    ['<extLst><ext><workbookPr date1904="1"/></ext></extLst>', '2025-09-30'],
+    ['<workbookPr xmlns="urn:extension" date1904="1"/>', '2025-09-30'],
+  ])('uses only the workbook date system when reading dates: %s', async (properties, day) => {
+    const zip = await JSZip.loadAsync(await datedWorkbook())
+    const path = 'xl/workbook.xml'
+    zip.file(path, (await zip.file(path)!.async('string')).replace('<sheets>', properties + '<sheets>'))
+    const rows = await readSheetRows(await zip.generateAsync({ type: 'nodebuffer' }))
+    expect(rows[1]).toEqual([day, day + ' 12:00:00', '45930', '12:00:00'])
+  })
+
   it('reads the first sheet as rows of text', async () => {
     const buffer = await csvToXlsxBuffer('Name,Age\nAda,36\nGrace,45\n')
     expect(await readSheetRows(buffer)).toEqual([
@@ -82,6 +143,18 @@ describe('readSheetRows', () => {
       ['Name'],
       ['Ada', '', '', '', 'Name'],
     ])
+  })
+
+  it.each(['', 's:'])('reads inline recipient names without phonetics or extension text (prefix %j)', async prefix => {
+    const zip = await JSZip.loadAsync(await sharedStringWorkbook())
+    const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    const xml = `<worksheet xmlns="${ns}" xmlns:s="${ns}" xmlns:e="urn:extension"><sheetData>
+      <row r="1"><c t="s"><v>0</v></c></row><row r="2"/>
+      <row r="3"><c t="inlineStr"><is><r><t> 李 </t></r><r><t xml:space="preserve"> 明</t></r>
+        <rPh sb="0" eb="1"><t>lǐ</t></rPh><e:extra><t>ignored</t></e:extra></is></c></row>
+    </sheetData></worksheet>`
+    zip.file('xl/worksheets/sheet1.xml', xml.replace(/<(\/?)(worksheet|sheetData|row|c|is|r|rPh|t|v)(?=[\s/>])/g, `<$1${prefix}$2`))
+    expect(await readSheetRows(await zip.generateAsync({type:'nodebuffer'}))).toEqual([['Name'], [], ['李 明']])
   })
 
   it('charges each occurrence of a shared string toward the worksheet text limit', async () => {

@@ -95,7 +95,7 @@ export function registerSheetsRoutes(app: FastifyInstance, sheets: ReturnType<ty
         type:'object',additionalProperties:false,required:['index','fileId','revision'],
         properties:{index:{type:'integer',minimum:1,maximum:256},fileId:uuidSchema,revision:uuidSchema},
       }},
-    },(token,id,body,signal)=>sheets.previewExternalLinkRefresh(token,id,body.revision,body.sources,signal),65536)
+    },(token,id,body,signal,unlockId)=>sheets.previewExternalLinkRefresh(token,id,body.revision,body.sources,signal,unlockId),65536)
     route<{revision: string}>('/api/v1/files/:id/sheets/package', revisionBody, (token,id,body,signal,unlockId) => sheets.readPackage(token,id,body.revision,signal,unlockId))
     route<{revision: string; sheetName: string; kind: 'formulas' | 'outline'}>('/api/v1/files/:id/sheets/sheet', {...revisionBody,sheetName: {type:'string',minLength:1,maxLength:255},kind: {type:'string',enum:['formulas','outline']}}, (token,id,body,signal,unlockId) => sheets.readSheet(token,id,body.revision,body.sheetName,body.kind,signal,unlockId))
     route<{revision: string;openingViewport?:boolean}>('/api/v1/files/:id/sheets/inspect', {...revisionBody,openingViewport:{type:'boolean'}}, (token, id, body, signal,unlockId) => sheets.inspect(token, id, body.revision, signal,body.openingViewport,unlockId),4096,['openingViewport'])

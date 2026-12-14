@@ -1775,6 +1775,21 @@ describe('Symbol-font bullets', () => {
       vp,
     }).lines[0]!.runs.find((r) => r.isBullet)!
 
+  it.each([undefined, 'eaVert'] as const)('uses the character bullet face independently of body text (%s)', (vert) => {
+    const { lines } = layoutText({
+      body: body({ vert, paragraphs: [{
+        runs: [{ text: 'Item', fontFamily: 'Arial', fontSize: 18 }],
+        bullet: { type: 'char', char: 'o', font: 'Courier New', sizePct: 75 },
+      }] }),
+      boxWidthPx: 400, boxHeightPx: 300, metrics: new HeuristicMetrics(), vp,
+    })
+    const runs = lines.flatMap(line => line.runs)
+    const bullet = runs.find(run => run.isBullet)!
+    const text = runs.find(run => !run.isBullet)!
+    expect([bullet.text, bullet.fontFamily, text.fontFamily]).toEqual(['o', 'Courier New', 'Arial'])
+    expect(bullet.fontSizePx).toBeCloseTo(text.fontSizePx * 0.75)
+  })
+
   it('maps <a:buFont Symbol> PUA/byte bullet codes through the Symbol table (U+F0B7 → •)', () => {
     // a real deck: every level-1 bullet drew as a tofu box because the PUA code stayed raw
     const pua = bulletOf([

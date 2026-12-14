@@ -45,7 +45,7 @@ export async function settleFormulas(runtime: UniverRuntime | null): Promise<voi
         new Promise<void>((resolve, reject) => {
           timeout = setTimeout(() => {
             if (requireApplied)
-              reject(new Error('Formula results were not applied before the save timeout.'))
+              reject(new Error('Formula results were not applied before the calculation timed out.'))
             else resolve()
           }, FORMULA_SETTLE_TIMEOUT_MS)
         }),
