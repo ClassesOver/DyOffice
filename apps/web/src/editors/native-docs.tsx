@@ -261,11 +261,11 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
     if(!request||copying||!active())return {ok:false,canceled:true}
     copying=true;mailMergeNotice=undefined;changed()
     try{
-      const {createMailMergeWorkspaceOutput,downloadMailMerge,mailMergeDocxName,namedMailMergeFiles}=await import('./docs-mail-merge')
+      const {createMailMergeWorkspaceOutput,downloadPreparedMailMerge,mailMergeDocxName,namedMailMergeFiles}=await import('./docs-mail-merge')
       const files=namedMailMergeFiles(input)
       if(!files.length)return {ok:false}
       if(files.some(file=>file.data.byteLength>MAX_WORKSPACE_COPY_BYTES)){
-        return active()?await downloadMailMerge(input,source.name,signal):{ok:false,canceled:true}
+        return active()?await downloadPreparedMailMerge({mode:input.mode,files},source.name,signal):{ok:false,canceled:true}
       }
       const folderOnly=input.mode==='perRecord'||input.mode==='envelopes'
       const destination=await confirmWorkspaceCopy(files[0]!.name,{
@@ -273,7 +273,7 @@ export async function mountDocsEditor(host: SessionFileHost,element: HTMLElement
       })
       if(!destination||!active())return {ok:false,canceled:true}
       if(!folderOnly)files[0]={...files[0]!,name:mailMergeDocxName(destination.name)}
-      if(destination.download)return await downloadMailMerge({...input,files},source.name,signal)
+      if(destination.download)return await downloadPreparedMailMerge({mode:input.mode,files},source.name,signal)
       if(!await draftAuthority.verify()||!active())return reportMailMerge({ok:false,count:0})
       mailMergeOutput??=createMailMergeWorkspaceOutput({fileId,name:source.name,request,getRevision:()=>host.getState(fileId).revision.revision})
       return reportMailMerge(await mailMergeOutput.publish(files,destination.folderId,active,signal))

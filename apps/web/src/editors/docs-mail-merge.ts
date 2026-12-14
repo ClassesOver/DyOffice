@@ -122,9 +122,18 @@ export async function downloadMailMerge(
   signal: AbortSignal,
 ): Promise<MergeOutputResponse> {
   signal.throwIfAborted()
-  const files = namedMailMergeFiles(request)
+  return downloadPreparedMailMerge({mode:request.mode,files:namedMailMergeFiles(request)},templateName,signal)
+}
+
+// The destination chooser shares this naming plan with workspace publishing.
+export async function downloadPreparedMailMerge(
+  {mode, files}: MergeOutputRequest,
+  templateName: string,
+  signal: AbortSignal,
+): Promise<MergeOutputResponse> {
+  signal.throwIfAborted()
   if (!files.length) return { ok:false }
-  if (request.mode === 'single' || request.mode === 'labels') {
+  if (mode === 'single' || mode === 'labels') {
     const file = files[0]!
     const name = file.name
     downloadBrowserFile(new Blob([file.data], {type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}), name)

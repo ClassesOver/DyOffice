@@ -5,6 +5,8 @@ import {join} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {build} from 'esbuild'
 import {JSDOM} from 'jsdom'
+import JSZip from 'jszip'
+import {createHash,randomUUID} from 'node:crypto'
 let directory,mountDocsEditor,act
 before(async()=>{
  directory=await mkdtemp(fileURLToPath(new URL('./.docs-download-entry-',import.meta.url)))
@@ -56,7 +58,7 @@ async function fixture(t,{outcome='success',gate,readOnly=false,initialDirty=tru
  let disposed=false
  const dispose=async()=>{if(!disposed){disposed=true;await act(async()=>mounted.unload())}}
  t.after(async()=>{await dispose();dom.window.close();delete globalThis.__docsDownloadTest;for(const key of Object.keys(old)){if(old[key])Object.defineProperty(globalThis,key,old[key]);else delete globalThis[key]}})
- return {button:dom.window.document.querySelector('.dyoffice-docs-save-download'),element:dom.window.document.getElementById('editor'),downloads,before,after,dispose,tryClose:()=>mounted.dispose(),counts:()=>({saves,reconciles}),state:()=>state}
+ return {button:dom.window.document.querySelector('.dyoffice-docs-save-download'),element:dom.window.document.getElementById('editor'),downloads,before,after,desktop:dom.window.desktop,dispose,tryClose:()=>mounted.dispose(),counts:()=>({saves,reconciles}),state:()=>state}
 }
 for(const outcome of ['success','late-edit','unknown-before','unknown-after'])test(`actual Word host download entry: ${outcome}`,async t=>{
  const f=await fixture(t,{outcome})
@@ -185,4 +187,66 @@ test('a failed browser download dispatch removes its temporary anchor',async t=>
  assert.equal(new URL(dispatched).searchParams.get('revision'),f.after.revision)
  assert.equal(f.counts().saves,1)
  assert.equal(f.element.querySelector('a[hidden][download]'),null)
+})
+
+test('Word mail merge workspace and ZIP keep the same filenames bound to each recipient',async t=>{
+ const uploads=new Map()
+ const draftAuthority={current:()=>true,verify:async()=>true,async request(path,method,body){
+  if(path==='/api/v1/workspace/folders')return {folders:[]}
+  if(path.startsWith('/api/v1/workspace/files?'))return {files:[]}
+  if(path==='/api/v1/files/uploads'&&method==='POST'){
+   const uploadId=randomUUID(),fileId=randomUUID()
+   uploads.set(uploadId,{fileId,revision:randomUUID(),name:body.name,size:body.size})
+   return {fileId,uploadId}
+  }
+  const match=/^\/api\/v1\/uploads\/([^/]+)\/(content|finish)$/.exec(path)
+  if(match){
+   const record=uploads.get(match[1]);assert.ok(record)
+   if(match[2]==='content'){
+    record.bytes=Buffer.from(await body.arrayBuffer())
+    record.sha256=createHash('sha256').update(record.bytes).digest('hex')
+    return
+   }
+   return {format:'docx',file:record}
+  }
+  const record=[...uploads.values()].find(value=>path===`/api/v1/files/${value.fileId}/revisions/${value.revision}`)
+  if(record)return record
+  throw Error('Unexpected workspace request: '+path)
+ }}
+ const f=await fixture(t,{draftAuthority}),doc=f.element.ownerDocument
+ const proto=doc.defaultView.HTMLDialogElement.prototype
+ proto.showModal=function(){this.open=true}
+ proto.close=function(){this.open=false}
+ let archive
+ t.mock.method(URL,'createObjectURL',blob=>{archive=blob;return 'blob:merge-test'})
+ t.mock.method(URL,'revokeObjectURL',()=>{})
+ const prefix='甲'.repeat(81)
+ const data=[Uint8Array.of(1,2,3).buffer,Uint8Array.of(4,5,6).buffer]
+ const request={mode:'perRecord',files:[
+  {name:prefix+'. 乙.docx',data:data[0]},{name:prefix+'.docx',data:data[1]},
+ ]}
+ async function write(label){
+  let result
+  await act(async()=>{
+   result=f.desktop.writeMergeOutput(request)
+   for(let i=0;i<50&&!doc.querySelector('dialog[open] button:not([disabled])');i++)await new Promise(resolve=>setTimeout(resolve,10))
+   const button=[...doc.querySelectorAll('dialog[open] button')].find(item=>item.textContent===label)
+   assert.ok(button&&!button.disabled)
+   button.click()
+   await result
+  })
+  return result
+ }
+ const saved=await write('Save copies')
+ assert.equal(saved.ok,true)
+ const entries=[...uploads.values()]
+ assert.deepEqual(entries.map(({name})=>name),[prefix+'. .docx',prefix+'.docx'])
+ assert.deepEqual(entries.map(({bytes})=>bytes),data.map(bytes=>Buffer.from(bytes)))
+
+ const downloaded=await write('Download merge output')
+ assert.deepEqual(downloaded,{ok:true,count:2,path:'a-merged.zip'})
+ const files=await JSZip.loadAsync(await archive.arrayBuffer())
+ const names=Object.keys(files.files)
+ assert.deepEqual(names,entries.map(({name})=>name))
+ assert.deepEqual(await Promise.all(names.map(name=>files.file(name).async('arraybuffer'))),data)
 })
