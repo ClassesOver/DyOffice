@@ -185,11 +185,14 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
   }
   function hasReplyWithoutFallback(){
     if(closed)return false
+    let replyBytes=0
     for(const view of pending)for(const message of view.outbox.values()){
-      // The unload endpoint can only complete a reply already reserved on
-      // the server. Do not silently discard a visible, unreserved answer.
-      if(message.role==='assistant'&&message.state==='done'&&
-        (!postOnClose||verifyBeforeWrite||view.id===null||!view.reservedReplies.has(message.turnId)))return true
+      if(message.role!=='assistant'||message.state!=='done')continue
+      // Unload can only finalize reserved replies, and their UTF-16LE bodies
+      // share the keepalive budget. A reservation alone isn't sufficient.
+      if(!postOnClose||verifyBeforeWrite||view.id===null||!view.reservedReplies.has(message.turnId))return true
+      replyBytes+=2*message.text.length
+      if(replyBytes>64*1024)return true
     }
     return false
   }

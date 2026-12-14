@@ -324,3 +324,28 @@ test('a restored checkpoint keeps earlier questions in place when a peer finishe
     {role:'tool',results:[result]},{role:'assistant',text:'Finished'},{role:'user',text:'Fourth'},
   ])
 })
+
+test('unload warns when reserved completed replies exceed the joint keepalive body budget',async t=>{
+ const server=transcript(),transport={}
+ let hold
+ const chat=createFileChat('file',transport,async(...args)=>{
+  await hold?.promise
+  return server.request(...args)
+ },()=>{})
+ t.after(()=>{hold?.resolve();chat.dispose()})
+ await chat.resume('none',{})
+ const first=startFileChat(transport,{text:'first question'},{})
+ const second=startFileChat(transport,{text:'second question'},{})
+ first.text('streaming first');second.text('streaming second')
+ await first.history()
+ hold=Promise.withResolvers()
+ first.finish('甲'.repeat(24000),false)
+ assert.equal(chat.hasReplyWithoutFallback(),false,'one 48,000 byte reply fits')
+ second.finish('乙'.repeat(8768),false)
+ assert.equal(chat.hasReplyWithoutFallback(),false,'two replies totaling 65,536 bytes fit')
+ second.finish('乙'.repeat(8769),false)
+ assert.equal(chat.hasReplyWithoutFallback(),true,'65,538 bytes cannot be sent together')
+ hold.resolve()
+ assert.equal(await chat.flushCompletedReplies(),true)
+ assert.equal(chat.hasReplyWithoutFallback(),false,'server acknowledgement clears the warning')
+})
