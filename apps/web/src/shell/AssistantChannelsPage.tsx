@@ -4,6 +4,7 @@ import type {ChannelSnapshot} from '../../../../packages/browser-host/src/assist
 import {defaultDshTokenExpiryMinutes,dshTokenExpiryOptions} from '../../../../packages/web-contracts/src/assistant-channel'
 import {channelBase as base,type ChannelEntry,type WorkspaceRequest} from './background-workspace'
 import {NativeSettingsDialog} from './NativeSettingsDialog'
+import {startVisiblePolling} from './visible-polling'
 import './background-workspace.css'
 
 export function AssistantChannelsPage({request,onOpenDocument,initialChannelId}:{request:WorkspaceRequest;onOpenDocument:(fileId:string,channelId:string)=>Promise<void>;initialChannelId?:string}){
@@ -20,6 +21,7 @@ export function AssistantChannelsPage({request,onOpenDocument,initialChannelId}:
  const channelList=useRef<HTMLElement>(null),channelDetail=useRef<HTMLElement>(null),returningToList=useRef(false)
  const [deleteTarget,setDeleteTarget]=useState<ChannelEntry|null>(null)
  const [deleteError,setDeleteError]=useState('')
+ const [detailLoadFailed,setDetailLoadFailed]=useState(false)
  const [busy,setBusy]=useState(false),[error,setError]=useState('')
  const alive=useRef(true),sequence=useRef(0),creating=useRef<string|undefined>(undefined),currentRequest=useRef(request),currentSelected=useRef(selected)
  currentRequest.current=request;currentSelected.current=selected
@@ -32,18 +34,31 @@ export function AssistantChannelsPage({request,onOpenDocument,initialChannelId}:
   if(alive.current&&currentRequest.current===request){setItems(prior=>after?[...prior,...reply.items]:reply.items);setCursor(reply.nextCursor)}
   }finally{if(alive.current&&currentRequest.current===request)setListLoading(false)}
  }
- const refresh=async(id:string)=>{
+ const refresh=async(id:string,reportFailure=false)=>{
   if(currentRequest.current!==request||currentSelected.current!==id)return
-  const stamp=++sequence.current,next=await request<ChannelSnapshot&{backgroundEnabled?:boolean}>(base+'/channels/'+encodeURIComponent(id))
-  if(alive.current&&currentRequest.current===request&&currentSelected.current===id&&stamp===sequence.current)setSnapshot(next)
+  const stamp=++sequence.current
+  const isCurrent=()=>alive.current&&currentRequest.current===request&&currentSelected.current===id&&stamp===sequence.current
+  try{
+   const next=await request<ChannelSnapshot&{backgroundEnabled?:boolean}>(base+'/channels/'+encodeURIComponent(id))
+   if(!isCurrent())return
+   setSnapshot(next);setDetailLoadFailed(false)
+   setItems(prior=>prior.map(item=>item.conversationId===id&&item.paused!==next.paused?{...item,paused:next.paused}:item))
+  }catch(error){
+   if(reportFailure&&isCurrent())setDetailLoadFailed(true)
+   throw error
+  }
  }
  useEffect(()=>{setItems([]);setBusy(false);setDeleteTarget(null);setDeleteError('');setDshToken(null);setFiles([]);setError('');creating.current=undefined;void load().catch(()=>{if(alive.current&&currentRequest.current===request)setError('频道暂时无法加载，请刷新重试。')})},[request])
  useEffect(()=>{
-  setSnapshot(null);setFileId('');setDshToken(null);setCopied(false);setAllowCreate(false);setHistoryOpen(false)
+  setSnapshot(null);setDetailLoadFailed(false);setFileId('');setDshToken(null);setCopied(false);setAllowCreate(false);setHistoryOpen(false)
   if(!selected)return
-  void refresh(selected).catch(()=>{if(alive.current&&currentRequest.current===request)setError('频道暂时无法加载，请刷新重试。')})
-  const timer=setInterval(()=>{if(document.visibilityState==='visible')void refresh(selected).catch(()=>{})},5000)
-  return()=>{clearInterval(timer);sequence.current++}
+  let initial=true
+  const stop=startVisiblePolling(async()=>{
+   const first=initial
+   initial=false
+   await refresh(selected,first)
+  },5000,{immediate:true})
+  return()=>{stop();sequence.current++}
  },[selected,request])
  useEffect(()=>{if(dshToken?.fromHistory)tokenInput.current?.focus()},[dshToken])
  useEffect(()=>{if(mobileDetail&&snapshot&&window.matchMedia('(max-width:640px)').matches){channelDetail.current?.focus();channelDetail.current?.scrollIntoView?.({block:'start'})}},[mobileDetail,snapshot?.conversationId])
@@ -97,7 +112,8 @@ export function AssistantChannelsPage({request,onOpenDocument,initialChannelId}:
    <button disabled={busy} onClick={()=>void perform(async()=>{await load();if(selected)await refresh(selected)})}>刷新</button>
   </div></header>
   {error&&<p role="alert">{error}</p>}
-  <div className={`background-columns${mobileDetail?' background-channel-detail-open':''}`}><nav ref={channelList} tabIndex={-1} aria-label="频道列表">{items.map(item=><button key={item.conversationId} aria-current={selected===item.conversationId?'true':undefined} onClick={()=>{if(selected!==item.conversationId)clearToken();setSelected(item.conversationId);setMobileDetail(true)}}>{item.fileName??'协作频道'}<small>{item.conversationId.slice(0,8)} · {item.paused?'已暂停':'可协作'}</small></button>)}{listLoading&&!items.length&&<p role="status">正在加载频道…</p>}{!listLoading&&!error&&!items.length&&<p>暂无频道，可直接创建。</p>}{cursor&&<button disabled={busy} onClick={()=>void perform(()=>load(cursor))}>加载更多频道</button>}</nav>
+  {detailLoadFailed&&<p role="alert">频道暂时无法加载，请刷新重试。</p>}
+  <div className={`background-columns${mobileDetail?' background-channel-detail-open':''}`}><nav ref={channelList} tabIndex={-1} aria-label="频道列表">{items.map(item=><button key={item.conversationId} aria-current={selected===item.conversationId?'true':undefined} onClick={()=>{if(selected!==item.conversationId)clearToken();setSelected(item.conversationId);setMobileDetail(true)}}>{item.fileName??'协作频道'}<small>{item.conversationId.slice(0,8)} · {(snapshot?.conversationId===item.conversationId?snapshot.paused:item.paused)?'已暂停':'可协作'}</small></button>)}{listLoading&&!items.length&&<p role="status">正在加载频道…</p>}{!listLoading&&!error&&!items.length&&<p>暂无频道，可直接创建。</p>}{cursor&&<button disabled={busy} onClick={()=>void perform(()=>load(cursor))}>加载更多频道</button>}</nav>
   {snapshot?<article ref={channelDetail} tabIndex={-1}><button className="background-channel-back" onClick={()=>{clearToken();setHistoryOpen(false);returningToList.current=true;setMobileDetail(false)}}>返回频道列表</button><h3>{snapshot.fileId?'文档协作频道':'协作频道'}</h3><p><code>{snapshot.conversationId}</code></p>
    <div className="background-actions"><button disabled={busy} onClick={()=>void perform(()=>action('/pause',{paused:!snapshot.paused}))}>{snapshot.paused?'恢复协作':'暂停协作'}</button>
    {snapshot.fileId&&<button disabled={busy} onClick={()=>void perform(()=>onOpenDocument(snapshot.fileId!,selected))}>打开文档</button>}

@@ -14,6 +14,7 @@ export type PdfImageOperation={op:'transform_image';page:number;image_number:num
 export type PdfImageContentInput={op:'insert_image';page:number;url:string;anchor_text?:string;placement?:'above'|'below'|'left'|'right';x?:number;y?:number;width?:number;layer?:'above_text'|'below_text'}|{op:'replace_image';page:number;image_number:number;url:string}
 export type PdfImageBytes={base64:string;mime:'image/png'|'image/jpeg'}
 export type PdfImageContentOperation=(Omit<Extract<PdfImageContentInput,{op:'insert_image'}>,'url'>|Omit<Extract<PdfImageContentInput,{op:'replace_image'}>,'url'>)&{image:PdfImageBytes}
+export type PdfSavedImageOperation=PdfImageOperation|Extract<PdfImageContentOperation,{op:'replace_image'}>
 export type PdfImageDraftInfo={id:string;page:number;x:number;y:number;width:number;height:number}
 export type PdfImageTools={editsAreDrafts?:boolean;read:(page?:number,signal?:AbortSignal)=>Promise<readonly PdfImageInfo[]>;edit:(operation:PdfImageOperation,signal?:AbortSignal)=>Promise<boolean>;insertDraft?:(input:Extract<PdfImageContentInput,{op:'insert_image'}>,signal?:AbortSignal)=>Promise<PdfImageDraftInfo>;content?:(input:PdfImageContentInput,signal?:AbortSignal)=>Promise<boolean>}
 export type PdfAnnotation={page:number;text:string;type:'highlight'|'underline'|'strikeout'|'note';contents?:string;occurrence:number}

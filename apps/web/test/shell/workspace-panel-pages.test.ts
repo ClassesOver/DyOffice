@@ -18,7 +18,7 @@ const button=(label:string)=>[...document.querySelectorAll('button')].find(node=
 test.each([
  ['sources',SourcesPanel,()=>({client:sourceClient()})],
  ['results',WorkspaceDataResults,()=>({client:resultClient()})],
- ['trash',WorkspaceTrash,()=>({request:async()=>({files:[],total:0}),onChanged(){}})],
+ ['trash',WorkspaceTrash,()=>({request:async()=>({files:[],total:0,totalAll:0}),onChanged(){}})],
 ])('%s embedded page uses the host header and has no modal semantics',async(_name,component,props)=>{
  const close=vi.fn();const host=await mount(component,{...props(),presentation:'page',onClose:close})
  expect(host.querySelector('[role="dialog"], [aria-modal], .set-overlay')).toBeNull()
@@ -47,7 +47,7 @@ test('source page close guard confirms dirty drafts before closing',async()=>{
 
 test('trash page blocks pending and unknown restoration but releases guard after reload',async()=>{
  const file={id:'a',name:'a.docx',format:'docx',size:12};let reject!:(e:Error)=>void;let guard:(()=>boolean)|null=null
- await mount(WorkspaceTrash,{presentation:'page',request:async(_path:string,method?:string)=>method==='POST'?new Promise((_resolve,fail)=>{reject=fail}):{files:[file],total:1},onClose(){},onChanged(){},onCloseGuardChange:(value:(()=>boolean)|null)=>{guard=value}})
+ await mount(WorkspaceTrash,{presentation:'page',request:async(_path:string,method?:string)=>method==='POST'?new Promise((_resolve,fail)=>{reject=fail}):{files:[file],total:1,totalAll:1},onClose(){},onChanged(){},onCloseGuardChange:(value:(()=>boolean)|null)=>{guard=value}})
  expect(guard).toBeNull()
  await act(async()=>button('恢复').click());expect(guard).toBeTypeOf('function')
  await act(async()=>{expect(guard!()).toBe(false)})

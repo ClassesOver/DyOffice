@@ -1,3 +1,4 @@
+import {createProviderSseWriter} from './sse-writer.ts'
 import { streamTaskEvents } from '../tasks/event-stream.ts'
 import type { FastifyInstance } from 'fastify'
 import type { SessionService } from '../auth/sessions.ts'
@@ -46,7 +47,6 @@ export function registerProviderRoutes(app: FastifyInstance, options: {
       const {harnessResume:resume,...body}=request.body as {turnId:string;modelId:string;request:unknown;documentId?:string;continuation?:unknown;harnessResume?:{taskId:string;documentId:string;revision:string}}
       const token=cookies(request).session!
       const controller=new AbortController(), response=reply.raw
-      let bytes=0
       const disconnect=()=>{if(!response.writableEnded)controller.abort()}
       response.on('close',disconnect)
       if(response.destroyed)disconnect()
@@ -65,21 +65,7 @@ export function registerProviderRoutes(app: FastifyInstance, options: {
         startStream()
       }:undefined
       if(!admit)startStream()
-      async function write(event:string,value:unknown,terminal=false) {
-        if(controller.signal.aborted || response.destroyed) throw Error('Disconnected')
-        const frame=`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`
-        if(!terminal && (bytes+=Buffer.byteLength(frame))>maxOutputBytes)throw Error('Output limit')
-        const flowing=response.write(frame)
-        // Two fixed, small terminal frames may be queued, but must not hang
-        // beyond the coordinator deadline waiting on a non-reading peer.
-        if(flowing || terminal)return
-        await new Promise<void>((resolve,reject)=>{
-          const cleanup=()=>{response.off('drain',drain);response.off('close',closed);response.off('error',closed)}
-          const drain=()=>{cleanup();resolve()}
-          const closed=()=>{cleanup();reject(Error('Disconnected'))}
-          response.once('drain',drain);response.once('close',closed);response.once('error',closed)
-        })
-      }
+      const write=createProviderSseWriter(response,controller.signal,maxOutputBytes)
       try {
         await options.turns.run({...body,token,signal:controller.signal,admit},async event=>{
           const {type,...data}=event;await write(type,data)

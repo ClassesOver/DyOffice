@@ -187,6 +187,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
  useEffect(()=>{checkRecovery.current?.()})
  function runOffice(instruction:string,continuationToken?:string,handoff?:import('@genoffice/agent-core').DocumentHandoffOptions,composerDraft?:ComposerDraft,skillBodies:readonly AttachedSkill[]=[]){
   if(busy||loop.busy||resuming.current||pendingSkills.current)return false
+  if(!continuationToken&&!handoff&&assistant.fileChat?.historyFull())return false
   const token=assistant.control?.beginRun?.(instruction,continuationToken)
   if(assistant.control?.beginRun&&!token)return false
   const attachments=composerDraft?.files??[]
@@ -313,6 +314,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
   resuming.current?.abort();loop.cancel()
  }
  function newChat(local:boolean){
+  if(local&&assistant.workspace.isOffice()&&assistant.fileChat?.historyFull())return
   chatVersion.current++;draftVersion.current++
   pendingSkills.current?.abort();pendingSkills.current=undefined;setReadingSkills(false)
   resuming.current?.abort();resuming.current=undefined

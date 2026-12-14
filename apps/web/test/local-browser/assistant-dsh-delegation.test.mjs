@@ -132,6 +132,15 @@ for(const format of ['docx','xlsx','pptx','pdf'])test(format+' resumes after '+(
  await retry.click()
  assert.equal((await connection).status(),200)
  await expect(retry).toBeHidden()
+ if(format==='pptx'){
+  // Collapsing the assistant unmounts the channel status component. Reopening
+  // must reflect the live connection, not the failed initial attempt.
+  await panel.locator('.ai-panel-collapse').click()
+  await expect(rail).toBeVisible()
+  await rail.click()
+  await expect(panel.getByRole('tablist',{name:'Office 助手'}).getByRole('tab')).toHaveCount(2)
+  await expect(panel.getByRole('status').filter({hasText:/正在接入协作频道|协作频道未连接/})).toHaveCount(0)
+ }
  const reportMarker='DSH-RECEIPT-'+randomUUID(),summary=reportMarker+' Total 60 CNY'
  if(!real){
   const tool=(name,input)=>({tool_calls:[{index:0,id:'call_'+name,type:'function',function:{name,arguments:JSON.stringify(input)}}]})

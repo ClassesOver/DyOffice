@@ -100,7 +100,7 @@ export function createEntryRecovery(storage:EntryStorage|undefined,deploymentId:
 }
 
 /** Reader must be bound to the authenticated session; never resolves arbitrary URLs. */
-export async function resolveEntrySnapshot<T extends {id:string}>(snapshot:EntrySnapshot,route:string|undefined,read:(id:string)=>Promise<T>){
+export async function resolveEntrySnapshot<T extends {id:string}>(snapshot:EntrySnapshot,route:string|undefined,read:(id:string)=>Promise<T>,{retryUnavailableRoute=false}={}){
  const active=route??snapshot.active
  const ids=[...snapshot.ids]
  if(active!=='home'&&uuid.test(active)&&!ids.includes(active)){
@@ -113,11 +113,30 @@ export async function resolveEntrySnapshot<T extends {id:string}>(snapshot:Entry
  }
  const entries:T[]=[];let failed=0
  for(const id of ids){
-  try{const entry=await read(id);if(entry.id!==id)throw Error('File identity mismatch');entries.push(entry)}
-  catch(error){if((error as {status?:number})?.status===401||(error as {code?:string})?.code==='stale_session')throw error;failed++}
+  try{
+   const entry=await read(id).catch(async error=>{
+    if(!retryUnavailableRoute||id!==route||error?.status!==503||error?.code==='stale_session')throw error
+    // A moved tab has already left its source window. Give its exact target one more read.
+    await new Promise<void>(resolve=>setTimeout(resolve,1000))
+    return read(id)
+   })
+   if(entry.id!==id)throw Error('File identity mismatch')
+   entries.push(entry)
+  }
+  catch(error){
+   const status=(error as {status?:number})?.status
+   if(status===401||(error as {code?:string})?.code==='stale_session')throw error
+   // Keep a detached window's URL intact so the startup retry can reopen this
+   // exact document instead of reloading Home after a temporary outage.
+   if(retryUnavailableRoute&&id===route&&status===503){
+    throw new Error('文档暂时无法打开。请点击重试，重新打开同一文档。',{cause:error})
+   }
+   failed++
+  }
  }
  const surviving=entries.map(entry=>entry.id)
  const selected=surviving.includes(active)?active:'home'
  const split=recoverSplit(snapshot.split,surviving,selected)
  return {entries,active:selected,pinned:(snapshot.pinned??[]).filter(id=>surviving.includes(id)),failed,...(split?{split}:{})}
 }
+

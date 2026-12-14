@@ -33,7 +33,7 @@ import {reportDocumentLoading,reportDocumentOpenError,registerDisplayedRevision,
 import {createPdfCreateDocumentSkill,createPdfDocumentCreator,type PreparedAiDocumentCreator} from '../shell/pdf-create-document-skill'
 import {createNativePdfPageCopies} from './native-pdf-page-copies'
 import type {PdfRedactionReview} from './pdf-redactions'
-import {browserFileName,decodeBrowserBase64,downloadBrowserFile} from './browser-download'
+import {browserExportStem,browserFileName,decodeBrowserBase64,downloadBrowserFile} from './browser-download'
 import {confirmWorkspaceCopy} from './web-ai-naming'
 import {MAX_WORKSPACE_COPY_BYTES,type PdfCopyDestination} from './pdf-extraction'
 import {printInBrowser} from './browser-print'
@@ -95,10 +95,7 @@ async function mount(){
  const copyName=(value:string|undefined,fallback:string,extension='pdf')=>{
   const suffix='.'+extension
   const stem=value?.toLowerCase().endsWith(suffix)?value.slice(0,-suffix.length):value
-  const points=Array.from(browserFileName(stem??'',fallback).replace(/[\p{Cs}\u202a-\u202e\u2066-\u2069]/gu,'_'))
-  const encoder=new TextEncoder()
-  while(encoder.encode(points.join('')+suffix).length>255)points.pop()
-  return points.join('')+suffix
+  return browserExportStem(stem??'',fallback,255-suffix.length)+suffix
  }
  const api={
   ...grant.api,...certificate,...createBrowserPdfSavedSignatures(grant.accountIdentity,browserActions.signal),

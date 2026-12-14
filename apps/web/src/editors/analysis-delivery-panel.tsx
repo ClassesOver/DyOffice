@@ -5,13 +5,12 @@ import {prepareAnalysisInsertContent} from '../../../../packages/browser-host/sr
 import {imageAltText,prepareImageContent} from '../../../../packages/browser-host/src/analysis-image.ts'
 import type {createAnalysisDocumentRegistry} from '../../../../packages/browser-host/src/analysis-document-registry.ts'
 import type {AnalysisDocumentTarget} from '../../../../packages/web-contracts/src/analysis-document.ts'
+import {downloadBrowserFile} from './browser-download'
 import './analysis-delivery-panel.css'
 type Client=ReturnType<typeof createAnalysisDeliveryClient>
 function offerDownload(file:Awaited<ReturnType<Client['download']>>) {
  if(!file.current())return
- const url=URL.createObjectURL(new Blob([file.bytes],{type:'application/octet-stream'}))
- try {if(!file.current())return;const link=document.createElement('a');link.href=url;link.download=file.name;link.click()}
- finally{setTimeout(()=>URL.revokeObjectURL(url),0)}
+ downloadBrowserFile(new Blob([file.bytes],{type:'application/octet-stream'}),file.name,file.current)
 }
 const isImage=(file:{mediaType:string})=>file.mediaType==='image/png'||file.mediaType==='image/jpeg'
 type Applied={target:AnalysisDocumentTarget;applicationId:string;commandId:string;artifactId:string;sha256:string;baseRevision:string;state:'applied'|'saved'|'unknown';revision?:string}
@@ -26,7 +25,7 @@ export function AnalysisDeliveryPanel({client,lang,documents}:{client:Client;lan
  const begin=(id:string)=>{if(busyRef.current)return;const token=Symbol();busyRef.current=token;setBusy(id);return token}
  const finish=(token:symbol)=>{if(busyRef.current===token){busyRef.current=null;setBusy('')}}
  const active=(stamp:number)=>generation.current===stamp&&currentClient.current===client&&currentDocuments.current===documents
- async function download(commandId:string,artifactId:string){const token=begin(artifactId);if(!token)return;const stamp=generation.current;try{const file=await client.download(commandId,artifactId);if(active(stamp)&&file.current())offerDownload(file)}catch{if(active(stamp))setError(en?'Download could not be confirmed. Reopen the assistant.':'无法确认下载，请重新打开助手。')}finally{if(active(stamp))finish(token)}}
+ async function download(commandId:string,artifactId:string){const token=begin(artifactId);if(!token)return;const stamp=generation.current;try{const file=await client.download(commandId,artifactId);if(active(stamp))offerDownload(file)}catch{if(active(stamp))setError(en?'Download could not be confirmed. Reopen the assistant.':'无法确认下载，请重新打开助手。')}finally{if(active(stamp))finish(token)}}
  async function insert(commandId:string,artifactId:string){
   const id=key(commandId,artifactId),selected=documents?.current();if(!selected||applied[id]||blocked.has(id))return
   const token=begin(artifactId);if(!token)return;const stamp=generation.current

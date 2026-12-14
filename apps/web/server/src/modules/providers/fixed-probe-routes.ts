@@ -1,3 +1,4 @@
+import {createProviderSseWriter} from './sse-writer.ts'
 import type { FastifyInstance } from 'fastify'
 import { authError } from '../auth/sessions.ts'
 import { cookies, type createCsrfService } from '../auth/csrf.ts'
@@ -31,7 +32,6 @@ export function registerFixedProviderProbeRoutes(app: FastifyInstance, options: 
     api.post('/api/v1/admin/ai-probe/turns',{bodyLimit:1024*1024,schema:{querystring:object({}),body:object({turnId:id,modelId:{type:'string',pattern:'^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$'},scenario:{type:'string',enum:['hello']}})}},async (request,reply) => {
       const body=request.body as {turnId:string;modelId:string;scenario:'hello'}
       const controller=new AbortController(), response=reply.raw
-      let bytes=0
       const disconnect=()=>{if(!response.writableEnded)controller.abort()}
       response.on('close',disconnect)
       reply.hijack()
@@ -39,21 +39,7 @@ export function registerFixedProviderProbeRoutes(app: FastifyInstance, options: 
       response.setHeader('Content-Type','text/event-stream; charset=utf-8')
       response.setHeader('Cache-Control','private, no-store')
       response.setHeader('X-Accel-Buffering','no')
-      async function write(event:string,value:unknown,terminal=false) {
-        if(controller.signal.aborted || response.destroyed) throw Error('Disconnected')
-        const frame=`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`
-        if(!terminal && (bytes+=Buffer.byteLength(frame))>maxOutputBytes)throw Error('Output limit')
-        const flowing=response.write(frame)
-        // Two fixed, small terminal frames may be queued, but must not hang
-        // beyond the coordinator deadline waiting on a non-reading peer.
-        if(flowing || terminal)return
-        await new Promise<void>((resolve,reject)=>{
-          const cleanup=()=>{response.off('drain',drain);response.off('close',closed);response.off('error',closed)}
-          const drain=()=>{cleanup();resolve()}
-          const closed=()=>{cleanup();reject(Error('Disconnected'))}
-          response.once('drain',drain);response.once('close',closed);response.once('error',closed)
-        })
-      }
+      const write=createProviderSseWriter(response,controller.signal,maxOutputBytes)
       try {
         await options.pipeline.turns.run({modelId:body.modelId,turnId:body.turnId,request:{system:'Synthetic connectivity probe. Reply only with OK. Do not call tools.',messages:[{role:'user',text:'Synthetic hello probe.'}],tools:[]},token:cookies(request).session!,signal:controller.signal},async event=>{
           if(event.type==='tool_call')throw Error('Unexpected probe tool candidate')

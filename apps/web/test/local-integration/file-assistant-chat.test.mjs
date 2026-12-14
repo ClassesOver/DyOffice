@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import {startFileChat} from '../../../../packages/agent-core/src/file-chat.ts'
+import {runFileTransaction} from '../../server/src/modules/files/queries.ts'
 import {AgentLoop} from '../../../../packages/agent-core/src/loop.ts'
 import {createFileChat} from '../../src/editors/file-chat.ts'
 import {createLocalShellClient} from '../../src/shell/local-client.ts'
@@ -201,4 +203,58 @@ test('two editor loops alternate follow-ups on one thread and both drop the old 
   assert.deepEqual(reopened.chat.read().map(m=>m.text),['Fresh','Reply to Fresh','Continue','Reply to Continue'])
   assert.equal(pc.requests.length+mobile.requests.length,5)
   assert.equal(reopened.requests.length,0)
+})
+
+test('file history exhaustion preserves the existing reply and does not retry adding a rejected turn',async t=>{
+ const f=await fileFixture(t),token=f.alice.token
+ const {file:{fileId}}=await importFile(f,token,await docxBytes(),'capacity-client-test.docx')
+ const csrf=createCsrfService({db:f.db,deploymentId:f.deploymentId,origin,key:f.csrfKey})
+ const headers={origin,cookie:SESSION_COOKIE+'='+token,'x-csrf-token':csrf.sessionToken(token)}
+ const path='/api/v1/files/'+fileId+'/assistant-chat'
+ const send=(payload)=>f.app.inject({method:'POST',url:path,headers,payload})
+ const oversize=await send({updates:[{turnId:randomUUID(),role:'user',state:'done',seq:0,text:'x'.repeat(1024*1024)}]})
+ assert.equal(oversize.statusCode,413)
+ assert.equal(oversize.json().code,undefined,'a large request body is not file history exhaustion')
+ assert.equal((await send({thread:0,newThread:true})).json().thread,1)
+ const transport={},held=Promise.withResolvers(),release=Promise.withResolvers()
+ t.after(()=>release.resolve())
+ let pauseNextRead=false
+ const rejected=[]
+ const chat=createFileChat(fileId,transport,async(_path,method,body,signal)=>{
+   if(pauseNextRead&&!body.updates.length){
+     pauseNextRead=false;held.resolve();await release.promise
+   }
+   signal.throwIfAborted()
+   const result=await send(body)
+   if(result.statusCode!==200){
+     const code=result.json().code
+     rejected.push([result.statusCode,code])
+     throw Object.assign(new Error('sync error'),{status:result.statusCode,code})
+   }
+   return result.json()
+ })
+ t.after(()=>chat.dispose())
+ await chat.resume('absent',{})
+ const a=startFileChat(transport,{text:'original question'},{} )
+ const older=a.turnId
+ assert.ok(older)
+ await a.history()
+ assert.equal((await send({thread:1})).json().messages.find(m=>m.turnId===older&&m.role==='assistant')?.state,'streaming','existing assistant must be persisted before capacity is reached')
+ await runFileTransaction(f.transactions,token,'files:write', c=>c.query(`INSERT INTO file_assistant_messages(deployment_id,owner_id,file_id,turn_id,role,body,state,seq,position,changed,attachments,thread)
+ SELECT f.deployment_id,f.owner_id,f.id,gen_random_uuid(),'user','synthetic','done',0,i,i,'[]'::jsonb,0
+ FROM files f CROSS JOIN generate_series(3,2047) AS g(i) WHERE f.id=$1`,[fileId]))
+ pauseNextRead=true
+ const inFlight=chat.resume('absent',{})
+ await held.promise
+ startFileChat(transport,{text:'new question that needs two new rows'},{} )
+ a.finish('completed existing reply',false)
+ release.resolve()
+ await inFlight
+ const {rows}=await runFileTransaction(f.transactions,token,'files:read',c=>c.query('SELECT body,state FROM file_assistant_messages WHERE file_id=$1 AND turn_id=$2 AND role=$3',[fileId,older,'assistant']))
+ assert.deepEqual(rows,[{state:'done',body:'completed existing reply'}])
+ assert.deepEqual(rejected,[[413,'FILE_ASSISTANT_HISTORY_FULL']])
+ assert.equal(chat.historyFull(),true)
+ await chat.resume('absent',{})
+ await chat.resume('absent',{})
+ assert.equal(rejected.length,1,'reading must not retry rejected new turns indefinitely')
 })

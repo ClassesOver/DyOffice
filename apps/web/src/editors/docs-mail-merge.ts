@@ -1,7 +1,7 @@
 import type { MergeDataSource, MergeOutputRequest, MergeOutputResponse } from '../../../docs/src/shared/ipc'
 import { BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES, mergeSourceFromRows } from '../../../docs/src/shared/merge-data'
 import { csvRows, decodeCsvBuffer, sniffDelimiter } from '@genoffice/xlsx-gateway/gateway/csv-import'
-import { browserFileName, downloadBrowserFile } from './browser-download'
+import { browserExportStem, browserFileName, downloadBrowserFile } from './browser-download'
 import { createPdfExtraction } from './pdf-extraction'
 
 export const MAIL_MERGE_SOURCE_MAX_BYTES = 16 * 1024 * 1024
@@ -54,12 +54,8 @@ export async function readMailMergeSource(file: File, language: string, signal: 
 }
 
 export function mailMergeDocxName(value: string): string {
-  const stem = browserFileName(value.replace(/\.docx$/i, ''), 'document').replace(/[\p{Cs}\u202a-\u202e\u2066-\u2069]/gu, '_')
-  const encoder = new TextEncoder()
-  const characters = Array.from(stem)
   // Reserve space for the extension and a collision suffix.
-  while (encoder.encode(characters.join('')).length > 245) characters.pop()
-  return characters.join('') + '.docx'
+  return browserExportStem(value.replace(/\.docx$/i, ''), 'document', 245) + '.docx'
 }
 
 export function namedMailMergeFiles({mode, files}: MergeOutputRequest): MergeOutputRequest['files'] {
@@ -67,11 +63,13 @@ export function namedMailMergeFiles({mode, files}: MergeOutputRequest): MergeOut
       ((mode === 'single' || mode === 'labels') && files.length !== 1) ||
       files.reduce((sum, file) => sum + file.data.byteLength, 0) > BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES) return []
   const used = new Set<string>()
+  // Keep distinct archive entries on filesystems that normalize Unicode names.
+  const nameKey = (name: string) => name.normalize('NFC').toLowerCase().normalize('NFC')
   return files.map(file => {
     const name = mailMergeDocxName(file.name), stem = name.slice(0, -5)
     let entry = name
-    for (let i = 2; used.has(entry.toLowerCase()); i++) entry = `${stem}-${i}.docx`
-    used.add(entry.toLowerCase())
+    for (let i = 2; used.has(nameKey(entry)); i++) entry = `${stem}-${i}.docx`
+    used.add(nameKey(entry))
     return {...file, name: entry}
   })
 }
@@ -124,9 +122,18 @@ export async function downloadMailMerge(
   signal: AbortSignal,
 ): Promise<MergeOutputResponse> {
   signal.throwIfAborted()
-  const files = namedMailMergeFiles(request)
+  return downloadPreparedMailMerge({mode:request.mode,files:namedMailMergeFiles(request)},templateName,signal)
+}
+
+// The destination chooser shares this naming plan with workspace publishing.
+export async function downloadPreparedMailMerge(
+  {mode, files}: MergeOutputRequest,
+  templateName: string,
+  signal: AbortSignal,
+): Promise<MergeOutputResponse> {
+  signal.throwIfAborted()
   if (!files.length) return { ok:false }
-  if (request.mode === 'single' || request.mode === 'labels') {
+  if (mode === 'single' || mode === 'labels') {
     const file = files[0]!
     const name = file.name
     downloadBrowserFile(new Blob([file.data], {type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}), name)

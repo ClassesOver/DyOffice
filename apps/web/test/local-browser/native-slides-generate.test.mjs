@@ -476,7 +476,16 @@ for(const live of [false,true])test(live?'a real model generates, redoes and reu
  recordVerifiedOfficeEffect('pptx','read_slide')
  recordVerifiedOfficeEffect('pptx','regenerate_slide')
  observingStyleReuse=true
- await send(reuseStyle)
+ // Widen the timing window without disabling or replacing the real width transition.
+ const slowDock=await page.addStyleTag({content:'.ai-dock { transition-duration: 3s !important; }'})
+ try{
+  if(await rail.isVisible())await rail.click()
+  await composer.fill(reuseStyle)
+  const sendButton=panel.getByRole('button',{name:'Send',exact:true})
+  const moving=await sendButton.evaluate(node=>node.closest('.ai-dock').getAnimations().some(a=>a.transitionProperty==='width'&&a.playState==='running'))
+  assert.equal(moving,false,'The Send target must stop moving when the composer receives focus.')
+  await sendButton.click()
+ }finally{await slowDock.evaluate(node=>node.remove())}
  try{
   await expect(panel.getByText(styleReused,{exact:true})).toBeVisible({timeout:30000})
  }catch(error){

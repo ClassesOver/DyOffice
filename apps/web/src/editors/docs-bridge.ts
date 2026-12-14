@@ -19,7 +19,7 @@ import { copyDocsImageToClipboard, fetchClipboardImage, readDocsImage, type Clip
 import {subscribeBrowserDocumentCommands} from './browser-document-command'
 import {pickLocalFiles} from './pick-local-files'
 import type {WorkspaceSourceAccess} from './workspace-source-picker'
-import {browserFileName} from './browser-download'
+import {browserFileName,downloadBrowserFile} from './browser-download'
 
 function browserPrintPaperCss(
   doc: Document,
@@ -135,7 +135,6 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
   }
   let panelPrefs = {side:'left' as 'left'|'right',fontSize:'default' as 'default'|'xlarge'|'large'|'custom',customFontSize:14,spellcheck:true,openInNewDocs:false,showAiSidebar:false,showAiAskTrigger:true}
   const panelListeners = new Set<(value:typeof panelPrefs)=>void>()
-  function download(blob:Blob,name:string){const url=URL.createObjectURL(blob);try{const link=document.createElement('a');link.href=url;link.download=name;link.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),0)}}
   const knowledge=createWebKnowledge(options.knowledgeRequest)
   const createInWorkspace = () => {
     try { return typeof window === 'undefined' ? undefined : (window.parent as ParentTabsWindow)?.dyofficeCreateAiDoc }
@@ -260,7 +259,7 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
     },
     async saveDocxAs(_currentPath: string | null, data: ArrayBuffer) {
       const name = host.getState(fileId).name
-      download(new Blob([data],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}),name)
+      downloadBrowserFile(new Blob([data],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}),name)
       return {ok:true as const,path:alias,name}
     },
     saveDocxNew: unavailable,saveDocxTo: unavailable,
@@ -288,7 +287,7 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
     async saveImageAs(src: string) {
       try {
         const { blob, extension } = await readDocsImage(src)
-        download(blob, `image.${extension}`)
+        downloadBrowserFile(blob, `image.${extension}`)
         return { ok: true }
       } catch {
         return { ok: false, error: text.unavailable }
@@ -331,7 +330,7 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
       if(disposed)return {ok:false,error:text.unavailable}
       const base=outputName?.replace(/\.html?$/i,'')??name.replace(/\.docx$/i,'')
       const filename=browserFileName(base,'Document')+'.html'
-      download(new Blob([html],{type:'text/html;charset=utf-8'}),filename)
+      downloadBrowserFile(new Blob([html],{type:'text/html;charset=utf-8'}),filename)
       return {ok:true,path:filename}
     },
     exportPdf: unavailable,
@@ -341,7 +340,7 @@ export function createDocsBridge(host: SessionFileHost, fileId: string, prefs: A
         const base=outputName?.replace(/\.md$/i,'')??name.replace(/\.docx$/i,'')
         const file=await prepareMarkdownDownload(base,md,images ?? [],window.location.origin)
         if(disposed)return {ok:false,error:text.unavailable}
-        download(file.blob,file.name)
+        downloadBrowserFile(file.blob,file.name)
         return images === undefined ? {ok:true} : {ok:true,path:file.name,imagesDropped:file.imagesDropped}
       }catch(error){return {ok:false,error:error instanceof RangeError?error.message:text.unavailable}}
     },

@@ -94,3 +94,25 @@ test('multiple session radio buttons and later metadata updates preserve input v
  const r=plan(s,[field('pick',{kind:'radio',exportValue:'one',width:20,height:20}),field('pick',{kind:'radio',exportValue:'two',width:20,height:20}),{op:'setMetadata',metadata:{title:'first',author:'A'}},{op:'setMetadata',metadata:{title:''}}],ctx)
  assert.deepEqual(r.failures,[]);assert.deepEqual(r.next.formFields.map(f=>f.input.exportValue),['one','two']);assert.deepEqual(r.next.metadata,{title:'',author:'A'});assert.deepEqual(s,before)
 })
+
+test('deleting a page releases only its pending form names and radio values within a batch',()=>{
+ const {s,ctx}=fixture()
+ const radio=(exportValue,page)=>field('radio',{kind:'radio',exportValue,page,width:20,height:20})
+ const authored=plan(s,[field('meeting'),radio('first',1),radio('keep',3)],ctx)
+ assert.deepEqual(authored.failures,[])
+ const pending=authored.next,c={...ctx,generation:pending.generation},del={op:'deletePage',page:1}
+ const split=plan(pending,[del],c)
+ assert.deepEqual(split.failures,[])
+ const additions=[field('meeting',{page:2}),radio('first',2)]
+ const separate=plan(split.next,additions,{...c,generation:split.next.generation})
+ assert.deepEqual(separate.failures,[])
+ const together=plan(pending,[del,...additions],c)
+ assert.deepEqual(together.failures,[])
+ const fields=state=>state.formFields.map(f=>[f.input.name,f.input.pageIndex,f.input.exportValue])
+ assert.deepEqual(fields(together.next),[['radio',2,'keep'],['meeting',1,undefined],['radio',1,'first']])
+ assert.deepEqual(fields(together.next),fields(separate.next))
+ assert.deepEqual(fields(pending),[['meeting',0,undefined],['radio',0,'first'],['radio',2,'keep']])
+ failure(pending,[del,radio('keep',2)],c)
+ failure(pending,[del,radio('old',2)],c)
+ failure(pending,[del,field('text',{page:2})],c)
+})

@@ -32,7 +32,15 @@ export interface WorkspaceFileQuery {
   offset?: number
 }
 
-export interface WorkspaceFileList { files: WorkspaceFile[]; total: number; totalAll: number }
+export const MAX_STITCHED_WORKSPACE_FOLDER_FILES = 10_000
+
+export interface WorkspaceFileList {
+  files: WorkspaceFile[]
+  total: number
+  totalAll: number
+  /** Ordered file membership for folder listings that span multiple requests. */
+  listingRevision?: string
+}
 export interface WorkspaceStarredGroups { groups: string[] }
 export interface UpdateWorkspaceStarredGroup { ids: string[]; group: string | null }
 

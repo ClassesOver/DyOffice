@@ -19,15 +19,18 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
   const path='/api/v1/files/'+fileId+'/assistant-chat'
   const owner=new AbortController()
   const listeners=new Set<()=>void>(),threadListeners=new Set<()=>void>()
+  const rejectedQuestions=new WeakMap<object,(text:string)=>void>()
   const records=new Map<string,Stored>()
   let nextViewKey=0
-  const makeThread=(id:number|null)=>({id,key:nextViewKey++,outbox:new Map<string,Message>(),local:new Set<string>(),consumed:new WeakMap<object,Set<string>>()})
+  const makeThread=(id:number|null)=>({id,key:nextViewKey++,outbox:new Map<string,Message>(),questions:new Map<string,()=>void>(),storedAssistant:new Set<string>(),local:new Set<string>(),consumed:new WeakMap<object,Set<string>>()})
   type Thread=ReturnType<typeof makeThread>
   let current=makeThread(null)
   const pending=new Set<Thread>()
   const switches:{from:Thread;to:Thread}[]=[]
   let cursor=0,closed=false,timer:ReturnType<typeof setTimeout>,active:Promise<void>|undefined
-  let remote:Stored[]=[],verifyBeforeWrite=false
+  let remote:Stored[]=[],verifyBeforeWrite=false,historyFull=false
+  const canWriteMessage=(view:Thread,m:Message)=>!historyFull||m.role==='assistant'&&view.storedAssistant.has(m.turnId)
+  const nextPending=()=>historyFull?[...pending].find(view=>[...view.outbox.values()].some(m=>canWriteMessage(view,m))):pending.values().next().value
   function clearHistory(){
     records.clear()
     cursor=0
@@ -43,17 +46,26 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
       try{
         for(;;){
           const next=switches[0]
-          const view=next?.from??pending.values().next().value??current
+          const view=next?.from??nextPending()??current
           const known=view.id!==null
           const canWrite=known&&!verifyBeforeWrite
-          const updates=canWrite?Array.from(view.outbox.values()).slice(0,8):[]
+          const queued=canWrite?[...view.outbox.values()].filter(m=>canWriteMessage(view,m)):[]
+          // A fresh turn may exceed the file's history limit and roll back its
+          // whole batch. Finish known existing replies separately in that case.
+          const mayAddRows=queued.some(m=>m.role==='user'||!view.storedAssistant.has(m.turnId))
+          const completions=mayAddRows?queued.filter(m=>m.role==='assistant'&&m.state!=='streaming'&&view.storedAssistant.has(m.turnId)):[]
+          const updates=(completions.length?completions:queued).slice(0,8)
           const rotate=canWrite&&!!next&&!updates.length
           const batch=await request<Batch>(path,'POST',{
             thread:view.id,after:view===current?cursor:0,updates,...(rotate&&{newThread:true}),
           },signal)
           if(closed)return
           verifyBeforeWrite=false
-          for(const u of updates)if(view.outbox.get(key(u))===u)view.outbox.delete(key(u))
+          for(const u of updates){
+            if(u.role==='assistant')view.storedAssistant.add(u.turnId)
+            else view.questions.delete(u.turnId)
+            if(view.outbox.get(key(u))===u)view.outbox.delete(key(u))
+          }
           if(!view.outbox.size)pending.delete(view)
           // Each handle keeps the thread it started in, including after a reset or lost receipt.
           let received=view
@@ -80,10 +92,20 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
             cursor=batch.cursor
             if(batch.hasMore)continue
           }
-          if(received===current&&!pending.size&&!switches.length)break
+          if(received===current&&!nextPending()&&!switches.length)break
         }
       }catch(error){
         const failure=error as {code?:string;status?:number;cause?:unknown}|null
+        if(!owner.signal.aborted&&failure?.code==='FILE_ASSISTANT_HISTORY_FULL'&&failure.status===413){
+          changed ||= !historyFull
+          historyFull=true
+          // These user records will no longer be retried. Restore only the
+          // originating read-only composer, not a different view or device.
+          for(const view of pending){
+            for(const reject of view.questions.values())reject()
+            view.questions.clear()
+          }
+        }
         if(!owner.signal.aborted && (failure?.code==='stale_session'||[401,403,404].includes(failure?.status??0))){
           changed ||= remote.length>0
           clearHistory()
@@ -91,6 +113,8 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
             verifyBeforeWrite=true
           }else{
             closed=true
+            changed ||= historyFull
+            historyFull=false
             pending.clear()
             switches.length=0
           }
@@ -109,7 +133,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     return active
   }
   function put(view:Thread,message:Message){
-    if(closed)return
+    if(closed||!canWriteMessage(view,message)&&!view.outbox.has(key(message)))return
     view.outbox.set(key(message),message)
     pending.add(view)
   }
@@ -143,6 +167,10 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     const turnId=crypto.randomUUID()
     const view=current
     if(!message.renderFromTranscript)view.local.add(turnId)
+    else{
+      const reject=rejectedQuestions.get(loop)
+      if(reject)view.questions.set(turnId,()=>reject(message.text))
+    }
     const attachments=message.attachments?.slice(0,20).map(({name,ext,sizeBytes})=>({
       name:name.replace(/\0/g,'').slice(0,255).replace(/[\uD800-\uDBFF]$/u,''),ext,sizeBytes,
     })).filter(a=>a.name&&/^[a-z0-9]{1,12}$/.test(a.ext)&&Number.isSafeInteger(a.sizeBytes)&&a.sizeBytes>0&&a.sizeBytes<=50*1024*1024)
@@ -154,6 +182,7 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
     await refresh()
     const user=records.get(turnId+':user'), answer=records.get(turnId+':assistant')
     if(closed||!user||user.sender||answer?.state!=='streaming')return
+    current.storedAssistant.add(turnId)
     return attach(current,turnId,loop,answer.seq,answer.text)
   }
   function reset(){
@@ -167,6 +196,9 @@ export function createFileChat(fileId:string,transport:AgentTransport,request:Re
   }
   const unbind=bindFileChat(transport,start)
   void refresh()
-  return {resume,reset,viewKey:()=>current.key,onThreadChange(listener:()=>void){threadListeners.add(listener);return ()=>{threadListeners.delete(listener)}},read:()=>remote,subscribe:(listener:()=>void)=>{listeners.add(listener);return ()=>{listeners.delete(listener)}},
+  return {resume,reset,onQuestionRejected(loop:object,listener:(text:string)=>void){
+    rejectedQuestions.set(loop,listener)
+    return ()=>{if(rejectedQuestions.get(loop)===listener)rejectedQuestions.delete(loop)}
+  },historyFull:()=>historyFull,viewKey:()=>current.key,onThreadChange(listener:()=>void){threadListeners.add(listener);return ()=>{threadListeners.delete(listener)}},read:()=>remote,subscribe:(listener:()=>void)=>{listeners.add(listener);return ()=>{listeners.delete(listener)}},
     dispose(){unbind();closed=true;clearTimeout(timer);owner.abort();pending.clear();switches.length=0;listeners.clear();threadListeners.clear()}}
 }

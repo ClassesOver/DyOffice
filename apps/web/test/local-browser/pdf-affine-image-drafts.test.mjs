@@ -17,9 +17,9 @@ import {catalog} from '../../server/src/pdf/image-edits-job.mjs'
 import {readPdfLeafObjects} from '../../../pdf/src/main/text-edit.ts'
 
 const nativePdfDirectory=process.env.DYOFFICE_TEST_NATIVE_PDF_DIST
-test('Native PDF assistant flips and crops affine images, then saves and reopens',{skip:!nativePdfDirectory,timeout:180000},async t=>{
+async function runAffineImageDraft(t,{cancelPreview=false}={}){
  let app,browser,tab,turn=0
- const review='/tmp/dyoffice-pdf-affine-drafts-review/native';await mkdir(review,{recursive:true})
+ const review='/tmp/dyoffice-pdf-affine-drafts-review/'+(cancelPreview?'cancel':'native');await mkdir(review,{recursive:true})
  t.after(async()=>{if(tab)await tab.screenshot({path:review+'/latest.png',fullPage:true}).catch(()=>{});await browser?.close();app?.server.closeAllConnections();await app?.close()})
  const port=43789,origin='http://127.0.0.1:'+port,f=await fileFixture(t,{origin,buildApp:false}),keyring={activeKeyId:'affine',keys:{affine:new Uint8Array(32).fill(63)}}
  const calls=[['list_page_images',{}],['flip_image',{page:1,image_number:1,axis:'horizontal'}],['list_page_images',{}],['crop_image',{page:1,image_number:1,left:.25}],['list_page_images',{}],['crop_image',{page:1,image_number:2,left:.25}],['insert_text',{page:1,text:'Affine browser saved',x:80,y:100,font_size:16}]]
@@ -64,7 +64,56 @@ test('Native PDF assistant flips and crops affine images, then saves and reopens
  const assistant=surface.locator('.shared-editor-assistant'),save=surface.getByRole('button',{name:'保存',exact:true})
  const send=async(index,editing=true)=>{await assistant.getByRole('textbox',{name:'消息',exact:true}).fill('Run affine step '+index);await assistant.getByRole('button',{name:'发送',exact:true}).click();await expect(assistant.getByText('Affine result '+index,{exact:true})).toBeVisible({timeout:30000});const result=JSON.parse(JSON.parse(network.wire.toString()).messages.filter(message=>message.role==='tool').at(-1).content);if(result.isError)assert.fail(`Step ${index}: ${result.output} ${(await Promise.all(failedPreviews)).join(' ')}`);if(editing)await expect(save).toBeEnabled()}
  const unchanged=async()=>{assert.equal(stages,0);assert.equal(commits,0);assert.equal((await f.files.openFile(f.alice.token,source.fileId)).file.revision,source.revision)}
- await send(0,false);await send(1);await expect.poll(()=>difference(initialPreview)).toBeGreaterThan(1.5);await unchanged()
+ await send(0,false)
+ if(cancelPreview){
+  const stats=()=>canvas.evaluate(c=>({width:c.width,height:c.height,cssWidth:c.clientWidth,cssHeight:c.clientHeight}))
+  const stable=async()=>{
+   let last='',same=0,frame
+   await expect.poll(async()=>{
+    frame={geometry:await stats(),pixels:await preview()}
+    const now=JSON.stringify(frame)
+    same=now===last?same+1:0;last=now
+    return same
+   },{timeout:5000,intervals:[150]}).toBeGreaterThanOrEqual(2)
+   return frame
+  }
+  const start=await stable()
+  const earliestDifference=start.pixels.reduce((sum,value,i)=>sum+Math.abs(value-initialPreview[i]),0)/initialPreview.length
+  let allowResponse,notifyHeld,notifyReleased
+  const held=new Promise(resolve=>{notifyHeld=resolve})
+  const gate=new Promise(resolve=>{allowResponse=resolve})
+  const released=new Promise(resolve=>{notifyReleased=resolve})
+  await tab.route('**/pdf/apply-ops/query',async route=>{
+   const body=route.request().postDataJSON()
+   if(!body?.snapshot?.savedImageEdits?.some(edit=>edit.op==='flip_image'))return route.fallback()
+   const result=await route.fetch();notifyHeld(result.status())
+   await gate
+   try{await route.fulfill({response:result})}catch{/* Browser may have already cancelled the request. */}
+   finally{notifyReleased()}
+  })
+  try{
+   const prompt='Cancel this synthetic image flip before validation returns'
+   const previewStarted=tab.waitForRequest(req=>new URL(req.url()).pathname.endsWith('/pdf/apply-ops/query')&&
+    req.method()==='POST'&&req.postDataJSON()?.snapshot?.savedImageEdits?.some(edit=>edit.op==='flip_image'),{timeout:15000})
+   await assistant.getByRole('textbox',{name:'消息',exact:true}).fill(prompt)
+   await assistant.getByRole('button',{name:'发送',exact:true}).click()
+   await previewStarted
+   assert.equal(await held,200)
+   await assistant.getByRole('button',{name:'停止',exact:true}).click()
+  }finally{allowResponse()}
+  await released
+  await expect(assistant.getByRole('button',{name:'停止',exact:true})).toHaveCount(0)
+  await expect(save).toBeDisabled()
+  await unchanged()
+  const finish=await stable()
+  const mean=finish.pixels.reduce((sum,value,i)=>sum+Math.abs(value-start.pixels[i]),0)/start.pixels.length
+  t.diagnostic(JSON.stringify({before:start.geometry,after:finish.geometry,earlySampleDifference:earliestDifference,stableBeforeAfterDifference:mean}))
+  assert.deepEqual(finish,start)
+  assert.deepEqual(await f.files.readFile(f.alice.token,source.fileId,source.revision),original)
+  assert.deepEqual(errors,[])
+  return
+ }
+ await send(1);await expect.poll(()=>difference(initialPreview)).toBeGreaterThan(1.5);await unchanged()
  await surface.getByRole('button',{name:/^撤销/}).click();await expect.poll(()=>difference(initialPreview)).toBeLessThan(1.5)
  await send(2,false);await send(3);await expect.poll(()=>difference(initialPreview)).toBeGreaterThan(1.5)
  const firstCropPreview=await preview()
@@ -96,4 +145,9 @@ test('Native PDF assistant flips and crops affine images, then saves and reopens
  await expect(surface.getByText('Affine browser saved',{exact:true}).first()).toBeAttached({timeout:30000})
  await expect(save).toBeDisabled()
  await tab.screenshot({path:review+'/saved.png',fullPage:true});assert.deepEqual(errors,[])
-})
+}
+
+test('Native PDF assistant flips and crops affine images, then saves and reopens',
+ {skip:!nativePdfDirectory,timeout:180000},runAffineImageDraft)
+test('Native PDF assistant stops a held image preview without changing the document',
+ {skip:!nativePdfDirectory,timeout:90000},t=>runAffineImageDraft(t,{cancelPreview:true}))

@@ -1,3 +1,4 @@
+import {createSaveConfirmation} from './save-confirmation'
 import {subscribeBrowserDocumentCommands,workspaceOpenAction} from './browser-document-command'
 import {createDraftCopyAuthority,draftCopyParentActive} from './draft-copy-authority'
 import { officeSignatureNotice } from './office-signature-notice'
@@ -21,7 +22,7 @@ import {editorAssistantNotice,loadEditorAssistant} from './editor-assistant-stat
 import {createWebAiMediaApi} from './web-ai-media-api'
 import {confirmWorkspaceCopy,suggestWebFileName} from './web-ai-naming'
 import {printInBrowser} from './browser-print'
-import {browserFileName} from './browser-download'
+import {browserFileName,downloadSavedRevision} from './browser-download'
 import {createPdfExtraction,MAX_WORKSPACE_COPY_BYTES} from './pdf-extraction'
 import type {RevisionRef} from '../../../../packages/web-contracts/src/api'
 import {ASSISTANT_FORMAT_TOOLS} from '../../../../packages/web-contracts/src/assistant.ts'
@@ -87,7 +88,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
   let assistantContinuation:NonNullable<SlidesAppHost['assistant']>['continuation']
   const originalDesktop = Object.getOwnPropertyDescriptor(stage, 'desktop')
   let installedDesktop: typeof stage.desktop | undefined
-  let downloading = false, takingOver = false, confirming = false, actionError = ''
+  let downloading = false, takingOver = false, actionError = ''
   const copyLifetime=new AbortController()
   const clipboardMedia=copyAuthority?.request?createWebAiMediaApi(copyAuthority.request):undefined
   let naming=false,copying=false,copyNotice='',recoveryDownload:'idle'|'sent'|'failed'='idle'
@@ -131,19 +132,20 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     changed()
   })
   const realtime = mountEditorRealtime(host, fileId, () => changed(),channels=>sharedAssistant?.channel?.observe(channels))
-  const analysisTarget=createAnalysisDocumentTarget({fileId,format:'pptx',state:()=>host.getState(fileId),verifyAuthority:async()=>{await host.renewLease(fileId)},editor:()=>editor?.analysis??null,receipt:()=>bridge.getReceipt(),save:check=>bridge.guardedSave(check,async()=>!!editor&&await editor.saveAndWait()&&!editor.isDirty()&&!bridge.needsConfirmation())})
+  const saveAssistantChanges = (check:()=>boolean) => bridge.guardedSave(check,async()=>!!editor&&await editor.saveAndWait()&&!editor.isDirty()&&!bridge.needsConfirmation())
+  const analysisTarget=createAnalysisDocumentTarget({fileId,format:'pptx',state:()=>host.getState(fileId),verifyAuthority:async()=>{await host.renewLease(fileId)},editor:()=>editor?.analysis??null,receipt:()=>bridge.getReceipt(),save:saveAssistantChanges})
   let unregisterAnalysis:(()=>void)|undefined
   const dirty = () => (editor?.isDirty() ?? false) || bridge.needsConfirmation()
   let handoffOpen=false,documentLoaded=false
   const continuationRevision=()=>{
     const state=host.getState(fileId)
-    if(!documentLoaded||disposed||closing||takingOver||confirming||downloading||!state.lease||state.status!=='idle'||!editor?.canContinueAssistant())return
+    if(!documentLoaded||disposed||closing||takingOver||saveConfirmation.pending()||downloading||!state.lease||state.status!=='idle'||!editor?.canContinueAssistant())return
     return bridge.cleanRevision()===state.revision.revision?state.revision.revision:undefined
   }
   const closeHandoff=mountDocumentHandoff({fileId,format:'pptx',assistant:()=>sharedAssistant??(assistantLoadFinished?null:undefined),
     activate:()=>{handoffOpen=true;changed()},ready:()=>documentLoaded&&!disposed&&!closing&&!!editor&&!!host.getState(fileId).lease&&!takingOver&&!['unauthorized','conflict','unknown'].includes(host.getState(fileId).status),
     clean:()=>!dirty()&&!bridge.isDirty(),revision:()=>host.getState(fileId).revision.revision,
-    save:check=>bridge.guardedSave(check,async()=>!!editor&&await editor.saveAndWait()&&!editor.isDirty()&&!bridge.needsConfirmation()),
+    save:saveAssistantChanges,
   })
   async function saveAndDownload() {
     if (!editor || downloading || takingOver || disposed) return
@@ -153,10 +155,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       if (disposed) return
       // Pin the confirmed receipt once. The main action never uses a render's
       // old head or a fallback link while there are unsaved/unknown changes.
-      const anchor = document.createElement('a')
-      anchor.href = `/api/v1/files/${fileId}/content?revision=${receipt.revision}&download=1`
-      anchor.download = host.getState(fileId).name
-      anchor.hidden = true; container.append(anchor); anchor.click(); anchor.remove()
+      downloadSavedRevision(container,fileId,receipt.revision,host.getState(fileId).name)
     } catch { if (!disposed) actionError = text.saveFailed }
     finally { downloading = false; if (!disposed) changed() }
   }
@@ -213,15 +212,16 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
       ()=>{if(!disposed&&!closing)reportDocumentLoading('error')},
     )
   }
-  async function confirmSave() {
-    if (confirming || disposed) return
-    confirming = true; actionError = ''; changed()
-    try { await bridge.confirmSave() }
-    catch { if (!disposed) actionError = text.saveFailed }
-    finally { confirming = false; if (!disposed) changed() }
-  }
+  const saveConfirmation = createSaveConfirmation({
+    isDisposed: () => disposed,
+    confirm: () => bridge.confirmSave(),
+    clearError: () => { actionError = '' },
+    showError: () => { actionError = text.saveFailed },
+    changed: () => changed(),
+  })
+  const confirmSave = saveConfirmation.run
   const canCopy = () => documentLoaded && !signed && !!copyAuthority?.current() && !disposed && !closing &&
-    !downloading && !takingOver && !confirming && !bridge.isWriteProtected() && !bridge.needsConfirmation() &&
+    !downloading && !takingOver && !saveConfirmation.pending() && !bridge.isWriteProtected() && !bridge.needsConfirmation() &&
     host.getState(fileId).status === 'idle' && !!host.getState(fileId).lease
   const request=copyAuthority?.request,proof=copyAuthority?.proof
   const openPdfCopy=(()=>{
@@ -428,7 +428,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
         ...(warning ? [{id:'document-state',level:'error' as const,title:locale === 'zh' ? '文档需要处理' : 'Document needs attention',message:lostDraft?recoveryHint:warning,actions:<>{lostDraft&&<>
           <button type="button" className="dyoffice-slides-recover" disabled={downloading} onClick={()=>{void downloadLostDraft()}}>{locale==='zh'?'下载 PPTX 草稿':'Download PPTX draft'}</button>
           {recoveryDownload==='sent'&&<button type="button" onClick={()=>{if(stage.confirm(locale==='zh'?'已核对下载的草稿并保留未提交的输入？重新打开会替换当前页面。':'Have you checked the downloaded draft and preserved unsubmitted input? Reopening will replace this view.'))stage.location.reload()}}>{locale==='zh'?'重新打开最新版本':'Reopen latest version'}</button>}
-        </>}{!lostDraft&&!signed && !state.lease && (!editorMounted || !failed) && state.status !== 'unauthorized' && <button className="dyoffice-slides-takeover" disabled={(editorMounted && (!loaded || !editor)) || downloading || takingOver || dirty() || state.status === 'unknown' || bridge.needsConfirmation()} onClick={() => { void takeOver() }}>{text.takeover}</button>}{historical && <a href={`/api/v1/files/${fileId}/content?revision=${state.revision.revision}&download=1`} download={state.name}>{text.downloadReadOnly}</a>}{bridge.needsConfirmation() && <button data-save-fence-allow="confirm" disabled={confirming} onClick={() => { void confirmSave() }}>{text.retry}</button>}</>}] : []),
+        </>}{!lostDraft&&!signed && !state.lease && (!editorMounted || !failed) && state.status !== 'unauthorized' && <button className="dyoffice-slides-takeover" disabled={(editorMounted && (!loaded || !editor)) || downloading || takingOver || dirty() || state.status === 'unknown' || bridge.needsConfirmation()} onClick={() => { void takeOver() }}>{text.takeover}</button>}{historical && <a href={`/api/v1/files/${fileId}/content?revision=${state.revision.revision}&download=1`} download={state.name}>{text.downloadReadOnly}</a>}{bridge.needsConfirmation() && <button data-save-fence-allow="confirm" disabled={saveConfirmation.pending()} onClick={() => { void confirmSave() }}>{text.retry}</button>}</>}] : []),
         ...(notice ? [{id:'version',level:'info' as const,title:locale === 'zh' ? '版本同步' : 'Version updates',message:notice}] : []),
         ...(assistantNotice ? [{id:'assistant',level:'warning' as const,title:locale==='zh'?'AI 助手':'AI Assistant',message:assistantNotice}] : []),
         ...(copyNotice ? [{id:'named-copy',level:'info' as const,title:locale==='zh'?'副本已保存':'Copy saved',message:copyNotice}] : []),
@@ -469,7 +469,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     Object.defineProperty(stage,'desktop',{value:desktop,configurable:true,writable:true})
     installedDesktop=desktop
   }).catch(()=>{}).finally(()=>{assistantLoadFinished=true;if(!disposed){appearance.updatePanelPrefs({showAiSidebar:sharedAssistant?.available===true});changed()}})
-  const closeState=()=>({dirty:dirty()||bridge.isDirty(),blocked:copying||exportingPdf||!!pdfCopies?.hasPending()||downloading||takingOver||confirming||bridge.needsConfirmation()||['unknown','saving'].includes(host.getState(fileId).status)})
+  const closeState=()=>({dirty:dirty()||bridge.isDirty(),blocked:copying||exportingPdf||!!pdfCopies?.hasPending()||downloading||takingOver||saveConfirmation.pending()||bridge.needsConfirmation()||['unknown','saving'].includes(host.getState(fileId).status)})
   registerDisplayedRevision(()=>{
     const state=closeState(),current=host.getState(fileId)
     const revision=current.revision.revision

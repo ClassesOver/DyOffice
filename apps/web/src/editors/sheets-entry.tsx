@@ -1,3 +1,4 @@
+import {createSaveConfirmation} from './save-confirmation'
 import {takeOfficeImportUnlock,workspaceOpenAction} from './browser-document-command'
 import {applyBrowserEditorTheme} from './browser-editor-theme'
 import {installBrowserAssistantPreferences} from './browser-assistant-appearance'
@@ -45,7 +46,7 @@ import './ai-dock-theme.css'
 import {loadEditorAssistant,editorAssistantNotice} from './editor-assistant-status'
 import {createWebAiMediaApi,createWorkbookImageApi} from './web-ai-media-api'
 import {fetchClipboardImage} from './docs-image-clipboard'
-import {decodeBrowserBase64} from './browser-download'
+import {decodeBrowserBase64,downloadSavedRevision} from './browser-download'
 import {confirmWebCsvSave,createWebWorkbookDocumentApi,downloadWebCsv} from './web-ai-document-api'
 import {confirmWorkspaceCopy,suggestWebFileName} from './web-ai-naming'
 
@@ -53,7 +54,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   const openWorkspaceFile = workspaceOpenAction()
   container.textContent = messages.zh.opening
   let changed = () => {}, editor: SheetsEditorHandle | null = null, disposed = false, closing=false
-  let downloading = false, exportingCsv = false, takingOver = false, unlocking = false, confirming = false, actionError = ''
+  let downloading = false, exportingCsv = false, takingOver = false, unlocking = false, actionError = ''
   let documentLoaded=false
   const continuationRevision = () => {
     if (!documentLoaded || disposed || closing || takingOver || !editor || dirty() || bridge.needsConfirmation()) return
@@ -121,9 +122,10 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   if(initialLease)try { await host.acquireLease(fileId) } catch { initialLease = false }
   const stop = host.startRenewal(fileId), unsubscribe = host.subscribe(()=>changed())
   const realtime = mountEditorRealtime(host, fileId, () => changed(),channels=>assistant?.channel?.observe(channels))
+  const saveAssistantChanges = (check:()=>boolean) => bridge.guardedSave(check,async()=>!!editor&&await editor.saveAndWait()&&!editor.isDirty()&&!bridge.needsConfirmation())
   const analysisTarget=createAnalysisDocumentTarget({fileId,format:'xlsx',state:()=>host.getState(fileId),verifyAuthority:async()=>{await host.renewLease(fileId)},
     editor:()=>editor?.analysis??null,receipt:()=>bridge.getReceipt(),
-    save:check=>bridge.guardedSave(check,async()=>!!editor&&await editor.saveAndWait()&&!editor.isDirty()&&!bridge.needsConfirmation())})
+    save:saveAssistantChanges})
   const unregisterAnalysis=assistant?.documents.register(analysisTarget)
   const dirty = () => (editor?.isDirty() ?? false) || bridge.isDirty()
   const harnessRecovery = assistant?.coding && assistant.fileChat ? {
@@ -133,7 +135,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
   const closeHandoff=mountDocumentHandoff({fileId,format:'xlsx',assistant:()=>assistant??null,prepare:()=>editor!.prepareHandoff(),
     ready:()=>documentLoaded&&!disposed&&!closing&&!!editor&&!!host.getState(fileId).lease&&!takingOver&&!['unauthorized','conflict','unknown'].includes(host.getState(fileId).status),
     clean:()=>!dirty()&&!bridge.isDirty(),revision:()=>host.getState(fileId).revision.revision,
-    save:check=>bridge.guardedSave(check,async()=>!!editor&&await editor.saveAndWait()&&!editor.isDirty()&&!bridge.needsConfirmation()),
+    save:saveAssistantChanges,
   })
   async function saveAndDownload() {
     if(!editor || downloading || takingOver || disposed)return
@@ -143,10 +145,7 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
       if(disposed)return
       // Pin the confirmed receipt once. The main action never uses a render's
       // old head or a fallback link while there are unsaved/unknown changes.
-      const anchor=document.createElement('a')
-      anchor.href=`/api/v1/files/${fileId}/content?revision=${receipt.revision}&download=1`
-      anchor.download=host.getState(fileId).name
-      anchor.hidden=true;container.append(anchor);anchor.click();anchor.remove()
+      downloadSavedRevision(container,fileId,receipt.revision,host.getState(fileId).name)
     } catch {if(!disposed)actionError=text.saveFailed}
     finally {downloading=false;if(!disposed)changed()}
   }
@@ -164,15 +163,16 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
     catch {if(!disposed)actionError=dirty()?text.takeoverDirty:text.takeoverFailed}
     finally {takingOver=false;if(!disposed)changed()}
   }
-  async function confirmSave() {
-    if(confirming || disposed)return
-    confirming=true;actionError='';changed()
-    try {await bridge.confirmSave()}
-    catch {if(!disposed)actionError=text.saveFailed}
-    finally {confirming=false;if(!disposed)changed()}
-  }
+  const saveConfirmation = createSaveConfirmation({
+    isDisposed: () => disposed,
+    confirm: () => bridge.confirmSave(),
+    clearError: () => { actionError = '' },
+    showError: () => { actionError = text.saveFailed },
+    changed: () => changed(),
+  })
+  const confirmSave = saveConfirmation.run
   function copySessionActive(): boolean {
-    if (!documentLoaded || signed || disposed || closing || downloading || takingOver || confirming || !copyAuthority?.current()) return false
+    if (!documentLoaded || signed || disposed || closing || downloading || takingOver || saveConfirmation.pending() || !copyAuthority?.current()) return false
     const state = host.getState(fileId)
     return state.status === 'idle' && !!state.lease && !bridge.needsConfirmation()
   }
@@ -327,21 +327,21 @@ export async function mountSheetsEditor(host: SessionFileHost, container: HTMLEl
         ...(signed ? [{id:'office-signature',level:'info' as const,...officeSignatureNotice[locale]}] : []),
         ...(passwordProtected ? [{id:'workbook-unlocked',level:'info' as const,title:locale==='en'?'Workbook unlocked':'工作簿已解锁',message:locale==='en'?'Saved revisions keep password protection.':'保存的版本会继续受密码保护。'}] : []),
         ...(assistantNotice ? [{id:'assistant',level:'warning' as const,title:locale === 'zh' ? 'AI 助手' : 'AI Assistant',message:assistantNotice}] : []),
-        ...(warning ? [{id:'document-state',level:'error' as const,title:locale === 'zh' ? '文档需要处理' : 'Document needs attention',message:warning,actions:<>{!lockedToViewing && !state.lease && !failed && state.status!=='unauthorized' && <button disabled={!loaded || !editor || downloading || takingOver || dirty() || state.status==='unknown' || bridge.needsConfirmation()} onClick={()=>{void takeOver()}}>{text.takeover}</button>}{historical && <a href={originalDownload} download={state.name}>{text.downloadReadOnly}</a>}{bridge.needsConfirmation() && <button data-save-fence-allow="confirm" disabled={confirming} onClick={()=>{void confirmSave()}}>{text.retry}</button>}</>}] : []),
+        ...(warning ? [{id:'document-state',level:'error' as const,title:locale === 'zh' ? '文档需要处理' : 'Document needs attention',message:warning,actions:<>{!lockedToViewing && !state.lease && !failed && state.status!=='unauthorized' && <button disabled={!loaded || !editor || downloading || takingOver || dirty() || state.status==='unknown' || bridge.needsConfirmation()} onClick={()=>{void takeOver()}}>{text.takeover}</button>}{historical && <a href={originalDownload} download={state.name}>{text.downloadReadOnly}</a>}{bridge.needsConfirmation() && <button data-save-fence-allow="confirm" disabled={saveConfirmation.pending()} onClick={()=>{void confirmSave()}}>{text.retry}</button>}</>}] : []),
         ...(notice ? [{id:'version',level:'info' as const,title:locale === 'zh' ? '版本同步' : 'Version updates',message:notice}] : []),
         ...(copyNotice ? [{id:'named-copy',level:'info' as const,title:locale==='zh'?'副本已保存':'Copy saved',message:copyNotice}] : []),
       ]} />
       <App queuedWorkbookAtBoot host={{readOnly,saveDownload,fileMenu,documentStorageScope:`workspace:${fileId}`,
         ...(fetchClipboardPicture?{fetchClipboardPicture}:{}),
         ...(passwordProtected?{workbookPasswordLimit:255}:{}),
-        ...(passwordProtected&&bridge.needsConfirmation()?{confirmWorkbookPasswordSave:{label:text.retry,busy:confirming,...(actionError?{error:actionError}:{}),run:()=>{void confirmSave()}}}:{}),
+        ...(passwordProtected&&bridge.needsConfirmation()?{confirmWorkbookPasswordSave:{label:text.retry,busy:saveConfirmation.pending(),...(actionError?{error:actionError}:{}),run:()=>{void confirmSave()}}}:{}),
         getSupportedCreateDocumentTypes:()=>bridge.supportedCreateDocumentTypes,...(workbookImages?{setImageAttachments:workbookImages.setImageAttachments}:{}),supportedMergeExtensions:bridge.supportedMergeExtensions,workspaceCopy:availableCopy,inPlaceSave:true,...(isCsv?{saveCsvContent:bridge.saveCsv}:{}),workspaceLinks:bridge.workspaceLinks,assistantAvailable,...(panelAssistant?{assistant:panelAssistant}:{}),...(harnessRecovery?{harnessRecovery}:{}),onWorkbookOpened:()=>{documentLoaded=true;setLoaded(true)},onOpenFailed:()=>{documentLoaded=false;setFailed(true);reportDocumentLoading('error')},onEditorReady:handle=>{editor=handle}}} />
     </div>
   }
   reportDocumentLoading(initiallyUnlocked?'rendering':'ready')
   const root = ReactDOM.createRoot(container)
   root.render(<LocaleProvider initial={locale}><NativeWorkbook /></LocaleProvider>)
-  const closeState=()=>({dirty:dirty(),blocked:copying||downloading||takingOver||unlocking||confirming||bridge.needsConfirmation()||['unknown','saving'].includes(host.getState(fileId).status)})
+  const closeState=()=>({dirty:dirty(),blocked:copying||downloading||takingOver||unlocking||saveConfirmation.pending()||bridge.needsConfirmation()||['unknown','saving'].includes(host.getState(fileId).status)})
   registerDisplayedRevision(()=>{
     const state=closeState(),current=host.getState(fileId)
     const revision=current.revision.revision,session=editor?.getWorkbookSessionId()

@@ -1,10 +1,10 @@
+import {downloadBrowserFile,type DownloadPlatform} from './browser-download'
 import {workbookExportCsvRequestSchema,type WorkbookExportCsvRequest,type WorkbookExportCsvResult,type WorkbookCreateDocumentRequest,type WorkbookCreateDocumentResult} from '../../../sheets/src/shared/desktop-api'
 
 type CreateApi={createDocument:(input:WorkbookCreateDocumentRequest)=>Promise<WorkbookCreateDocumentResult>}
 type CsvRequest={type:'csv';title:string;content:string}
 type WorkbookCopyExtension='.xlsx'|'.xlsm'
 type CsvChoice='csv'|'xlsx'|'cancel'
-type DownloadPlatform={document:Pick<Document,'createElement'|'body'>;url:Pick<typeof URL,'createObjectURL'|'revokeObjectURL'>;schedule?:(callback:()=>void)=>unknown}
 const csvTitle=(title:string)=>title.replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_').trim().slice(0,120).trim()||'Untitled'
 
 function chooseCsvExport(message:string,language:string,copyExtension?:WorkbookCopyExtension):Promise<CsvChoice>{
@@ -34,13 +34,10 @@ export function confirmWebCsvSave(language:string,offerCopy:boolean):Promise<Csv
  return chooseCsvExport(message,language,offerCopy?'.xlsx':undefined)
 }
 
-export function downloadWebCsv(input:CsvRequest,platform:DownloadPlatform={document,url:URL}){
+export function downloadWebCsv(input:CsvRequest,platform?:DownloadPlatform){
  const title=csvTitle(input.title)
  const blob=new Blob([input.content],{type:'text/csv;charset=utf-8'})
- const url=platform.url.createObjectURL(blob),anchor=platform.document.createElement('a')
- anchor.href=url;anchor.download=`${title}.csv`;anchor.hidden=true
- platform.document.body.append(anchor);anchor.click();anchor.remove()
- ;(platform.schedule??(callback=>setTimeout(callback,0)))(()=>platform.url.revokeObjectURL(url))
+ downloadBrowserFile(blob,`${title}.csv`,undefined,platform)
 }
 
 interface CsvExportOptions {
