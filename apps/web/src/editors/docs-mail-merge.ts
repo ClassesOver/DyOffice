@@ -63,11 +63,13 @@ export function namedMailMergeFiles({mode, files}: MergeOutputRequest): MergeOut
       ((mode === 'single' || mode === 'labels') && files.length !== 1) ||
       files.reduce((sum, file) => sum + file.data.byteLength, 0) > BROWSER_MAIL_MERGE_MAX_OUTPUT_BYTES) return []
   const used = new Set<string>()
+  // Keep distinct archive entries on filesystems that normalize Unicode names.
+  const nameKey = (name: string) => name.normalize('NFC').toLowerCase().normalize('NFC')
   return files.map(file => {
     const name = mailMergeDocxName(file.name), stem = name.slice(0, -5)
     let entry = name
-    for (let i = 2; used.has(entry.toLowerCase()); i++) entry = `${stem}-${i}.docx`
-    used.add(entry.toLowerCase())
+    for (let i = 2; used.has(nameKey(entry)); i++) entry = `${stem}-${i}.docx`
+    used.add(nameKey(entry))
     return {...file, name: entry}
   })
 }
