@@ -9355,7 +9355,9 @@ body.show-curtain::after {
   width: 0;
 }
 
-/* while dragging the resizer, follow the pointer without easing */
+/* Once controls have focus their click targets must stop moving.
+ * The resize handle also follows the pointer without easing. */
+.ai-dock:not(.collapsed):focus-within,
 .ai-dock:has(.ai-panel-resizing) {
   transition: none;
 }
