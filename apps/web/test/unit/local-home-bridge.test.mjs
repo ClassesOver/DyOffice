@@ -455,3 +455,26 @@ test('Home resolves a shared file location once per list response without retain
  assert.deepEqual(await labels('starred'),[...Array(16).fill('Renamed'),'My files',...Array(3).fill('Location unavailable')])
  assert.equal(reads,0)
 })
+
+test('folder listing resolves each shared parent path once and recomputes it after a move',async()=>{
+ const reads=new Map(),stamp='2026-01-01T00:00:00Z'
+ function folder(id,parent){
+  return {id,name:id,get parentId(){reads.set(id,(reads.get(id)??0)+1);return parent},createdAt:stamp,updatedAt:stamp}
+ }
+ const children=Array.from({length:32},(_,i)=>folder('child-'+i,'shared'))
+ let folders=[...children,folder('shared','old'),folder('old',null),folder('new',null)]
+ const bridge=createLocalHomeBridge(deps(async path=>path.endsWith('/folders')?
+  {folders}:{files:[],total:0,totalAll:0}))
+ const snapshot=await bridge.listFolder('/workspace/old/shared')
+ assert.equal(snapshot.folders.length,32)
+ assert.equal(snapshot.folders.at(-1).path,'/workspace/old/shared/child-31')
+ assert.deepEqual([reads.get('shared'),reads.get('old')],[3,3],'path resolution plus the two list passes')
+ folders=[...children,folder('shared','new'),folder('old',null),folder('new',null)]
+ assert.equal((await bridge.listFolder('/workspace/old/shared')).missing,true)
+ const moved=await bridge.listFolder('/workspace/new/shared')
+ assert.equal(moved.folders.at(-1).path,'/workspace/new/shared/child-31')
+ for(const broken of [[folder('orph','missing')],[folder('one','two'),folder('two','one')]]){
+  folders=broken
+  await assert.rejects(bridge.listFolder('/workspace'),/文件夹结构无效/)
+ }
+})

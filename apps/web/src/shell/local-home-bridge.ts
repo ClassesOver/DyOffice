@@ -96,14 +96,20 @@ export function createLocalHomeBridge(deps: Dependencies): HomeApi {
     const byId = new Map(items.map(folder => [folder.id, folder]))
     const result = new Map<string, string>()
     for (const folder of items) {
-      const chain: string[] = []; const seen = new Set<string>(); let current: WorkspaceFolder | undefined = folder
-      while (current) {
-        if (seen.has(current.id)) throw new Error('文件夹结构无效。')
-        seen.add(current.id); chain.unshift(current.id)
-        if (current.parentId && !byId.has(current.parentId)) throw new Error('文件夹结构无效。')
-        current = current.parentId ? byId.get(current.parentId) : undefined
+      // Reuse parent paths only within this folder snapshot.
+      const chain: string[] = [], seen = new Set<string>()
+      let id: string | null = folder.id
+      while (id !== null && !result.has(id)) {
+        const current = byId.get(id)
+        if (!current || seen.has(id)) throw new Error('文件夹结构无效。')
+        seen.add(id); chain.push(id); id = current.parentId || null
       }
-      const path = rootPath + '/' + chain.join('/'); result.set(folder.id, path); knownFolders.add(path)
+      let path = id === null ? rootPath : result.get(id)!
+      for (let i = chain.length - 1; i >= 0; i--) {
+        path += '/' + chain[i]!
+        result.set(chain[i]!, path)
+      }
+      knownFolders.add(path)
     }
     return result
   }
