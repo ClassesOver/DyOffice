@@ -7,7 +7,7 @@ import {useEffect,useRef,useState} from 'react'
 import type {DocumentTab,DocumentCloseGuard} from './document-tabs'
 import {isWorkspaceFileName,type WorkspaceImportFormat} from './workspace-file-formats'
 
-type EditorWindow=Omit<Window,'dyofficeEditorCanClose'>&{dyofficeEditorCanClose?:()=>boolean|Promise<boolean>;dyofficeEditorDispose?:()=>boolean|Promise<boolean>;dyofficeEditorCanSleep?:()=>boolean}
+type EditorWindow=Omit<Window,'dyofficeEditorCanClose'>&{dyofficeEditorCanClose?:()=>boolean|Promise<boolean>;dyofficeEditorDispose?:(interactive?:boolean)=>boolean|Promise<boolean>;dyofficeEditorCanSleep?:()=>boolean}
 export type DocumentMenuCommand={id:string;command:BrowserDocumentCommand;claim:()=>boolean;complete:(handled:boolean)=>void}
 export function DocumentFrame({file,registerGuard,registerSleepGuard,sessionActive=()=>false,onAutoFileName,documentShortcutsActive=false,onOpenShortcut,onOpenWorkspaceFile,onSaveAssistantSide,takeOfficeImportUnlock,menuCommand,onPaneInteraction,onDropWorkspaceFiles,fileImports=[]}:{file:DocumentTab;registerGuard:(id:string,guard:DocumentCloseGuard|null)=>void;registerSleepGuard?:(id:string,guard:DocumentCloseGuard|null)=>void;sessionActive?:()=>boolean;onAutoFileName?:(id:string,previous:string,name:string)=>void;documentShortcutsActive?:boolean;onOpenShortcut?:(event:KeyboardEvent)=>void;onOpenWorkspaceFile?:()=>boolean;onSaveAssistantSide?:WorkspaceOpenFrame['dyofficeSaveAssistantSide'];takeOfficeImportUnlock?:(fileId:string,revision:string)=>string|undefined;menuCommand?:DocumentMenuCommand|null;onPaneInteraction?:()=>void;onDropWorkspaceFiles?:(files:File[])=>void;fileImports?:readonly WorkspaceImportFormat[]}){
  const embedded=window.parent!==window&&new URLSearchParams(location.search).get('dshEmbed')==='1'
@@ -192,7 +192,7 @@ export function DocumentFrame({file,registerGuard,registerSleepGuard,sessionActi
    if(!editor?.dyofficeEditorCanClose||!editor.dyofficeEditorDispose){window.alert('编辑器正在加载，请稍候再关闭。');return false}
    if(!await editor.dyofficeEditorCanClose())return false
    if(canDispose&&!canDispose())return false
-   return await editor.dyofficeEditorDispose()
+   return await editor.dyofficeEditorDispose(true)
   })
   return()=>registerGuard(file.id,null)
  },[file.id,registerGuard])

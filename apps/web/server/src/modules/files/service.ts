@@ -418,7 +418,7 @@ export function createFileService({ transactions, objects, quotaBytes = 1024 ** 
         if (row.state === 'staged' || row.state === 'ready') await releaseReservation(connection, principal, row, 'cancelled')
       })
     },
-    syncAssistantChat:(token:string,fileId:string,input:Parameters<typeof syncFileAssistantChat>[3])=>syncFileAssistantChat(transactions,token,fileId,input),
+    syncAssistantChat:(token:string,fileId:string,input:Parameters<typeof syncFileAssistantChat>[3],mode?:'complete-existing')=>syncFileAssistantChat(transactions,token,fileId,input,mode),
     openFile: (token: FileCredential, fileId: string) => run(token, 'files:read', async (connection, principal) => openResult(await loadFile(connection, principal, uuid(fileId)))),
     async openProtectedDocument(token:string,fileId:string,revision:string,password:string,signal?:AbortSignal,editorId?:string) {
       const file=await authorizeProtectedDocument(token,fileId,revision)

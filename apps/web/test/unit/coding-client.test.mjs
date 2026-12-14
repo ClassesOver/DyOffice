@@ -232,6 +232,7 @@ for(const mode of ['stream','rejected','disconnected'])test('a finished task '+(
  const requests=calls.filter(call=>call.url==='/api/v1/ai/turns').map(call=>call.body)
  assert.equal(dispatch.continuation.revision,revision)
  assert.equal(dispatch.continuation.checkpoint.chatTurnId,chatTurnId)
+ assert.deepEqual(dispatch.continuation.checkpoint.chatUserAnchors,[[0,chatTurnId]])
  assert.equal(dispatch.continuation.checkpoint.messages[0].text,'Private original Office request')
  assert.equal(requests.length,2)
  assert.deepEqual(requests[1].harnessResume,{taskId:dispatch.turnId,documentId,revision})

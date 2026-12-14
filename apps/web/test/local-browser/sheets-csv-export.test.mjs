@@ -96,7 +96,11 @@ test('XLSX exports the current edit, rich text and booleans on the active sheet 
  await expect(readerWarning).toBeVisible()
  await expect(readerWarning.getByRole('button',{name:'另存为 .xlsx',exact:true})).toHaveCount(0)
  const [readerDownload]=await Promise.all([reader.waitForEvent('download'),readerWarning.getByRole('button',{name:'继续保存为 CSV',exact:true}).click()])
- assert.deepEqual(await readFile(await readerDownload.path()),bytes)
- assert.equal((await f.files.openFile(f.alice.token,initial.fileId)).file.revision,initial.revision)
+ // A non-writing tab exports the saved cells, not a different tab's draft.
+ const expectedReader=Buffer.from('\uFEFF"项目,名称",数量\r\n"收入""甲""",42\r\n粗体项目,TRUE\r\n"末尾换行\n",FALSE\r\n1,TRUE\r\n')
+ assert.deepEqual(await readFile(await readerDownload.path()),expectedReader)
+ const {file:unchanged}=await f.files.openFile(f.alice.token,initial.fileId)
+ assert.equal(unchanged.revision,initial.revision)
+ assert.deepEqual(await f.files.readFile(f.alice.token,initial.fileId,unchanged.revision),original)
  assert.deepEqual(errors,[])
 })

@@ -445,8 +445,8 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
         }}>{chinese?'全屏放映':'Enter Full Screen'}</button>
       </>,audienceWindow.document.body)}
       {editorMounted ? <App host={hostProps} /> : showAssistant && sharedAssistant &&
-        <section className="ai-chat" aria-label={locale==='zh'?'Office 助手对话':'Office assistant conversation'}>
-          {sharedAssistant.workspace.conversation(null)}
+        <section className="dyoffice-slides-standby-chat" aria-label={locale==='zh'?'Office 助手对话':'Office assistant conversation'}>
+          <div className="ai-chat">{sharedAssistant.workspace.conversation(null)}</div>
           {historical&&!signed&&sharedAssistant.readOnlyWorkspace.composer&&<>
             <button type="button" onClick={()=>sharedAssistant?.workspace.fileHistory?.reset()}>{chinese?'新对话':'New chat'}</button>
             {sharedAssistant.readOnlyWorkspace.composer}
@@ -475,7 +475,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     const revision=current.revision.revision
     return documentLoaded&&editor?.canContinueAssistant()&&!state.dirty&&!state.blocked&&current.status!=='unauthorized'&&bridge.cleanRevision()===revision?revision:undefined
   })
-  const beforeUnload = (event: BeforeUnloadEvent) => { if (closeState().dirty||closeState().blocked) { event.preventDefault(); event.returnValue = '' } }
+  const beforeUnload = (event: BeforeUnloadEvent) => { if (closeState().dirty||closeState().blocked||sharedAssistant?.hasReplyWithoutFallback()) { event.preventDefault(); event.returnValue = '' } }
   stage.addEventListener('beforeunload', beforeUnload)
   // Save shortcuts use the renderer's serialized save and copy flows.
   // Flush pending text edits before the bridge decides whether a revision is needed.
@@ -502,7 +502,7 @@ export async function mountSlidesEditor(host: SessionFileHost, container: HTMLEl
     unsubscribeSave()
     sharedAssistant?.dispose();realtime.dispose();stop();unsubscribe();root.unmount();bridge.dispose()
   }
-  const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:()=>editor?.waitForSave()??bridge.waitForSave(),save:()=>editor?.saveAndWait()??Promise.resolve(false),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;container.inert=value;if(!value)changed()},confirm:()=>stage.confirm('演示文稿有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>stage.alert('保存仍在进行或结果待确认，请先在演示文稿中核对后再关闭。')})
+  const lifecycle=createEditorCloseLifecycle({state:closeState,waitForSave:()=>editor?.waitForSave()??bridge.waitForSave(),save:()=>editor?.saveAndWait()??Promise.resolve(false),flushAssistant:()=>sharedAssistant?.flushCompletedReplies(),confirmAssistantUnsaved:()=>stage.confirm('助手回复尚未确认保存。继续关闭可能丢失回复；取消可保留页签稍后重试。仍要关闭？'),release:()=>host.releaseLease(fileId),cleanup,setClosing:value=>{closing=value;container.inert=value;if(!value)changed()},confirm:()=>stage.confirm('演示文稿有未保存的更改，是否保存后关闭？取消将保留当前页签。'),notify:()=>stage.alert('保存仍在进行或结果待确认，请先在演示文稿中核对后再关闭。')})
   return {save:()=>editor?.saveAndWait()??Promise.resolve(false),canClose:lifecycle.canClose,canSleep:()=>!screenRecordingActive&&!audience.current()&&!bridge.videoExportActive()&&!exportingPdf&&!pdfCopies?.hasPending(),dispose:lifecycle.dispose,unload(){void host.releaseLease(fileId,true).catch(()=>{});cleanup()}}
 }
 async function bootstrap() {
@@ -511,7 +511,7 @@ async function bootstrap() {
   installEditorCloseLifecycle(window,{canClose:async()=>false,dispose:async()=>false})
   try {
     const mounted = await mountSlidesEditor(host, document.getElementById('root')!, fileId, params.has('sourceRevision'))
-    installEditorCloseLifecycle(window,{canClose:mounted.canClose,canSleep:mounted.canSleep,dispose:async()=>{const closed=await mounted.dispose();if(closed)host.dispose();return closed}})
+    installEditorCloseLifecycle(window,{canClose:mounted.canClose,canSleep:mounted.canSleep,dispose:async(interactive)=>{const closed=await mounted.dispose(interactive);if(closed)host.dispose();return closed}})
     window.addEventListener('pagehide',()=>{mounted.unload();host.dispose()},{once:true})
   } catch (error) { await host.releaseLease(fileId).catch(()=>{});host.dispose();installEditorCloseLifecycle(window,{canClose:async()=>true,dispose:async()=>true});throw error }
 }

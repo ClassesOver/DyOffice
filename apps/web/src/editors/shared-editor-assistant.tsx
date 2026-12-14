@@ -14,7 +14,7 @@ type Assistant=Awaited<ReturnType<typeof createEditorAssistant>>
 type DraftFile=AiAttachmentLike&{image?:AgentImage}
 type ComposerDraft={text:string;files:DraftFile[];skills:string[];version:number}
 type AssistantPreset={text:string;nonce:number}
-type ChatItem={id:number;role:'user'|'assistant';text:string;sender?:'dsh';files?:AiAttachmentLike[];skills?:string[];tools?:ToolActivity[]}
+type ChatItem={id:number;chatTurnId?:string | undefined;role:'user'|'assistant';text:string;sender?:'dsh';files?:AiAttachmentLike[];skills?:string[];tools?:ToolActivity[]}
 type ImageAttachments=ReadonlyMap<string,{name:string;image:AgentImage}>
 const toolImageAttachments=new WeakMap<AbortSignal,ImageAttachments>()
 export function resolveTurnImageAttachment(reference:string,signal?:AbortSignal){
@@ -190,19 +190,20 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
   const token=assistant.control?.beginRun?.(instruction,continuationToken)
   if(assistant.control?.beginRun&&!token)return false
   const attachments=composerDraft?.files??[]
+  const chatTurnId=continuationToken&&!handoff?undefined:crypto.randomUUID()
   activeFiles.current=attachments
   recoverableDraft.current=composerDraft
   localEdit.current=handoff?undefined:'local'
-  runToken.current=token;setError('');setItems(current=>[...current,{id:seq.current++,role:'user',text:instruction,files:attachments.map(({path,name,ext,sizeBytes})=>({path,name,ext,sizeBytes})),skills:composerDraft?.skills,...(handoff&&{sender:'dsh' as const})},{id:seq.current++,role:'assistant',text:''}]);setBusy(true)
+  runToken.current=token;setError('');setItems(current=>[...current,{id:seq.current++,chatTurnId,role:'user',text:instruction,files:attachments.map(({path,name,ext,sizeBytes})=>({path,name,ext,sizeBytes})),skills:composerDraft?.skills,...(handoff&&{sender:'dsh' as const})},{id:seq.current++,chatTurnId,role:'assistant',text:''}]);setBusy(true)
   try{
-   if(handoff)return loop.runDocumentHandoff(instruction,handoff)
+   if(handoff)return loop.runDocumentHandoff(instruction,handoff,chatTurnId)
    if(imageAttachmentReferences){
     const images=new Map<string,{name:string;image:AgentImage}>()
     for(const {image,name} of attachments)if(image)images.set('attachment://'+crypto.randomUUID(),{name,image})
     activeImages.current=images
    }
    const prompt=context?`${instruction}\n\nOpen file context:\n${context}`:instruction
-   loop.run(withAttachedSkills(prompt,skillBodies),attachments.flatMap(file=>file.image?[file.image]:[]),skillBodies.length?instruction:undefined,continuationToken?undefined:{text:instruction,attachments})
+   loop.run(withAttachedSkills(prompt,skillBodies),attachments.flatMap(file=>file.image?[file.image]:[]),skillBodies.length?instruction:undefined,continuationToken?undefined:{turnId:chatTurnId,text:instruction,attachments})
    return true
   }catch(error){if(token)assistant.control?.endRun?.(token,{text:String(error),cancelled:false,failed:true});runToken.current=undefined;clearActiveAttachments();setBusy(false);return false}
  }
@@ -327,7 +328,7 @@ export function SharedEditorAssistant({assistant,lang,context='',dock,preset,onP
  const newChatLabel=lang==='zh'?'新对话':'New chat'
  const conversation=assistant.workspace.conversation
  const messages:ReactNode=<>
-  {items.map((item,index)=><div data-sender={item.sender} className={`ai-msg ai-msg-${item.role}`} key={item.id}>
+  {items.map((item,index)=><div data-file-chat-turn={item.chatTurnId} data-sender={item.sender} className={`ai-msg ai-msg-${item.role}`} key={item.id}>
    {!!item.tools?.length&&<ToolChipList tools={item.tools} requestRunning={busy&&index===items.length-1}/>}
    {item.text?<>{!!item.files?.length&&<SentAttachments atts={item.files} previews={{}}/>}<Markdown text={item.text} nav={item.role==='assistant'?assistantNav:undefined}/><AiSkillChips lang={lang} names={item.skills??[]}/></>:busy&&item.role==='assistant'&&index===items.length-1&&!item.tools?.length?<span role="status">{lang==='zh'?'正在思考…':'Thinking…'}</span>:null}
   </div>)}

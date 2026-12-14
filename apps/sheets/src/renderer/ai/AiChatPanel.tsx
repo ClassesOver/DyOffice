@@ -67,6 +67,7 @@ export interface AiToolChip {
 }
 
 export interface AiChatMessage {
+  readonly chatTurnId?: string | undefined
   sender?: 'dsh'
   readonly role: 'user' | 'assistant'
   readonly text: string
@@ -473,6 +474,7 @@ export function AiChatPanel({
         {chat.map((entry, index) => (
           <div
             key={index}
+            data-file-chat-turn={entry.chatTurnId}
             data-sender={entry.sender}
             className={`ai-msg ai-msg-${entry.role}${entry.isError ? ' ai-msg-error' : ''}${entry.role === 'assistant' && entry.streaming ? ' ai-msg-streaming' : ''}`}
           >
